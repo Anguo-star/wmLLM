@@ -1,5 +1,6 @@
 """Configure the FineART task and hand it off to Swift SFT."""
 
+import hashlib
 import json
 import os
 import re
@@ -7,8 +8,13 @@ import shlex
 import signal
 import subprocess
 import sys
+import traceback
+from collections import deque
+from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime, timezone
 from pathlib import Path
+from string import Template
+from tempfile import NamedTemporaryFile, mkdtemp
 
 
 # Override names in Swift SFT and Megatron-SWIFT, in that order.
@@ -62,11 +68,18 @@ SETTINGS = OVERRIDES.keys() | {
     "FINEART_VAL_GROUP", "FINEART_TRAIN_SAMPLES", "FINEART_VAL_SAMPLES", "FINEART_REQUIRE_PROGRESS",
     "FINEART_POSITION_UNIT", "TRAIN_CONFIG", "TRAIN_BACKEND", "TRAIN_PRECISION", "FP8_FORMAT",
     "FP8_RECIPE", "NUM_LOSS_WEIGHT", "SWIFT_DIR", "WM_SWIFT_OVERLAY", "IMAGE_MAX_TOKEN_NUM", "OMP_NUM_THREADS",
+    "TORCHDYNAMO_DISABLE", "SWANLAB_MODE", "MODEL_PARALLEL_ORDER",
 }
 BACKENDS = {
-    "swift": ("swift.cli.main", "fineart_sft.yaml"),
-    "megatron": ("swift.cli._megatron.main", "fineart_megatron.yaml"),
+    "swift": ("swift.cli.main", "swift_sft.yaml"),
+    "megatron": ("swift.cli._megatron.main", "megatron_sft.yaml"),
 }
+NATIVE_INPUTS = {
+    "model": "MODEL_DIR", "output_dir": "SAVE_DIR",
+    "dataset": "TRAIN_DATASETS", "val_dataset": "VAL_DATASETS",
+    "tuner_type": "TUNER_TYPE",
+}
+CSV_SETTINGS = {"TRAIN_DATASETS", "VAL_DATASETS", "LOG_BACKEND", "INTERLEAVE_PROB"}
 
 
 def fail(message, code=1):
@@ -74,34 +87,46 @@ def fail(message, code=1):
     raise SystemExit(code)
 
 
-def read_options(argv, env):
+def read_options(argv, env, *, show_help=True):
     if any(arg.split("=", 1)[0] in {"--SWANLAB_API_KEY", "--swanlab_api_key"} for arg in argv):
-        fail("Set SWANLAB_API_KEY as a secret environment variable.", 2)
+        fail("Pass --SWANLAB_API_KEY to scripts/run_train.sh before --, or set the environment variable.", 2)
     dry_run = False
     swift_args = []
-    remaining = iter(argv)
-    for argument in remaining:
-        if argument == "--":
-            swift_args.extend(remaining)
-            break
-        if argument in {"--help", "-h"}:
-            print("Usage: bash scripts/run_train.sh --TRAINER=fineart [--dry-run] [--NAME=value]")
+    native_only = False
+    remaining = deque(argv)
+    while remaining:
+        argument = remaining.popleft()
+        if argument == "--" and not native_only:
+            native_only = True
+            continue
+        if argument in {"--help", "-h"} and not native_only:
+            if not show_help:
+                continue
+            print("Usage: bash scripts/run_train.sh [--TRAIN_CONFIG=recipe.yaml] [--dry-run] [--NAME=value]")
             print("Set TRAIN_PRECISION=fp8 to select Megatron-SWIFT.")
             print("FineART settings (environment or CLI):")
             print(*(f"  {name}" for name in sorted(SETTINGS)), sep="\n")
             raise SystemExit(0)
-        if argument == "--dry-run":
+        if argument == "--dry-run" and not native_only:
             dry_run = True
             continue
         option, equals, value = argument.partition("=")
         name = option.removeprefix("--")
-        if name not in SETTINGS:
+        native_name = NATIVE_INPUTS.get(name.replace("-", "_"))
+        if option.startswith("--") and native_name:
+            name = native_name
+        if name not in SETTINGS or (native_only and not native_name):
             swift_args.append(argument)
             continue
         if not equals:
-            value = next(remaining, None)
-            if value is None or value.startswith("--"):
+            if not remaining or remaining[0].startswith("--"):
                 fail(f"Missing value for {name}", 2)
+            value = remaining.popleft()
+            if native_name and name in CSV_SETTINGS:
+                values = [value]
+                while remaining and not remaining[0].startswith("--"):
+                    values.append(remaining.popleft())
+                value = ",".join(values)
         env[name] = value
     return dry_run, swift_args
 
@@ -116,12 +141,122 @@ def comma_values(value):
     return [item for part in value.split(",") if (item := part.strip())]
 
 
-def resolve_dataset_paths(sources):
+def expand(value, env):
+    return Template(value).safe_substitute(env)
+
+
+def recipe_value(value):
+    if isinstance(value, bool):
+        return str(value).lower()
+    if isinstance(value, dict):
+        return json.dumps(value, ensure_ascii=False)
+    return str(value)
+
+
+def read_recipe(env, root):
+    recipe_path = env.get("TRAIN_CONFIG")
+    if not recipe_path:
+        backend, _ = training_mode(env)
+        recipe_path = root / "configs/training/fineart/defaults" / BACKENDS[backend][1]
+    config = require_file(Path(expand(str(recipe_path), env)), "training config")
+    contents = config.read_bytes()
+    try:
+        if config.suffix.lower() == ".json":
+            recipe = json.loads(contents)
+        else:
+            recipe = load_yaml(contents, env)
+    except ValueError as error:
+        fail(f"Invalid training config {config}: {error}", 2)
+    if not isinstance(recipe, dict) or any(not isinstance(key, str) for key in recipe):
+        fail(f"Expected a mapping in training config {config}", 2)
+
+    configured_env = recipe.pop("ENV", {})
+    if not isinstance(configured_env, dict) or any(
+            not isinstance(key, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key)
+            for key in configured_env):
+        fail(f"Expected an ENV mapping in training config {config}", 2)
+    fields = {**{name: recipe.pop(key, None) for key, name in NATIVE_INPUTS.items()}, **configured_env}
+    if env.get("TRAIN_JSONL") or env.get("VAL_JSONL"):
+        fields.pop("TRAIN_DATASETS", None)
+        fields.pop("VAL_DATASETS", None)
+    elif env.get("TRAIN_DATASETS") or env.get("VAL_DATASETS"):
+        fields.pop("TRAIN_JSONL", None)
+        fields.pop("VAL_JSONL", None)
+    for name, value in fields.items():
+        if name.lower() == "swanlab_api_key":
+            fail("Set SWANLAB_API_KEY as a secret environment variable.", 2)
+        if value is None:
+            continue
+        if isinstance(value, list):
+            if name not in CSV_SETTINGS:
+                fail(f"Use a scalar value for {name} in {config}", 2)
+            value = ",".join(map(recipe_value, value))
+        if not isinstance(value, (str, bool, int, float)):
+            fail(f"Use a scalar value for {name} in {config}", 2)
+        env.setdefault(name, recipe_value(value))
+    if any(key.lower() == "swanlab_api_key" for key in recipe):
+        fail("Set SWANLAB_API_KEY as a secret environment variable.", 2)
+    return config, hashlib.sha256(contents).hexdigest(), recipe, configured_env.keys()
+
+
+def load_yaml(contents, env):
+    try:
+        import yaml
+    except ModuleNotFoundError:
+        # Bootstrap Python may be different from the mounted training interpreter.
+        runtime = Path(env["WM_RUNTIME"])
+        package = next(runtime.glob("envs/swift-py311/lib/python*/site-packages/yaml"), None)
+        if package is None:
+            fail("PyYAML is unavailable in Python 3 and the mounted Swift environment.", 2)
+        sys.path.append(str(package.parent))
+        import yaml
+    try:
+        return yaml.safe_load(contents)
+    except yaml.YAMLError as error:
+        raise ValueError(str(error)) from error
+
+
+def native_flags(arguments):
+    return {argument[2:].split("=", 1)[0].replace("-", "_")
+            for argument in arguments if argument.startswith("--")}
+
+
+def external_plugin_override(arguments):
+    """Extract Swift's plugin list so it cannot replace required wmLLM plugins."""
+    remaining = deque(arguments)
+    plugins, passthrough = None, []
+    while remaining:
+        argument = remaining.popleft()
+        flag, equals, value = argument.partition("=")
+        if flag.removeprefix("--").replace("-", "_") != "external_plugins" or not flag.startswith("--"):
+            passthrough.append(argument)
+            continue
+        plugins = [value] if equals and value else []
+        while remaining and not remaining[0].startswith("--"):
+            plugins.append(remaining.popleft())
+        if not plugins:
+            fail("Missing value for --external_plugins", 2)
+    return plugins, passthrough
+
+
+def recipe_arguments(recipe, overrides):
+    args = []
+    for name, value in recipe.items():
+        if value is None or name.replace("-", "_") in overrides:
+            continue
+        values = value if isinstance(value, list) else [value]
+        if values:
+            args.extend([f"--{name}", *map(recipe_value, values)])
+    return args
+
+
+def resolve_dataset_paths(sources, env):
     resolved = []
     for source in sources:
         name, separator, count = source.partition("#")
+        name = expand(name, env)
         path = Path(name)
-        resolved.append(f"{path.resolve()}{separator}{count}" if path.is_file() else source)
+        resolved.append(f"{path.resolve() if path.is_file() else name}{separator}{count}")
     return resolved
 
 
@@ -135,20 +270,20 @@ def dataset_arguments(env, root):
         for name in ("TRAIN_JSONL", "VAL_JSONL"):
             if not env.get(name):
                 fail(f"Set {name} when using prepared Swift JSONL")
-        train = require_file(Path(env["TRAIN_JSONL"]))
-        val = require_file(Path(env["VAL_JSONL"]))
+        train = require_file(Path(expand(env["TRAIN_JSONL"], env)))
+        val = require_file(Path(expand(env["VAL_JSONL"], env)))
         if train.samefile(val):
             fail("TRAIN_JSONL and VAL_JSONL must be separate splits.", 2)
         train_sources, val_sources = [str(train)], [str(val)]
 
-    train_sources = resolve_dataset_paths(train_sources or ["fineart_train"])
-    val_sources = resolve_dataset_paths(val_sources or ["fineart_val"])
+    train_sources = resolve_dataset_paths(train_sources or ["fineart_train"], env)
+    val_sources = resolve_dataset_paths(val_sources or ["fineart_val"], env)
     source_names = {source.split("#", 1)[0] for source in train_sources + val_sources}
     data_root = Path(env["WM_DATA_ROOT"])
     plugins = []
     if source_names & {"fineart_train", "fineart_val"}:
         default_groups = data_root / "processed/llm_wm/fineart_file_groups_7"
-        groups = Path(env.get("FINEART_GROUPS_DIR") or default_groups).resolve()
+        groups = Path(expand(env["FINEART_GROUPS_DIR"], env) if env.get("FINEART_GROUPS_DIR") else default_groups).resolve()
         require_file(groups / "groups.json", "FineART group plan")
         env["FINEART_GROUPS_DIR"] = str(groups)
         for name, value in {
@@ -158,19 +293,21 @@ def dataset_arguments(env, root):
             env[name] = env.get(name) or value
         plugins.append(str(root / "dataset/swift_fineart.py"))
     if "honey_vqa" in source_names:
-        env["HONEY_DATA_ROOT"] = str(Path(env.get("HONEY_DATA_ROOT") or
-                                         data_root / "HoneyDataV2/Honey-Data-V2").resolve())
+        honey_root = env.get("HONEY_DATA_ROOT") or str(data_root / "HoneyDataV2/Honey-Data-V2")
+        env["HONEY_DATA_ROOT"] = str(Path(expand(honey_root, env)).resolve())
         plugins.append(str(root / "dataset/swift_honeydata.py"))
     prepared = sorted(name for name in source_names if Path(name).suffix.lower() in {".jsonl", ".parquet"}
                       and Path(name).is_file())
     if prepared:
         env["WM_SWIFT_PREPARED_FILES"] = json.dumps(prepared)
         plugins.append(str(root / "dataset/swift_prepared.py"))
+    env["TRAIN_DATASETS"] = ",".join(train_sources)
+    env["VAL_DATASETS"] = ",".join(val_sources)
     return ["--dataset", *train_sources, "--val_dataset", *val_sources], plugins
 
 
 def swift_runtime(env, root, model_type):
-    swift_dir = Path(env["SWIFT_DIR"]).resolve()
+    swift_dir = Path(expand(env["SWIFT_DIR"], env)).resolve()
     if model_type == "qwen4_moe":
         code = Path(env["WM_AG_DATA"]) / "code"
         if swift_dir == (code / "ms-swift").resolve():
@@ -184,7 +321,7 @@ def swift_runtime(env, root, model_type):
         fail(f"Swift source checkout not found: {swift_dir}")
     python_paths = [str(swift_dir)]
     if env.get("WM_SWIFT_OVERLAY"):
-        overlay = Path(env["WM_SWIFT_OVERLAY"]).resolve()
+        overlay = Path(expand(env["WM_SWIFT_OVERLAY"], env)).resolve()
         if not overlay.is_dir():
             fail(f"Swift dependency overlay not found: {overlay}")
         env["WM_SWIFT_OVERLAY"] = str(overlay)
@@ -215,20 +352,7 @@ def precision_arguments(env, backend, precision):
     return args
 
 
-def build_launch(env, swift_args):
-    root = Path(env["WM_ROOT"]).resolve()
-    if not env.get("MODEL_DIR"):
-        fail("Set MODEL_DIR to a local model directory")
-    model = Path(env["MODEL_DIR"]).resolve()
-    config_file = require_file(model / "config.json", "model config")
-    try:
-        model_config = json.loads(config_file.read_text())
-    except json.JSONDecodeError as error:
-        fail(f"Invalid model config {config_file}: {error.msg}")
-    if not isinstance(model_config, dict):
-        fail(f"Expected a JSON object in model config {config_file}")
-    swift_dir = swift_runtime(env, root, model_config.get("model_type"))
-
+def training_mode(env):
     fp8_settings = env.get("FP8_FORMAT") or env.get("FP8_RECIPE")
     precision = env.get("TRAIN_PRECISION") or ("fp8" if fp8_settings else "")
     if fp8_settings and precision != "fp8":
@@ -236,10 +360,10 @@ def build_launch(env, swift_args):
     backend = env.get("TRAIN_BACKEND") or ("megatron" if precision == "fp8" else "swift")
     if backend not in BACKENDS:
         fail("TRAIN_BACKEND must be swift or megatron.", 2)
-    module, recipe = BACKENDS[backend]
-    config = require_file(Path(env.get("TRAIN_CONFIG") or root / "configs/training" / recipe), "training config")
-    precision_args = precision_arguments(env, backend, precision)
+    return backend, precision
 
+
+def output_directory(env):
     platform_launch = env.get("WM_PLATFORM_LAUNCH") == "1"
     save_dir = env.get("SAVE_DIR") or (None if platform_launch else env.get("OUTPUT_DIR"))
     nodes = env.get("NNODES") or "1"
@@ -248,17 +372,70 @@ def build_launch(env, swift_args):
     if int(nodes) > 1 and not save_dir:
         fail("Set SAVE_DIR to the same shared directory on every node.", 2)
     timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    output = Path(save_dir or Path(env["WM_RUNTIME"]) / "outputs" / f"fineart-{timestamp}").resolve()
+    return Path(expand(save_dir, env) if save_dir else
+                Path(env["WM_RUNTIME"]) / "outputs" / f"fineart-{timestamp}").resolve()
 
+
+def build_launch(env, swift_args, recipe_data=None, output=None):
+    root = Path(env["WM_ROOT"]).resolve()
+    config, digest, recipe, recipe_env = recipe_data or read_recipe(env, root)
+    output = output if output is not None else output_directory(env)
+    backend, precision = training_mode(env)
+    parallel_order = env.get("MODEL_PARALLEL_ORDER")
+    if parallel_order:
+        if backend != "megatron":
+            fail("MODEL_PARALLEL_ORDER requires TRAIN_BACKEND=megatron.", 2)
+        dimensions = parallel_order.lower().replace("-", "_").split("_")
+        if len(dimensions) != len(set(dimensions)) or set(dimensions) - {"tp", "cp", "ep", "pp", "dp"}:
+            fail("Invalid MODEL_PARALLEL_ORDER. Use distinct dimensions, e.g. tp_cp_ep_pp_dp.", 2)
+        env["MODEL_PARALLEL_ORDER"] = "_".join(dimensions)
+    module, _ = BACKENDS[backend]
+    if not env.get("MODEL_DIR"):
+        fail("Set model in the recipe or pass MODEL_DIR with a local model directory")
+    model = Path(expand(env["MODEL_DIR"], env)).resolve()
+    config_file = require_file(model / "config.json", "model config")
+    try:
+        model_config = json.loads(config_file.read_text())
+    except json.JSONDecodeError as error:
+        fail(f"Invalid model config {config_file}: {error.msg}")
+    if not isinstance(model_config, dict):
+        fail(f"Expected a JSON object in model config {config_file}")
+    model_type = model_config.get("model_type")
+    swift_dir = swift_runtime(env, root, model_type)
+    if backend == "megatron" and precision == "fp8" and model_type in {"qwen3_5", "qwen3_5_moe"}:
+        # PyTorch 2.8 Dynamo fails while tracing TE's version lookup inside GDN RMSNorm.
+        env["TORCHDYNAMO_DISABLE"] = env.get("TORCHDYNAMO_DISABLE") or "1"
+
+    precision_args = precision_arguments(env, backend, precision)
+
+    env["WM_DATA_ROOT"] = str(Path(expand(env["WM_DATA_ROOT"], env)).resolve())
     data_args, plugins = dataset_arguments(env, root)
-    args = ["sft", str(config), "--model", str(model), *data_args,
-            "--split_dataset_ratio", "0", "--output_dir", str(output)]
-    swift_flags = {argument.split("=", 1)[0] for argument in swift_args}
-    duration_flags = {"--train_iters", "--train-iters", "--num_train_epochs", "--num-train-epochs"}
-    # Megatron derives the step limit from epochs when both are set.
-    if (config == root / "configs/training/fineart_megatron.yaml"
-            and not (env.get("MAX_STEPS") or env.get("NUM_TRAIN_EPOCHS") or swift_flags & duration_flags)):
-        args.extend(["--num_train_epochs", "1"])
+    args = ["--model", str(model), *data_args]
+    swift_flags = native_flags(swift_args)
+    if (backend == "megatron" and precision == "fp8" and env.get("TUNER_TYPE") == "lora"
+            and not env.get("LORA_RANK") and "lora_rank" not in swift_flags and recipe.get("lora_rank") is None):
+        # The native default of 8 is too narrow for a Transformer Engine FP8 linear input.
+        recipe["lora_rank"] = 16
+    if "split_dataset_ratio" not in recipe and "split_dataset_ratio" not in swift_flags:
+        args.extend(["--split_dataset_ratio", "0"])
+    args.extend(["--output_dir", str(output)])
+    log_dir = output / "logs"
+    env["WM_LOG_DIR"] = str(log_dir)
+    if backend == "megatron":
+        if parallel_order:
+            plugins.append(str(root / "trainer/megatron_parallel.py"))
+        plugins.append(str(root / "trainer/megatron_logging.py"))
+    else:
+        tensorboard_dir = log_dir / "tensorboard"
+        if env.get("WM_CONSOLE_RUN"):
+            tensorboard_dir /= env["WM_CONSOLE_RUN"]
+        if "logging_dir" not in swift_flags and "logging_dir" not in recipe:
+            args.extend(["--logging_dir", str(tensorboard_dir)])
+        env.pop("TENSORBOARD_LOGGING_DIR", None)
+        env["SWANLAB_LOGDIR"] = str(log_dir / "swanlab")
+    if backend == "megatron" and (env.get("MAX_STEPS") or "train_iters" in swift_flags):
+        # An explicit step limit takes precedence over the recipe's default epochs.
+        recipe.pop("num_train_epochs", None)
 
     loss_weight = env.get("NUM_LOSS_WEIGHT")
     if loss_weight and not re.fullmatch(r"0+(?:\.0+)?", loss_weight):
@@ -269,45 +446,164 @@ def build_launch(env, swift_args):
         env["LOSS_TYPE"] = "fineart_num_loss"
         plugins.append(str(root / "loss/fineart_num_loss.py"))
     if plugins:
+        custom_plugins = recipe.pop("external_plugins", [])
+        cli_plugins, swift_args = external_plugin_override(swift_args)
+        if cli_plugins is not None:
+            custom_plugins = cli_plugins
+        elif isinstance(custom_plugins, str):
+            custom_plugins = [custom_plugins]
         args.extend(["--external_plugins", *plugins])
+        args.extend(custom_plugins or [])
 
     for name, (swift_flag, megatron_flag) in OVERRIDES.items():
         if value := env.get(name):
             flag = megatron_flag if backend == "megatron" else swift_flag
             if flag is None:
                 fail(f"{name} is not supported by TRAIN_BACKEND={backend}.", 2)
-            values = comma_values(value) if name in {"LOG_BACKEND", "INTERLEAVE_PROB"} else [value]
+            if flag in swift_flags:
+                continue
+            values = comma_values(value) if name in CSV_SETTINGS else [value]
             if values:
                 args.extend([f"--{flag}", *values])
-    # Swift passes these through its callback arguments. The SDK also reads these names from the environment.
-    env.pop("SWANLAB_PROJECT", None)
-    env.pop("SWANLAB_EXP_NAME", None)
     if backend == "swift":
-        fp8_flags = swift_flags & {"--fp8", "--fp8_format", "--fp8_recipe", "--fp8_param_gather"}
+        fp8_flags = (swift_flags | recipe.keys()) & {"fp8", "fp8_format", "fp8_recipe", "fp8_param_gather"}
         if fp8_flags:
             fail(f"{min(fp8_flags)} requires TRAIN_BACKEND=megatron.", 2)
     args.extend(precision_args)
-    if platform_launch:
+    if env.get("WM_PLATFORM_LAUNCH") == "1":
         args.extend(["--ignore_args_error", "true"])
-    return swift_dir, backend, [sys.executable, "-m", module, *args, *swift_args]
+    launch_settings = (SETTINGS | recipe_env) - OVERRIDES.keys() - {"MODEL_DIR", "SAVE_DIR", "TRAIN_CONFIG"}
+    launch_record = {
+        "recipe": str(config), "recipe_sha256": digest,
+        "trainer": "fineart", "backend": backend, "precision_override": precision or None,
+        "swift_source": str(swift_dir), "python": sys.executable,
+        "model_dir": str(model), "save_dir": str(output), "log_dir": str(log_dir),
+        "environment": {
+            name: env[name] for name in sorted(launch_settings | {
+                "WM_AG_DATA", "WM_RUNTIME", "WM_SWIFT_PROFILE", "NPROC_PER_NODE", "NNODES",
+                "NODE_RANK", "MASTER_ADDR", "MASTER_PORT",
+            }) if name in env and not re.search(r"(^|_)(KEY|TOKEN|PASSWORD|SECRET|CREDENTIALS?)$", name.upper())
+        },
+    }
+    # Swift passes these through its callback arguments. The SDK also reads these names from the environment.
+    env.pop("SWANLAB_PROJECT", None)
+    env.pop("SWANLAB_EXP_NAME", None)
+    defaults = recipe_arguments(recipe, native_flags(args) | swift_flags)
+    command = [sys.executable, "-m", module, "sft", *defaults, *args, *swift_args]
+    return swift_dir, backend, command, launch_record
+
+
+def save_launch_record(record):
+    output = Path(record["save_dir"])
+    output.mkdir(parents=True, exist_ok=True)
+    launch_dir = Path(mkdtemp(prefix=".wm-launch-", dir=output))
+    path = launch_dir / "wm_launch.json"
+    path.write_text(json.dumps(record, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    print(f"[wm-train] Launch configuration: {path}", flush=True)
+    return str(path)
+
+
+class ConsoleLog:
+    def __init__(self, file, terminal, secret):
+        self.file = file
+        self.terminal = terminal
+        self.secret = secret
+
+    def write(self, text):
+        if self.secret:
+            text = text.replace(self.secret, "[REDACTED]")
+        self.file.write(text)
+        self.flush()
+
+        if self.terminal is not None:
+            try:
+                self.terminal.write(text)
+                self.terminal.flush()
+            except BrokenPipeError:
+                self.terminal = None
+
+    def flush(self):
+        self.file.flush()
+
+    def run(self, command, cwd, env):
+        with subprocess.Popen(command, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                              encoding="utf-8", errors="replace", start_new_session=True) as process:
+            def forward_signal(signum, _frame=None):
+                try:
+                    os.killpg(process.pid, signum)
+                except ProcessLookupError:
+                    pass
+
+            handlers = {sig: signal.signal(sig, forward_signal) for sig in (signal.SIGINT, signal.SIGTERM)}
+            try:
+                for line in process.stdout:
+                    self.write(line)
+                status = process.wait()
+            except BaseException:
+                forward_signal(signal.SIGTERM)
+                raise
+            finally:
+                for sig, handler in handlers.items():
+                    signal.signal(sig, handler)
+        return status if status >= 0 else 128 - status
+
+
+def train_with_console(env, swift_args, recipe_data, output):
+    console_dir = output / "logs" / "console"
+    console_dir.mkdir(parents=True, exist_ok=True)
+    node = int(env.get("NODE_RANK") or "0")
+    timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    with NamedTemporaryFile(mode="w", encoding="utf-8", dir=console_dir, delete=False,
+                            prefix=f"node-{node:02d}-{timestamp}-", suffix=".log") as file:
+        env["WM_CONSOLE_RUN"] = Path(file.name).stem
+        console = ConsoleLog(file, sys.stdout, env.get("SWANLAB_API_KEY"))
+        with redirect_stdout(console), redirect_stderr(console):
+            print(f"[wm-train] Console log: {file.name}")
+            try:
+                swift_dir, backend, command, record = build_launch(env, swift_args, recipe_data, output)
+                print(f"[wm-train] Node {node}/{env.get('NNODES', '1')}, backend={backend}, recipe={record['recipe']}")
+                if node == 0:
+                    record["console_dir"] = str(console_dir)
+                    record["console_log"] = file.name
+                    env["SWIFT_CONFIG_FILE"] = save_launch_record(record)
+                if backend == "megatron":
+                    check = Path(env["WM_ROOT"]) / "scripts/check_swift_fp8.py"
+                    status = console.run([sys.executable, str(check)], Path.cwd(), env)
+                    if status:
+                        return status
+                status = console.run(command, swift_dir, env)
+                print(f"[wm-train] Training exit status: {status}")
+                return status
+            except Exception:
+                traceback.print_exc()
+                return 1
 
 
 def main():
     env = os.environ.copy()
-    dry_run, swift_args = read_options(sys.argv[1:], env)
-    swift_dir, backend, command = build_launch(env, swift_args)
+    argv = sys.argv[1:]
+    if argv[:1] == ["--recipe-runtime"]:
+        read_options(argv[1:], env, show_help=False)
+        read_recipe(env, Path(env["WM_ROOT"]))
+        backend, _ = training_mode(env)
+        settings = ["fp8" if backend == "megatron" else "bf16",
+                    expand(env.get("SWIFT_DIR", ""), env), expand(env.get("WM_DATA_ROOT", ""), env)]
+        if any("\n" in value or "\r" in value for value in settings):
+            fail("Runtime paths must be on one line.", 2)
+        print(*settings, sep="\n")
+        return
+
+    dry_run, swift_args = read_options(argv, env)
+    recipe_data = read_recipe(env, Path(env["WM_ROOT"]))
+    output = output_directory(env)
     if dry_run:
+        _, _, command, record = build_launch(env, swift_args, recipe_data, output)
+        if order := record["environment"].get("MODEL_PARALLEL_ORDER"):
+            print(f"[wm-parallel] order={order}")
         print(shlex.join(command))
         return
-    if backend == "megatron":
-        check = Path(env["WM_ROOT"]) / "scripts/check_swift_fp8.py"
-        result = subprocess.run([sys.executable, str(check)], env=env)
-        if result.returncode:
-            raise SystemExit(result.returncode)
-    os.chdir(swift_dir)
-    os.execve(command[0], command, env)
+    raise SystemExit(train_with_console(env, swift_args, recipe_data, output))
 
 
 if __name__ == "__main__":
-    signal.signal(signal.SIGPIPE, signal.SIG_DFL)
     main()

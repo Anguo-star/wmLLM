@@ -1,4 +1,9 @@
-# Defaults for Swift SFT. The task launcher appends explicitly set overrides.
+# FineART with Swift SFT. A single-node run gets a timestamped output directory.
+model: ${WM_AG_DATA}/models/Qwen3-VL-2B-Instruct
+dataset: [fineart_train]
+val_dataset: [fineart_val]
+
+# Model and sequence
 tuner_type: lora
 lora_rank: 16
 lora_alpha: 32
@@ -10,6 +15,8 @@ attn_impl: sdpa
 enable_thinking: false
 add_non_thinking_prefix: true
 max_length: 4096
+
+# Optimizer and batch
 num_train_epochs: 1
 learning_rate: 0.0001
 optim: adamw_torch_fused
@@ -20,6 +27,8 @@ per_device_train_batch_size: 1
 per_device_eval_batch_size: 1
 gradient_accumulation_steps: 8
 gradient_checkpointing: true
+
+# Logging, validation, and checkpointing
 logging_steps: 10
 eval_steps: 100
 save_steps: 100

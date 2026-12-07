@@ -1,4 +1,11 @@
-# Defaults for Megatron-SWIFT. FP8 is enabled by the task launcher when selected.
+# FineART with Megatron-SWIFT. Use TRAIN_PRECISION=fp8 to enable FP8.
+ENV:
+  TRAIN_BACKEND: megatron
+model: ${WM_AG_DATA}/models/Qwen3-VL-2B-Instruct
+dataset: [fineart_train]
+val_dataset: [fineart_val]
+
+# Model and sequence
 tuner_type: lora
 lora_rank: 16
 lora_alpha: 32
@@ -10,6 +17,9 @@ attention_backend: flash
 enable_thinking: false
 add_non_thinking_prefix: true
 max_length: 4096
+
+# Optimizer and batch
+num_train_epochs: 1
 lr: 0.0001
 optimizer: adam
 weight_decay: 0.1
@@ -17,6 +27,8 @@ lr_decay_style: cosine
 lr_warmup_fraction: 0.03
 micro_batch_size: 1
 global_batch_size: 16
+
+# Logging, validation, and checkpointing
 logging_steps: 10
 eval_steps: 100
 save_steps: 100

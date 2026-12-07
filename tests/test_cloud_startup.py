@@ -1,20 +1,23 @@
 """Exercise cloud dispatch without a GPU, Swift install, or training data."""
+from hashlib import sha256
 import json
 import os
 import shlex
 from pathlib import Path
 import subprocess
 import sys
+import tarfile
 import venv
 
 import pytest
+import yaml
 
 
 STARTUP = Path(__file__).resolve().parents[1] / 'scripts/run_train.sh'
 KEYS = ['NPROC_PER_NODE', 'NNODES', 'NODE_RANK', 'MASTER_ADDR', 'MASTER_PORT',
         'NCCL_SOCKET_IFNAME', 'GLOO_SOCKET_IFNAME', 'NCCL_IB_GID_INDEX',
         'NCCL_IB_TC', 'NCCL_IB_DISABLE', 'NCCL_IB_HCA', 'LD_LIBRARY_PATH', 'SWIFT_DIR',
-        'work_dir', 'run_shell_script', 'WM_PLATFORM_LAUNCH']
+        'work_dir', 'run_shell_script', 'WM_PLATFORM_LAUNCH', 'WM_SWIFT_OVERLAY']
 CAPTURE_TASK = '''import json, os, sys
 from pathlib import Path
 keys = json.loads(os.environ['CAPTURE_KEYS'])
@@ -90,6 +93,20 @@ def test_default_dispatch(job):
     assert data['env']['MASTER_ADDR'] == '127.0.0.1'
 
 
+@pytest.mark.parametrize('key_args', [
+    ['--SWANLAB_API_KEY=synthetic-cli-key'],
+    ['--swanlab_api_key', 'synthetic-cli-key'],
+])
+def test_startup_consumes_swanlab_key_before_dispatch(job, key_args):
+    proc = launch(job, [*key_args, '--LOG_BACKEND=swanlab'],
+                  SWANLAB_API_KEY='synthetic-env-key', CAPTURE_KEYS=json.dumps(['SWANLAB_API_KEY']))
+    assert proc.returncode == 0, proc.stderr
+    assert 'synthetic-cli-key' not in proc.stdout + proc.stderr
+    data = result(job)
+    assert data['argv'] == ['--LOG_BACKEND=swanlab']
+    assert data['env']['SWANLAB_API_KEY'] == 'synthetic-cli-key'
+
+
 def test_platform_parameter_cannot_select_a_training_task(job):
     proc = launch(job, run_shell_script='/missing/train.sh')
     assert proc.returncode == 0, proc.stderr
@@ -131,18 +148,37 @@ def test_fp8_selects_its_environment_before_configuring_cuda(job):
     (fp8.parent / 'swift-py311').symlink_to(root / 'venv')
     venv.EnvBuilder(with_pip=False).create(fp8)
     (fp8 / '.wm-ready').touch()
+    pins = root / 'environments/swift/requirements-fp8-gdn.lock'
+    pins.parent.mkdir(parents=True)
+    pins.write_text('tilelang==0.1.11\n')
+    bundle_name = 'swift-fp8-gdn-' + sha256(pins.read_bytes()).hexdigest()
+    bundles = runtime / 'overlays'
+    bundles.mkdir()
+    with tarfile.open(bundles / f'{bundle_name}.tar.gz', 'w:gz') as bundle:
+        bundle.add(pins, arcname='requirements.pinned')
+    scratch = root / 'scratch'
+    scratch.mkdir()
+    gdn_overlay = scratch / f'wm-swift-gdn-{os.getuid()}' / bundle_name
     (root / 'code/ms-swift-qwen4/swift').mkdir(parents=True)
     (root / 'code/ms-swift/swift').mkdir(parents=True)
-    overrides = dict(WM_AG_DATA=str(root), WM_RUNTIME=str(runtime))
+    overrides = dict(WM_AG_DATA=str(root), WM_RUNTIME=str(runtime), TMPDIR=str(scratch))
 
     proc = launch(job, ['--TRAIN_PRECISION=fp8'], **overrides)
     assert proc.returncode == 0, proc.stderr
     assert result(job)['prefix'] == str(fp8)
     assert result(job)['env']['SWIFT_DIR'] == str(root / 'code/ms-swift-qwen4')
+    assert result(job)['env']['WM_SWIFT_OVERLAY'] == str(gdn_overlay)
+    assert (gdn_overlay / 'requirements.pinned').read_bytes() == pins.read_bytes()
 
     proc = launch(job, ['--TRAIN_PRECISION', 'bf16'], TRAIN_PRECISION='fp8', **overrides)
     assert proc.returncode == 0, proc.stderr
     assert result(job)['env']['SWIFT_DIR'] == str(root / 'code/ms-swift')
+    assert result(job)['env']['WM_SWIFT_OVERLAY'] is None
+
+    custom = str(root / 'custom-overlay')
+    proc = launch(job, ['--TRAIN_PRECISION=fp8'], WM_SWIFT_OVERLAY=custom, **overrides)
+    assert proc.returncode == 0, proc.stderr
+    assert result(job)['env']['WM_SWIFT_OVERLAY'] == custom
 
 
 def test_cloud_defaults_preserve_explicit_overrides(job):
@@ -187,18 +223,49 @@ def test_training_preset_and_explicit_overrides(tmp_path):
     venv.EnvBuilder(with_pip=False).create(runtime)
     (runtime / '.wm-ready').touch()
     env = {'PATH': os.environ['PATH'], 'SWIFT_DIR': str(swift), 'FINEART_GROUPS_DIR': str(groups),
-           'MODEL_DIR': str(model), 'SAVE_DIR': str(tmp_path / 'output'), 'WM_VENV': str(runtime)}
+           'MODEL_DIR': str(model), 'SAVE_DIR': str(tmp_path / 'output'), 'WM_VENV': str(runtime),
+           'PYTHONPATH': str(Path(yaml.__file__).resolve().parents[1])}
 
-    def argv(*args, **overrides):
+    def argv(*args, expected_order=None, **overrides):
+        launch_env = {name: value for name, value in {**env, **overrides}.items() if value is not None}
         proc = subprocess.run(['bash', str(STARTUP), '--dry-run', *args], cwd=tmp_path,
-                              env={**env, **overrides}, capture_output=True, text=True, timeout=30)
+                              env=launch_env, capture_output=True, text=True, timeout=30)
         assert proc.returncode == 0, proc.stderr
+        if expected_order:
+            assert f'[wm-parallel] order={expected_order}' in proc.stdout.splitlines()
         return shlex.split(proc.stdout.splitlines()[-1])
 
     defaults = argv()
     assert defaults[1:4] == ['-m', 'swift.cli.main', 'sft']
-    assert Path(defaults[4]).name == 'fineart_sft.yaml'
-    assert not {'--save_steps', '--eval_steps', '--learning_rate'}.intersection(defaults)
+    assert defaults[defaults.index('--learning_rate') + 1] == '0.0001'
+    production_recipe = STARTUP.parents[1] / 'configs/training/fineart/qwen3_8_27b_fp8.yaml'
+    production = argv(f'--TRAIN_CONFIG={production_recipe}', expected_order='tp_cp_ep_pp_dp')
+    parallel_plugin = str(STARTUP.parents[1] / 'trainer/megatron_parallel.py')
+    assert parallel_plugin in production
+    report_index = production.index('--report_to')
+    assert production[report_index + 1] == 'swanlab'
+    assert production[report_index + 2].startswith('--')
+    blended_recipe = production_recipe.with_name('qwen3_8_27b_fp8_fineart_honey_vqa.yaml')
+    blended = argv(f'--TRAIN_CONFIG={blended_recipe}', expected_order='tp_cp_ep_pp_dp')
+    for recipe_args in (production, blended):
+        assert recipe_args[recipe_args.index('--tensor_model_parallel_size') + 1] == '1'
+        assert recipe_args[recipe_args.index('--pipeline_model_parallel_size') + 1] == '8'
+        assert recipe_args[recipe_args.index('--sequence_parallel') + 1] == 'false'
+    assert blended[blended.index('--dataset') + 1:blended.index('--val_dataset')] == [
+        'fineart_train', 'honey_vqa'
+    ]
+    assert blended[blended.index('--val_dataset') + 1] == 'fineart_val'
+    assert blended[blended.index('--interleave_prob') + 1:blended.index('--interleave_prob') + 3] == ['0.95', '0.05']
+    assert blended[blended.index('--stopping_strategy') + 1] == 'first_exhausted'
+    customized = argv(f'--TRAIN_CONFIG={blended_recipe}', '--INTERLEAVE_PROB=0.9,0.1')
+    weights_index = customized.index('--interleave_prob')
+    assert customized[weights_index + 1:weights_index + 3] == ['0.9', '0.1']
+    assert customized.count('--interleave_prob') == 1
+    old_layout = argv(f'--TRAIN_CONFIG={production_recipe}', '--MODEL_PARALLEL_ORDER=tp_cp_ep_dp_pp',
+                      '--external_plugins=custom.py', MODEL_PARALLEL_ORDER='tp_cp_ep_pp_dp',
+                      expected_order='tp_cp_ep_dp_pp')
+    assert old_layout.count('--external_plugins') == 1
+    assert parallel_plugin in old_layout and 'custom.py' in old_layout
     numeric_loss = argv('--NUM_LOSS_WEIGHT=0.3')
     assert numeric_loss[numeric_loss.index('--loss_type') + 1] == 'fineart_num_loss'
     assert str(STARTUP.parents[1] / 'loss/fineart_num_loss.py') in numeric_loss
@@ -210,7 +277,6 @@ def test_training_preset_and_explicit_overrides(tmp_path):
     fp8 = argv('--FP8_RECIPE=tensorwise', '--OPTIMIZER=adam', '--EVAL_INTERVAL', '40',
                TRAIN_PRECISION='fp8', SAVE_INTERVAL='20')
     assert fp8[1:4] == ['-m', 'swift.cli._megatron.main', 'sft']
-    assert Path(fp8[4]).name == 'fineart_megatron.yaml'
     assert fp8[fp8.index('--optimizer') + 1] == 'adam'
     assert fp8[fp8.index('--fp8_format') + 1] == 'hybrid'
     assert fp8[fp8.index('--save_steps') + 1] == '20'
@@ -230,18 +296,21 @@ def test_training_preset_and_explicit_overrides(tmp_path):
     assert mix[mix.index('--swanlab_project') + 1] == 'wmLLM'
     assert mix[mix.index('--swanlab_exp_name') + 1] == 'mix_trial'
     assert 'test-key-never-in-argv' not in mix
-    rejected = subprocess.run(['bash', str(STARTUP), '--dry-run', '--SWANLAB_API_KEY=test-secret'],
-                              cwd=tmp_path, env=env, capture_output=True, text=True, timeout=30)
-    assert rejected.returncode == 2 and 'secret environment variable' in rejected.stderr
-    assert 'test-secret' not in rejected.stdout + rejected.stderr
+    explicit_key = argv('--SWANLAB_API_KEY=test-secret', '--LOG_BACKEND=swanlab')
+    assert '--SWANLAB_API_KEY=test-secret' not in explicit_key and 'test-secret' not in explicit_key
+    assert explicit_key[explicit_key.index('--report_to') + 1] == 'swanlab'
     from trainer.fineart import build_launch
 
     child_env = dict(env, WM_ROOT=str(STARTUP.parents[1]), WM_DATA_ROOT=str(tmp_path),
                      TRAIN_PRECISION='fp8', SWANLAB_PROJECT='wmLLM', SWANLAB_EXP_NAME='mix trial',
                      SWANLAB_API_KEY='test-key')
-    build_launch(child_env, [])
+    (model / 'config.json').write_text('{"model_type": "qwen3_5"}')
+    _, _, _, record = build_launch(child_env, [])
     assert not {'SWANLAB_PROJECT', 'SWANLAB_EXP_NAME'}.intersection(child_env)
     assert child_env['SWANLAB_API_KEY'] == 'test-key'
+    assert record['environment']['TRAIN_DATASETS'] == 'fineart_train'
+    assert record['environment']['TORCHDYNAMO_DISABLE'] == '1'
+    assert 'test-key' not in json.dumps(record)
     limited = argv('--TRAIN_PRECISION=fp8', '--MAX_STEPS=1')
     assert limited[limited.index('--train_iters') + 1] == '1'
     assert '--num_train_epochs' not in limited
@@ -256,6 +325,58 @@ def test_training_preset_and_explicit_overrides(tmp_path):
     local = argv(run_shell_script='/missing/train.sh', SAVE_DIR='', OUTPUT_DIR=str(output))
     assert '--ignore_args_error' not in local
     assert Path(local[local.index('--output_dir') + 1]) == output
+
+    # A single YAML can supply model, output, backend, and data. Both forms of CLI override work.
+    recipe = tmp_path / 'custom.yaml'
+    recipe.write_text(yaml.safe_dump({
+        'ENV': {'TRAIN_BACKEND': 'megatron', 'TRAIN_PRECISION': 'fp8',
+                'FINEART_VAL_SAMPLES': 16, 'TRAIN_DATASETS': ['fineart_train', 'honey_vqa']},
+        'model': str(model), 'output_dir': str(output), 'val_dataset': ['fineart_val'],
+        'num_train_epochs': 5, 'lr': 0.0001, 'logging_steps': 5,
+    }))
+    selected = argv('--TRAIN_CONFIG=custom.yaml', MODEL_DIR=None, SAVE_DIR=None)
+    assert selected[1:4] == ['-m', 'swift.cli._megatron.main', 'sft']
+    assert selected[selected.index('--dataset') + 1:selected.index('--val_dataset')] == ['fineart_train', 'honey_vqa']
+    assert selected[selected.index('--output_dir') + 1] == str(output)
+    assert selected[selected.index('--num_train_epochs') + 1] == '5'
+    selected = argv('--TRAIN_CONFIG', 'custom.yaml', '--LEARNING_RATE=0.00003', '--logging_steps=3',
+                    '--MAX_STEPS=1', '--TRAIN_DATASETS=fineart_train', LEARNING_RATE='0.00002')
+    assert selected.count('--lr') == 1 and selected[selected.index('--lr') + 1] == '0.00003'
+    assert '--logging_steps=3' in selected and '--logging_steps' not in selected
+    assert '--num_train_epochs' not in selected
+    assert selected[selected.index('--dataset') + 1:selected.index('--val_dataset')] == ['fineart_train']
+    selected = argv('--TRAIN_CONFIG=custom.yaml', '--', f'--output_dir={output}', '--dataset', 'fineart_train')
+    assert selected[selected.index('--output_dir') + 1] == str(output)
+    assert selected[selected.index('--dataset') + 1:selected.index('--val_dataset')] == ['fineart_train']
+    fp8_lora = argv('--TRAIN_CONFIG=custom.yaml', '--tuner_type=lora')
+    assert fp8_lora[fp8_lora.index('--lora_rank') + 1] == '16'
+    explicit_rank = argv('--TRAIN_CONFIG=custom.yaml', '--TUNER_TYPE=lora', '--LORA_RANK=32')
+    assert explicit_rank[explicit_rank.index('--lora_rank') + 1] == '32'
+    fp8_full = argv('--TRAIN_CONFIG=custom.yaml', '--TUNER_TYPE=full')
+    assert '--lora_rank' not in fp8_full
+
+
+def test_console_keeps_stdout_and_traceback_from_failed_rank(tmp_path, monkeypatch, capsys):
+    from trainer import fineart
+
+    command = [sys.executable, '-u', '-c', (
+        'import os, sys\n'
+        'print("rank 1 initialized")\n'
+        'print("rank 1 stderr", file=sys.stderr)\n'
+        'raise RuntimeError("rank 1 failed " + os.environ["SWANLAB_API_KEY"])\n'
+    )]
+    monkeypatch.setattr(fineart, 'build_launch', lambda *args: (
+        tmp_path, 'swift', command, {'recipe': 'test.yaml'}
+    ))
+    env = {**os.environ, 'NODE_RANK': '1', 'NNODES': '2', 'SWANLAB_API_KEY': 'test-key-not-for-logs'}
+    assert fineart.train_with_console(env, [], (), tmp_path) == 1
+    path, = (tmp_path / 'logs' / 'console').glob('node-01-*.log')
+    log = path.read_text()
+    for line in ('rank 1 initialized', 'rank 1 stderr', 'Traceback (most recent call last)',
+                 'RuntimeError: rank 1 failed [REDACTED]', 'Training exit status: 1'):
+        assert line in log
+    assert env['SWANLAB_API_KEY'] not in log
+    assert log == capsys.readouterr().out
 
 
 @pytest.mark.parametrize('settings', [

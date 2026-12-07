@@ -13,13 +13,30 @@ bash scripts/run_train.sh --startup-help
 bash scripts/run_train.sh --startup-check
 ```
 
-`--startup-check` 验证源码导入路径、运行库和单卡 BF16 反向传播，不需要设置模型和数据，
-不进入训练。检查输出由平台采集到任务日志。
+`--startup-check` 验证源码导入路径、运行库和单卡反向传播。FP8 环境还会把 GDN 前向和梯度与
+PyTorch 参考实现比较。检查不读取模型和数据，不进入训练，输出由平台采集到任务日志。
 
 ## 云端启动
 
 FAST 数据处理和训练都使用平台的 `algorithm/ag_algo/startup.sh`。训练任务通过
-`run_shell_script` 选择 `scripts/run_train.sh`。
+`run_shell_script` 选择 `scripts/run_train.sh`。在平台填好 `work_dir` 和入口后，27B 全参 FP8 的
+训练参数可以直接从这份配方读取。默认向 SwanLab 上传指标，首次登录时另给凭证。
+
+```text
+--TRAIN_CONFIG=configs/training/fineart/qwen3_8_27b_fp8.yaml
+```
+
+该配方按 6 节点、每节点 8 卡组织，训练和验证分别使用 `fineart_train` 和 `fineart_val`。
+模型和输出路径已在 YAML 中设置，不用重复传 `MODEL_DIR` 和 `SAVE_DIR`。需要覆盖本次运行的设置时，
+保留 `TRAIN_CONFIG` 并追加对应参数。
+
+```text
+--TRAIN_CONFIG=configs/training/fineart/qwen3_8_27b_fp8.yaml
+--LEARNING_RATE=0.00002
+--SAVE_DIR=/opt/huawei/dataset/ag_data/wm_runtime/outputs/fineart-27b-fp8-lr2e5
+```
+
+小模型连通性测试可以直接沿用默认配方并限制样本数和步数。
 
 ```bash
 export work_dir=/opt/huawei/dataset/ag_data/code/wmLLM
@@ -41,6 +58,26 @@ Swift 根据权重识别模型类型和模板。Dataset 默认读 `wm_share/data
 
 ### 混合训练数据
 
+27B 全参 FP8 混合训练可直接选用 FineART + Honey VQA 配方。
+
+```text
+--TRAIN_CONFIG=configs/training/fineart/qwen3_8_27b_fp8_fineart_honey_vqa.yaml
+```
+
+权重使用 Swift 原生 `interleave_prob`，顺序和 `dataset` 一致。下面的默认值按样本抽取，
+FineART 和 Honey VQA 的目标比例为 95% 和 5%。
+
+```yaml
+dataset: [fineart_train, honey_vqa]
+interleave_prob: [0.95, 0.05]
+stopping_strategy: first_exhausted
+val_dataset: [fineart_val]
+```
+
+可以改 YAML，也可以单次传 `--INTERLEAVE_PROB=0.9,0.1`。每个训练源应有一个正权重，
+总和为 1。验证集独立加载，仍使用 FineART 最后一组。Honey VQA 仅读取其训练分片。
+`first_exhausted` 在任一来源用尽时结束混合并避免循环重复抽样。
+
 `TRAIN_DATASETS` 和 `VAL_DATASETS` 分别传入逗号分隔的数据源。云端可直接填写整串值，省略引号和空格。
 默认使用 `fineart_train` 和 `fineart_val`，也可以传已注册的 Swift 数据集或已整理成 Swift 格式的本地文件。数据源后缀
 `#数量` 用于设置该源的样本数。下面是 FineART 和 Honey-Data-V2 小批量联合训练的参数。
@@ -60,10 +97,23 @@ Swift 根据权重识别模型类型和模板。Dataset 默认读 `wm_share/data
 
 ### SwanLab 实验记录
 
-通过云平台的密钥变量注入 `SWANLAB_API_KEY`。训练参数只传后端名称、项目名和实验名。
+27B 配方默认只启用 SwanLab。SwanLab 在线实验页根据上传的指标绘制曲线。
+
+```yaml
+ENV:
+  LOG_BACKEND: [swanlab]
+  SWANLAB_MODE: online
+swanlab_project: wmLLM
+swanlab_exp_name: fineart_27b_fp8
+```
+
+实时上传时，可以通过云平台的密钥环境变量设置 `SWANLAB_API_KEY`，也可以给
+`scripts/run_train.sh` 传 `--SWANLAB_API_KEY=YOUR_API_KEY`。入口会将它转为环境变量，
+Swift 的启动命令和训练快照里不会带上密钥。云平台自身可能保留原始提交参数。
+Megatron-SWIFT 离线记录可传 `--SWANLAB_MODE=offline`，或在 YAML 的 `ENV` 中设置
+`SWANLAB_MODE: offline`。使用命令行自定义项目名和实验名时可传以下参数。
 
 ```text
---LOG_BACKEND=swanlab
 --SWANLAB_PROJECT=wmLLM
 --SWANLAB_EXP_NAME=fineart_27b_fp8
 ```
@@ -71,13 +121,19 @@ Swift 根据权重识别模型类型和模板。Dataset 默认读 `wm_share/data
 入口使用 Swift 原生 SwanLab 回调。两个离线训练环境都包含 SDK，实时上传需要训练节点能访问 SwanLab。
 同时记录 TensorBoard 和 SwanLab 时，传 `--LOG_BACKEND=tensorboard,swanlab`。
 
-### 训练参数与默认值
+### YAML 配方与参数优先级
 
-默认配方见 [Swift SFT](../../configs/training/fineart_sft.yaml) 和
-[Megatron-SWIFT](../../configs/training/fineart_megatron.yaml)。任务可用环境变量或 `--NAME=value`
-覆盖配方，也可用 `TRAIN_CONFIG` 选择另一份 Swift YAML。Megatron 的默认配方训练一轮。
-可用 `MAX_STEPS` 指定步数，或用 `NUM_TRAIN_EPOCHS` 指定轮数。两者均设置时，
-Swift 根据轮数计算训练步数。
+配方按任务放在 `configs/training/fineart/`。省略 `TRAIN_CONFIG` 时，入口按后端选用
+[Swift SFT](../../configs/training/fineart/defaults/swift_sft.yaml) 或
+[Megatron-SWIFT](../../configs/training/fineart/defaults/megatron_sft.yaml) 的默认配方。
+YAML 顶层用 Swift 原生字段，例如 `model`、`dataset`、`val_dataset`、`output_dir`。
+`ENV` 放入口和加载器参数，例如 `TRAIN_BACKEND`、`TRAIN_PRECISION` 和 `FINEART_VAL_SAMPLES`。
+路径可以使用 `${WM_AG_DATA}`、`${WM_RUNTIME}` 等环境变量，以适配不同挂载位置。
+
+同一项设置按 **命令行 > 启动环境变量 > YAML > Swift 默认值** 生效。入口接受
+`--LEARNING_RATE=0.00002` 这样的任务参数，也接受 `--fsdp=fsdp2` 这样的 Swift 原生参数。
+两套后端各自使用对应的配方，因为优化器和模型并行字段有差别。
+用 `MAX_STEPS` 指定步数或用 `NUM_TRAIN_EPOCHS` 指定轮数。Megatron 的命令行步数覆盖配方的默认轮数。
 
 | 任务设置 | Swift SFT 默认 | Megatron-SWIFT 默认 |
 | --- | --- | --- |
@@ -94,6 +150,19 @@ Swift 根据轮数计算训练步数。
 
 可传 `--SAVE_INTERVAL=500 --EVAL_INTERVAL=100`，每完成 500 次参数更新保存一次，每完成 100 次验证一次。
 可用 `bash scripts/run_train.sh --TRAINER=fineart --help` 查看任务变量，Swift 原生参数继续透传。
+
+### 模型并行放置
+
+`MODEL_PARALLEL_ORDER` 只用于 Megatron-SWIFT。两份 Qwen3.8-27B 配方在 `ENV` 中默认设为
+`tp_cp_ep_pp_dp`，并使用 `TP=1、PP=8`。每个 8 卡节点运行一份完整模型，每张卡负责一个流水线阶段。
+需要复现 Megatron 原先的排序时，可传 `--MODEL_PARALLEL_ORDER=tp_cp_ep_dp_pp`。
+命令行值可覆盖 YAML，不传此项的其他配方仍沿用 Megatron 自身的默认顺序。
+
+`--dry-run` 会显示生效顺序。正式启动时，节点 00 的日志会打印每份模型的节点编号和 rank，
+可在加载模型权重前核对。该设置不改变 TP、PP 或 DP 的数量。
+
+### 精度与环境
+
 `TRAIN_PRECISION=fp8` 选择 Megatron-SWIFT 的 FP8 混合精度，默认 `FP8_FORMAT=hybrid`、
 `FP8_RECIPE=delayed`。入口会选择共享盘的 `wm_runtime/envs/swift-fp8-py312`。指定
 `--TRAIN_BACKEND=megatron --TRAIN_PRECISION=bf16` 也会使用同一套环境。可用 `WM_VENV`
@@ -102,6 +171,38 @@ Swift 根据轮数计算训练步数。
 的官方 wheel。环境重建命令见 [离线安装](README.md#首次安装--显式重建)。
 普通 Swift SFT 可用 `NUM_LOSS_WEIGHT=0.3` 加载 [FineART 数字损失插件](../../loss/fineart_num_loss.py)，
 对未打包序列中的动作数字和符号增加监督。
+
+当前离线环境中，Qwen3.5 系列（含本地 Qwen3.8-27B）的 GDN 在 Megatron FP8 下默认关闭
+Dynamo 编译，以避开 GDN RMSNorm 进入 Transformer Engine 版本判断时的跟踪错误。
+FP8、并行度和激活重计算继续由原配置控制。升级相关依赖后可传 `--TORCHDYNAMO_DISABLE=0`
+验证编译路径。
+
+H800 上，当前 Triton 3.4.0 的 GDN 反向算子由 Flash Linear Attention 自动切换到 TileLang。
+在新共享盘上须先离线安装补丁。共享盘已安装时，不需要重装或追加训练参数。
+
+```bash
+bash scripts/setup_swift_env.sh --offline --fp8-gdn
+WM_SWIFT_PROFILE=fp8 bash scripts/run_train.sh --startup-check
+```
+
+补丁位于 `wm_runtime/overlays/swift-fp8-gdn-*.tar.gz`。默认入口自动解包到节点本地缓存，
+不更改原来的 PyTorch 和 Triton。TileLang 首次编译需要节点镜像里的 CUDA `nvcc`。
+使用自定义 `WM_VENV` 时，可通过 `WM_SWIFT_OVERLAY` 指定已解包的依赖目录。
+
+在 Megatron FP8 配方上切到 LoRA 时，省略 `LORA_RANK` 会使用 16 作为默认 rank。
+当前 Transformer Engine 的 FP8 线性层要求输入末维能被 16 整除。恢复已有 LoRA 时保留与检查点一致的显式 rank。
+
+### 参数追溯
+
+每次运行的输出目录里，`args.json` 由 Swift 保存，记录解析后的训练参数和框架默认值。
+`wm_launch.json` 记录配方路径及 SHA-256、后端、模型和输出路径、数据源和加载器设置、节点拓扑。
+日志统一从 `SAVE_DIR/logs/` 查看。
+
+- `console/node-NN-时间-后缀.log` 保存每个节点的 Swift 初始化、训练 stdout 和 stderr，并同步输出到云平台控制台。
+- `tensorboard/` 保存 TensorBoard 事件文件，`swanlab/` 保存 SwanLab 运行日志，各次训练使用独立子目录。
+
+控制台日志在 Swift 创建版本目录和写入第一条训练指标之前就开始保存。Swift 的参数快照和检查点仍保存在运行目录。
+SwanLab API key 一律通过密钥环境变量注入。
 
 Qwen4-35B-A3B 的 `qwen4_moe` 配置使用同级 `ms-swift-qwen4`。BF16 任务同时加载
 `wm_runtime/overlays/swift-qwen4`，其中包含 Transformers `5.26.0` 和 Qwen4 tokenizer
@@ -115,7 +216,7 @@ Qwen4-35B-A3B 的 `qwen4_moe` 配置使用同级 `ms-swift-qwen4`。BF16 任务�
 ## 本机启动
 
 ```bash
-bash scripts/run_train.sh --TRAINER=fineart --MODEL_DIR=/path/to/model --SAVE_DIR=/path/to/output
+bash scripts/run_train.sh --TRAIN_CONFIG=configs/training/fineart/defaults/swift_sft.yaml
 ```
 
 `NPROC_PER_NODE` 优先使用显式设置，其次是 CCE 的 `MA_NUM_GPUS`，本地默认 1。脚本保留 `CUDA_VISIBLE_DEVICES`。

@@ -8,23 +8,61 @@ for arg; do
     case "$arg" in
         --offline) offline=true ;;
         --fp8) profile=fp8 ;;
+        --fp8-gdn) profile=fp8-gdn ;;
         --qwen4) profile=qwen4 ;;
         --relock) relock=true ;;
-        *) echo "Usage: $0 [--offline] [--fp8 | --qwen4] [--relock]" >&2; exit 2 ;;
+        *) echo "Usage: $0 [--offline] [--fp8 | --fp8-gdn | --qwen4] [--relock]" >&2; exit 2 ;;
     esac
 done
-if $relock && { $offline || [[ $profile == qwen4 ]]; }; then
+if $relock && { $offline || [[ $profile == qwen4 || $profile == fp8-gdn ]]; }; then
     echo 'Use --relock with an online BF16 or FP8 build.' >&2; exit 2
 fi
-export WM_SWIFT_PROFILE=${profile/qwen4/bf16}
+case $profile in
+    qwen4) export WM_SWIFT_PROFILE=bf16 ;;
+    fp8-gdn) export WM_SWIFT_PROFILE=fp8 ;;
+    *) export WM_SWIFT_PROFILE=$profile ;;
+esac
 source "$(dirname -- "${BASH_SOURCE[0]}")/wm_env.sh"
 requirements="$WM_ROOT/environments/swift"
 offline_dir=${WM_OFFLINE_DIR:-$WM_RUNTIME/offline}
 shared_runtime=$(dirname -- "$offline_dir")
 bundle="$offline_dir/$profile"
 stage=
-cleanup() { [[ -z $stage ]] || rm -rf -- "$stage"; }
+upload_stage=
+cleanup() {
+    [[ -z $stage ]] || rm -rf -- "$stage"
+    [[ -z $upload_stage ]] || rm -f -- "$upload_stage"
+}
 trap cleanup EXIT
+
+if [[ $profile == fp8-gdn ]]; then
+    lock="$requirements/requirements-fp8-gdn.lock"
+    overlay=$(wm_fp8_gdn_bundle)
+    if [[ -s $overlay ]]; then
+        echo "Ready. Hopper GDN overlay is installed in $overlay"
+        exit 0
+    fi
+    [[ -x "$WM_VENV/bin/python" && -f "$WM_VENV/.wm-ready" ]] || {
+        echo "Install the FP8 environment before adding the Hopper GDN overlay." >&2; exit 1;
+    }
+    uv=$(command -v uv) || { echo 'Install uv first.' >&2; exit 1; }
+    install_options=()
+    if $offline; then
+        install_options=(--offline --no-index --find-links "${WM_FP8_WHEELS:-$offline_dir/fp8/wheels}")
+    fi
+    stage=$(mktemp -d -- "${TMPDIR:-/tmp}/wm-swift-gdn-build.XXXXXX")
+    mkdir -- "$stage/overlay"
+    "$uv" pip install --python "$WM_VENV/bin/python" --target "$stage/overlay" \
+        --no-deps --only-binary :all: --link-mode copy "${install_options[@]}" -r "$lock"
+    cp -- "$lock" "$stage/overlay/requirements.pinned"
+    tar -czf "$stage/overlay.tar.gz" -C "$stage/overlay" .
+    mkdir -p -- "${overlay%/*}"
+    upload_stage=$(mktemp -- "${overlay%/*}/.swift-fp8-gdn.XXXXXX")
+    install -m 0644 -- "$stage/overlay.tar.gz" "$upload_stage"
+    mv -T -- "$upload_stage" "$overlay"
+    echo "Ready. Hopper GDN overlay is installed in $overlay"
+    exit 0
+fi
 
 if $offline; then
     [[ -s "$bundle/uv-cache.tar" && -s "$bundle/.wm-ready" ]] || {

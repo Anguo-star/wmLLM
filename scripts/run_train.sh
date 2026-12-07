@@ -26,6 +26,15 @@ main() {
                 trainer=$2
                 shift
                 ;;
+            --SWANLAB_API_KEY=*|--swanlab_api_key=*)
+                [[ -n ${1#*=} ]] || fail 'Missing value for SWANLAB_API_KEY'
+                export SWANLAB_API_KEY="${1#*=}"
+                ;;
+            --SWANLAB_API_KEY|--swanlab_api_key)
+                (( $# > 1 )) && [[ -n $2 && $2 != --* ]] || fail 'Missing value for SWANLAB_API_KEY'
+                export SWANLAB_API_KEY="$2"
+                shift
+                ;;
             --) training_args+=("$@"); break ;;
             *) training_args+=("$1") ;;
         esac
@@ -33,14 +42,13 @@ main() {
     done
     [[ $trainer =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]*$ ]] || fail "Invalid trainer name: $trainer"
 
-    configure_platform
-    prepare_runtime "${training_args[@]}"
-    configure_network
-    configure_torchrun
-
     local job_dir=${work_dir:-$PWD}
+    configure_platform
     [[ -d $job_dir ]] || fail "Working directory not found: $job_dir"
     cd -- "$job_dir"
+    prepare_runtime "$mode" "$trainer" "${training_args[@]}"
+    configure_network
+    configure_torchrun
     printf '[wm-startup] cwd=%s\n' "$PWD"
     printf '[wm-startup] python=%s\n' "$WM_VENV/bin/python"
 
@@ -64,7 +72,12 @@ configure_platform() {
 }
 
 prepare_runtime() {
-    local scripts_dir=${entry_file%/*}
+    local mode=$1 trainer=$2 scripts_dir=${entry_file%/*}
+    shift 2
+    local wm_load_train_recipe=0
+    if [[ $mode == train && $trainer == fineart && -z ${WM_RUN_SHELL_SCRIPT:-} ]]; then
+        wm_load_train_recipe=1
+    fi
     export WM_ROOT="${WM_ROOT:-${scripts_dir%/*}}"
     [[ -r "$WM_ROOT/scripts/wm_env.sh" ]] || fail "WM environment script not found: $WM_ROOT/scripts/wm_env.sh"
     source "$WM_ROOT/scripts/wm_env.sh" "$@"
@@ -194,14 +207,26 @@ launch_task() {
     if [[ -z $temporary_runtime ]]; then
         exec "$interpreter" "$task" "$@"
     fi
-    "$interpreter" "$task" "$@"
+    # Keep the relocated interpreter available while the trainer drains its log.
+    "$interpreter" "$task" "$@" &
+    local task_pid=$! status=0
+    trap 'kill -TERM "$task_pid" 2>/dev/null || true' TERM
+    trap 'kill -INT "$task_pid" 2>/dev/null || true' INT
+    wait "$task_pid" || status=$?
+    if (( status > 128 )) && kill -0 "$task_pid" 2>/dev/null; then
+        wait "$task_pid" || status=$?
+    fi
+    trap - TERM INT
+    return "$status"
 }
 
 usage() {
     cat <<'HELP'
-Usage: bash scripts/run_train.sh [--TRAINER=fineart] [training arguments...]
+Usage: bash scripts/run_train.sh [--TRAIN_CONFIG=path/to/recipe.yaml] [--NAME=value ...]
        bash scripts/run_train.sh --startup-check
 
+Command-line values override the recipe. Without TRAIN_CONFIG, FineART uses the backend's default recipe.
+SWANLAB_API_KEY can be provided as an environment variable or as --SWANLAB_API_KEY=value.
 TRAINER selects trainer/<name>.py (default: fineart).
 WM_RUN_SHELL_SCRIPT selects an explicit shell task.
 work_dir defaults to the caller's working directory.

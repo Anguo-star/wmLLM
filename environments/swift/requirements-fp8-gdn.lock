@@ -1,0 +1,6 @@
+# Hopper GDN overlay for the pinned PyTorch 2.8 / Triton 3.4 environment.
+# TileLang 0.1.11 and TVM FFI 0.1.11 must be installed together.
+apache-tvm-ffi==0.1.11
+tilelang==0.1.11
+torch-c-dlpack-ext==0.1.5
+z3-solver==4.15.4.0
