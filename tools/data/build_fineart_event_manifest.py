@@ -470,11 +470,9 @@ def episode_catalog(root):
 @lru_cache(maxsize=1)
 def geometry(assets, profile_path):
     from convert_fineart_actions import load_fk, validate_fineart_profile
-    from robot_profile import load_profile
+    from robot_profile import DEFAULT_GEOMETRY_LOCK_PATH, load_profile
 
-    fk, mapping = load_fk(
-        assets, ROOT / "configs/nanoastra_baseline/fineart_geometry.lock.json"
-    )
+    fk, mapping = load_fk(assets, DEFAULT_GEOMETRY_LOCK_PATH)
     profile = load_profile(profile_path)
     validate_fineart_profile(profile, mapping, fk)
     return fk, mapping, profile
@@ -740,7 +738,12 @@ def run_files(jobs, workers):
 
 def main():
     from convert_fineart_actions import sha, system_prompt
-    from robot_profile import DEFAULT_PROFILE_PATH, load_profile
+    from robot_profile import (
+        DEFAULT_GEOMETRY_LOCK_PATH,
+        DEFAULT_PROFILE_PATH,
+        load_profile,
+        matches_profile_digest,
+    )
 
     parser = argparse.ArgumentParser(description=__doc__)
     source = parser.add_mutually_exclusive_group(required=True)
@@ -831,9 +834,7 @@ def main():
         "template_model": str(args.model.resolve()),
         "template_config_sha256": sha(args.model / "config.json"),
         "profile_sha256": sha(args.robot_profile),
-        "geometry_lock_sha256": sha(
-            ROOT / "configs/nanoastra_baseline/fineart_geometry.lock.json"
-        ),
+        "geometry_lock_sha256": sha(DEFAULT_GEOMETRY_LOCK_PATH),
         "files": [{"path": path, "episodes": files[path]} for path in paths],
     }
     if queue_file.is_file():
@@ -841,6 +842,10 @@ def main():
         saved.setdefault("sampling_version", 1)
         # Scheduling changes can resume a batch if the actual recipe is identical.
         saved["sampler_sha256"] = queue["sampler_sha256"]
+        if saved.get("profile_sha256") != queue["profile_sha256"] and matches_profile_digest(
+            args.robot_profile.read_bytes(), saved.get("profile_sha256")
+        ):
+            saved["profile_sha256"] = queue["profile_sha256"]
         if queue != saved:
             raise SystemExit(
                 "Input queue or processing settings differ from the saved batch"

@@ -29,7 +29,7 @@ def run():
         assert page.locator('#experiments, #runtime, #platform').count() == 0
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
         assert page.locator('#blueprint img').get_attribute('src').startswith('data:image/')
-        assert page.locator('a[href="../index.html"]').count() >= 1
+        assert page.locator('a[href="world_model_predictor_survey.html"]').count() >= 1
         page.screenshot(path='/tmp/wm-llm-plan-desktop.png')
 
         page.locator('#sidenav a[href="#datasets"]').click()
@@ -42,7 +42,7 @@ def run():
         assert page.locator('#wm-source-table tbody tr:visible').count() == 6
         assert page.locator('#datasets a[href="https://huggingface.co/datasets/tencent/Hy-Embodied-0.5-VLA-Data"]').count() >= 1
 
-        fixture = json.loads((ROOT / 'configs/fineart_fast_v0/example.json').read_text())
+        fixture = json.loads((ROOT / 'examples/fineart/fast/joint_delta_trial_v0.json').read_text())
         frames = page.locator('.camera-grid img')
         assert frames.count() == 4
         page.wait_for_function('Array.from(document.querySelectorAll(".camera-grid img")).every(img => img.naturalWidth === 640 && img.naturalHeight === 360)')
@@ -67,7 +67,7 @@ def run():
         assert '<think></think>' in page.locator('#examples').inner_text()
         response = json.loads(page.locator('#sample-output').inner_text().split('</think>', 1)[1])
         assert response['progress'] == fixture['assistant_target']['progress']
-        v3 = json.loads((ROOT / 'configs/fineart_fast_v3/example.jsonl').read_text())
+        v3 = json.loads((ROOT / 'examples/fineart/fast/ee_delta_training_row_v3.jsonl').read_text())
         assert response == json.loads(v3['messages'][-1]['content'])
         assert len(response['steps']) == 3
         assert 'grip +0.01' in response['steps'][1]['right']

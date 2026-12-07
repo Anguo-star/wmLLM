@@ -21,7 +21,39 @@ from fineart_action_protocol import (
     serialize_response,
     validate_context,
 )
-from robot_profile import DEFAULT_PROFILE, profile_identity, validate_profile
+from robot_profile import (
+    DEFAULT_GEOMETRY_LOCK_PATH,
+    DEFAULT_PROFILE,
+    DEFAULT_PROFILE_PATH,
+    matches_profile_digest,
+    profile_identity,
+    profile_payload,
+    validate_profile,
+)
+
+
+def test_action_protocol_configuration_move_preserves_existing_export_and_queue_hashes():
+    assert DEFAULT_GEOMETRY_LOCK_PATH.is_file()
+    assert matches_profile_digest(
+        DEFAULT_PROFILE_PATH.read_bytes(),
+        "9371ceb37b15413eeab4b89bcf20dc94f7fae2e74f0e4784e884df1bc0094fea",
+    )
+    assert matches_profile_digest(
+        DEFAULT_PROFILE_PATH.read_bytes(),
+        "187c4892c665887fc75c991749218f0f70dfb35a4f4d56385a0012d15c62d1b0",
+    )
+    assert matches_profile_digest(
+        profile_payload(DEFAULT_PROFILE),
+        "3c7fd45a51d6f919fe9431168e289ce882fa181e1584b2ea002b696e782714e7",
+    )
+    assert matches_profile_digest(
+        profile_payload(DEFAULT_PROFILE),
+        "fc1a178ec0425fc05fcfb8e1a1a65da6d0b0a3a5b9cac168a90771b0408f22b7",
+    )
+    assert not matches_profile_digest(
+        profile_payload(DEFAULT_PROFILE).replace(b'"quantum":"0.1"', b'"quantum":"0.2"', 1),
+        "3c7fd45a51d6f919fe9431168e289ce882fa181e1584b2ea002b696e782714e7",
+    )
 
 
 def response():

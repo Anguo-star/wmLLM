@@ -14,8 +14,7 @@ from pathlib import Path
 import numpy as np
 import pyarrow.parquet as pq
 from convert_fineart_actions import convert_sample, load_fk, sha, verify_source
-
-ROOT = Path(__file__).resolve().parents[2]
+from robot_profile import DEFAULT_GEOMETRY_LOCK_PATH
 
 
 def decode_image(video, target, tolerance, destination, video_python):
@@ -199,7 +198,7 @@ def main():
     parser.add_argument(
         "--geometry-lock",
         type=Path,
-        default=ROOT / "configs/nanoastra_baseline/fineart_geometry.lock.json",
+        default=DEFAULT_GEOMETRY_LOCK_PATH,
     )
     parser.add_argument("--knots", type=int, nargs="+", required=True)
     parser.add_argument("--out", type=Path, required=True)

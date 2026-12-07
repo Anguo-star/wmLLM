@@ -14,7 +14,7 @@ from export_fineart_fast_trial import (encode_actions,decode_actions,parse_respo
 
 @pytest.fixture
 def profile():
-    return json.loads((ROOT/'configs/fineart_fast_v0/profile.json').read_text())
+    return json.loads((ROOT/'configs/data_preparation/fineart/joint_delta_fast_trial_v0/joint_action_profile.json').read_text())
 
 
 def test_first_delta_uses_observation_but_later_deltas_use_previous_target():
@@ -26,7 +26,7 @@ def test_first_delta_uses_observation_but_later_deltas_use_previous_target():
 
 
 def test_real_contract_fixture_roundtrips_without_changing_progress(profile):
-    fixture=json.loads((ROOT/'configs/fineart_fast_v0/example.json').read_text())
+    fixture=json.loads((ROOT/'examples/fineart/fast/joint_delta_trial_v0.json').read_text())
     target=fixture['assistant_target']
     encoded=serialize_response(target['progress'],target['action']['deltas'],profile)
     decoded=parse_response(encoded,profile)

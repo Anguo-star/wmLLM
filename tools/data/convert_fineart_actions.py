@@ -20,6 +20,7 @@ from fineart_action_protocol import (
     serialize_response,
 )
 from robot_profile import (
+    DEFAULT_GEOMETRY_LOCK_PATH,
     DEFAULT_PROFILE,
     DEFAULT_PROFILE_PATH,
     PROTOCOL_ID,
@@ -635,8 +636,7 @@ def main() -> None:
     parser.add_argument(
         "--geometry-lock",
         type=Path,
-        default=Path(__file__).resolve().parents[2]
-        / "configs/nanoastra_baseline/fineart_geometry.lock.json",
+        default=DEFAULT_GEOMETRY_LOCK_PATH,
     )
     parser.add_argument(
         "--knots",

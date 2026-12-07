@@ -1,16 +1,16 @@
 # 本机和云端训练入口
 
-`scripts/run_train.sh` 是 wmLLM 的训练入口。云任务通过平台的 `algorithm/ag_algo/startup.sh`
+`scripts/train/run_sft.sh` 是 wmLLM 的训练入口。云任务通过平台的 `algorithm/ag_algo/startup.sh`
 调用它，本机可直接运行。入口定位已安装环境、设置 CUDA 库和分布式拓扑，再执行选中的 trainer。
 
-`--TRAINER=fineart` 选择 [FineART 训练任务](../../trainer/fineart.py)，也是默认值。新增任务时，将 Python
+`--TRAINER=trainer_sft` 选择 [FineART 训练任务](../../trainer/trainer_sft.py)，也是默认值。新增任务时，将 Python
 入口放到 `trainer/<名称>.py`，再传 `--TRAINER=<名称>`。训练参数原样交给任务入口。
 
 ## 先检查环境
 
 ```bash
-bash scripts/run_train.sh --startup-help
-bash scripts/run_train.sh --startup-check
+bash scripts/train/run_sft.sh --startup-help
+bash scripts/train/run_sft.sh --startup-check
 ```
 
 `--startup-check` 验证源码导入路径、运行库和单卡反向传播。FP8 环境还会把 GDN 前向和梯度与
@@ -19,11 +19,11 @@ PyTorch 参考实现比较。检查不读取模型和数据，不进入训练，
 ## 云端启动
 
 FAST 数据处理和训练都使用平台的 `algorithm/ag_algo/startup.sh`。训练任务通过
-`run_shell_script` 选择 `scripts/run_train.sh`。在平台填好 `work_dir` 和入口后，27B 全参 FP8 的
+`run_shell_script` 选择 `scripts/train/run_sft.sh`。在平台填好 `work_dir` 和入口后，27B 全参 FP8 的
 训练参数可以直接从这份配方读取。默认向 SwanLab 上传指标，首次登录时另给凭证。
 
 ```text
---TRAIN_CONFIG=configs/training/fineart/qwen3_8_27b_fp8.yaml
+--TRAIN_CONFIG=configs/training/sft/qwen3_8_27b_fp8.yaml
 ```
 
 该配方按 6 节点、每节点 8 卡组织，训练和验证分别使用 `fineart_train` 和 `fineart_val`。
@@ -31,7 +31,7 @@ FAST 数据处理和训练都使用平台的 `algorithm/ag_algo/startup.sh`。�
 保留 `TRAIN_CONFIG` 并追加对应参数。
 
 ```text
---TRAIN_CONFIG=configs/training/fineart/qwen3_8_27b_fp8.yaml
+--TRAIN_CONFIG=configs/training/sft/qwen3_8_27b_fp8.yaml
 --LEARNING_RATE=0.00002
 --SAVE_DIR=/opt/huawei/dataset/ag_data/wm_runtime/outputs/fineart-27b-fp8-lr2e5
 ```
@@ -40,7 +40,7 @@ FAST 数据处理和训练都使用平台的 `algorithm/ag_algo/startup.sh`。�
 
 ```bash
 export work_dir=/opt/huawei/dataset/ag_data/code/wmLLM
-export run_shell_script=scripts/run_train.sh
+export run_shell_script=scripts/train/run_sft.sh
 export NPROC_PER_NODE=1
 
 bash /opt/huawei/algorithm/ag_algo/startup.sh \
@@ -61,7 +61,7 @@ Swift 根据权重识别模型类型和模板。Dataset 默认读 `wm_share/data
 27B 全参 FP8 混合训练可直接选用 FineART + Honey VQA 配方。
 
 ```text
---TRAIN_CONFIG=configs/training/fineart/qwen3_8_27b_fp8_fineart_honey_vqa.yaml
+--TRAIN_CONFIG=configs/training/sft/qwen3_8_27b_fp8_fineart_honey_vqa.yaml
 ```
 
 权重使用 Swift 原生 `interleave_prob`，顺序和 `dataset` 一致。下面的默认值按样本抽取，
@@ -108,7 +108,7 @@ swanlab_exp_name: fineart_27b_fp8
 ```
 
 实时上传时，可以通过云平台的密钥环境变量设置 `SWANLAB_API_KEY`，也可以给
-`scripts/run_train.sh` 传 `--SWANLAB_API_KEY=YOUR_API_KEY`。入口会将它转为环境变量，
+`scripts/train/run_sft.sh` 传 `--SWANLAB_API_KEY=YOUR_API_KEY`。入口会将它转为环境变量，
 Swift 的启动命令和训练快照里不会带上密钥。云平台自身可能保留原始提交参数。
 Megatron-SWIFT 离线记录可传 `--SWANLAB_MODE=offline`，或在 YAML 的 `ENV` 中设置
 `SWANLAB_MODE: offline`。使用命令行自定义项目名和实验名时可传以下参数。
@@ -123,9 +123,9 @@ Megatron-SWIFT 离线记录可传 `--SWANLAB_MODE=offline`，或在 YAML 的 `EN
 
 ### YAML 配方与参数优先级
 
-配方按任务放在 `configs/training/fineart/`。省略 `TRAIN_CONFIG` 时，入口按后端选用
-[Swift SFT](../../configs/training/fineart/defaults/swift_sft.yaml) 或
-[Megatron-SWIFT](../../configs/training/fineart/defaults/megatron_sft.yaml) 的默认配方。
+配方按任务放在 `configs/training/sft/`。省略 `TRAIN_CONFIG` 时，入口按后端选用
+[Swift SFT](../../configs/training/sft/defaults/swift_sft.yaml) 或
+[Megatron-SWIFT](../../configs/training/sft/defaults/megatron_sft.yaml) 的默认配方。
 YAML 顶层用 Swift 原生字段，例如 `model`、`dataset`、`val_dataset`、`output_dir`。
 `ENV` 放入口和加载器参数，例如 `TRAIN_BACKEND`、`TRAIN_PRECISION` 和 `FINEART_VAL_SAMPLES`。
 路径可以使用 `${WM_AG_DATA}`、`${WM_RUNTIME}` 等环境变量，以适配不同挂载位置。
@@ -146,10 +146,10 @@ YAML 顶层用 Swift 原生字段，例如 `model`、`dataset`、`val_dataset`�
 | `WEIGHT_DECAY` | `0.1` | `0.1` |
 | `MAX_LENGTH` / `NUM_TRAIN_EPOCHS` | 4096 / 1 | 4096 / 1 |
 | `TRAIN_PRECISION` | `bf16` | `bf16` |
-| `NUM_LOSS_WEIGHT` | 0 | 由 Swift SFT 提供 |
+| `NUM_LOSS_WEIGHT` | 0 | 0 |
 
 可传 `--SAVE_INTERVAL=500 --EVAL_INTERVAL=100`，每完成 500 次参数更新保存一次，每完成 100 次验证一次。
-可用 `bash scripts/run_train.sh --TRAINER=fineart --help` 查看任务变量，Swift 原生参数继续透传。
+可用 `bash scripts/train/run_sft.sh --TRAINER=trainer_sft --help` 查看任务变量，Swift 原生参数继续透传。
 
 ### 模型并行放置
 
@@ -169,8 +169,18 @@ YAML 顶层用 Swift 原生字段，例如 `model`、`dataset`、`val_dataset`�
 指定其他兼容环境。设置 `WM_SWIFT_PROFILE=fp8` 并传 `--startup-check` 可先运行单卡 FP8
 前向和反向检查。默认注意力后端为 FlashAttention，离线包包含匹配 PyTorch 2.8 和 CUDA 12
 的官方 wheel。环境重建命令见 [离线安装](README.md#首次安装--显式重建)。
-普通 Swift SFT 可用 `NUM_LOSS_WEIGHT=0.3` 加载 [FineART 数字损失插件](../../loss/fineart_num_loss.py)，
+普通 Swift SFT 可用 `NUM_LOSS_WEIGHT=0.3` 加载 [FineART 数字损失插件](../../loss/num_loss_sft.py)，
 对未打包序列中的动作数字和符号增加监督。
+
+Megatron 的两份 [nanoAstra 数字损失](https://arxiv.org/html/2611.29338v1#S2.SS2) 对照配方为：
+
+- [FineART + num_loss](../../configs/training/sft/qwen3_8_27b_fp8_num_loss.yaml)
+- [FineART + Honey VQA + num_loss](../../configs/training/sft/qwen3_8_27b_fp8_honey_vqa_num_loss.yaml)
+
+用 `TRAIN_CONFIG` 选其中一份。默认 `NUM_LOSS_WEIGHT=0.3`，主交叉熵和数字损失按原始样本等权平均。
+数字项只看动作里的数字和显式符号，普通 VQA 数字不计算这一项。Megatron 日志单列未乘权重的
+`num_loss`，与 `mtp_1_loss` 无关。两份配方使用独立输出目录；已有任务和原配方不受影响。
+当前实现使用 CP=1，并用 `calculate_per_token_loss: true` 将原始样本数交给 Megatron 作全局归一。
 
 当前离线环境中，Qwen3.5 系列（含本地 Qwen3.8-27B）的 GDN 在 Megatron FP8 下默认关闭
 Dynamo 编译，以避开 GDN RMSNorm 进入 Transformer Engine 版本判断时的跟踪错误。
@@ -181,8 +191,8 @@ H800 上，当前 Triton 3.4.0 的 GDN 反向算子由 Flash Linear Attention �
 在新共享盘上须先离线安装补丁。共享盘已安装时，不需要重装或追加训练参数。
 
 ```bash
-bash scripts/setup_swift_env.sh --offline --fp8-gdn
-WM_SWIFT_PROFILE=fp8 bash scripts/run_train.sh --startup-check
+bash scripts/env/setup_swift_env.sh --offline --fp8-gdn
+WM_SWIFT_PROFILE=fp8 bash scripts/train/run_sft.sh --startup-check
 ```
 
 补丁位于 `wm_runtime/overlays/swift-fp8-gdn-*.tar.gz`。默认入口自动解包到节点本地缓存，
@@ -209,14 +219,14 @@ Qwen4-35B-A3B 的 `qwen4_moe` 配置使用同级 `ms-swift-qwen4`。BF16 任务�
 所需的 XGrammar。FP8 的同一套依赖已纳入独立环境的 lock 文件。
 可用 `SWIFT_DIR` 和 `WM_SWIFT_OVERLAY` 指定其他兼容版本。
 
-平台参数 `run_shell_script` 只用于识别平台传进来的入口。`run_train.sh` 据此重新设置通信参数和 Python 动态库路径，
+平台参数 `run_shell_script` 只用于识别平台传进来的入口。`run_sft.sh` 据此重新设置通信参数和 Python 动态库路径，
 并用 `--TRAINER` 选择任务。需要直接指定 Shell 任务时，可以设置 `WM_RUN_SHELL_SCRIPT`，支持绝对路径或相对 `work_dir` 的路径。
 检查平台到训练环境的链路时，可将平台入口后的参数改为 `--startup-check`。
 
 ## 本机启动
 
 ```bash
-bash scripts/run_train.sh --TRAIN_CONFIG=configs/training/fineart/defaults/swift_sft.yaml
+bash scripts/train/run_sft.sh --TRAIN_CONFIG=configs/training/sft/defaults/swift_sft.yaml
 ```
 
 `NPROC_PER_NODE` 优先使用显式设置，其次是 CCE 的 `MA_NUM_GPUS`，本地默认 1。脚本保留 `CUDA_VISIBLE_DEVICES`。
@@ -258,13 +268,13 @@ bash scripts/run_train.sh --TRAIN_CONFIG=configs/training/fineart/defaults/swift
 宿主驱动、CUDA compatibility 目录以及其他非 Python 自定义库目录保留。
 
 可通过 `WM_AG_DATA`、`WM_ROOT`、`WM_RUNTIME`、`WM_VENV`、`SWIFT_DIR` 覆盖路径。
-挂载路径变化导致 venv 的 Python 链接失效时，`run_train.sh` 使用持久化的解释器和依赖，在节点临时重建链接。
+挂载路径变化导致 venv 的 Python 链接失效时，`run_sft.sh` 使用持久化的解释器和依赖，在节点临时重建链接。
 
 修改入口后可运行：
 
 ```bash
-python -m pytest -q tests/test_cloud_startup.py
-bash scripts/run_train.sh --startup-check
+python -m pytest -q tests/test_sft_startup.py
+bash scripts/train/run_sft.sh --startup-check
 ```
 
 云训练节点的 `bond0` / RDMA 跨机通信在对应节点上验证。

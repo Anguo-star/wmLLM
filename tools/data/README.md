@@ -62,7 +62,7 @@ python wm_data.py plan --config datasets.lock.json --all-datasets --out wm_audit
 
 ## FineART 数据处理管线
 
-日常从仓库根目录运行 [`scripts/build_fineart_fast_batch.sh`](../../scripts/build_fineart_fast_batch.sh)。同一个入口提供分组、按组处理、续跑、长度汇总和固定窗口对照。批处理按 Parquet 生成 FAST 样本，100 个固定窗口用于早期对照。方案和真实示例见[统一方案](../../reports/nanoastra_fineart_semantic_world_model_roadmap.html#data-plan)。
+日常从仓库根目录运行 [`scripts/data/build_fineart_fast_batch.sh`](../../scripts/data/build_fineart_fast_batch.sh)。同一个入口提供分组、按组处理、续跑、长度汇总和固定窗口对照。批处理按 Parquet 生成 FAST 样本，100 个固定窗口用于早期对照。方案和真实示例见[统一方案](../../reports/nanoastra_fineart_semantic_world_model_roadmap.html#data-plan)。
 
 **第一步仅训练 FAST ACT，不等待新增语义标注。** 动作由脚本转换，progress 使用当前有效子任务。后续以独立 JSONL 问答加入 DESCRIBE（真实画面→当前状态）、PREDICT（当前画面+指定动作→未来状态）、COMPARE（真实前后画面→变化）；FAST / SLOW 是各任务的回答方式，预测不必写 think。共享机器人/状态定义，按任务选择输出格式；不能全部使用动作专用 system。同源任务变体按 episode 统一划分，未来图只对预测任务禁止作为输入。
 
@@ -83,8 +83,8 @@ python wm_data.py plan --config datasets.lock.json --all-datasets --out wm_audit
 | --- | --- | --- |
 | 本地数据检查 | `inspect_lerobot_local.py` | 检查本地文件、episode、通道及时间信息；只读，不下载 |
 | 试制样本准备 | `build_fineart_pilot.py` | 固定任务和随机种子，10 任务 × 2 episodes × 5 个时刻；生成清单、状态、原始动作和图片 |
-| 官方几何依据 | `configs/nanoastra_baseline/fineart_geometry.lock.json` | 固定 URDF、通道映射和官方 FK 的哈希；`check_fineart_geometry.py` 用于几何核对 |
-| 机器人与编码配置 | `configs/robots/fineart_trossen_v1.json`、`robot_profile.py` | 声明版本、单位、步长、小数位、执行器、夹爪含义及范围；加载并校验配置 |
+| 官方几何依据 | `configs/protocols/action/ee_delta_mm_deg_v3/fineart_trossen/geometry.lock.json` | 固定 URDF、通道映射和官方 FK 的哈希；`check_fineart_geometry.py` 用于几何核对 |
+| 动作协议的使用端配置 | `configs/protocols/action/ee_delta_mm_deg_v3/fineart_trossen/action_profile_v1.json`、`robot_profile.py` | 声明 FineART Trossen 的编码档位、执行器、夹爪含义及范围。 |
 | 动作转换 | `convert_fineart_actions.py` | 原始关节目标 → 双臂末端平移、旋转和夹爪增量；计算逐段来源与重建误差 |
 | 编码与解析 | `fineart_action_protocol.py` | 共用格式化、严格解析、量化网格、执行器能力和夹爪状态校验 |
 | 批量导出 | `export_fineart_fast_jsonl.py` | 遍历准备好的清单，核验、转换、筛选、记录原因；每行输出一条 `messages + images` |
@@ -129,7 +129,7 @@ FineART 的滑块原值在第 6、13 通道（从 0 计数），单位 m；先�
 在仓库根目录运行。脚本按文件名顺序调度本地 FineART。Parquet 读取、episode 处理和文件校验共用一个进程池，`FINEART_WORKERS` 默认总容量为 160。采样阶段每个 Parquet 读一次，episode 切片暂存为本机 Arrow IPC 文件，worker 通过内存映射读取自己的切片。临时文件默认写入 `/tmp`，可通过 `TMPDIR` 指定本地盘，单个 Parquet 完成后清理。每个 episode 的四路视频各顺序解码一次，只保存命中的帧到 `events/images/ep<编号>/`。拟合或抽帧不合格的窗口会计入审计，然后继续处理后续事件。
 
 ```bash
-bash scripts/build_fineart_fast_batch.sh
+bash scripts/data/build_fineart_fast_batch.sh
 ```
 
 默认输出至 `dataset/wm_share/data/processed/llm_wm/fineart_fast_act_<UTC 时间>/`。每个源文件独立导出 `fast/<chunk>/<file>/candidates.jsonl`，完成校验后写入同目录的 `pipeline_complete.json`。无合格样本的文件输出空 JSONL，完成状态为 `no_valid_samples`。`fast/index.json` 汇总各文件状态和训练 JSONL 的位置。
@@ -139,7 +139,7 @@ bash scripts/build_fineart_fast_batch.sh
 指定原批次目录即可继续处理未完成的 Parquet。可修改并发数。试跑时可用 `FINEART_EPISODES="769 18355"` 指定少量 episode，续跑时沿用同一组输入。
 
 ```bash
-SAVE_DIR=/绝对路径/已有批次 bash scripts/build_fineart_fast_batch.sh --resume
+SAVE_DIR=/绝对路径/已有批次 bash scripts/data/build_fineart_fast_batch.sh --resume
 ```
 
 `--fixed-window` 用原试制清单复跑固定窗口对照。
@@ -149,20 +149,20 @@ SAVE_DIR=/绝对路径/已有批次 bash scripts/build_fineart_fast_batch.sh --r
 先在共享盘生成一次清单。七组的编号为 0 至 6。各组 Parquet 文件数最多相差一个，分配时优先让各组的原始帧数接近。FineART 当前共有 211 个 Parquet，其中一组 31 个，其余各 30 个。
 
 ```bash
-bash scripts/build_fineart_fast_batch.sh --make-groups 7
+bash scripts/data/build_fineart_fast_batch.sh --make-groups 7
 ```
 
 各机器挂载同一份数据和分组清单，分别传入自己负责的组号。
 
 ```bash
-bash scripts/build_fineart_fast_batch.sh --group 0
+bash scripts/data/build_fineart_fast_batch.sh --group 0
 ```
 
 默认清单和各组产出位于 `dataset/wm_share/data/processed/llm_wm/fineart_file_groups_7/`，可通过 `FINEART_GROUPS_DIR` 指定另一目录。第 0 组输出到 `runs/group-0/`，重跑同一命令会续跑这一组。每台机器使用自己的进程池，默认共 160 个槽位，实际并行度受待处理任务数限制。每组内部仍按 Parquet 文件输出和校验。
 
 云侧只要保持 `dataset/ag_data/code/wmLLM` 的相对目录结构，脚本就会从仓库位置推导 `ag_data`、FineART、运行环境和分组目录。各机器只需传自己的 `--group`。下列环境变量用于实际布局或配置与默认值有差异时。
 
-通过 `algorithm/ag_algo/startup.sh` 提交数据任务时，在平台配置 `work_dir=/opt/huawei/dataset/ag_data/code/wmLLM`、`run_shell_script=scripts/build_fineart_fast_batch.sh` 和各机器自己的 `group=0` 到 `group=6`。启动器用 Bash 运行 `run_shell_script`。命令行也接受 `--group 0`、`--group=0` 或 `group=0`，显式组号优先于环境变量。
+通过 `algorithm/ag_algo/startup.sh` 提交数据任务时，在平台配置 `work_dir=/opt/huawei/dataset/ag_data/code/wmLLM`、`run_shell_script=scripts/data/build_fineart_fast_batch.sh` 和各机器自己的 `group=0` 到 `group=6`。启动器用 Bash 运行 `run_shell_script`。命令行也接受 `--group 0`、`--group=0` 或 `group=0`，显式组号优先于环境变量。
 
 | 环境变量 | 用途 |
 | --- | --- |
@@ -187,7 +187,7 @@ bash scripts/build_fineart_fast_batch.sh --group 0
 各组处理后，汇总所有已校验样本的总序列、动作 JSON、图像和监督 token 长度。报告 `token_lengths.json` 包含中位数、P95、P99、最大值和每个长度的计数。汇总单个批次时，用 `SAVE_DIR` 指定该批次的产出目录。
 
 ```bash
-bash scripts/build_fineart_fast_batch.sh --token-stats
+bash scripts/data/build_fineart_fast_batch.sh --token-stats
 ```
 
 ### FAST Dataset
@@ -264,7 +264,7 @@ WM_RUNTIME=/opt/huawei/explorer-env/dataset/ag_data/wm_runtime
 
 JSONL 的 assistant content 只存 JSON，空 think 由 Swift 模板生成。数据构建阶段校验格式并报告完整序列长度。正式训练可根据分布和算力设置序列预算，并用目标模型的 processor 复核。单独运行校验器时，可传 `--max-length` 检查指定的训练预算。
 
-本轮跨 10 任务、20 episodes 的 100 窗口结果见 [JSONL 验证记录](../../reports/experiments/fineart_fast_jsonl_validation.json)：完整 6 目标版本导出 95 行，三段压缩版本导出 83 行，全部通过文件回读数值校验和 Swift 编码；5 个窗口实际约 90 Hz，与元数据 30 Hz 不一致，仍被隔离。完整目标版本最大还原误差为位置 0.0895 mm、姿态 0.0814°、滑块 0.005 mm。真实单行示例见 [example.jsonl](../../configs/fineart_fast_v3/example.jsonl)。SLOW 后续单独构造，不承担补齐 FAST 动作字段的职责。
+本轮跨 10 任务、20 episodes 的 100 窗口结果见 [JSONL 验证记录](../../reports/experiments/fineart_fast_jsonl_validation.json)：完整 6 目标版本导出 95 行，三段压缩版本导出 83 行，全部通过文件回读数值校验和 Swift 编码；5 个窗口实际约 90 Hz，与元数据 30 Hz 不一致，仍被隔离。完整目标版本最大还原误差为位置 0.0895 mm、姿态 0.0814°、滑块 0.005 mm。真实单行示例见 [example.jsonl](../../examples/fineart/fast/ee_delta_training_row_v3.jsonl)。SLOW 后续单独构造，不承担补齐 FAST 动作字段的职责。
 
 ## 自有清单和本地统计
 
@@ -277,7 +277,7 @@ JSONL 的 assistant content 只存 JSON，空 think 由 Swift 模板生成。数
 本目录的轻量 `requirements.txt` 不包含它们。仓库内运行方式：
 
 ```bash
-source scripts/wm_env.sh  # 在 wm 仓库根目录执行
+source scripts/env/wm_env.sh  # 在 wm 仓库根目录执行
 python tools/data/inspect_lerobot_local.py \
   --root "$WM_DATA_ROOT/lerobot/FineART" --sample-episodes 3 --decode \
   --output "$WM_RUNTIME/logs/fineart-local-probe.json"
@@ -291,7 +291,7 @@ python tools/data/inspect_lerobot_local.py \
 每类 2 个 episode、每条 5 个时刻。输出到持久化盘，不向仓库提交原始数据或派生图像。
 
 ```bash
-source scripts/wm_env.sh
+source scripts/env/wm_env.sh
 # --out 必须为新目录，避免覆盖已有审阅记录。
 python tools/data/build_fineart_pilot.py \
   --root "$WM_DATA_ROOT/lerobot/FineART" \
@@ -342,7 +342,7 @@ HTTP 下载前检查长度、ETag、Last-Modified；GCS 固定 generation，Huma
 输出目录须不存在或为空。示例路径已有本次产物，重跑请使用新的输出目录。
 
 ```bash
-source scripts/wm_env.sh
+source scripts/env/wm_env.sh
 python tools/data/export_fineart_fast_trial.py \
   --pilot "$WM_RUNTIME/data/processed/fineart_pilot100_v1" \
   --sample ep08365_f000253 \

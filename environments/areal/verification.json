@@ -1,0 +1,31 @@
+{
+  "python": "3.12.14 (main, Sep  1 2026, 14:16:52) [Clang 22.1.3 ]",
+  "executable": "/opt/huawei/explorer-env/dataset/ag_data/wm_runtime/envs/areal-py312/bin/python",
+  "areal_source": "/opt/huawei/explorer-env/dataset/ag_data/code/AReaL-v2/areal/__init__.py",
+  "versions": {
+    "torch": "2.9.1+cu129",
+    "torchvision": "0.24.1+cu129",
+    "transformers": "5.3.0",
+    "sglang": "0.5.10.post1",
+    "flashinfer-python": "0.6.7.post3",
+    "megatron-core": "0.19.0",
+    "ray": "2.55.1",
+    "datasets": "4.8.5",
+    "pillow": "12.2.0",
+    "PyYAML": "6.0.3",
+    "swanlab": "0.6.12",
+    "areal": "2.1.2"
+  },
+  "optional_import_issues": {},
+  "cuda_runtime": "12.9",
+  "cuda_available": true,
+  "visible_gpus": 8,
+  "gpu_0_name": "NVIDIA H800",
+  "bf16_backward": "passed",
+  "model_probe": {
+    "path": "/opt/huawei/explorer-env/dataset/ag_data/models/Qwen/Qwen3.5-9B",
+    "model_type": "qwen3_5",
+    "processor_class": "Qwen3VLProcessor",
+    "vocab_size": 248077
+  }
+}

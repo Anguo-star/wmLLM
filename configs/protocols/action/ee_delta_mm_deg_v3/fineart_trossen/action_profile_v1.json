@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "profile_id": "fineart_trossen_v1",
+  "protocol_id": "ee_delta_mm_deg_v3",
+  "encoding_profile_id": "fineart_standard_v1",
+  "status": "protocol_and_encoding_frozen; hardware_resolution_unverified",
+  "source_adapter": "fineart_trossen",
+  "units": {"length": "mm", "angle": "deg", "time": "s"},
+  "rounding": "half_even",
+  "actions": {
+    "rotate": {"unit": "deg", "quantum": "0.1", "decimals": 1},
+    "move": {"unit": "mm", "quantum": "0.1", "decimals": 1},
+    "grip": {"unit": "mm", "quantum": "0.01", "decimals": 2}
+  },
+  "state_encoding": {
+    "position_mm": {"quantum": "0.01", "decimals": 2},
+    "quaternion_xyzw": {"quantum": "0.000001", "decimals": 6}
+  },
+  "effectors": {
+    "left": {
+      "commands": ["rotate", "move", "grip", "wait"],
+      "reference_frame": "left_arm/ee_gripper_link",
+      "gripper": {"state_field": "carriage_mm", "coordinate": "single_carriage_displacement", "range_mm": [0, 44], "positive": "opening", "mirrored": true}
+    },
+    "right": {
+      "commands": ["rotate", "move", "grip", "wait"],
+      "reference_frame": "right_arm/ee_gripper_link",
+      "gripper": {"state_field": "carriage_mm", "coordinate": "single_carriage_displacement", "range_mm": [0, 44], "positive": "opening", "mirrored": true}
+    }
+  },
+  "frame": {"name": "world", "handedness": "right", "z_axis": "up", "base_positions_mm": {"right": [0, 0, 0], "left": [0, 915, 0]}},
+  "timing": {"source_fps": 30, "controller_frequency_hz": null},
+  "hardware": {
+    "geometry_lock": "configs/protocols/action/ee_delta_mm_deg_v3/fineart_trossen/geometry.lock.json",
+    "gripper_nominal_speed_mm_s": 87.5,
+    "minimum_reliable_motion": null,
+    "repeatability": null,
+    "deadband": null,
+    "note": "Encoding quantum is not measured hardware precision; no noise threshold or physical timing is inferred."
+  }
+}

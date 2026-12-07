@@ -1,0 +1,59 @@
+# Single-task short-horizon RL smoke recipe on RoboTwin via external AReaL-v2 (SGLang).
+rl_backend: areal
+
+env:
+  backend: robotwin
+  verifier: staged_pick_place
+  task_manifest: null
+
+protocol:
+  id: ee_delta_mm_deg_v3
+  position_unit: cm
+
+context:
+  think_mode: fast
+  max_turns: 5
+  max_history_turns: 2
+  keep_images_for_last_k_turns: 1
+
+reward:
+  mode: hybrid
+
+areal:
+  experiment_name: wmllm-robotwin-smoke
+  trial_name: pick-place-sglang-smoke
+  seed: 42
+  total_train_epochs: 1
+  cluster:
+    n_nodes: 1
+    n_gpus_per_node: 8
+  scheduler:
+    type: local
+  rollout:
+    backend: "sglang:d1p1t4"
+    max_concurrent_rollouts: 8
+    max_head_offpolicyness: 2
+    dump_to_file: true
+  actor:
+    backend: "megatron:d1p1t4"
+    dtype: bfloat16
+    gradient_checkpointing: true
+    eps_clip: 0.4
+    kl_ctl: 0.0
+    recompute_logprob: true
+    use_decoupled_loss: true
+    optimizer:
+      type: adam
+      lr: 1.0e-6
+      weight_decay: 0.01
+  gconfig:
+    n_samples: 4
+    max_new_tokens: 384
+    max_tokens: 12288
+    temperature: 1.0
+    top_p: 1.0
+  eval_gconfig:
+    n_samples: 1
+    max_new_tokens: 384
+    max_tokens: 12288
+    temperature: 0.2

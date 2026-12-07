@@ -59,17 +59,17 @@ Python 字节码、Triton / torch 扩展缓存也默认使用容器本地目录�
 在 `code/wmLLM` 中执行：
 
 ```bash
-bash scripts/setup_swift_env.sh
+bash scripts/env/setup_swift_env.sh
 # 只有需要重新解析版本时才使用；会改写 lock
-bash scripts/setup_swift_env.sh --relock
+bash scripts/env/setup_swift_env.sh --relock
 ```
 
 训练直接使用 `wm_runtime` 下已安装的环境。需要从空目录离线重建时，运行对应的安装命令：
 
 ```bash
-bash scripts/setup_swift_env.sh --offline         # 基础 BF16 环境
-bash scripts/setup_swift_env.sh --offline --qwen4 # Qwen4 的 BF16 专用依赖
-bash scripts/setup_swift_env.sh --offline --fp8   # 独立 Megatron-SWIFT 环境
+bash scripts/env/setup_swift_env.sh --offline         # 基础 BF16 环境
+bash scripts/env/setup_swift_env.sh --offline --qwen4 # Qwen4 的 BF16 专用依赖
+bash scripts/env/setup_swift_env.sh --offline --fp8   # 独立 Megatron-SWIFT 环境
 ```
 
 脚本使用共享盘的 `wm_runtime/bin/uv`、`wm_runtime/python` 和 `wm_runtime/offline`。
@@ -85,19 +85,19 @@ bash scripts/setup_swift_env.sh --offline --fp8   # 独立 Megatron-SWIFT 环境
 云任务统一入口的环境变量和多机配置见 [CLOUD_STARTUP.md](CLOUD_STARTUP.md)。
 
 需要 Linux x86_64、兼容的 glibc 和 NVIDIA 驱动，以及可见的 GPU。
-云挂载路径变化导致 venv 的 Python 链接失效时，`run_train.sh` 会使用共享盘上的
+云挂载路径变化导致 venv 的 Python 链接失效时，`run_sft.sh` 会使用共享盘上的
 Python 和已安装包，在节点临时目录恢复可运行的环境。此步骤无需联网。
 
 ```bash
 cd /opt/huawei/explorer-env/dataset/ag_data/code/wmLLM
-source scripts/wm_env.sh
-python scripts/check_swift_env.py --gpu
+source scripts/env/wm_env.sh
+python scripts/env/check_swift_env.py --gpu
 cd "$SWIFT_DIR"
 swift sft --help
 ```
 
 激活本身是本地操作，不需要联网；可以直接使用 `python` / `swift`。
-`run_train.sh` 会自行选择此环境。
+`run_sft.sh` 会自行选择此环境。
 想经 uv 执行任意脚本时，用 `uv run --no-project --python "$WM_VENV/bin/python" python script.py`，
 不要在这个 pip-style 环境上误用 `uv sync` 创建另一套项目环境。
 
@@ -116,10 +116,10 @@ swift sft --help
 cd /opt/huawei/explorer-env/dataset/ag_data/code/wmLLM
 export MODEL_DIR=/opt/huawei/explorer-env/dataset/ag_data/models/Qwen3-VL-2B-Instruct
 
-bash scripts/run_train.sh --dry-run
+bash scripts/train/run_sft.sh --dry-run
 # 单卡小样本验证
 CUDA_VISIBLE_DEVICES=0 FINEART_TRAIN_SAMPLES=8 FINEART_VAL_SAMPLES=2 \
-  bash scripts/run_train.sh --MAX_STEPS=1 --GRADIENT_ACCUMULATION_STEPS=1 --EVAL_INTERVAL=1 --SAVE_INTERVAL=1
+  bash scripts/train/run_sft.sh --MAX_STEPS=1 --GRADIENT_ACCUMULATION_STEPS=1 --EVAL_INTERVAL=1 --SAVE_INTERVAL=1
 ```
 
 默认 BF16 LoRA、冻结视觉主干和 projector、SDPA、非思考模式、长度 4096、每卡 batch=1、梯度累积 8。
@@ -177,13 +177,13 @@ action/progress 输出采用统一 schema；future frame 仅用于构造标签�
 本地只读抽检：
 
 ```bash
-source scripts/wm_env.sh
+source scripts/env/wm_env.sh
 python tools/data/inspect_lerobot_local.py \
   --root "$WM_DATA_ROOT/lerobot/FineART" --sample-episodes 3 --decode \
   --output "$WM_RUNTIME/logs/fineart-local-probe.json"
 # 可选：新节点短测所有 GPU 的 NCCL all-reduce
 python -m torch.distributed.run --standalone --nproc_per_node=8 \
-  scripts/check_swift_env.py --distributed
+  scripts/env/check_swift_env.py --distributed
 ```
 
 参考：[uv 持久化目录](https://docs.astral.sh/uv/reference/storage/)、

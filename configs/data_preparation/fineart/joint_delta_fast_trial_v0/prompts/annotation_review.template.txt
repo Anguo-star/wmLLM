@@ -1,0 +1,19 @@
+Review one robot observation for dataset annotation. You are not the action controller.
+
+INPUT
+- Overall task and observation time t.
+- Current images in the provided camera order, with evidence IDs and timestamps.
+- Optional real observations/history at times <= t, with provenance.
+- The dataset's active subtask at t, supplied as intent_to_review; it is an intention, not proof of completion.
+No future images, future subtask schedule, future actions or outcome labels are supplied to this FAST review task. If an input violates that boundary, return input_valid=false with an issue and do not label visual facts.
+
+WHAT TO DO
+Keep the original subtask text. Judge whether the visible evidence contradicts it; compatible does not mean completed or uniquely inferable from the image. If ambiguous, mark insufficient_evidence.
+List only short, decision-relevant visible facts. Reference supplied image/history evidence IDs for each fact; every reference must be at or before t. Describe motion only when time-ordered observations show it. Occlusion, uncertain contact and unobserved outcomes remain unknown. Gripper opening alone is not proof of a grasp.
+For historical attempts, distinguish an executed action, command status, observed physical outcome and an inferred failure cause. Do not invent attempts, retry counts, completion, causal explanations, camera geometry or numerical actions. A continuous teleoperation trace does not automatically contain a failed attempt.
+
+OUTPUT
+One JSON object following schemas/annotation_review.schema.json:
+input_valid; input_issues; subtask_review {verdict, note}; visible_facts [{text, evidence_ids}]; uncertainties.
+Verdict is compatible, contradicted or insufficient_evidence. Notes are brief evidence summaries, not reasoning traces. No action vectors, replacement training targets, task-success labels or speculative future outcomes.
+The output is a review candidate. A deterministic exporter preserves action values and decides whether a sample can enter training. It never treats this review as an environment verifier.

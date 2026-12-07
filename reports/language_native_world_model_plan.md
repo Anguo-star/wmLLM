@@ -7,4 +7,4 @@
 - [Prompt 输入输出](nanoastra_fineart_semantic_world_model_roadmap.html#examples)
 - [环境与云侧启动](../environments/swift/CLOUD_STARTUP.md)
 
-此文件仅保留历史链接入口，后续方案只更新上述 HTML。独立的 WorldModel / Predictor 调研仍在 [`index.html`](../index.html)。
+此文件仅保留历史链接入口，后续方案只更新上述 HTML。独立的 WorldModel / Predictor 调研仍在 [`world_model_predictor_survey.html`](world_model_predictor_survey.html)。

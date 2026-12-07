@@ -22,12 +22,15 @@ from convert_fineart_actions import (
 )
 from fineart_action_protocol import parse_arm, parse_response, validate_context
 from robot_profile import (
+    DEFAULT_GEOMETRY_LOCK_PATH,
     DEFAULT_PROFILE,
     DEFAULT_PROFILE_PATH,
     PROTOCOL_ID,
     load_profile,
+    matches_profile_digest,
     profile_hash,
     profile_identity,
+    profile_payload,
     quantize,
 )
 
@@ -165,8 +168,7 @@ def main():
     parser.add_argument(
         "--geometry-lock",
         type=Path,
-        default=Path(__file__).resolve().parents[2]
-        / "configs/nanoastra_baseline/fineart_geometry.lock.json",
+        default=DEFAULT_GEOMETRY_LOCK_PATH,
     )
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--robot-profile", type=Path, default=DEFAULT_PROFILE_PATH)
@@ -186,9 +188,10 @@ def main():
         ),
     }
     _, rounding = rounding_limits(profile)
+    encoded_profile = profile_payload(profile)
     for directory in args.exports:
         summary = json.loads((directory / "summary.json").read_text())
-        if summary["robot_profile_sha256"] != profile_hash(profile):
+        if not matches_profile_digest(encoded_profile, summary["robot_profile_sha256"]):
             raise ValueError("Export profile differs from checker profile")
         limits = summary["review_limits_not_robot_safety_limits"]
         passed, failures = 0, []

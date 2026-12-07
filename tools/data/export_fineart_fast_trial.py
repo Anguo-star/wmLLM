@@ -12,7 +12,12 @@ import re
 from string import Template
 
 
-CONTRACT = Path(__file__).resolve().parents[2] / 'configs/fineart_fast_v0'
+CONTRACT = Path(__file__).resolve().parents[2] / 'configs/data_preparation/fineart/joint_delta_fast_trial_v0'
+
+
+def contract_file(contract, relative_path, previous_name):
+    path = contract / relative_path
+    return path if path.is_file() else contract / previous_name
 
 
 def sha(path):
@@ -150,8 +155,8 @@ def export(pilot, sample_id, out, contract=CONTRACT):
 
     if out.exists() and any(out.iterdir()):
         raise ValueError('Use a new or empty output directory')
-    profile = json.loads((contract / 'profile.json').read_text())
-    schema = json.loads((contract / 'response.schema.json').read_text())
+    profile = json.loads(contract_file(contract, 'joint_action_profile.json', 'profile.json').read_text())
+    schema = json.loads(contract_file(contract, 'schemas/action_response.schema.json', 'response.schema.json').read_text())
     action = profile['action']; count = profile['robot']['recorded_channel_count']
     fps, horizon, digits = action['sample_hz'], action['horizon_steps'], action['decimal_places']
     if (profile['profile_id'] != 'fineart_joint14_fast_v0_draft' or action['representation'] != 'sequential_target_delta'
@@ -229,7 +234,8 @@ def export(pilot, sample_id, out, contract=CONTRACT):
         'history':history,'last_execution_result':{'status':'unavailable','reason':'no controller feedback in this sample'}}
     # A whitelist-built message: no original row, label timeline, asset hash or future metadata is serialized here.
     user = '\n'.join(name+': <image>' for name in cameras) + '\n' + json.dumps(dynamic,ensure_ascii=False,separators=(',',':'),allow_nan=False)
-    system = Template((contract/'policy_system.template.txt').read_text()).substitute(
+    system = Template(contract_file(contract, 'prompts/policy_system.template.txt', 'policy_system.template.txt')
+                      .read_text()).substitute(
         profile_id=profile['profile_id'],channel_count=count,channel_names=', '.join(profile['robot']['channel_names']),
         camera_order=', '.join(cameras),horizon_steps=horizon,sample_hz=fps,decimal_places=digits)
     record = {'messages':[{'role':'system','content':system},{'role':'user','content':user},{'role':'assistant','content':answer}], 'images':images}
@@ -239,7 +245,8 @@ def export(pilot, sample_id, out, contract=CONTRACT):
         raise ValueError('Source changed during export')
     metadata = {'sample_id':sample_id,'status':'single_offline_trial_not_formal_training_release','split':'pilot_review_only',
         'profile_id':profile['profile_id'],'contract_version':profile['contract_version'],
-        'contract_hashes':{p.name:sha(p) for p in contract.iterdir() if p.suffix in ('.txt','.json')},
+        'contract_hashes':{p.relative_to(contract).as_posix():sha(p) for p in sorted(contract.rglob('*'))
+                           if p.is_file() and p.suffix in ('.txt','.json')},
         'dataset_revision':profile['source']['revision'],'source_path':str(source),'source_file_hash_verified':False,
         'episode_index':sample['episode_index'],'observation_frame':frame,'observation_time':t,'camera_order':cameras,
         'image_evidence':evidence,'history_source_frames':[r['frame_index'] for r in past],

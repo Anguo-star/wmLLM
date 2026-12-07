@@ -1,0 +1,214 @@
+"""Framework-agnostic asynchronous episode driver shared by eval, RL, and data collection."""
+
+from __future__ import annotations
+
+import asyncio
+import uuid
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from typing import Any
+
+from .backends.base import EnvBackend
+from .context import ContextBudget, ContextWindow
+from .protocol import ActionProtocol, ParseError
+from .reward import RewardComposer
+from .sink import TrajectorySink
+from .types import (
+    CameraFrame,
+    EpisodeRecord,
+    StepOutcome,
+    TaskSpec,
+    TurnRecord,
+    VerifyResult,
+)
+from .verifier import TerminalBinaryVerifier, Verifier
+
+
+@dataclass(frozen=True)
+class ModelTurn:
+    """Output of one asynchronous policy generation call.
+
+    ``backend_payload`` carries opaque backend-native objects (for example,
+    AReaL's InteractionWithTokenLogpReward inputs) without leaking backend
+    types into env_runtime.
+    """
+
+    text: str
+    aborted: bool = False
+    output_tokens: int = 0
+    backend_payload: Any = None
+
+
+PolicyGenerateFn = Callable[
+    [list[dict[str, str]], list[CameraFrame], int],
+    Awaitable[ModelTurn],
+]
+
+
+@dataclass(frozen=True)
+class TurnTransition:
+    """Pairs one TurnRecord with its generation payload and scalar turn reward."""
+
+    turn: TurnRecord
+    model_turn: ModelTurn
+    reward: float
+
+
+@dataclass(frozen=True)
+class EpisodeRollout:
+    """Complete asynchronous rollout result produced by AsyncEpisodeDriver."""
+
+    record: EpisodeRecord
+    transitions: tuple[TurnTransition, ...]
+    aborted: bool = False
+
+
+class AsyncEpisodeDriver:
+    """Runs one multi-turn closed-loop episode against an async policy callback."""
+
+    def __init__(
+        self,
+        backend: EnvBackend,
+        protocol: ActionProtocol,
+        *,
+        verifier: Verifier | None = None,
+        budget: ContextBudget | None = None,
+        reward_composer: RewardComposer | None = None,
+        sink: TrajectorySink | None = None,
+    ) -> None:
+        self.backend = backend
+        self.protocol = protocol
+        self.verifier = verifier or TerminalBinaryVerifier()
+        self.budget = budget or ContextBudget()
+        self.reward_composer = reward_composer or RewardComposer()
+        self.sink = sink
+
+    async def run_episode(
+        self,
+        task: TaskSpec,
+        generate_fn: PolicyGenerateFn,
+        *,
+        episode_id: str | None = None,
+        metadata: dict[str, Any] | None = None,
+    ) -> EpisodeRollout:
+        ep_id = episode_id or f"{task.task_id}-{uuid.uuid4().hex[:8]}"
+        system_prompt = self.protocol.render_system(think_mode=self.budget.think_mode)
+        window = ContextWindow(system_prompt, self.budget)
+
+        obs = await asyncio.to_thread(self.backend.reset, task)
+        prev_priv = await asyncio.to_thread(self.backend.privileged_state)
+        self.verifier.reset(prev_priv)
+
+        turns: list[TurnRecord] = []
+        transitions: list[TurnTransition] = []
+        feedback: str | None = None
+        terminated = False
+        truncated = False
+        succeeded = False
+        aborted = False
+        final_progress = 0.0
+
+        for turn_idx in range(1, self.budget.max_turns + 1):
+            user_text = self.protocol.render_user(task, obs, turn=turn_idx, feedback=feedback)
+            window.push_observation(user_text, obs.frames)
+            messages, frames = window.build_model_inputs()
+
+            model_turn = await generate_fn(messages, frames, turn_idx)
+            if model_turn.aborted:
+                aborted = True
+                break
+            window.record_assistant(model_turn.text)
+
+            parse_error: str | None = None
+            action = None
+            try:
+                action = self.protocol.parse_response(
+                    model_turn.text, think_mode=self.budget.think_mode
+                )
+            except ParseError as exc:
+                parse_error = str(exc)
+
+            if action is None:
+                outcome = StepOutcome(
+                    observation=obs,
+                    executed_steps=0,
+                    terminated=False,
+                    truncated=False,
+                    success=False,
+                    execution_error=f"Action parse failed: {parse_error}",
+                    feedback=(
+                        f"Invalid action output ({parse_error}). "
+                        "Return valid JSON matching the schema."
+                    ),
+                )
+                curr_priv = prev_priv
+                verify = VerifyResult(
+                    progress=final_progress,
+                    progress_delta=0.0,
+                    terminal_success=False,
+                    reason="parse_error",
+                )
+            else:
+                outcome = await asyncio.to_thread(self.backend.step, action)
+                curr_priv = await asyncio.to_thread(self.backend.privileged_state)
+                verify = self.verifier.evaluate(prev_priv, curr_priv, outcome)
+
+            is_last = (
+                outcome.terminated
+                or verify.terminal_success
+                or outcome.truncated
+                or turn_idx == self.budget.max_turns
+            )
+            turn_reward = self.reward_composer.score_turn(
+                verify,
+                parse_error=parse_error,
+                execution_error=outcome.execution_error if parse_error is None else None,
+                is_terminal=is_last,
+            )
+
+            turn_record = TurnRecord(
+                turn_index=turn_idx,
+                user_text=user_text,
+                frames=tuple(frame.to_metadata_dict() for frame in obs.frames),
+                raw_response=model_turn.text,
+                parse_error=parse_error,
+                action=action,
+                executed_steps=outcome.executed_steps,
+                execution_error=outcome.execution_error,
+                feedback=outcome.feedback,
+                verify=verify,
+                turn_reward=turn_reward,
+                metadata={"output_tokens": model_turn.output_tokens},
+            )
+            turns.append(turn_record)
+            transitions.append(
+                TurnTransition(turn=turn_record, model_turn=model_turn, reward=turn_reward)
+            )
+
+            obs = outcome.observation
+            prev_priv = curr_priv
+            feedback = outcome.feedback or outcome.execution_error
+            final_progress = verify.progress
+            succeeded = verify.terminal_success
+            terminated = outcome.terminated or succeeded
+            truncated = outcome.truncated
+            if terminated or truncated:
+                break
+
+        if not aborted and not terminated and not truncated and len(turns) >= self.budget.max_turns:
+            truncated = True
+
+        record = EpisodeRecord(
+            episode_id=ep_id,
+            task=task,
+            turns=tuple(turns),
+            success=succeeded,
+            final_progress=final_progress,
+            total_reward=round(sum(t.reward for t in transitions), 6),
+            terminated=terminated,
+            truncated=truncated,
+            metadata={**dict(metadata or {}), "aborted": aborted},
+        )
+        if self.sink is not None and not aborted:
+            self.sink.write(record)
+        return EpisodeRollout(record=record, transitions=tuple(transitions), aborted=aborted)

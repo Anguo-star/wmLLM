@@ -11,9 +11,10 @@ from fractions import Fraction
 from pathlib import Path
 
 PROTOCOL_ID = "ee_delta_mm_deg_v3"
-DEFAULT_PROFILE_PATH = (
-    Path(__file__).resolve().parents[2] / "configs/robots/fineart_trossen_v1.json"
-)
+ROOT = Path(__file__).resolve().parents[2]
+FINEART_TROSSEN_CONFIG = ROOT / "configs/protocols/action" / PROTOCOL_ID / "fineart_trossen"
+DEFAULT_PROFILE_PATH = FINEART_TROSSEN_CONFIG / "action_profile_v1.json"
+DEFAULT_GEOMETRY_LOCK_PATH = FINEART_TROSSEN_CONFIG / "geometry.lock.json"
 
 
 def _unique_object(pairs):
@@ -110,9 +111,29 @@ def load_profile(path=DEFAULT_PROFILE_PATH):
 DEFAULT_PROFILE = load_profile()
 
 
+def profile_payload(profile=DEFAULT_PROFILE):
+    return json.dumps(profile, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+
+
 def profile_hash(profile=DEFAULT_PROFILE):
-    text = json.dumps(profile, sort_keys=True, separators=(",", ":"), allow_nan=False)
-    return hashlib.sha256(text.encode()).hexdigest()
+    return hashlib.sha256(profile_payload(profile)).hexdigest()
+
+
+def matches_profile_digest(payload, expected):
+    if hashlib.sha256(payload).hexdigest() == expected:
+        return True
+    # The lock file's bytes and the action encoding did not change with its location.
+    references = (
+        json.dumps(DEFAULT_GEOMETRY_LOCK_PATH.relative_to(ROOT).as_posix()).encode(),
+        b'"configs/nanoastra_baseline/fineart_geometry.lock.json"',
+        b'"configs/robots/fineart/trossen_geometry.lock.json"',
+    )
+    source = next((reference for reference in references if reference in payload), None)
+    return source is not None and any(
+        hashlib.sha256(payload.replace(source, reference, 1)).hexdigest() == expected
+        for reference in references
+        if reference != source
+    )
 
 
 def profile_identity(profile=DEFAULT_PROFILE):

@@ -1,0 +1,19 @@
+# Reserved verl + LMCache GRPO recipe template (Fast-RUA alignment).
+rl_backend: verl
+
+env:
+  backend: mock
+  verifier: terminal_binary
+
+protocol:
+  id: ee_delta_mm_deg_v3
+  position_unit: cm
+
+context:
+  think_mode: fast
+  max_turns: 6
+  max_history_turns: 2
+  keep_images_for_last_k_turns: 1
+
+reward:
+  mode: terminal_binary

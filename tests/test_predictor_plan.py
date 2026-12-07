@@ -30,7 +30,7 @@ def test_plan_weights_sources_and_eval_isolation():
 
 
 def test_html_plan_download_catalog_priorities_and_report_are_consistent():
-    page=(ROOT/'index.html').read_text()
+    page=(ROOT/'reports/world_model_predictor_survey.html').read_text()
     plan=json.loads((ROOT/'tools/data/predictor_plan.json').read_text())
     blob=re.search(r'id="download-predictor-plan"[^>]*href="data:application/json;base64,([^"]+)"',page)[1]
     assert json.loads(base64.b64decode(blob))==plan

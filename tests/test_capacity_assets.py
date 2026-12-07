@@ -49,14 +49,14 @@ def test_published_report_matches_manifest_and_all_inventories():
 
 
 def test_html_embedded_assets_match_maintained_source():
-    page = (ROOT/'index.html').read_text()
+    page = (ROOT/'reports/world_model_predictor_survey.html').read_text()
     for attr,path in [('capacity-baseline-json',REPORTS/'capacity_report.json'),('catalog-json',None)]:
         value = re.search(r'<script id="'+attr+r'" type="application/json">(.*?)</script>',page,re.S)[1]
         parsed = json.loads(value)
         if path: assert parsed == json.loads(path.read_text())
         else: assert len(parsed) == 34
     script = re.search(r'<script id="capacity-ui">(.*?)</script>',page,re.S)[1]
-    assert script == (ROOT/'scripts/capacity-ui.js').read_text()
+    assert script == (ROOT/'scripts/reports/capacity-ui.js').read_text()
     blob = re.search(r'href="data:application/zip;base64,([^"]+)"',page)[1]
     with zipfile.ZipFile(io.BytesIO(base64.b64decode(blob))) as archive:
         assert archive.testzip() is None
