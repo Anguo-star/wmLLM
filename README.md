@@ -14,6 +14,7 @@
 - [FineART 数据构造与几何适配](reports/nanoastra_fineart_semantic_world_model_roadmap.html#data-plan)
 - [来源数据与官方链接](reports/nanoastra_fineart_semantic_world_model_roadmap.html#datasets)
 - [Prompt 输入输出与真实尝试历史](reports/nanoastra_fineart_semantic_world_model_roadmap.html#examples)
+- [阶段性技术研判：状态预测/精细动作边界、Harness 与自有数据飞轮](reports/fineart_state_action_gap_and_data_flywheel.html) · [在线预览](https://htmlpreview.github.io/?https://github.com/Anguo-star/wmLLM/blob/main/reports/fineart_state_action_gap_and_data_flywheel.html)：记录 FineART 上 GPT 能力边界实测、决策点漂移、MotorMind / Vesta / nanoAstra / Neso-RL 对照与混合造数分工。
 - [机器可读接口草案与真实样例](configs/fineart_fast_v0/)：profile、输出 schema、控制/审阅 prompt 和构造配方；尚未批量标注或实机执行。
 - [已完成一条 FAST 约束试制](configs/fineart_fast_v0/example.json)：真实四视角、示教历史与 6×14 动作，Swift 模板编码及数值还原通过。
 - [FineART 批处理入口](scripts/build_fineart_fast_batch.sh) · [运行方式与代码结构](tools/data/README.md#fineart-数据处理管线) · [固定机器人配置](configs/robots/fineart_trossen_v1.json)

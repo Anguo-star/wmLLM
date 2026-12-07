@@ -1,0 +1,315 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>阶段性技术研判 · 状态预测、精细动作短板与自有数据飞轮</title>
+<meta name="description" content="FineART 上 GPT 未来状态预测与精细动作实测结论、MotorMind/Vesta/nanoAstra/Neso-RL 横向对照、薄 Harness 与 RL 控成本边界，以及 wmLLM 自有数据飞轮策略。">
+<style>
+:root{--ink:#102a43;--muted:#526579;--accent:#087e80;--line:#dbe4ec;--paper:#fff;--bg:#f2f6f9;--slow:#7259a5;--warn:#a85712;--warn-bg:#fdf6ee;--good:#156947;--good-bg:#edf8f2}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;scroll-padding-top:80px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.75 system-ui,-apple-system,"Noto Sans CJK SC","Microsoft YaHei",sans-serif}
+a{color:var(--accent);text-decoration-thickness:1px;text-underline-offset:3px}
+a:hover{color:#094a60}
+header,main,footer{max-width:1240px;margin:auto;padding:0 36px}
+header{padding-top:54px;padding-bottom:28px}
+.eyebrow{font-size:12px;font-weight:700;letter-spacing:.15em;color:var(--accent)}
+h1{font-size:clamp(27px,3.8vw,40px);letter-spacing:-.035em;line-height:1.22;margin:12px 0 16px}
+h2{font-size:25px;line-height:1.4;margin:0 0 18px}
+h3{font-size:18px;margin:20px 0 10px}
+p{margin:12px 0}
+ul,ol{margin:10px 0 14px;padding-left:22px}
+li{margin:6px 0}
+.lead{max-width:940px;color:var(--muted);font-size:17px}
+.meta{display:flex;flex-wrap:wrap;gap:16px;color:var(--muted);font-size:13px;margin-top:14px}
+#sidenav{position:sticky;top:0;z-index:3;background:#f2f6f9f5;border-bottom:1px solid var(--line);backdrop-filter:blur(10px)}
+.nav-inner{max-width:1240px;margin:auto;padding:12px 36px;display:flex;gap:24px;overflow-x:auto;white-space:nowrap}
+#sidenav a{font-size:14px;color:var(--ink);text-decoration:none}
+#sidenav span{color:var(--accent);margin-right:7px;font-variant-numeric:tabular-nums}
+main>section{margin:28px 0;padding:30px;background:var(--paper);border:1px solid var(--line);border-radius:16px;scroll-margin-top:18px}
+.section-no{color:var(--accent);font-size:13px;letter-spacing:.12em;display:block;margin-bottom:8px}
+.note{color:var(--muted);font-size:14px}
+.key{padding:16px 20px;background:#f2f6fa;border-left:3px solid var(--accent);border-radius:0 8px 8px 0;margin:18px 0}
+.key.warn{background:var(--warn-bg);border-left-color:var(--warn)}
+.grid-2{display:grid;grid-template-columns:1fr 1fr;gap:20px;margin:18px 0}
+.grid-3{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin:18px 0}
+.card{padding:20px 22px;background:#edf8f6;border-top:3px solid var(--accent);border-radius:8px}
+.card.slow{background:#f4f1fa;border-color:var(--slow)}
+.card.warn{background:var(--warn-bg);border-color:var(--warn)}
+.card.good{background:var(--good-bg);border-color:var(--good)}
+.card h3{margin-top:0}
+.card p:last-child,.card ul:last-child{margin-bottom:0}
+.pill{display:inline-block;padding:2px 9px;border-radius:999px;font-size:12px;font-weight:600;vertical-align:middle}
+.pill.good{background:#d7f0e3;color:var(--good)}
+.pill.warn{background:#f8e2c9;color:var(--warn)}
+.pill.info{background:#d9eff0;color:#075e60}
+.pill.slow{background:#e7e0f5;color:#4f3a80}
+.table-wrap{overflow-x:auto;margin:18px 0}
+table{border-collapse:collapse;width:100%;text-align:left;font-size:14px}
+th{background:#eef4f7;color:var(--muted);font-weight:600}
+td,th{padding:12px 14px;vertical-align:top;border-bottom:1px solid var(--line)}
+td:first-child{font-weight:650;white-space:nowrap}
+td a{overflow-wrap:anywhere}
+.pipeline{display:grid;grid-template-columns:repeat(3,1fr);gap:15px;margin:18px 0}
+.pipeline>div{padding:18px;border:1px solid var(--line);border-radius:8px;background:#fbfdff}
+.pipeline b{color:var(--accent);display:block;margin-bottom:6px}
+.pipeline p{font-size:14px;margin:6px 0 0}
+code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:.91em;background:#eef4f7;padding:1px 5px;border-radius:4px}
+footer{padding-top:0;padding-bottom:36px;font-size:13px;color:var(--muted)}
+footer p{margin:8px 0}
+@media(max-width:760px){
+header,main,footer{padding-left:18px;padding-right:18px}
+header{padding-top:28px}
+.nav-inner{padding:12px 18px;gap:18px}
+main>section{padding:20px 16px;margin:20px 0}
+.grid-2,.grid-3,.pipeline{grid-template-columns:1fr}
+h2{font-size:22px}
+td,th{padding:10px 11px}
+table{min-width:620px}
+}
+@media screen and (min-width:1000px){
+body{padding-left:230px}
+header,main,footer{max-width:1280px;padding-left:32px;padding-right:32px}
+#sidenav{position:fixed;inset:0 auto 0 0;width:230px;height:100vh;border-bottom:0;border-right:1px solid var(--line);background:#edf3f7;overflow-y:auto;backdrop-filter:none}
+.nav-inner{display:flex;flex-direction:column;gap:8px;padding:48px 20px;overflow:visible;white-space:normal}
+.nav-inner::before{content:"研判目录";font-size:12px;font-weight:700;letter-spacing:.12em;color:var(--muted);padding:0 12px 16px}
+#sidenav a{display:block;padding:10px 12px;border-radius:8px;line-height:1.45}
+#sidenav a:hover,#sidenav a:focus-visible{background:#dcebea;color:#075e60}
+html{scroll-padding-top:24px}
+}
+@media print{
+body{background:white;padding-left:0;font-size:11pt}
+#sidenav{display:none}
+header,main,footer{max-width:none;padding-left:0;padding-right:0}
+main>section{border:0;border-radius:0;padding:10px 0;margin:16px 0}
+.card,.pipeline>div,.key{break-inside:avoid}
+table{min-width:0}
+a{color:inherit}
+}
+</style></head>
+<body>
+<header>
+<div class="eyebrow">WMLLM · PHASED TECHNICAL RESEARCH NOTE</div>
+<h1>状态预测与精细动作的能力边界、系统约束与自有数据飞轮</h1>
+<p class="lead">基于 FineART 上 GPT 未来状态预判与动作预测的阶段性实测观察，结合 MotorMind、NVIDIA Vesta、nanoAstra 与 Neso-RL 的横向对照，明确 wmLLM 的能力分工、薄协议 Harness 边界、RL 成本控制路径与长期自有数据壁垒。</p>
+<div class="meta">
+<span>阶段性研判 · 2026-12-07</span>
+<span>关联主方案：<a href="nanoastra_fineart_semantic_world_model_roadmap.html">LLM 统一操控 · 快慢思考 ↗</a></span>
+<span>关联复现计划：<code>nanoastra_fineart_reproduction_plan.json</code></span>
+<span>关联评测协议：<code>fineart_gpt_eval</code></span>
+</div>
+</header>
+
+<nav id="sidenav" aria-label="研判目录"><div class="nav-inner">
+<a href="#findings"><span>01</span>FineART 实测现象</a>
+<a href="#landscape"><span>02</span>外部对标与根因</a>
+<a href="#architecture"><span>03</span>Harness 与 RL 边界</a>
+<a href="#flywheel"><span>04</span>自有数据飞轮</a>
+<a href="#next-actions"><span>05</span>阶段推进清单</a>
+</div></nav>
+
+<main>
+<section id="findings">
+<span class="section-no">01 / EMPIRICAL FINDINGS</span>
+<h2>FineART 实测现象：定性状态强，定量动作弱，原边界有噪声</h2>
+<p>在语言原生具身世界模型中，<strong>未来状态预判</strong>聚焦于动作执行后的两个可观察维度：<strong>（1）目标物体自身的变化</strong>（位置、姿态、夹持/接触、形变等），以及<strong>（2）目标物体与其他参照物之间关系发生的改变</strong>（相对方位、对齐、进入/离开容器、支撑关系等）。</p>
+
+<div class="grid-2">
+<div class="card good">
+<h3><span class="pill good">相对优势</span> 定性因果与阶段边界判断</h3>
+<ul>
+<li><strong>物体变化与关系改变预判</strong>：在 FineART 样本上测试 GPT 预测动作后的物体关系变化，绝大部分时候都能预测正确。</li>
+<li><strong>阶段切换敏感度高</strong>：判断“当前是不是该换动作 / 当前子阶段是否应结束”的正确率也相对较高。</li>
+<li><strong>核心启发</strong>：通用 VLM 已经具备较强的跨场景语义因果与事件边界感知能力，可作为高质量语义反馈与标注杠杆。</li>
+</ul>
+</div>
+<div class="card warn">
+<h3><span class="pill warn">显著短板</span> 精细动作选择与定量数值</h3>
+<ul>
+<li><strong>下一步动作决策失准</strong>：即使知道该切换阶段，对下一步具体要采取什么动作的判断整体仍不太准确。</li>
+<li><strong>具体数值几乎全错</strong>：凡是涉及位移幅度、旋转角度或具体目标坐标等定量数值部分，零样本几乎没有预测对过。</li>
+<li><strong>数据标注边界噪声</strong>：FineART 数据集自带的关键决策时间点（subtask 边界）部分并不准确，一些决策点前后机械臂的实际动作并没有改变。</li>
+</ul>
+</div>
+</div>
+
+<div class="key warn">
+<strong>对数据与评测的直接警示：</strong>如果直接拿 FineART 原始人工子任务时间点作为“下一步换动作”的评测或训练切分点，标签漂移会放大动作错位。这直接印证了主方案中改用<strong>物理可观测事件（运动拐点、夹爪事件、有界路径拟合）</strong>切分窗口的合理性，同时提示我们可以反过来用 VLM 的“物体关系变化 + 阶段切换”能力来审计和清洗伪决策点。
+</div>
+<p class="note">说明：本节记录当前阶段在 FineART 上的探索性实测结论，用于指导架构与造数分工；正式量化指标、分通道 MAE 与盲审一致性统计将由独立评测协议（见 <code>fineart_gpt_eval</code>）产出并单独归档。</p>
+</section>
+
+<section id="landscape">
+<span class="section-no">02 / LITERATURE &amp; ROOT CAUSES</span>
+<h2>外部工作横向对照与根因拆解</h2>
+<p>近期几条代表性研究线（从零样本 Harness、具身推理数据配比，到语义动作 SFT 与纯仿真 RL）共同印证了上述“定性语义强、定量动作弱”的行业共性，也勾勒出补齐动作短板的不同路径。</p>
+
+<div class="table-wrap">
+<table>
+<thead>
+<tr><th>代表工作</th><th>核心路线</th><th>数据 / 后训练特征</th><th>与当前实测的互证点</th></tr>
+</thead>
+<tbody>
+<tr>
+<td>MotorMind<br><a href="https://arxiv.org/abs/2609.38078">arXiv:2609.38078</a></td>
+<td>通用 VLM 零样本操控 Harness（确定性控制、异步监控、后台记忆）</td>
+<td>不重训策略权重；靠闭环观测与反馈驱动通用 VLM</td>
+<td>在 GPT 上的对比同样反映通用 VLM 具备语义监控潜力，但原生精细动作执行仍需外部闭环约束与更强的动作落地能力。</td>
+</tr>
+<tr>
+<td>NVIDIA Vesta<br><span class="note">GEAR Team</span></td>
+<td>统一具身推理模型（定位、空间、导航、长程规划）+ 多模态记忆 Harness</td>
+<td>Base–Tail 数据配比：超半数为通用空间、定位（Objects365/COCO/LVIS）与导航数据，<strong>具身操作推理数据占比不到 10%</strong></td>
+<td>直接解释了为何前沿通用 VLM 擅长空间理解与物体关系，却在精细操作上数据先天不足；作为 System-2 与底层执行器配合效果显著。</td>
+</tr>
+<tr>
+<td>nanoAstra<br><a href="https://arxiv.org/html/2611.29338v1">arXiv:2611.29338</a></td>
+<td>原生语言接口输出参数化末端语义动作原语（<code>move/rotate/gripper</code>）</td>
+<td>5,000+ 小时机器人演示 + 约 155 万条通用 VQA 的 CP-SFT 与数值监督</td>
+<td>说明只要用足量构型对齐的语义动作数据配合数值监督，单一 VLM 可以把定量控制能力内化到权重中，不必放弃通用理解。</td>
+</tr>
+<tr>
+<td>Neso / Neso-RL<br><span class="note">MolinX Team</span></td>
+<td>无演示纯仿真 RL 训练 Robot-Use Agent（27B → 4B 蒸馏）</td>
+<td>树状子任务课程 + 可验证进度奖励 + 上下文退火，抑制长 rollout 爆炸</td>
+<td>证明多轮闭环交互能力可以通过短程课程 RL 激发，但必须配合过程进度信号与上下文压缩，再把昂贵 RL 轨迹蒸馏回小模型。</td>
+</tr>
+</tbody>
+</table>
+</div>
+
+<h3>模型“擅长定性关系、不擅长定量动作”的三层根因</h3>
+<div class="pipeline">
+<div>
+<b>1. 语料分布失衡（直接原因）</b>
+<p>通用基础模型见过海量视频字幕、VQA、2D/3D 定位与导航语料，对“物体状态/关系变化”覆盖充分；但具身精细操作数据占比极低，缺乏操作级物理反馈分布。</p>
+</div>
+<div>
+<b>2. 语义泛化 vs 构型绑定（几何原因）</b>
+<p>“夹爪闭合后拿起物体、移向容器上方”跨机器人通用；而具体 <code>dx/dy/dz/dr</code> 数值强依赖特定机器人基座/TCP 坐标系、相机尺度与运动学，零样本几乎无法对齐尺度。</p>
+</div>
+<div>
+<b>3. 多模态解空间 + Token 数值盲区</b>
+<p>同一画面存在多条合理轨迹，离线单帧只记录一条演示；且标准语言 CE loss 把 <code>+5.0</code> 预测成 <code>+7.0</code> 与 <code>+50.0</code> 视为同等错误，缺少连续距离监督。</p>
+</div>
+</div>
+</section>
+
+<section id="architecture">
+<span class="section-no">03 / HARNESS &amp; RL BOUNDARY</span>
+<h2>系统边界决策：坚持薄协议 Harness，控制 RL 轨迹与 CoT 成本</h2>
+<p>面对通用模型的定量短板和 RL 后训练高昂的长轨迹/长 CoT 开销，核心原则是：<strong>只建设不随基模升级而贬值的“协议层”，把短期补丁压缩到最低，用结构化状态与短程闭环控制后训练成本。</strong></p>
+
+<div class="grid-2">
+<div class="card">
+<h3><span class="pill info">应该保留</span> 薄协议 Harness（长期基础设施）</h3>
+<ul>
+<li><strong>标准化观测与坐标系接口</strong>：四视角图像、本体状态、单位与动作协议（<code>ee_delta_mm_deg_v3</code>）确定性封装。</li>
+<li><strong>安全执行与真实反馈回传</strong>：限幅校验、执行失败/超时拦截、失败后跳过批内剩余动作并回传真实观测。</li>
+<li><strong>轻量工作记忆</strong>：按事件边界压缩历史关键帧与真实尝试记录，防止上下文随步数线性膨胀。</li>
+</ul>
+</div>
+<div class="card warn">
+<h3><span class="pill warn">避免投入</span> 厚补丁 Trick（高贬值风险）</h3>
+<ul>
+<li><strong>手写视觉规则与外挂检测流水线</strong>：为了修补当前模型某个局部空间幻觉而堆叠的复杂外部规则模块。</li>
+<li><strong>过度特化的 Prompt 魔法</strong>：强绑定某一代模型输出习惯、换基模即失效的脆弱提示词工程。</li>
+<li><strong>把定性模型硬塞进高频定量控制</strong>：在缺乏动作 SFT 校准的情况下靠多轮试错硬猜毫米级位移。</li>
+</ul>
+</div>
+</div>
+
+<h3>压住 RL 试错次数、长轨迹与长 CoT 成本的三条路径</h3>
+<div class="pipeline">
+<div>
+<b>路径 A · Fast/Slow 按需触发 + 结构化短思考</b>
+<p>默认 <strong>FAST（空 <code>&lt;think&gt;</code>）</strong> 直接输出动作段；仅在关键状态跃迁、或真实反馈与预期不符时触发 <strong>SLOW</strong>。SLOW 拒绝数千 token 的散文式长 CoT，只输出紧凑、可核验的物体状态与关系变化字段。</p>
+</div>
+<div>
+<b>路径 B · 用“状态关系变化”提供稠密进度信号</b>
+<p>借鉴 Neso-RL 的树状课程与上下文退火，不从零在长程稀疏奖励里盲目探索。把已验证准确率较高的“目标物体变化 + 物体间关系改变”作为子任务阶段的中间可验证进度信号，缩短单次无效试错长度。</p>
+</div>
+<div>
+<b>路径 C · SFT 数值打底 → 短程 RL 产纠错 → 蒸馏</b>
+<p>先用 SFT + 数值监督把精细动作分布拉入合理区间；再在易错子任务上做短程 RL / Rejection Sampling，专门采集“失败 → 观察反馈 → 修正成功”的轨迹，筛选后蒸馏回高效学生模型。</p>
+</div>
+</div>
+</section>
+
+<section id="flywheel">
+<span class="section-no">04 / DATA FLYWHEEL &amp; MOAT</span>
+<h2>基模演进视角：为什么必须沉淀自有数据与闭环能力</h2>
+<p>随着未来基础模型堆入更多操作数据、外部开源更多轨迹，依赖单代模型特性的局部技巧大概率会失效。但<strong>“定义高质量样本、自动清洗边界、调用强模型或 RL 产出并筛选数据、反哺新模型迭代”</strong>的端到端能力，不仅不会过时，反而在新基模发布时形成复利。</p>
+
+<div class="grid-2">
+<div class="card warn">
+<h3>随基模升级而贬值的部分</h3>
+<ul>
+<li>针对弱操作基模设计的启发式补偿规则与复杂提示词补丁。</li>
+<li>未经物理核验的纯文本伪 CoT（冗长、不可验证、易含幻觉）。</li>
+<li>只服务于单一模型快照的一次性手工标注。</li>
+</ul>
+</div>
+<div class="card good">
+<h3>随新基模与开源数据产生复利的资产</h3>
+<ul>
+<li><strong>数据协议与边界清洗管线</strong>：把噪声示教转化为物理+语义一致的决策单元，换新基模可直接重训。</li>
+<li><strong>混合造数与可验证筛选飞轮</strong>：用强模型产语义、用代码/物理真值产数值、用前后帧与仿真反馈交叉过滤。</li>
+<li><strong>稀疏纠错分布（多轮失败-恢复数据）</strong>：纯人类示教天然稀缺，靠策略 rollout 与短程 RL 持续积累。</li>
+<li><strong>解耦式能力评测尺子</strong>：独立衡量动作数值、关系变化预测与反馈修正增益，精准定位新基模短板。</li>
+</ul>
+</div>
+</div>
+
+<h3>wmLLM 的混合造数分工：把 GPT 的强项与代码真值严丝合缝拆开</h3>
+<div class="table-wrap">
+<table>
+<thead>
+<tr><th>任务类型</th><th>监督来源</th><th>GPT / 强 VLM 角色</th><th>校验与防漂移机制</th></tr>
+</thead>
+<tbody>
+<tr>
+<td><code>ACT</code><br><span class="pill info">定量动作</span></td>
+<td>FineART / AGP 真实成功轨迹（物理事件切段 + FK/URDF 转换）</td>
+<td><strong>不用于生成数值动作标签</strong>（避免把零样本数值误差引入监督）</td>
+<td>数值回读、单位与范围校验、运动学一致校验 + 数值损失（<code>fineart_num_loss</code>）</td>
+</tr>
+<tr>
+<td><code>COMPARE</code> &amp; 边界清洗<br><span class="pill good">事后核验</span></td>
+<td>动作执行<strong>前后真实帧</strong> + 本体状态变化</td>
+<td><strong>核心主力</strong>：总结目标物体自身变化、物体间关系改变，并判断窗口是否真正发生动作/阶段切换</td>
+<td>固定结构化字段 + <code>null</code> 允许不确定 + 人工抽检盲审，同步剔除 FineART 中前后无变化的伪决策点</td>
+</tr>
+<tr>
+<td><code>PREDICT</code><br><span class="pill slow">事前预判</span></td>
+<td>输入仅含当前观测 + 指定动作；<strong>标签取自经核验的 <code>COMPARE</code> 事后事实</strong></td>
+<td>不直接信事前猜想；借事后可见帧完成事实标注，再反推训练事前预测</td>
+<td>严格隔离未来帧防泄露；校准好的后果标签即便来自弱动作模型，依然对学生模型有高训练价值</td>
+</tr>
+<tr>
+<td>多轮纠错<br><span class="pill warn">失败-恢复</span></td>
+<td>AGP 真实/仿真交互轨迹 + 后续短程 RL / 策略 rollout 筛选</td>
+<td>辅助归因偏差与标注预期是否达成，生成简短可核验的修正依据</td>
+<td>仅保留有真实执行结果支撑的尝试历史；未实际执行的提议不进入动作真值监督</td>
+</tr>
+</tbody>
+</table>
+</div>
+</section>
+
+<section id="next-actions">
+<span class="section-no">05 / NEXT STEPS</span>
+<h2>与主方案衔接的近期推进顺序</h2>
+<ol>
+<li><strong>小规模验证“VLM 事后状态标注 + FineART 决策点清洗”</strong>：在已跑通的物理事件窗口上，喂入动作前后真实四视角帧，评估 GPT 对“目标物体变化、物体间关系改变、是否发生阶段切换”的标注一致性，并统计能滤除多少原始伪决策点。</li>
+<li><strong>稳住阶段 1 FAST <code>ACT</code> 数值基线</strong>：继续以确定性脚本生成的 FineART（及后续对齐后的 AGP 成功段）配合 Honey VQA 混训，优先把学生模型的定量动作误差和数值稳定性跑实。</li>
+<li><strong>阶段 2 混入经核验的状态预测与纠错数据</strong>：将通过盲审的 <code>COMPARE / PREDICT</code> 语义标签接入同一模型多任务 SFT，对照评测其对阶段切换与反馈修正的增益；待动作基线稳定后，再以“短程子任务 + 状态关系进度信号 + 轨迹筛选蒸馏”方式接入仿真 RL 产数据。</li>
+</ol>
+<div class="key">
+<strong>接口约定：</strong>主方案 <a href="nanoastra_fineart_semantic_world_model_roadmap.html">LLM 统一操控 · 快慢思考</a> 保持 5 节定型蓝图不变；本研判文档作为阶段性技术依据独立维护，后续实验数据与新工作对照均在此迭代更新。
+</div>
+</section>
+</main>
+
+<footer>
+<p>wmLLM 阶段性技术研究文档 · 单文件离线可读 · <a href="nanoastra_fineart_semantic_world_model_roadmap.html">返回主方案 Roadmap ↗</a> · <a href="../index.html">独立 WorldModel / Predictor 调研 ↗</a></p>
+</footer>
+</body></html>
