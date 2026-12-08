@@ -1,20 +1,25 @@
-# Qwen3.8-27B full-parameter SFT on 6 nodes with 8 GPUs each.
+# Qwen3.8-27B SFT with numerical loss on 3 nodes with 8 GPUs each.
 ENV:
   TRAIN_BACKEND: megatron
   TRAIN_PRECISION: fp8
   NUM_LOSS_WEIGHT: 0.3  # nanoAstra Eq. 3
   MODEL_PARALLEL_ORDER: tp_cp_ep_pp_dp  # Keep one model replica on each 8-GPU node.
   TORCHDYNAMO_DISABLE: 1  # Work around the Qwen GDN + Transformer Engine trace error.
-  FINEART_TRAIN_SAMPLES: 0  # Use all training samples.
+  FINEART_TRAIN_SAMPLES: 0  # No FineART sample cap before mixing.
   FINEART_VAL_SAMPLES: 960
   FINEART_REQUIRE_PROGRESS: false
   FINEART_POSITION_UNIT: cm
+  HF_DATASETS_CACHE: ${WM_RUNTIME}/cache/hf_datasets/qwen3_8_27b_fp8_fineart_honey_vqa_num_loss
   LOG_BACKEND: [swanlab]
-  SWANLAB_MODE: online  # Use offline to store metrics locally.
+  SWANLAB_MODE: online
 
 model: ${WM_AG_DATA}/models/Qwen/Qwen3.8-27B
-output_dir: ${WM_RUNTIME}/outputs/fineart-27b-fp8-full-num-loss
-dataset: [fineart_train]
+output_dir: ${WM_RUNTIME}/outputs/qwen3_8_27b_fp8_fineart_honey_vqa_num_loss
+
+# Swift samples rows. After the 8192-token filter, Honey VQA targets ~40% of supervised tokens.
+dataset: [fineart_train, honey_vqa]
+interleave_prob: [0.8, 0.2]
+stopping_strategy: first_exhausted
 val_dataset: [fineart_val]
 
 # Model and sequence
@@ -24,6 +29,7 @@ freeze_aligner: false
 enable_thinking: false
 add_non_thinking_prefix: true
 max_length: 8192
+packing: false  # One original sample per microbatch for comparable loss normalization.
 attention_backend: flash
 bf16: true
 
@@ -40,7 +46,7 @@ recompute_num_layers: 1
 num_train_epochs: 1
 calculate_per_token_loss: true  # The plugin supplies original-sample counts.
 micro_batch_size: 1
-global_batch_size: 96
+global_batch_size: 48
 optimizer: adam
 lr: 0.00001
 lr_decay_style: cosine
@@ -50,11 +56,11 @@ weight_decay: 0.1
 # Logging, validation, and checkpointing
 logging_steps: 1
 eval_steps: 100
-save_steps: 2000
+save_steps: 1000
 save_total_limit: 2
 save_safetensors: true
 swanlab_project: wmLLM
-swanlab_exp_name: fineart_27b_fp8_num_loss
+swanlab_exp_name: fineart_honey_vqa_27b_fp8_num_loss
 dataloader_num_workers: 4
 dataset_num_proc: 4
 seed: 42
