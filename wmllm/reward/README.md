@@ -1,12 +1,17 @@
 # `wmllm/reward/` · RL 奖励打分模块
 
-在模型推理生成动作后，为其计算 **RL 训练奖励（Reward）与 GRPO 组内相对优势（Advantage）**。纯 CPU 运行（`~0.05 ms/条`，零 PyTorch 依赖），与客观评测模块 [`wmllm/eval/`](../eval/README.md) 独立解耦。
+一句话定位：**`wmLLM` 的纯函数可验证 RL 奖励层**——在模型输出动作后计算 RL 训练奖励（Reward）与 GRPO 组内相对优势（Advantage），纯 CPU 运行（`~0.05 ms/条`，零 PyTorch 依赖），同时服务 `ms-swift` GRPO 与 `AReaL-v2` 闭环 RL，并与客观评测模块 [`wmllm/eval/`](../eval/README.md) 严格分离。
 
-| 文件 | 作用 |
+```text
+模型输出动作 ──► 轨道 A (真机离线 RLVR) ──► 五档硬门控防作弊打分 (语法 → 限位 → 意图 → 归一化误差下降 × 静止轴稳定)
+             └─► 轨道 B (仿真/真机闭环) ──► 物理终局 0/1 校验 (TerminalBinary) 或无刷分净电势差 (StagedProgress)
+```
+
+| 文件 | 一句话职责 |
 | --- | --- |
-| [`verifier.py`](verifier.py) | 仿真闭环校验器（`TerminalBinaryVerifier`、`StagedProgressVerifier`）与真机离线校验器（`OfflineFineARTVerifier`） |
-| [`reward.py`](reward.py) | 统一罚分/奖励合成（`RewardComposer`）与零方差采样组过滤（`is_group_informative`） |
-| [`fineart.py`](fineart.py) | 供外部或 RL 框架直接调用的单条/成组打分接口（`FineARTRLRewardScorer`） |
+| [`verifier.py`](verifier.py) | **特权状态校验器**：含仿真终局 `0/1` 校验、分段净进度校验与真机离线几何校验。 |
+| [`reward.py`](reward.py) | **奖励合成与组过滤**：组合格式/越界罚分（`RewardComposer`）并过滤全对/全错的零方差 GRPO 采样组。 |
+| [`fineart.py`](fineart.py) | **即插即用打分函数**：提供无状态的 `score_fineart_response` 与 `score_fineart_group` 供任意 RL 框架直接调用。 |
 
 ## 1. 怎么调用
 

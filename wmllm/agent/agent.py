@@ -297,6 +297,8 @@ class EmbodiedAgent:
             "agent_mode": self.mode.value,
             "repaired": repaired,
             "world_state": self.world_state.to_dict(),
+            "user_text": user_text,
+            "system_prompt": self._window.system_prompt,
         }
         if future_pred is not None:
             meta["lookahead_trials"] = lookahead_trials

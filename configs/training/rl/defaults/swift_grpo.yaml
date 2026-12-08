@@ -1,9 +1,11 @@
-# Reserved ms-swift lightweight single-node GRPO recipe template.
+# Lightweight single/multi-GPU ms-swift GRPO RL recipe (zero Ray dependency).
+# Directly reuses `wmllm.reward.score_fineart_response` via `orm_plugin.py`.
 rl_backend: swift
 
 env:
-  backend: mock
-  verifier: terminal_binary
+  backend: offline_fineart
+  verifier: offline_fineart
+  task_manifest: null
 
 protocol:
   id: ee_delta_mm_deg_v3
@@ -11,9 +13,26 @@ protocol:
 
 context:
   think_mode: fast
-  max_turns: 4
-  max_history_turns: 1
-  keep_images_for_last_k_turns: 1
+  max_turns: 1
 
 reward:
-  mode: terminal_binary
+  mode: progress_delta
+
+swift:
+  reward_funcs:
+    - wmllm_fineart
+  torch_dtype: bfloat16
+  tuner_type: lora
+  lora_rank: 16
+  lora_alpha: 32
+  learning_rate: 1.0e-5
+  num_train_epochs: 1
+  per_device_train_batch_size: 2
+  gradient_accumulation_steps: 4
+  num_generations: 4
+  max_completion_length: 384
+  temperature: 1.0
+  beta: 0.01
+  logging_steps: 5
+  save_steps: 100
+  use_vllm: false

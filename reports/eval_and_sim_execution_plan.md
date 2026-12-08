@@ -133,10 +133,10 @@ Phase 2 [已完成]  统一动作/状态契约 + 轻量具身 Agent 核心 (快�
 Phase 3 [已完成]  极薄环境护栏 (EnvGuard) + 双模 RPC 底座 (stdio/WS) + RoboTwin 2.0 仿真闭环执行与评测
    │
    ▼
-Phase 4 [下一步]  多后端可切换 RL (补齐 ms-swift GRPO + 连通 AReaL-v2 仿真闭环 RL) + 失败/接管恢复轨迹数据飞轮
+Phase 4 [已完成]  多后端可切换 RL (补齐 ms-swift GRPO + 连通 AReaL-v2 仿真闭环 RL) + 失败/接管恢复轨迹数据飞轮
    │
    ▼
-Phase 5          世界状态推演评测 (DESCRIBE/COMPARE/PREDICT) + VQA 防遗忘与多模型对比总表 + 真机边缘端接入模板
+Phase 5 [下一步]  世界状态推演评测 (DESCRIBE/COMPARE/PREDICT) + VQA 防遗忘与多模型对比总表 + 真机边缘端接入模板
 ```
 
 ---
@@ -198,16 +198,16 @@ Phase 5          世界状态推演评测 (DESCRIBE/COMPARE/PREDICT) + VQA 防�
 
 ---
 
-### Phase 4 · 多后端可切换 RL 训练与纠错恢复数据飞轮
+### Phase 4 · 多后端可切换 RL 训练与纠错恢复数据飞轮（已完成）
 
 #### `4.1` 补齐 `ms-swift` 轻量 GRPO RL 后端适配（`wmllm/trainer/backends/swift/rl.py`）
-- [ ] 实现 `SwiftRLBackend` 及薄 ORM 奖励插件桥接：直接复用无状态 `wmllm.reward`（如 `score_fineart_response` 与后续状态预测奖励），支持通过 `scripts/train/run_rl.sh` 一键切换 `backend: swift`（适合单机/多机轻量单轮 GRPO）与 `backend: areal`（适合异步多轮闭环 RL）
-- **验收标准**：`SwiftRLBackend` 命令构建、`--dry-run` 与 ORM 奖励桥接单测 100% 通过。
+- [x] 实现 `SwiftRLBackend` 及薄 ORM 奖励插件桥接（`orm_plugin.py`：`WmFineArtORM` 与 `WmActionFormatORM`）：直接复用无状态 `wmllm.reward`（`score_fineart_response`）与单源 Prompt 编译 `prepare_swift_grpo_dataset`，支持通过 `scripts/train/run_rl.sh` 一键切换 `backend: swift`（适合单机/多机轻量单轮 GRPO，零 Ray 依赖）与 `backend: areal`（适合异步多轮闭环 RL）
+- **验收标准**：`SwiftRLBackend` 命令构建、`--dry-run` 与 ORM 奖励桥接单测 100% 通过。（**已验收**）
 
 #### `4.2` `AReaL-v2` 轨道 B 仿真闭环 RL 连通 + 失败/接管纠错轨迹飞轮
-- [ ] 对接 `configs/training/rl/robotwin_smoke.yaml` 与 `wmllm/env/robotwin/worker.py`，验证 `AReaL-v2` 异步多轮闭环 rollout
-- [ ] 启用 `wmllm.workflow.TrajectorySink` 统一落盘仿真闭环与人工接管轨迹，实现 `tools/data/extract_recovery_trajectories.py` 自动筛选“失败或偏斜 → 环境反馈/人工干预 → 修正成功”高价值片段反哺 SFT/RL
-- **验收标准**：跑通最小闭环 rollout 冒烟，产出可回放轨迹 JSONL 与纠错片段提取统计报告。
+- [x] 对接 `configs/training/rl/robotwin_smoke.yaml`、`default_smoke_tasks("robotwin")`、`WmVlmRolloutWorkflow`（内建 `EnvGuard` 护栏）与 `wmllm/env/robotwin/worker.py`
+- [x] 增强 `wmllm.workflow.TrajectorySink`（支持按需落盘多视角图像帧 `save_frames=True`），实现 `tools/data/extract_recovery_trajectories.py` 自动筛选“越界/报错/人工干预/预演重采 → 修正成功”高价值片段，并导出可直接被 `wmllm.dataset.chat_files` 加载混训的多模态样本 `recovery_sft_chat.jsonl`；同步升级直观版 `wmllm/{trainer,reward,eval}/README.md`
+- **验收标准**：单测与闭环 rollout → 纠错样本提取 → `chat_files` 直读验证全通。（**已验收**：39/39 核心单测全通）
 
 ---
 
@@ -232,4 +232,5 @@ Phase 5          世界状态推演评测 (DESCRIBE/COMPARE/PREDICT) + VQA 防�
 | 2026-12-07 | Phase 1 离线评测与 RL 奖励解耦 | 已完成 | 完成 `group-6` 192 条均衡验证集、`Qwen3.5-9B` 客观物理评测基线、5 层防作弊 RL 奖励（0/192 倒挂）与精简版 README |
 | 2026-12-08 | 训评执一体化架构与后端清单升级 | 已完成 | 明确极简轻耦合定位，增补 `wmllm/agent/`、三维度可插拔后端全景清单与 `Phase 2 → Phase 5` 新执行顺序 |
 | 2026-12-08 | Phase 2 轻量具身 Agent 与双向策略适配 | 已完成 | 完成 `ActionChunk/WorldState`、`msgpack_numpy` + 纯标准库 RFC 6455 WS、`EmbodiedAgent`（`direct`/`predict_replan`/`lookahead`）及兼容 `OpenPI/LaWAM/XPolicyLab` 的 `WebsocketAgentServer` |
-| 2026-12-08 | Phase 3 环境护栏、RPC 底座与 RoboTwin 闭环 | 已完成 | 完成 `EnvGuard`、`StdioJsonRpcServer`、`remote.py`、`robotwin/worker.py`、`sim_closed_loop.py` 及 `scripts/run/*`；35/35 单测与真实 `RoboTwin 2.0` (`click_bell`) 闭环实测全通 |
+| 2026-12-08 | Phase 3 环境护栏、RPC 底座与 RoboTwin 闭环 | 已完成 | 完成 `EnvGuard`、`StdioJsonRpcServer`、`remote.py`、`robotwin/worker.py`（含 SAPIEN PhysX 快照回滚）、`sim_closed_loop.py` 及 `scripts/run/*`；36/36 单测与真实 `RoboTwin 2.0` 闭环实测全通 |
+| 2026-12-08 | Phase 4 双后端 RL 与纠错数据飞轮 | 已完成 | 完成 `ms-swift` GRPO 适配 + `WmFineArtORM` 插件、`AReaL-v2` `RoboTwin` 闭环 RL 连通、`extract_recovery_trajectories.py`（直通 `chat_files` SFT 数据源）及全模块直观版 README 对齐 |

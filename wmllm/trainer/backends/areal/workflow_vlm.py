@@ -14,7 +14,7 @@ from typing import Any
 
 from wmllm.api.protocol import FineARTEeDeltaProtocol
 from wmllm.api.types import CameraFrame, TaskSpec, ThinkMode
-from wmllm.env import create_env_backend
+from wmllm.env import EnvGuard, create_env_backend
 from wmllm.env.offline_fineart import discover_fineart_robot_prompt
 from wmllm.reward import RewardComposer, RewardConfig, create_verifier
 from wmllm.workflow import AsyncEpisodeDriver, ContextBudget, ModelTurn, TrajectorySink
@@ -168,7 +168,12 @@ class WmVlmRolloutWorkflow(_RolloutWorkflowBase):
                     robot_prompt=auto_prompt,
                 )
                 protocol = self.protocol
-        backend = create_env_backend(self.env_backend_name)
+        raw_backend = create_env_backend(self.env_backend_name)
+        backend = (
+            raw_backend
+            if self.env_backend_name == "offline_fineart"
+            else EnvGuard(raw_backend)
+        )
         verifier = create_verifier(self.verifier_name)
         driver = AsyncEpisodeDriver(
             backend=backend,

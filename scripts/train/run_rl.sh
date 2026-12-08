@@ -207,16 +207,25 @@ main() {
         resolved_rl=$(PYTHONPATH="$WM_ROOT${PYTHONPATH:+:$PYTHONPATH}" python3 -m wmllm.trainer.rl --recipe-runtime "${rl_args[@]}") || exit $?
         mapfile -t rl_settings <<< "$resolved_rl"
         export WM_RUNTIME_PROFILE="${WM_RUNTIME_PROFILE:-${rl_settings[0]:-areal}}"
-        if [[ -n ${rl_settings[1]:-} ]]; then export AREAL_DIR="${rl_settings[1]}"; fi
+        if [[ -n ${rl_settings[1]:-} ]]; then
+            if [[ "$WM_RUNTIME_PROFILE" == "swift" ]]; then
+                export SWIFT_DIR="${rl_settings[1]}"
+            else
+                export AREAL_DIR="${rl_settings[1]}"
+            fi
+        fi
     fi
 
     [[ -r "$WM_ROOT/scripts/env/wm_env.sh" ]] || fail "WM environment script not found: $WM_ROOT/scripts/env/wm_env.sh"
     source "$WM_ROOT/scripts/env/wm_env.sh"
 
     local use_ray=0
-    if [[ "$ray_mode" == "ray" ]] || { [[ "$ray_mode" == "auto" ]] && (( NNODES > 1 )); }; then
-        use_ray=1
+    if [[ "$WM_RUNTIME_PROFILE" != "swift" ]]; then
+        if [[ "$ray_mode" == "ray" ]] || { [[ "$ray_mode" == "auto" ]] && (( NNODES > 1 )); }; then
+            use_ray=1
+        fi
     fi
+    export NNODES NODE_RANK NPROC_PER_NODE="${GPUS_PER_NODE}" MASTER_ADDR="${MASTER_IP}" MASTER_PORT
 
     log "cwd=$PWD runtime_profile=$WM_RUNTIME_PROFILE nodes=$NNODES rank=$NODE_RANK gpus_per_node=$GPUS_PER_NODE ray=$use_ray master=$RAY_ADDRESS"
 
@@ -232,11 +241,14 @@ main() {
         scheduler_type=ray
     fi
 
-    local -a extra_cluster_args=(
-        "cluster.n_nodes=${NNODES}"
-        "cluster.n_gpus_per_node=${GPUS_PER_NODE}"
-        "scheduler.type=${scheduler_type}"
-    )
+    local -a extra_cluster_args=()
+    if [[ "$WM_RUNTIME_PROFILE" == "areal" ]]; then
+        extra_cluster_args=(
+            "cluster.n_nodes=${NNODES}"
+            "cluster.n_gpus_per_node=${GPUS_PER_NODE}"
+            "scheduler.type=${scheduler_type}"
+        )
+    fi
 
     if (( dry_run == 1 )); then
         local py_bin="/usr/bin/python3"
@@ -257,16 +269,23 @@ main() {
         for arg in "${rl_args[@]}"; do
             if [[ "$arg" == "--" ]]; then has_sep=1; break; fi
         done
-        if (( has_sep == 1 )); then
+        if (( ${#extra_cluster_args[@]} == 0 )); then
+            exec "$py_bin" -m wmllm.trainer.rl "${rl_args[@]}"
+        elif (( has_sep == 1 )); then
             exec "$py_bin" -m wmllm.trainer.rl "${rl_args[@]}" "${extra_cluster_args[@]}"
         else
             exec "$py_bin" -m wmllm.trainer.rl "${rl_args[@]}" -- "${extra_cluster_args[@]}"
         fi
     fi
 
-    wm_stage_areal_local
-    [[ -x "$WM_VENV/bin/python" && -f "$WM_VENV/.wm-ready" ]] ||
-        fail "RL environment is not ready: $WM_VENV. Run bash $WM_ROOT/scripts/env/setup_areal_env.sh first."
+    if [[ "$WM_RUNTIME_PROFILE" == "areal" ]]; then
+        wm_stage_areal_local
+        [[ -x "$WM_VENV/bin/python" && -f "$WM_VENV/.wm-ready" ]] ||
+            fail "AReaL RL environment is not ready: $WM_VENV. Run bash $WM_ROOT/scripts/env/setup_areal_env.sh first."
+    else
+        [[ -x "$WM_VENV/bin/python" ]] ||
+            fail "Swift RL environment is not ready: $WM_VENV. Run bash $WM_ROOT/scripts/env/setup_swift_env.sh first."
+    fi
     wm_set_cuda_library_path
     export PATH="$WM_VENV/bin:$PATH"
     export NO_PROXY='*' no_proxy='*'
@@ -278,10 +297,12 @@ main() {
         if [[ "$arg" == "--" ]]; then has_sep=1; break; fi
     done
     local -a train_cmd=("$WM_VENV/bin/python" -m wmllm.trainer.rl "${rl_args[@]}")
-    if (( has_sep == 0 )); then
-        train_cmd+=(--)
+    if (( ${#extra_cluster_args[@]} > 0 )); then
+        if (( has_sep == 0 )); then
+            train_cmd+=(--)
+        fi
+        train_cmd+=("${extra_cluster_args[@]}")
     fi
-    train_cmd+=("${extra_cluster_args[@]}")
 
     if (( use_ray == 0 )); then
         exec "${train_cmd[@]}"

@@ -3,7 +3,7 @@ rl_backend: areal
 
 env:
   backend: robotwin
-  verifier: staged_pick_place
+  verifier: terminal_binary
   task_manifest: null
 
 protocol:
@@ -17,7 +17,7 @@ context:
   keep_images_for_last_k_turns: 1
 
 reward:
-  mode: hybrid
+  mode: terminal_binary
 
 areal:
   experiment_name: wmllm-robotwin-smoke

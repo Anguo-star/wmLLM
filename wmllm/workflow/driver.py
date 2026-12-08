@@ -170,10 +170,15 @@ class AsyncEpisodeDriver:
                 ),
             )
 
+            frame_dicts = (
+                self.sink.persist_frames(ep_id, turn_idx, obs.frames)
+                if self.sink is not None
+                else tuple(frame.to_metadata_dict() for frame in obs.frames)
+            )
             turn_record = TurnRecord(
                 turn_index=turn_idx,
                 user_text=user_text,
-                frames=tuple(frame.to_metadata_dict() for frame in obs.frames),
+                frames=frame_dicts,
                 raw_response=model_turn.text,
                 parse_error=parse_error,
                 action=action,
@@ -182,7 +187,11 @@ class AsyncEpisodeDriver:
                 feedback=outcome.feedback,
                 verify=verify,
                 turn_reward=turn_reward,
-                metadata={"output_tokens": model_turn.output_tokens},
+                metadata={
+                    "output_tokens": model_turn.output_tokens,
+                    "intervened": outcome.intervened,
+                    "info": dict(outcome.info),
+                },
             )
             turns.append(turn_record)
             transitions.append(
@@ -211,7 +220,11 @@ class AsyncEpisodeDriver:
             total_reward=round(sum(t.reward for t in transitions), 6),
             terminated=terminated,
             truncated=truncated,
-            metadata={**dict(metadata or {}), "aborted": aborted},
+            metadata={
+                **dict(metadata or {}),
+                "aborted": aborted,
+                "system_prompt": system_prompt,
+            },
         )
         if self.sink is not None and not aborted:
             self.sink.write(record)

@@ -384,3 +384,15 @@ export WM_RUNTIME=/opt/huawei/explorer-env/dataset/ag_data/wm_runtime
 `--video-python` 默认使用当前解释器；分离环境时复用已有 Swift 的 PyAV，不重复安装。输出目录须新建。本条边界 253 / 255 / 257 / 259，共 16 张实录图片；三段结束画面嵌入统一 HTML，证据在 `reports/experiments/fineart_step_evidence.jsonl`。没有调用大模型补标。
 
 此窗口原始 `FineART.action[t] == observation.state[t+1]`，两列都是 14 维位置坐标；action 不是增量。生成方向与独立传感器来源尚未确认，不能用相等证明实机零误差。画面可标注示教场景变化，但不同的新动作没有这条示教的反事实 GT。
+
+## 闭环失败/接管纠错轨迹回收
+
+[`extract_recovery_trajectories.py`](extract_recovery_trajectories.py) 从闭环评测（`sim_closed_loop.py --save-frames`）、`AReaL-v2` 在线 RL rollout 或真机人工接管日志（`TrajectorySink` JSONL）中，自动筛出**“发生越界/报错/人工接管/未来预演重规划 → 后续成功恢复完成任务”**的回合，并导出可直接挂入 SFT `datasets: [{name: chat_files, ...}]` 混训的多模态样本：
+
+```bash
+python3 tools/data/extract_recovery_trajectories.py \
+  --inputs /path/to/trajectories.jsonl \
+  --out-dir /tmp/recovery_flywheel
+```
+
+输出 `recovery_episodes.jsonl`（完整恢复回合）、`recovery_sft_chat.jsonl`（`messages + images` 训练样本）与分类统计 `recovery_stats.json`。

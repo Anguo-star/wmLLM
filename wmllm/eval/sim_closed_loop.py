@@ -108,19 +108,28 @@ def run_agent_episode(
         turn_meta: dict[str, Any] = {
             "latency_ms": latency_ms,
             "intervened": outcome.intervened,
+            "info": dict(outcome.info),
         }
+        rendered_user_text = task.instruction
         if chunk is not None:
             turn_meta["action_space"] = chunk.space.value
             turn_meta["horizon"] = chunk.horizon
+            if isinstance(chunk.metadata.get("user_text"), str):
+                rendered_user_text = chunk.metadata["user_text"]
             for k in ("agent_mode", "repaired", "lookahead_trials", "future_prediction", "world_state"):
                 if k in chunk.metadata:
                     turn_meta[k] = chunk.metadata[k]
 
+        frame_dicts = (
+            sink.persist_frames(ep_id, turn_idx, obs.frames)
+            if sink is not None
+            else tuple(f.to_metadata_dict() for f in obs.frames)
+        )
         turns.append(
             TurnRecord(
                 turn_index=turn_idx,
-                user_text=task.instruction,
-                frames=tuple(f.to_metadata_dict() for f in obs.frames),
+                user_text=rendered_user_text,
+                frames=frame_dicts,
                 raw_response=raw_response,
                 parse_error=parse_error,
                 action=chunk.batch if chunk is not None else None,
@@ -146,6 +155,16 @@ def run_agent_episode(
     if not terminated and not truncated and len(turns) >= max_turns:
         truncated = True
 
+    ep_meta: dict[str, Any] = {"agent_name": agent.name, "env_name": env.name}
+    agent_proto = getattr(agent, "protocol", None)
+    agent_think = getattr(agent, "think_mode", None)
+    if agent_proto is not None and callable(getattr(agent_proto, "render_system", None)):
+        ep_meta["system_prompt"] = (
+            agent_proto.render_system(think_mode=agent_think)
+            if agent_think is not None
+            else agent_proto.render_system()
+        )
+
     record = EpisodeRecord(
         episode_id=ep_id,
         task=task,
@@ -155,7 +174,7 @@ def run_agent_episode(
         total_reward=0.0,
         terminated=terminated,
         truncated=truncated,
-        metadata={"agent_name": agent.name, "env_name": env.name},
+        metadata=ep_meta,
     )
     if sink is not None:
         sink.write(record)
@@ -302,6 +321,7 @@ def evaluate_sim_closed_loop(
     tasks: Sequence[TaskSpec],
     max_turns: int = 20,
     use_guard: bool = True,
+    save_frames: bool = False,
     out_dir: str | Path | None = None,
 ) -> tuple[dict[str, Any], list[EpisodeRecord]]:
     active_env: EnvBackend = EnvGuard(env) if use_guard and not isinstance(env, EnvGuard) else env
@@ -309,7 +329,7 @@ def evaluate_sim_closed_loop(
     sink: TrajectorySink | None = None
     if out_path is not None:
         out_path.mkdir(parents=True, exist_ok=True)
-        sink = TrajectorySink(out_path / "trajectories.jsonl")
+        sink = TrajectorySink(out_path / "trajectories.jsonl", save_frames=save_frames)
 
     records: list[EpisodeRecord] = []
     try:
@@ -355,6 +375,7 @@ def build_argparser(prog: str | None = None) -> argparse.ArgumentParser:
     p.add_argument("--seed-start", type=int, default=100000)
     p.add_argument("--max-turns", type=int, default=15)
     p.add_argument("--no-guard", action="store_true", help="Disable EnvGuard wrapper")
+    p.add_argument("--save-frames", action="store_true", help="Save per-turn camera frames for SFT recovery mining")
 
     p.add_argument("--agent", type=str, default="vlm", help="Agent backend: vlm, sglang, lawam, openpi, all_wait")
     p.add_argument("--base-url", type=str, default="http://127.0.0.1:30000/v1")
@@ -409,6 +430,7 @@ def main(argv: list[str] | None = None, *, prog: str | None = None) -> int:
             tasks=task_specs,
             max_turns=args.max_turns,
             use_guard=not args.no_guard,
+            save_frames=args.save_frames,
             out_dir=args.out_dir,
         )
     finally:

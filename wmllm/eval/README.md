@@ -1,13 +1,18 @@
-# `wmllm/eval/` · 模型评测模块
+# `wmllm/eval/` · 客观定量评测模块
 
-对训练好的模型或基座模型做**客观定量评测**（输入与 SFT/RL 完全一致，不依赖 PyTorch；RL 训练奖励请用 [`wmllm/reward/`](../reward/README.md)）。
+一句话定位：**`wmLLM` 的纯客观物理与闭环能力标尺**——输入渲染与 SFT/RL 100% 同源，但**只汇报零主观权重的业界通用物理误差与真实闭环成功率**（零 PyTorch 依赖；RL 训练打分请用 [`wmllm/reward/`](../reward/README.md)）。
 
-| 文件 | 作用 |
+```text
+待测模型 / 服务 ──┬──► fineart-offline (真机留出集开环) ──► 毫米/角度 ADE·FDE + 夹爪 F1 + 离线单文件 badcases.html
+                  └──► sim-closed-loop (RoboTwin/远程闭环) ──► 真实任务成功率 + 报错自纠恢复率 + trajectories.jsonl
+```
+
+| 文件 | 一句话职责 |
 | --- | --- |
-| [`client.py`](client.py) | 推理客户端兼容导出（实现位于 [`wmllm/agent/backends/openai_api.py`](../agent/backends/openai_api.py)） |
-| [`fineart_offline.py`](fineart_offline.py) | FineART 真机数据离线开环动作物理误差评测与单文件 `badcases.html` 生成 |
-| [`sim_closed_loop.py`](sim_closed_loop.py) | 仿真与远程环境（`RoboTwin 2.0` / `Mock` / `Remote`）多轮闭环任务执行与客观成功率评测 |
-| [`__main__.py`](__main__.py) | 统一命令行入口 `python -m wmllm.eval <fineart-offline \| sim-closed-loop>` |
+| [`client.py`](client.py) | **推理客户端兼容导出**：底层统一复用 [`wmllm/agent/backends/openai_api.py`](../agent/backends/openai_api.py)。 |
+| [`fineart_offline.py`](fineart_offline.py) | **真机离线动作评测**：并发测量双臂三维位移、`SO(3)` 旋转、夹爪轨迹误差并生成可视化 `badcases.html`。 |
+| [`sim_closed_loop.py`](sim_closed_loop.py) | **仿真与远程闭环评测**：驱动任意 Agent（含外部 `LaWAM/OpenPI`）在 `RoboTwin 2.0` 等环境测真实闭环成功率。 |
+| [`__main__.py`](__main__.py) | **统一命令行入口**：`python -m wmllm.eval <fineart-offline \| sim-closed-loop>`。 |
 
 ## 1. 怎么执行
 

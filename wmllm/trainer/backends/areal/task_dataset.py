@@ -11,6 +11,25 @@ from wmllm.api.types import TaskSpec
 
 def default_smoke_tasks(env_name: str = "mock") -> list[dict[str, Any]]:
     """Minimal built-in task list so smoke runs work without external manifests."""
+    if env_name == "robotwin":
+        return [
+            TaskSpec(
+                task_id="click_bell",
+                instruction="click bell",
+                env_name="robotwin",
+                seed=100000,
+                layout_index=0,
+                init_kwargs={"task_name": "click_bell", "task_config": "demo_clean", "step_lim": 60},
+            ).to_dict(),
+            TaskSpec(
+                task_id="click_bell",
+                instruction="click bell",
+                env_name="robotwin",
+                seed=100001,
+                layout_index=1,
+                init_kwargs={"task_name": "click_bell", "task_config": "demo_clean", "step_lim": 60},
+            ).to_dict(),
+        ]
     return [
         TaskSpec(
             task_id="pick_place_smoke_0",

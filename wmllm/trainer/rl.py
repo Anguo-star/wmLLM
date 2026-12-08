@@ -176,9 +176,12 @@ def print_recipe_runtime(argv: list[str], base_env: dict[str, str]) -> int:
     backend_name, recipe_path = resolve_recipe_path(env, wm_root)
     recipe, _ = load_yaml_recipe(recipe_path)
     backend = get_rl_backend(backend_name)
-    areal_dir = env.get("AREAL_DIR") or str(recipe.get("areal_dir") or "")
+    if backend_name == "swift":
+        ext_dir = env.get("SWIFT_DIR") or str(recipe.get("swift_dir") or "")
+    else:
+        ext_dir = env.get("AREAL_DIR") or str(recipe.get("areal_dir") or "")
     print(backend.runtime_profile)
-    print(areal_dir)
+    print(ext_dir)
     return 0
 
 
