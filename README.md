@@ -6,6 +6,8 @@
 
 - **[主方案 Roadmap HTML](reports/nanoastra_fineart_semantic_world_model_roadmap.html)** · **[在线预览](https://htmlpreview.github.io/?https://github.com/Anguo-star/wmLLM/blob/main/reports/nanoastra_fineart_semantic_world_model_roadmap.html)**：快慢思考闭环、FineART / AGP 数据构造、来源清单与 prompt 输入输出示例。
 - **[阶段性技术研判 HTML](reports/fineart_state_action_gap_and_data_flywheel.html)** · **[在线预览](https://htmlpreview.github.io/?https://github.com/Anguo-star/wmLLM/blob/main/reports/fineart_state_action_gap_and_data_flywheel.html)**：FineART 上 GPT 能力边界实测、决策点漂移、MotorMind / Vesta / nanoAstra / Neso-RL 对照与自有数据飞轮分工。
+- **[混合可验证 RL 方案 HTML](reports/hybrid_verifiable_rl_design.html)** · **[在线预览](https://htmlpreview.github.io/?https://github.com/Anguo-star/wmLLM/blob/main/reports/hybrid_verifiable_rl_design.html)**：轨道 A（类数学/代码离线 RLVR）+ 轨道 B（可执行物理仿真闭环）双轨设计、确定性奖励与 `AReaL-v2` 异步混训路线。
+- **[语义状态打标与反事实数据规范 HTML](reports/semantic_state_and_counterfactual_data_design.html)** · **[在线预览](https://htmlpreview.github.io/?https://github.com/Anguo-star/wmLLM/blob/main/reports/semantic_state_and_counterfactual_data_design.html)**：真机状态描述打标与仿真复现反事实分叉的统一 `world_state_v1` Schema、防视觉域捷径对比分叉、伪决策点清洗与慢思考 SFT 编译契约。
 - **[历史归档：通用 WorldModel / Predictor 调研](reports/world_model_predictor_survey.html)** · [容量核验与重建说明](reports/world_model_predictor_survey.md)。
 
 ## 仓库目录总览（四层正交结构）

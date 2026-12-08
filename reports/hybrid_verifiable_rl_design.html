@@ -1,0 +1,285 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>wmLLM 混合可验证 RL 方案 · 离线 RLVR 与物理仿真闭环</title>
+<meta name="description" content="wmLLM 强化学习环境与训练框架设计：轨道 A 离线可验证 RLVR、轨道 B 可执行物理仿真闭环、轨道 C 学习型校验边界、env_runtime 与 AReaL-v2 双轨异步混训架构。">
+<style>
+:root{--ink:#102a43;--muted:#526579;--accent:#087e80;--line:#dbe4ec;--paper:#fff;--bg:#f2f6f9;--slow:#7259a5;--warn:#a85712;--warn-bg:#fdf6ee;--good:#156947;--good-bg:#edf8f2}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;scroll-padding-top:80px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.75 system-ui,-apple-system,"Noto Sans CJK SC","Microsoft YaHei",sans-serif}
+a{color:var(--accent);text-decoration-thickness:1px;text-underline-offset:3px}
+a:hover{color:#094a60}
+header,main,footer{max-width:1240px;margin:auto;padding:0 36px}
+header{padding-top:54px;padding-bottom:28px}
+.eyebrow{font-size:12px;font-weight:700;letter-spacing:.15em;color:var(--accent)}
+h1{font-size:clamp(27px,3.8vw,40px);letter-spacing:-.035em;line-height:1.22;margin:12px 0 16px}
+h2{font-size:25px;line-height:1.4;margin:0 0 18px}
+h3{font-size:18px;margin:20px 0 10px}
+p{margin:12px 0}
+ul,ol{margin:10px 0 14px;padding-left:22px}
+li{margin:6px 0}
+.lead{max-width:940px;color:var(--muted);font-size:17px}
+.meta{display:flex;flex-wrap:wrap;gap:16px;color:var(--muted);font-size:13px;margin-top:14px}
+#sidenav{position:sticky;top:0;z-index:3;background:#f2f6f9f5;border-bottom:1px solid var(--line);backdrop-filter:blur(10px)}
+.nav-inner{max-width:1240px;margin:auto;padding:12px 36px;display:flex;gap:24px;overflow-x:auto;white-space:nowrap}
+#sidenav a{font-size:14px;color:var(--ink);text-decoration:none}
+#sidenav span{color:var(--accent);margin-right:7px;font-variant-numeric:tabular-nums}
+main>section{margin:28px 0;padding:30px;background:var(--paper);border:1px solid var(--line);border-radius:16px;scroll-margin-top:18px}
+.section-no{color:var(--accent);font-size:13px;letter-spacing:.12em;display:block;margin-bottom:8px}
+.note{color:var(--muted);font-size:14px}
+.key{padding:16px 20px;background:#f2f6fa;border-left:3px solid var(--accent);border-radius:0 8px 8px 0;margin:18px 0}
+.key.warn{background:var(--warn-bg);border-left-color:var(--warn)}
+.grid-2{display:grid;grid-template-columns:1fr 1fr;gap:20px;margin:18px 0}
+.grid-3{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin:18px 0}
+.card{padding:20px 22px;background:#edf8f6;border-top:3px solid var(--accent);border-radius:8px}
+.card.slow{background:#f4f1fa;border-color:var(--slow)}
+.card.warn{background:var(--warn-bg);border-color:var(--warn)}
+.card.good{background:var(--good-bg);border-color:var(--good)}
+.card h3{margin-top:0}
+.card p:last-child,.card ul:last-child{margin-bottom:0}
+.pill{display:inline-block;padding:2px 9px;border-radius:999px;font-size:12px;font-weight:600;vertical-align:middle}
+.pill.good{background:#d7f0e3;color:var(--good)}
+.pill.warn{background:#f8e2c9;color:var(--warn)}
+.pill.info{background:#d9eff0;color:#075e60}
+.pill.slow{background:#e7e0f5;color:#4f3a80}
+.table-wrap{overflow-x:auto;margin:18px 0}
+table{border-collapse:collapse;width:100%;text-align:left;font-size:14px}
+th{background:#eef4f7;color:var(--muted);font-weight:600}
+td,th{padding:12px 14px;vertical-align:top;border-bottom:1px solid var(--line)}
+td:first-child{font-weight:650;white-space:nowrap}
+td a{overflow-wrap:anywhere}
+.pipeline{display:grid;grid-template-columns:repeat(3,1fr);gap:15px;margin:18px 0}
+.pipeline>div{padding:18px;border:1px solid var(--line);border-radius:8px;background:#fbfdff}
+.pipeline b{color:var(--accent);display:block;margin-bottom:6px}
+.pipeline p{font-size:14px;margin:6px 0 0}
+code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:.91em;background:#eef4f7;padding:1px 5px;border-radius:4px}
+pre{background:#102a43;color:#e6f1f5;padding:16px 18px;border-radius:10px;overflow-x:auto;font:13.5px/1.6 ui-monospace,SFMono-Regular,Consolas,monospace}
+pre code{background:transparent;padding:0;color:inherit}
+footer{padding-top:0;padding-bottom:36px;font-size:13px;color:var(--muted)}
+footer p{margin:8px 0}
+@media(max-width:760px){
+header,main,footer{padding-left:18px;padding-right:18px}
+header{padding-top:28px}
+.nav-inner{padding:12px 18px;gap:18px}
+main>section{padding:20px 16px;margin:20px 0}
+.grid-2,.grid-3,.pipeline{grid-template-columns:1fr}
+h2{font-size:22px}
+td,th{padding:10px 11px}
+table{min-width:620px}
+}
+@media screen and (min-width:1000px){
+body{padding-left:230px}
+header,main,footer{max-width:1280px;padding-left:32px;padding-right:32px}
+#sidenav{position:fixed;inset:0 auto 0 0;width:230px;height:100vh;border-bottom:0;border-right:1px solid var(--line);background:#edf3f7;overflow-y:auto;backdrop-filter:none}
+.nav-inner{display:flex;flex-direction:column;gap:8px;padding:48px 20px;overflow:visible;white-space:normal}
+.nav-inner::before{content:"RL 方案目录";font-size:12px;font-weight:700;letter-spacing:.12em;color:var(--muted);padding:0 12px 16px}
+#sidenav a{display:block;padding:10px 12px;border-radius:8px;line-height:1.45}
+#sidenav a:hover,#sidenav a:focus-visible{background:#dcebea;color:#075e60}
+html{scroll-padding-top:24px}
+}
+@media print{
+body{background:white;padding-left:0;font-size:11pt}
+#sidenav{display:none}
+header,main,footer{max-width:none;padding-left:0;padding-right:0}
+main>section{border:0;border-radius:0;padding:10px 0;margin:16px 0}
+.card,.pipeline>div,.key{break-inside:avoid}
+table{min-width:0}
+a{color:inherit}
+}
+</style></head>
+<body>
+<header>
+<div class="eyebrow">WMLLM · HYBRID VERIFIABLE RL DESIGN</div>
+<h1>混合可验证 RL 方案：离线 RLVR 与物理仿真闭环</h1>
+<p class="lead">面向语言原生具身世界模型（Semantic World Model + Action Reasoner）的强化学习环境与训练架构。将高吞吐、零 Sim2Real 鸿沟的<strong>轨道 A（类数学/代码离线 RLVR）</strong>与提供真实物理因果反馈的<strong>轨道 B（可执行物理仿真闭环）</strong>统一在同一套 <code>env_runtime</code> 与 <code>AReaL-v2</code> 异步训练管线下，按阶段平滑推进。</p>
+<div class="meta">
+<span>RL 设计定稿 · 2026-12-07</span>
+<span>主方案：<a href="nanoastra_fineart_semantic_world_model_roadmap.html">LLM 统一操控 · 快慢思考 ↗</a></span>
+<span>上游研判：<a href="fineart_state_action_gap_and_data_flywheel.html">状态/动作边界与数据飞轮 ↗</a></span>
+<span>慢思考数据：<a href="semantic_state_and_counterfactual_data_design.html">状态打标与仿真反事实规范 ↗</a></span>
+<span>运行时底座：<a href="../env_runtime/README.md"><code>env_runtime/</code> ↗</a></span>
+</div>
+</header>
+
+<nav id="sidenav" aria-label="RL 方案目录"><div class="nav-inner">
+<a href="#thesis"><span>01</span>核心立论：为何混合</a>
+<a href="#track-a"><span>02</span>轨道 A · 离线 RLVR</a>
+<a href="#track-b"><span>03</span>轨道 B · 物理仿真闭环</a>
+<a href="#architecture"><span>04</span>双轨统一架构与配比</a>
+<a href="#execution"><span>05</span>落地入口与阶段里程碑</a>
+</div></nav>
+
+<main>
+<section id="thesis">
+<span class="section-no">01 / CORE THESIS</span>
+<h2>核心立论：具身 RL 不能只靠单一环境形态</h2>
+<p><code>wmLLM</code> 同时承担两项本质不同的能力：一是<strong>真机视觉域中的状态/空间理解与定量动作精度</strong>，二是<strong>执行走偏后的闭环物理纠错与多解探索</strong>。单纯模仿数学/代码离线判分，或单纯依赖物理仿真器，各自都有不可回避的硬边界：</p>
+
+<div class="table-wrap">
+<table>
+<thead>
+<tr><th>环境轨道</th><th>交互形态</th><th>验证器机制</th><th>不可替代的收益</th><th>核心短板与边界</th></tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>轨道 A · 离线可验证 RLVR</strong><br><span class="pill good">类数学 / 代码 · 优先启动</span></td>
+<td>单轮（<code>max_turns=1</code>），零仿真器依赖，直接消费 FineART / DROID / 自采真机与 3D 几何数据</td>
+<td>纯 Python 确定性 verifier：协议格式、运动学硬约束（夹爪行程、步数、安全限幅）、位移/旋转/夹爪误差连续核函数、阶段进度与空间几何真值</td>
+<td>吞吐极高、<strong>零 Sim2Real 视觉鸿沟</strong>；低成本校准定量数值与格式稳定性，并在后续混训中锚定真机视觉泛化、防止仿真过拟合</td>
+<td>开环监督，无法为走偏动作生成反事实新画面，学不到真正的 OOD 闭环自救</td>
+</tr>
+<tr>
+<td><strong>轨道 B · 可执行物理仿真 RL</strong><br><span class="pill info">类代码沙箱单测 · 第二阶段</span></td>
+<td>多轮闭环（<code>max_turns=K</code>），通过 <code>subprocess_rpc</code> 隔离接入任意物理引擎（RoboTwin / LIBERO / ManiSkill / IsaacSim）</td>
+<td>特权状态分阶段进度差分（<code>StagedProgressVerifier</code>，净进度守恒防晃动刷分）+ 终局 <code>check_success()</code> 0/1 校验</td>
+<td>提供真实物理因果反馈：训练 <strong>夹空撤回→重对准→二次抓取</strong> 的闭环纠错，支持多解等价探索，并产出真机极难采集的失败-恢复飞轮轨迹</td>
+<td>物理步进 + 渲染吞吐低（单条轨迹成本约为轨道 A 的 10×~50×），且存在视觉/动力学 Sim2Real gap</td>
+</tr>
+<tr>
+<td><strong>轨道 C · 学习型 Verifier</strong><br><span class="pill warn">中后期辅助 · 不单独训 RL</span></td>
+<td>视频/隐空间世界模型或高准确率 Outcome/Progress 判别器对真机 rollout 评分</td>
+<td>与硬规则 verifier 联合加权，或仅用于离线候选排序、Rejection Sampling 过滤</td>
+<td>填补真机离线探索缺少物理引擎特权状态的空白</td>
+<td>早期单独充当 RL 奖励极易触发 reward hacking，不作为主奖励来源</td>
+</tr>
+</tbody>
+</table>
+</div>
+
+<div class="key">
+<strong>关键原则（与具体仿真器解耦）：</strong>轨道 B 的核心需求是“可独立进程调用的物理执行与特权校验沙箱”，<strong>不绑定任何特定仿真仓库或算法分支</strong>（例如本地恰好预装了 <code>RoboTwin_lawam</code> 环境仅用于现成验证，后续替换为纯版 RoboTwin、LIBERO、ManiSkill 或 IsaacSim 只需新增一个 JSON-RPC worker，上层训练零改动）。
+</div>
+</section>
+
+<section id="track-a">
+<span class="section-no">02 / TRACK A · OFFLINE DETERMINISTIC RLVR</span>
+<h2>轨道 A：类数学 / 代码的离线可验证 RLVR（当前首发）</h2>
+<p>先从轨道 A 起步，可以在<strong>零仿真器适配成本</strong>的前提下，直接基于本地已验证的 FineART FAST 真机四视角数据，在 8×H800 上跑通 <code>AReaL-v2</code> + SGLang 多模态 rollout + GRPO 梯度更新的完整闭环。</p>
+
+<div class="grid-2">
+<div class="card good">
+<h3><span class="pill good">已实现</span> FineART 动作与状态 RLVR（<code>offline_fineart</code>）</h3>
+<ul>
+<li><strong>输入完全对齐 SFT</strong>：复用 <code>dataset/fineart_fast.py</code> 与分片同级 <code>system_prompt.txt</code>，确保四视角顺序、坐标系、单位（<code>cm</code>/<code>mm</code>）与 <code>ee_delta_mm_deg_v3</code> 协议字节级一致。</li>
+<li><strong>多维确定性评分（总分严格落于 <code>[0, 1]</code>）</strong>：
+  <ul>
+  <li><code>position_score</code>（0.40）：融合首步位移与累计净位移的 L2 误差核函数 <code>exp(-err_mm / 15.0)</code>，兼顾即时执行方向与多步总位移（对不同 knot 切分鲁棒）；</li>
+  <li><code>gripper_score</code>（0.20）：夹爪增量幅值精度 + 开/合/保持三态符号精确匹配；</li>
+  <li><code>rotation_score</code>（0.15）：首步与累计欧拉角误差核函数 <code>exp(-err_deg / 8.0)</code>；</li>
+  <li><code>activity_score</code>（0.10）：双臂主动运动 vs <code>wait</code> 静止一致性，防止误动空闲臂；</li>
+  <li><code>step_count_score</code>（0.10）：步数长度匹配 <code>exp(-|ΔN| / 1.5)</code>；</li>
+  <li><code>safety_score</code>（0.05 + 越界折半惩罚）：逐步累加验证双臂夹爪行程不超出 <code>[0, 44] mm</code> 物理限位；</li>
+  <li><code>progress_text</code>（GT 非空时占 10%）：子任务语义进度的 token F1 校验。</li>
+  </ul>
+</li>
+<li><strong>GRPO 组方差保障</strong>：默认采用 <code>reward.mode=progress_delta</code>（连续可验证分，解析失败给 <code>-0.1</code> 罚分），模型冷启动尚未达到严格 10mm 终局阈值时仍具清晰组内梯度信号；收敛后可切 <code>hybrid</code> 或 <code>terminal_binary</code> 强化精确收敛。</li>
+</ul>
+</div>
+<div class="card slow">
+<h3><span class="pill slow">可扩展</span> 轨道 A 后续可无痛追加的离线任务族</h3>
+<ul>
+<li><strong>3D 空间定量 QA-RLVR</strong>：由真机/仿真 3D 物体位姿与深度自动出题（距离、方位、遮挡、碰撞预判），答案由几何公式确定性算出，直接补齐空间数值短板。</li>
+<li><strong>关键转折与阶段切换 RLVR</strong>：输入前后帧或轨迹片段，判断物体接触/抬起/放置/失败事件边界，直接用轨迹真值标签确定性判分。</li>
+<li><strong>事后核验 / 事前预判结构化 RLVR</strong>：针对经人工盲审清洗后的 <code>COMPARE / PREDICT</code> 样本，按结构化 JSON 字段精确匹配计分。</li>
+</ul>
+</div>
+</div>
+</section>
+
+<section id="track-b">
+<span class="section-no">03 / TRACK B · EXECUTABLE PHYSICS SIM RL</span>
+<h2>轨道 B：可执行物理仿真闭环 RL（第二阶段接入）</h2>
+<p>当轨道 A 跑通且动作数值与协议稳定性达标后，接入物理仿真闭环，重点解决离线数据永远学不到的<strong>分布外纠错（OOD Recovery）</strong>与<strong>多解探索</strong>。</p>
+
+<div class="pipeline">
+<div>
+<b>1. 进程级隔离桥（<code>subprocess_rpc</code>）</b>
+<p>仿真器运行在各自独立的 Python/CUDA 环境中，通过 stdin/stdout JSON-RPC 仅暴露 <code>reset / step / close</code> 三个原语，带单步超时熔断，彻底杜绝 SAPIEN / MuJoCo / Isaac 依赖污染训练环境。</p>
+</div>
+<div>
+<b>2. 防刷分特权校验（<code>StagedProgressVerifier</code>）</b>
+<p>参考 Neso-RL，在策略不可见的特权物理状态上定义单调阶段权重（如接近 0.2 / 抓稳 0.2 / 抬起 0.2 / 放置 0.4），按相邻轮净差分计分，来回晃动净收益严格归零；同时保留 Fast-RUA 风格的终局 0/1 模式。</p>
+</div>
+<div>
+<b>3. 上下文预算与飞轮落盘</b>
+<p><code>ContextWindow</code> 固定只保留最近 <code>k</code> 轮图像与最近 <code>h</code> 轮反馈文本，避免长轨迹上下文爆炸；每条成功/自救轨迹经 <code>TrajectorySink</code> 写入 JSONL，直接反哺 SFT 与蒸馏飞轮。</p>
+</div>
+</div>
+</section>
+
+<section id="architecture">
+<span class="section-no">04 / UNIFIED ARCHITECTURE &amp; MIXING SCHEDULE</span>
+<h2>双轨统一架构与异步混训配比</h2>
+<p><code>wmLLM</code> 采用四层正交结构，使轨道 A 与轨道 B 共享完全一致的训练管线：</p>
+<ul>
+<li><strong>领域运行时（<code>env_runtime/</code>）</strong>：零 PyTorch / 零训练框架依赖。轨道 A（<code>offline_fineart</code>）与轨道 B（<code>subprocess_rpc</code>）实现同一个 <code>EnvBackend</code> + <code>Verifier</code> + <code>AsyncEpisodeDriver</code> 契约。</li>
+<li><strong>训练后端适配（<code>backends/{areal,swift,verl}/</code>）</strong>：当前主力为外部 <code>AReaL-v2</code>（SGLang 多模态异步推理 + FSDP / Megatron 训练），天然适合把“极快的 1-turn 离线 RLVR”与“较慢的多轮仿真 rollout”混合异步调度，最大化 H800 利用率。</li>
+</ul>
+
+<div class="table-wrap">
+<table>
+<thead>
+<tr><th>演进阶段</th><th>轨道 A（离线 RLVR）占比</th><th>轨道 B（物理仿真）占比</th><th>阶段目标与验收指标</th></tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Phase 2A（当前）</strong></td>
+<td><strong>100%</strong></td>
+<td>0%</td>
+<td>跑通 <code>Qwen3.5-9B</code> + <code>AReaL-v2</code> 8×H800 首条真实 GRPO 曲线；验证解析成功率、<code>pos_err_mm</code> / <code>grip_err_mm</code> 下降与奖励方差健康</td>
+</tr>
+<tr>
+<td><strong>Phase 2B</strong></td>
+<td>50% ~ 70%</td>
+<td>30% ~ 50%</td>
+<td>接入首个物理仿真器 worker（单任务短程 5~6 轮）；验证闭环成功率提升且 FineART 真机离线指标不退化</td>
+</tr>
+<tr>
+<td><strong>Phase 2C</strong></td>
+<td>动态配比 + 空间/状态 QA</td>
+<td>聚焦易错子任务 + 失败恢复</td>
+<td>打开 <code>SLOW_SHORT</code> 按需触发思考，通过 <code>TrajectorySink</code> 沉淀高质量失败-恢复轨迹反哺 SFT / 蒸馏</td>
+</tr>
+</tbody>
+</table>
+</div>
+</section>
+
+<section id="execution">
+<span class="section-no">05 / CODE ENTRYPOINTS &amp; SMOKE COMMANDS</span>
+<h2>落地入口与轨道 A 最小复现命令</h2>
+<div class="table-wrap">
+<table>
+<thead>
+<tr><th>组件</th><th>路径</th><th>职责</th></tr>
+</thead>
+<tbody>
+<tr><td>轨道 A 离线环境</td><td><a href="../env_runtime/backends/offline_fineart.py"><code>env_runtime/backends/offline_fineart.py</code></a></td><td>单轮 FineART 确定性运动学/数值/安全/进度评估与行转换</td></tr>
+<tr><td>轨道 A 验证器</td><td><a href="../env_runtime/verifier.py"><code>env_runtime/verifier.py</code></a></td><td><code>OfflineFineARTVerifier</code>（注册名 <code>offline_fineart</code>）</td></tr>
+<tr><td>Manifest 导出</td><td><a href="../tools/data/export_fineart_rlvr_manifest.py"><code>tools/data/export_fineart_rlvr_manifest.py</code></a></td><td>从已验证 FineART 分片采样导出 train/val RLVR JSONL</td></tr>
+<tr><td>AReaL-v2 工作流</td><td><a href="../backends/areal/workflow_vlm.py"><code>backends/areal/workflow_vlm.py</code></a></td><td>SGLang Qwen-VL 多图 rollout + <code>InteractionWithTokenLogpReward</code> 导出</td></tr>
+<tr><td>轨道 A 配方</td><td><a href="../configs/training/rl/fineart_rlvr_smoke.yaml"><code>configs/training/rl/fineart_rlvr_smoke.yaml</code></a></td><td>8×H800（4 卡 SGLang + 4 卡 FSDP）GRPO smoke 配方</td></tr>
+<tr><td>RL 启动入口</td><td><a href="../scripts/train/run_rl.sh"><code>scripts/train/run_rl.sh</code></a></td><td>单机 local / 多机 CCE Ray 统一启动器</td></tr>
+</tbody>
+</table>
+</div>
+
+<pre><code># 1. 从本地已验证 FineART 分片导出轨道 A 离线 RLVR manifest
+python tools/data/export_fineart_rlvr_manifest.py \
+  --out-dir /tmp/wmllm-track-a-smoke-data \
+  --train-samples 16 --val-samples 8 --require-progress
+
+# 2. 启动轨道 A 8xH800 AReaL-v2 GRPO smoke（加 --dry-run 可先检查命令）
+bash scripts/train/run_rl.sh \
+  --RL_CONFIG=configs/training/rl/fineart_rlvr_smoke.yaml \
+  --MODEL_DIR=/opt/huawei/explorer-env/dataset/ag_data/models/Qwen/Qwen3.5-9B \
+  --SAVE_DIR=/tmp/wmllm-track-a-smoke-out \
+  wm_task_manifest=/tmp/wmllm-track-a-smoke-data/train.jsonl \
+  wm_valid_task_manifest=/tmp/wmllm-track-a-smoke-data/val.jsonl</code></pre>
+</section>
+</main>
+
+<footer>
+<p>wmLLM 混合可验证 RL 方案文档 · 单文件离线可读 · <a href="nanoastra_fineart_semantic_world_model_roadmap.html">返回主方案 Roadmap ↗</a> · <a href="fineart_state_action_gap_and_data_flywheel.html">状态/动作边界与数据飞轮 ↗</a> · <a href="semantic_state_and_counterfactual_data_design.html">状态打标与反事实数据规范 ↗</a> · <a href="world_model_predictor_survey.html">独立 WorldModel / Predictor 调研 ↗</a></p>
+</footer>
+</body></html>

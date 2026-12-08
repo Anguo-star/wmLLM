@@ -1,0 +1,506 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>wmLLM 语义状态标注与反事实数据构造规范 · 慢思考 SFT 数据契约</title>
+<meta name="description" content="wmLLM 真机状态描述打标与仿真轨迹复现反事实分叉的统一数据规范：world_state_v1 草案 Schema、防视觉域捷径对比分叉规则、伪决策点清洗、特权状态确定性映射与慢思考多任务 SFT 编译契约。">
+<style>
+:root{--ink:#102a43;--muted:#526579;--accent:#087e80;--line:#dbe4ec;--paper:#fff;--bg:#f2f6f9;--slow:#7259a5;--warn:#a85712;--warn-bg:#fdf6ee;--good:#156947;--good-bg:#edf8f2}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;scroll-padding-top:80px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.75 system-ui,-apple-system,"Noto Sans CJK SC","Microsoft YaHei",sans-serif}
+a{color:var(--accent);text-decoration-thickness:1px;text-underline-offset:3px}
+a:hover{color:#094a60}
+header,main,footer{max-width:1240px;margin:auto;padding:0 36px}
+header{padding-top:54px;padding-bottom:28px}
+.eyebrow{font-size:12px;font-weight:700;letter-spacing:.15em;color:var(--accent)}
+h1{font-size:clamp(27px,3.8vw,40px);letter-spacing:-.035em;line-height:1.22;margin:12px 0 16px}
+h2{font-size:25px;line-height:1.4;margin:0 0 18px}
+h3{font-size:18px;margin:22px 0 10px}
+p{margin:12px 0}
+ul,ol{margin:10px 0 14px;padding-left:22px}
+li{margin:6px 0}
+.lead{max-width:960px;color:var(--muted);font-size:17px}
+.meta{display:flex;flex-wrap:wrap;gap:16px;color:var(--muted);font-size:13px;margin-top:14px}
+#sidenav{position:sticky;top:0;z-index:3;background:#f2f6f9f5;border-bottom:1px solid var(--line);backdrop-filter:blur(10px)}
+.nav-inner{max-width:1240px;margin:auto;padding:12px 36px;display:flex;gap:24px;overflow-x:auto;white-space:nowrap}
+#sidenav a{font-size:14px;color:var(--ink);text-decoration:none}
+#sidenav span{color:var(--accent);margin-right:7px;font-variant-numeric:tabular-nums}
+main>section{margin:28px 0;padding:30px;background:var(--paper);border:1px solid var(--line);border-radius:16px;scroll-margin-top:18px}
+.section-no{color:var(--accent);font-size:13px;letter-spacing:.12em;display:block;margin-bottom:8px}
+.note{color:var(--muted);font-size:14px}
+.key{padding:16px 20px;background:#f2f6fa;border-left:3px solid var(--accent);border-radius:0 8px 8px 0;margin:18px 0}
+.key.warn{background:var(--warn-bg);border-left-color:var(--warn)}
+.key.slow{background:#f4f1fa;border-left-color:var(--slow)}
+.grid-2{display:grid;grid-template-columns:1fr 1fr;gap:20px;margin:18px 0}
+.grid-3{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin:18px 0}
+.card{padding:20px 22px;background:#edf8f6;border-top:3px solid var(--accent);border-radius:8px}
+.card.slow{background:#f4f1fa;border-color:var(--slow)}
+.card.warn{background:var(--warn-bg);border-color:var(--warn)}
+.card.good{background:var(--good-bg);border-color:var(--good)}
+.card h3{margin-top:0}
+.card p:last-child,.card ul:last-child,.card ol:last-child{margin-bottom:0}
+.pill{display:inline-block;padding:2px 9px;border-radius:999px;font-size:12px;font-weight:600;vertical-align:middle}
+.pill.good{background:#d7f0e3;color:var(--good)}
+.pill.warn{background:#f8e2c9;color:var(--warn)}
+.pill.info{background:#d9eff0;color:#075e60}
+.pill.slow{background:#e7e0f5;color:#4f3a80}
+.table-wrap{overflow-x:auto;margin:18px 0}
+table{border-collapse:collapse;width:100%;text-align:left;font-size:14px}
+th{background:#eef4f7;color:var(--muted);font-weight:600}
+td,th{padding:12px 14px;vertical-align:top;border-bottom:1px solid var(--line)}
+td:first-child{font-weight:650;white-space:nowrap}
+td a{overflow-wrap:anywhere}
+.pipeline{display:grid;grid-template-columns:repeat(3,1fr);gap:15px;margin:18px 0}
+.pipeline>div{padding:18px;border:1px solid var(--line);border-radius:8px;background:#fbfdff}
+.pipeline b{color:var(--accent);display:block;margin-bottom:6px}
+.pipeline p{font-size:14px;margin:6px 0 0}
+.flow{padding:14px 18px;border:1px dashed #b9cdd9;border-radius:10px;background:#f8fbfd;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:13.5px;overflow-x:auto;margin:16px 0}
+code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:.91em;background:#eef4f7;padding:1px 5px;border-radius:4px}
+pre{background:#102a43;color:#e6f1f5;padding:16px 18px;border-radius:10px;overflow-x:auto;font:13.2px/1.58 ui-monospace,SFMono-Regular,Consolas,monospace;margin:14px 0}
+pre code{background:transparent;padding:0;color:inherit}
+footer{padding-top:0;padding-bottom:36px;font-size:13px;color:var(--muted)}
+footer p{margin:8px 0}
+@media(max-width:760px){
+header,main,footer{padding-left:18px;padding-right:18px}
+header{padding-top:28px}
+.nav-inner{padding:12px 18px;gap:18px}
+main>section{padding:20px 16px;margin:20px 0}
+.grid-2,.grid-3,.pipeline{grid-template-columns:1fr}
+h2{font-size:22px}
+td,th{padding:10px 11px}
+table{min-width:620px}
+}
+@media screen and (min-width:1000px){
+body{padding-left:230px}
+header,main,footer{max-width:1280px;padding-left:32px;padding-right:32px}
+#sidenav{position:fixed;inset:0 auto 0 0;width:230px;height:100vh;border-bottom:0;border-right:1px solid var(--line);background:#edf3f7;overflow-y:auto;backdrop-filter:none}
+.nav-inner{display:flex;flex-direction:column;gap:8px;padding:48px 20px;overflow:visible;white-space:normal}
+.nav-inner::before{content:"慢思考数据目录";font-size:12px;font-weight:700;letter-spacing:.12em;color:var(--muted);padding:0 12px 16px}
+#sidenav a{display:block;padding:10px 12px;border-radius:8px;line-height:1.45}
+#sidenav a:hover,#sidenav a:focus-visible{background:#dcebea;color:#075e60}
+html{scroll-padding-top:24px}
+}
+@media print{
+body{background:white;padding-left:0;font-size:11pt}
+#sidenav{display:none}
+header,main,footer{max-width:none;padding-left:0;padding-right:0}
+main>section{border:0;border-radius:0;padding:10px 0;margin:16px 0}
+.card,.pipeline>div,.key,pre{break-inside:avoid}
+table{min-width:0}
+a{color:inherit}
+}
+</style></head>
+<body>
+<header>
+<div class="eyebrow">WMLLM · SEMANTIC STATE &amp; COUNTERFACTUAL DATA CONTRACT</div>
+<h1>语义状态打标与仿真反事实数据构造规范</h1>
+<p class="lead">为慢思考 SFT（<code>DESCRIBE / COMPARE / PREDICT / SLOW ACT</code>）建立统一的数据协议。把<strong>真机 FineART 状态描述打标</strong>与<strong>仿真复现真机轨迹的反事实分叉</strong>收敛到同一套 <code>world_state_v1</code> Schema 与 <code>ee_delta_mm_deg_v3</code> 动作协议，杜绝视觉域捷径与未来帧泄露。</p>
+<div class="meta">
+<span>协议草案 · 2026-12-07</span>
+<span>主方案：<a href="nanoastra_fineart_semantic_world_model_roadmap.html">LLM 统一操控 · 快慢思考 ↗</a></span>
+<span>上游研判：<a href="fineart_state_action_gap_and_data_flywheel.html">状态/动作边界与数据飞轮 ↗</a></span>
+<span>关联 RL：<a href="hybrid_verifiable_rl_design.html">混合可验证 RL 方案 ↗</a></span>
+<span>上游导出：<a href="../tools/data/export_fineart_annotation_evidence.py"><code>export_fineart_annotation_evidence.py</code> ↗</a></span>
+</div>
+</header>
+
+<nav id="sidenav" aria-label="慢思考数据目录"><div class="nav-inner">
+<a href="#convergence"><span>01</span>双轨合流总览</a>
+<a href="#schema"><span>02</span>统一状态 Schema</a>
+<a href="#sim-counterfactual"><span>03</span>仿真复现与反事实规范</a>
+<a href="#real-labeling"><span>04</span>真机打标与边界清洗</a>
+<a href="#sft-compile"><span>05</span>慢思考 SFT 编译与防泄露</a>
+<a href="#milestones"><span>06</span>目录约定与验收里程碑</a>
+</div></nav>
+
+<main>
+<section id="convergence">
+<span class="section-no">01 / DUAL-STREAM CONVERGENCE</span>
+<h2>双轨合流：为什么真机打标与仿真反事实必须共用同一契约</h2>
+<p>慢思考世界模型的核心能力不是复述动作指令，而是根据当前画面与候选动作，准确推演<strong>（1）目标物体自身变化</strong>与<strong>（2）物体间 / 夹爪与物体关系改变</strong>，并在偏离预期时完成纠错。两条并行数据流正好互补各自的物理上限：</p>
+
+<div class="grid-2">
+<div class="card good">
+<h3><span class="pill good">数据流 A</span> 真机 FineART 状态描述打标</h3>
+<ul>
+<li><strong>上游输入</strong>：已验证 FAST 分片经 <a href="../tools/data/export_fineart_annotation_evidence.py"><code>export_fineart_annotation_evidence.py</code></a> 导出的 <code>before / action / after</code> 四视角实录证据。</li>
+<li><strong>核心价值</strong>：零 Sim2Real 视觉鸿沟；发挥强 VLM 定性因果与阶段切换优势，产出真机场景下的物体状态、关系变化，并清洗 FineART 原 subtask 漂移。</li>
+<li><strong>天然盲区</strong>：全部是示教成功的 on-policy 转移，<strong>没有同一状态下执行错误动作的反事实 GT</strong>。单靠该流训练 <code>PREDICT</code> 极易退化为“不管给什么动作都顺着任务目标猜成功”。</li>
+</ul>
+</div>
+<div class="card slow">
+<h3><span class="pill slow">数据流 B</span> 仿真复现轨迹 + 反事实分叉</h3>
+<ul>
+<li><strong>上游输入</strong>：基于 <a href="../configs/protocols/action/ee_delta_mm_deg_v3/fineart_trossen/geometry.lock.json"><code>geometry.lock.json</code></a> 的 URDF / 相机布局，在物理引擎中复现刚体任务真机轨迹，并在关键决策点分叉执行扰动/策略出错动作。</li>
+<li><strong>核心价值</strong>：提供真正因果可验证的反事实后果（夹空、碰倒、滑脱、错目标）与失败后修正恢复轨迹；特权物理状态可直接生成<strong>零幻觉金标准标签</strong>。</li>
+<li><strong>天然盲区</strong>：存在渲染与材质 Sim2Real 差异；若将仿真负样本直接与真机正样本裸混，会诱发严重的视觉域捷径。</li>
+</ul>
+</div>
+</div>
+
+<div class="flow">真机流 A：FAST verified shards → export_fineart_annotation_evidence.py → VLM 事后打标 + 盲审清洗 ──┐
+                                                                                              ├─► 统一中间记录 (world_state_v1) ─► 慢思考多任务 SFT 编译
+仿真流 B：刚体轨迹复现 (Nominal Replay Gate) → 同状态正/负/恢复分叉 → 特权物理状态直出 Schema ────────┘       (DESCRIBE / COMPARE / PREDICT / SLOW ACT)</div>
+
+<div class="key warn">
+<strong>第一原则（先定口径再放量）：</strong>两条线在启动批量生产前，必须锁定三项一致：<strong>（1）动作协议统一为 <code>ee_delta_mm_deg_v3</code></strong>（相同世界系、四视角顺序与 <code>cm/mm</code> 单位）；<strong>（2）状态与变化输出统一为下文 <code>world_state_v1</code> 草案</strong>；<strong>（3）仿真分叉强制同视觉域正负成对落盘</strong>。
+</div>
+</section>
+
+<section id="schema">
+<span class="section-no">02 / UNIFIED WORLD STATE SCHEMA (DRAFT v1)</span>
+<h2>统一状态描述与前后变化 Schema（<code>world_state_v1</code> 草案）</h2>
+<p>设计目标：<strong>结构紧凑（适合塞进慢思考短 <code>&lt;think&gt;</code>）、受控词表（真机 VLM 与仿真特权状态可同口径产出、可程序化评测）、显式不确定性（未知填 <code>null</code> 不编造）</strong>。为与 FineART 原始任务文本及 <a href="../dataset/fineart_fast.py"><code>dataset/fineart_fast.py</code></a> 英文 prompt 保持统一，<strong>建议训练字段值默认采用简洁英文</strong>（人工审阅界面可按需翻译，不混用中英文标签）。</p>
+
+<h3>2.1 统一中间证据 + 分支元数据（两条数据流共用的输入/落盘外壳）</h3>
+<p>完全向下兼容 <a href="../tools/data/export_fineart_annotation_evidence.py"><code>export_fineart_annotation_evidence.py</code></a> 当前输出（保留 <code>sample_id / episode_index / task / subtask / steps[]</code>），仅在顶层补充来源域与分叉元数据，使真机记录与仿真分叉记录可走同一套下游编译器：</p>
+<pre><code>{
+  "schema_version": "world_state_v1",
+  "sample_id": "ep08365_f000253",
+  "episode_index": 8365,
+  "scene_id": "fineart_ep08365",
+  "visual_domain": "sim",                  // "real" | "sim"
+  "fork_group_id": "ep08365_f000253_s1",   // 同一次分叉的所有正/负/恢复分支共享此 ID；真机样本可为 null
+  "branch_id": "cf_offset_x_plus35mm",     // 真机或仿真正例填 "nominal"
+  "branch_type": "counterfactual",         // "nominal" | "counterfactual" | "recovery"
+  "perturbation": {                        // nominal 填 null；counterfactual 记录扰动类型供分层统计，不进入模型输入
+    "category": "spatial_offset",          // "spatial_offset" | "gripper_timing" | "target_or_arm_mismatch" | "policy_sampled"
+    "description": "right arm shifted +35mm along +x before grasp"
+  },
+  "label_source": "sim_privileged",        // "vlm_pseudo" | "human_verified" | "sim_privileged"
+  "task": "Sort &amp; place blocks by color",
+  "subtask": "Put the right blue block into the yellow bin",
+  "steps": [
+    {
+      "step_index": 0,
+      "action": { "left": ["wait"], "right": ["move x +3.5", "move z -2.4", "grip -14.20"] },
+      "before": {
+        "frame_index": 253,
+        "timestamp_s": 8.433,
+        "images": [/* cam_high, cam_low, cam_left_wrist, cam_right_wrist */],
+        "robot_state": { /* 与 fineart_fast.py 一致的 left/right position, quaternion_xyzw, carriage_mm */ }
+      },
+      "after": {
+        "frame_index": 259,
+        "timestamp_s": 8.633,
+        "images": [/* 严格隔离：仅用于事后标注与 COMPARE，严禁进入 PREDICT / ACT 输入 */],
+        "robot_state": { /* 执行后真实或仿真本体状态 */ }
+      },
+      "before_state": { /* StateSnapshot (见 2.2) */ },
+      "after_state": { /* StateSnapshot (见 2.2) */ },
+      "transition": { /* TransitionAnnotation (见 2.3) */ }
+    }
+  ]
+}</code></pre>
+
+<h3>2.2 状态快照 <code>StateSnapshot</code>（用于 <code>DESCRIBE</code>、<code>PREDICT</code> 目标及 <code>SLOW &lt;think&gt;.state</code>）</h3>
+<div class="grid-2">
+<div>
+<pre><code>{
+  "objects": [
+    {
+      "name": "blue block",
+      "location": "on table, right side, outside yellow bin",
+      "pose_state": "upright",         // "upright"|"tilted"|"tipped_over"|"stacked"|"inside_container"|null
+      "held_by": "none",               // "none"|"left"|"right"|"both"|null
+      "contact": ["table"]             // 明确可见接触对象列表；遮挡或不确定填 null
+    },
+    {
+      "name": "yellow bin",
+      "location": "on table, front-right",
+      "pose_state": "upright",
+      "held_by": "none",
+      "contact": ["table"]
+    }
+  ],
+  "relations": [
+    { "subject": "right_gripper", "predicate": "offset_from", "object": "blue block" },
+    { "subject": "blue block", "predicate": "outside", "object": "yellow bin" }
+  ],
+  "grippers": {
+    "left": { "open_state": "open", "holding": "none" },
+    "right": { "open_state": "closed", "holding": "none" }
+  },
+  "subtask_progress": "right gripper missed the blue block and closed on empty air",
+  "uncertainties": []
+}</code></pre>
+</div>
+<div>
+<div class="card">
+<h3>核心字段约束</h3>
+<ul>
+<li><strong>只保留任务相关物体</strong>（通常 1~5 个，不含桌面背景杂物），同名多物体需带显著区分修饰（如 <code>left blue block</code> / <code>right blue block</code>）。</li>
+<li><strong><code>null</code> 是合法且受鼓励的答案</strong>：遮挡、接触点不可见、是否抓稳无法确认时必须填 <code>null</code> 并写入 <code>uncertainties</code>，严禁猜测。</li>
+<li><strong>本体数值不让 VLM 瞎猜</strong>：夹爪 <code>open_state</code>（<code>open / half_open / closed</code>）尽量结合 <code>carriage_mm</code> 阈值辅助核验，精确坐标由本体输入承担。</li>
+<li><strong>受控关系词表（<code>relations[].predicate</code>）</strong>：统一收敛到以下有限集合，确保 VLM 打标与仿真特权映射口径一致：
+  <br><code>approaching</code> · <code>above</code> · <code>aligned_with</code> · <code>offset_from</code> · <code>touching</code> · <code>grasping</code> · <code>carrying</code> · <code>inside</code> · <code>outside</code> · <code>on_top_of</code> · <code>next_to</code> · <code>colliding_with</code> · <code>dropped_from</code> · <code>knocked_over</code></li>
+</ul>
+</div>
+</div>
+</div>
+
+<h3>2.3 前后变化与边界审计 <code>TransitionAnnotation</code>（用于 <code>COMPARE</code>、伪决策点清洗与反事实结果判别）</h3>
+<pre><code>{
+  "object_changes": [
+    { "object": "blue block", "change_type": "unchanged", "summary": "remained stationary on table" }
+  ],
+  "relation_changes": [
+    { "change": "removed", "subject": "right_gripper", "predicate": "above", "object": "blue block" },
+    { "change": "added",   "subject": "right_gripper", "predicate": "offset_from", "object": "blue block" }
+  ],
+  "outcome_category": "missed_grasp",   // 见下方 9 类受控枚举
+  "intent_achieved": false,             // true | false | null（当前子意图是否达成或有效推进）
+  "phase_transition": {
+    "is_meaningful_decision_point": true,   // false 表示前后无实质运动/关系变化（用于清洗 FineART 伪决策点）
+    "should_switch_action": true,           // 当前动作策略是否需要切换或纠错
+    "next_focus": "reopen right gripper, lift, and realign -3.5 cm along x over blue block"
+  },
+  "check_next": [
+    "verify right gripper fingers straddle both sides of the blue block before closing",
+    "confirm the blue block lifts off the table with the right gripper"
+  ]
+}</code></pre>
+
+<div class="table-wrap">
+<table>
+<thead>
+<tr><th><code>outcome_category</code> 枚举值</th><th>物理含义</th><th>典型来源</th><th>在慢思考 SFT 中的核心作用</th></tr>
+</thead>
+<tbody>
+<tr><td><code>progressed</code></td><td>动作按预期有效推进当前子任务（靠近对齐、成功抓起、稳步放置等）</td><td>真机流 A / 仿真 <code>nominal</code> &amp; <code>recovery</code></td><td><code>PREDICT</code> 正例、<code>SLOW ACT</code> 正常规划</td></tr>
+<tr><td><code>no_visible_change</code></td><td>画面与物体关系几乎无变化（停滞、极小抖动、空等）</td><td>真机噪声切点 / 仿真 <code>wait</code> 或微小扰动</td><td>清洗 FineART 伪决策点；教模型识别无进展卡死</td></tr>
+<tr><td><code>missed_grasp</code></td><td>夹爪闭合但未夹住目标物体（偏高/偏侧/提前闭合）</td><td>仿真空间偏移 / 夹爪提前闭合 / 策略采样</td><td>核心反事实负例 + 触发张开重试恢复</td></tr>
+<tr><td><code>slipped_or_dropped</code></td><td>原本已夹持的物体滑脱或半路掉落</td><td>仿真延迟闭合 / 中途提前松开 / 接触滑脱</td><td>训练搬运期持续监控 <code>held_by</code> 与掉落恢复</td></tr>
+<tr><td><code>collision_or_knocked</code></td><td>机械臂/夹爪撞击桌面、容器或碰倒/推飞目标物体</td><td>仿真偏移过低或侧撞 / 姿态错误</td><td>强安全约束：让世界模型预测碰撞风险以淘汰坏动作</td></tr>
+<tr><td><code>misaligned</code></td><td>到达目标附近但位置或朝向偏斜，未进入容器或未对准插槽</td><td>仿真放置偏移 / 旋转角度扰动</td><td>训练精细微调（二次对齐）与 <code>check_next</code></td></tr>
+<tr><td><code>wrong_target</code></td><td>趋近或抓取了场景中的非目标物体，或误动空闲臂</td><td>仿真目标错配 / 错臂扰动</td><td>打破“只看动作不看任务指令”的捷径</td></tr>
+<tr><td><code>out_of_bounds</code></td><td>指令触发夹爪行程 <code>[0, 44] mm</code> 或工作空间/IK 越界而中止</td><td>仿真控制器拦截 / 策略越界样本</td><td>对齐 <code>ee_delta_mm_deg_v3</code> 安全硬约束</td></tr>
+<tr><td><code>uncertain</code></td><td>严重遮挡或视觉证据不足，无法判定结果</td><td>真机遮挡帧</td><td>保留诚实拒答能力，绝不强行编造成功或失败</td></tr>
+</tbody>
+</table>
+</div>
+</section>
+
+<section id="sim-counterfactual">
+<span class="section-no">03 / SIMULATOR REPLAY &amp; COUNTERFACTUAL GENERATION</span>
+<h2>仿真复现真机轨迹与反事实数据构造规范</h2>
+<p>在物理仿真器中复现真机轨迹并分叉构造反事实样本，是补齐世界模型因果判别力的最高杠杆路径。为避免在仿真精度上陷入无底洞或把视觉捷径带进模型，必须严格执行以下 4 项工程与算法门禁：</p>
+
+<h3>3.1 任务准入与 Nominal Replay 硬门禁</h3>
+<div class="grid-2">
+<div class="card good">
+<h3><span class="pill good">首批优先</span> 刚体与清晰接触任务</h3>
+<ul>
+<li><code>Sort &amp; place blocks by color</code>（积木按色分拣入盒）</li>
+<li><code>Pick &amp; Place candle stick holders</code>（刚体抓放）</li>
+<li><code>Nest bowls inside each other</code>（碗嵌套）</li>
+<li><code>Hang tools onto peg board</code>（刚体挂钩）</li>
+<li><code>Arrange a breakfast setting</code>（刚体摆盘）</li>
+</ul>
+<p class="note"><strong>暂缓柔性体/亚毫米插拔</strong>（如折毛巾、扎带、装塑封袋、插 USB），避免 90% 时间耗在调柔性接触参数上。</p>
+</div>
+<div class="card warn">
+<h3><span class="pill warn">硬门禁</span> Nominal Replay Gate（必须先通过再分叉）</h3>
+<ol>
+<li>直接复用 <a href="../configs/protocols/action/ee_delta_mm_deg_v3/fineart_trossen/geometry.lock.json"><code>geometry.lock.json</code></a> 锁定的 Trossen URDF、TCP 参考点、<code>[0, 44] mm</code> 对称滑块语义与四视角相机布局。</li>
+<li>将 FineART 原轨迹转换后的 <code>ee_delta_mm_deg_v3</code> 正动作 $a_{\text{good}}$ 在仿真中开环/闭环重放。</li>
+<li><strong>准入条件</strong>：仅当仿真中正动作复现了与真实视频一致的关键物理事件（成功抓起 / 稳步搬运 / 进入目标容器 / 未碰倒），该决策点才允许开启反事实分叉；重放本身都失败的场景直接丢弃，不造假负例。</li>
+</ol>
+</div>
+</div>
+
+<h3>3.2 防视觉域捷径原则（Same-Domain Contrastive Branching）</h3>
+<div class="key warn">
+<strong>严禁“真机全正 + 仿真全负”直接混训！</strong>如果所有 <code>progressed</code> 样本都是真机实拍图、所有 <code>missed_grasp / collision</code> 样本都是仿真渲染图，VLM 会直接按画风走捷径，完全无视输入的动作内容。
+</div>
+<ul>
+<li><strong>同视觉域成对落盘</strong>：仿真中每选中一个通过门禁的关键决策状态 $s_t^{\text{sim}}$（优先选在夹爪开合、接触切换、子任务转折点，即对齐 <a href="../tools/data/export_fineart_annotation_evidence.py"><code>export_fineart_annotation_evidence.py</code></a> 的事件切点），必须以相同的 <code>fork_group_id</code> <strong>同时导出</strong>：
+  <ol>
+    <li><strong>1 条正分支（<code>nominal</code>）</strong>：$(s_t^{\text{sim}},\ a_{\text{good}}) \rightarrow s_{t+1}^{\text{sim, good}}$；</li>
+    <li><strong>2~4 条反事实分支（<code>counterfactual</code>）</strong>：$(s_t^{\text{sim}},\ a_{\text{bad}}^{(k)}) \rightarrow s_{t+1}^{\text{sim, bad}}$；</li>
+    <li><strong>可选 1 条恢复分支（<code>recovery</code>）</strong>：从失败状态 $s_{t+1}^{\text{sim, bad}}$ 出发，再执行修正动作 $a_{\text{recover}}$ 回到成功状态——直接产出多轮“失败 → 观察反馈 → 纠错”SLOW 数据。</li>
+  </ol>
+</li>
+<li><strong>同一画面、不同动作、不同后果</strong>：当模型在 <code>PREDICT</code> 训练中反复见到同一组四视角仿真图配对不同动作并产出相反的 <code>outcome_category</code> 与 <code>relations</code> 时，才真正被迫学会动作条件因果推理。</li>
+</ul>
+
+<h3>3.3 四类高价值反事实动作构造策略（避免无意义的纯随机噪声）</h3>
+<div class="table-wrap">
+<table>
+<thead>
+<tr><th>优先级</th><th>反事实类型（<code>perturbation.category</code>）</th><th>具体构造方式</th><th>预期触发的物理后果</th></tr>
+</thead>
+<tbody>
+<tr><td><strong>P0</strong></td><td><code>spatial_offset</code><br><span class="pill info">接触前空间偏移</span></td><td>在预抓取 / 抓取 / 预放置切点，沿 $x/y/z$ 叠加 2~5 cm 偏移（偏高、偏侧、过低）</td><td><code>missed_grasp</code>（夹空）、<code>collision_or_knocked</code>（侧撞碰倒/压桌）、<code>misaligned</code>（放偏到盒外）</td></tr>
+<tr><td><strong>P0</strong></td><td><code>gripper_timing</code><br><span class="pill info">夹爪时序错误</span></td><td>在到达物体前提前闭合；接触后延迟闭合/忘闭合；搬运抬起中途插入提前张开 <code>grip +15.00</code></td><td><code>missed_grasp</code>（空夹）、<code>slipped_or_dropped</code>（中途掉落）</td></tr>
+<tr><td><strong>P1</strong></td><td><code>target_or_arm_mismatch</code><br><span class="pill slow">目标 / 姿态 / 选臂错配</span></td><td>将末端轨迹导向场景中另一颜色/位置的物体；叠加大角度 <code>rotate</code> 偏差（25°~45°）；将活跃臂动作错配给空闲臂</td><td><code>wrong_target</code>、<code>misaligned</code>、<code>no_visible_change</code></td></tr>
+<tr><td><strong>P1（SFT 首版后最高价值）</strong></td><td><code>policy_sampled</code><br><span class="pill good">On-policy 策略采样</span></td><td>直接把首版 FAST SFT checkpoint 接到仿真关键帧上高温采样 $N=4\sim 8$ 条候选动作，全部送进仿真执行拿到真实物理后果</td><td>天然对齐推理期真实错因分布，训完 <code>PREDICT</code> 可直接用于推理期 <strong>Best-of-N 候选动作重排</strong></td></tr>
+</tbody>
+</table>
+</div>
+
+<h3>3.4 仿真特权物理状态 → <code>world_state_v1</code> 确定性映射表</h3>
+<p>仿真器最大优势是不必花钱请 VLM 猜画面，可直接从物理引擎的特权状态确定性产出<strong>零幻觉金标准标签</strong>（既作为训练真值，也可反向评测真机 VLM 打标的准确率）：</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr><th>特权物理信号（物理引擎直接读取）</th><th>映射到的 <code>world_state_v1</code> 字段</th><th>判定规则示例（可按任务微调）</th></tr>
+</thead>
+<tbody>
+<tr><td>物体 3D 位姿、速度、与桌面/容器的包围盒包含关系</td><td><code>objects[].location</code>, <code>pose_state</code>, <code>relations</code>（<code>inside / outside / on_top_of / next_to</code>）</td><td>质心与底部投影落入容器内部 AABB 且高度稳定 → <code>inside</code>；倾斜角 &gt; 45° → <code>tipped_over</code> / <code>knocked_over</code></td></tr>
+<tr><td>左右指尖接触力对（contact pairs）+ 物体随夹爪共动位移</td><td><code>objects[].held_by</code>, <code>contact</code>, <code>grippers.*.holding</code>, <code>grasping / carrying</code></td><td>双侧指尖同时与目标物体产生持续接触力且相对位移 &lt; 3 mm → <code>held_by: "right"</code>；抬离桌面 &gt; 2 cm → <code>carrying</code></td></tr>
+<tr><td>末端 TCP 与目标物体抓取中心的 3D 偏差向量</td><td><code>relations</code>（<code>above / aligned_with / offset_from</code>）</td><td>水平偏移 &lt; 1.5 cm 且上方 2~10 cm → <code>aligned_with</code> &amp; <code>above</code>；水平偏移 &gt; 2.5 cm → <code>offset_from</code></td></tr>
+<tr><td>前后帧特权状态差分 + 碰撞脉冲 + IK/限位状态</td><td><code>transition.outcome_category</code>, <code>object_changes</code>, <code>relation_changes</code></td><td>夹爪闭合动作完成但 <code>held_by</code> 仍为 <code>none</code> → <code>missed_grasp</code>；前帧 <code>held_by != none</code> 后帧变为 <code>none</code> 且未在目标区 → <code>slipped_or_dropped</code>；非预期碰撞脉冲超阈值或物体倾倒 → <code>collision_or_knocked</code></td></tr>
+</tbody>
+</table>
+</div>
+</section>
+
+<section id="real-labeling">
+<span class="section-no">04 / REAL-ROBOT STATE LABELING &amp; BOUNDARY CLEANING</span>
+<h2>真机状态描述打标与伪决策点清洗规范</h2>
+<p>真机打标线直接消费 <a href="../tools/data/export_fineart_annotation_evidence.py"><code>tools/data/export_fineart_annotation_evidence.py</code></a> 产出的按 shard 对齐证据，确保“只让强 VLM 做它真正擅长的事”（定性物体变化、关系改变、阶段切换），严禁让 VLM 篡改动作数值。</p>
+
+<div class="pipeline">
+<div>
+<b>步骤 1 · 证据导出（已就绪）</b>
+<p>运行 <code>export_fineart_annotation_evidence.py</code>，按 verified FAST 分片逐 episode 复用已有当前帧、按需解码缺失边界帧，产出 <code>steps[{step_index, action, before, after}]</code>（不含 outcome 标签）。</p>
+</div>
+<div>
+<b>步骤 2 · 事后三联体打标（VLM）</b>
+<p>将单步或短窗口的 <code>before</code> 四图 + <code>action</code> 文本 + <code>after</code> 四图 + 任务意图交给强 VLM，按 <code>world_state_v1</code> 输出 <code>before_state</code>、<code>after_state</code> 与 <code>transition</code>（允许 <code>null</code>）。</p>
+</div>
+<div>
+<b>步骤 3 · 伪决策点清洗 + 盲审</b>
+<p>基于 <code>outcome_category</code> 与 <code>phase_transition.is_meaningful_decision_point</code> 过滤前后无变化的伪切点；抽取 50~100 条人工盲审，并用仿真特权金标集测试同一打标 Prompt 的精确率与幻觉率。</p>
+</div>
+</div>
+
+<div class="key">
+<strong>反向校准闭环：</strong>把真机打标用的同一套 VLM Prompt 直接跑在<strong>仿真流 B 的渲染画面</strong>上，与仿真特权状态直出的 <code>world_state_v1</code> 金标准做字段级比对（物体夹持准确率、关系三元组 F1、<code>outcome_category</code> 混淆矩阵），可以在大规模烧 API 打标真机之前，先低成本把 Prompt 与 Schema 迭代收敛。
+</div>
+</section>
+
+<section id="sft-compile">
+<span class="section-no">05 / MULTI-TASK SLOW SFT COMPILATION &amp; ANTI-LEAKAGE</span>
+<h2>从统一标注编译慢思考多任务 SFT 数据（防泄露规则）</h2>
+<p>一条通过核验的统一中间记录（无论来自真机流 A 还是仿真流 B），均可通过确定性脚本编译为多类 <code>messages + images</code> SFT 样本，并与现有 FAST <code>ACT</code> 数据共用底层机器人、坐标系和单位定义：</p>
+
+<div class="table-wrap">
+<table>
+<thead>
+<tr><th>SFT 任务</th><th>模型输入（严格边界）</th><th>监督输出目标</th><th>可用数据来源</th><th>思考模式</th></tr>
+</thead>
+<tbody>
+<tr>
+<td><strong><code>DESCRIBE</code></strong><br><span class="pill info">当前状态理解</span></td>
+<td>单时刻四视角图 + 当前本体状态 + 任务描述</td>
+<td><code>StateSnapshot</code> JSON</td>
+<td>流 A（<code>before/after</code> 各自独立）+ 流 B（<code>before/after</code>）</td>
+<td>空 <code>&lt;think&gt;</code>（FAST 直答）</td>
+</tr>
+<tr>
+<td><strong><code>COMPARE</code></strong><br><span class="pill good">事后反馈核验</span></td>
+<td><code>before</code> 四图 + 实际执行动作 + <code>after</code> 四图 + 前后本体状态</td>
+<td><code>TransitionAnnotation</code> JSON</td>
+<td>流 A + 流 B（<code>nominal</code> / <code>counterfactual</code> / <code>recovery</code> 全可用）</td>
+<td>空 <code>&lt;think&gt;</code>（或简短归因）</td>
+</tr>
+<tr>
+<td><strong><code>PREDICT</code></strong><br><span class="pill slow">未来状态预测</span></td>
+<td>仅 <code>before</code> 四图 + 当前本体状态 + <strong>指定候选动作</strong>（<strong>严禁喂入 <code>after</code> 图</strong>）</td>
+<td>预期 <code>after_state</code> + <code>object_changes / relation_changes / outcome_category / check_next</code></td>
+<td>流 A（正例）+ <strong>流 B 成对正负分支（核心防捷径）</strong></td>
+<td>空 <code>&lt;think&gt;</code> 或紧凑结构化推演</td>
+</tr>
+<tr>
+<td><strong><code>SLOW ACT</code>（正常规划）</strong><br><span class="pill slow">慢思考动作</span></td>
+<td>仅 <code>before</code> 四图 + 当前本体状态 + 任务</td>
+<td><code>&lt;think&gt;{"state", "forecast", "check"}&lt;/think&gt;</code> + 标准 <code>{"progress", "steps"}</code></td>
+<td>流 A（过清洗的正例）+ 流 B <code>nominal</code> 分支</td>
+<td>结构化短 <code>&lt;think&gt;</code></td>
+</tr>
+<tr>
+<td><strong><code>SLOW ACT</code>（失败-恢复）</strong><br><span class="pill warn">多轮闭环纠错</span></td>
+<td>第 2 轮观测（即失败后的 <code>after</code> 四图）+ 第 1 轮已执行失败动作与真实反馈摘要</td>
+<td><code>&lt;think&gt;{"state", "diagnosis", "forecast", "check"}&lt;/think&gt;</code> + 修正动作 <code>steps</code></td>
+<td>流 B <code>counterfactual → recovery</code> 链路 + 后续 AGP 失败恢复轨迹</td>
+<td>结构化短 <code>&lt;think&gt;</code></td>
+</tr>
+</tbody>
+</table>
+</div>
+
+<h3>慢思考 <code>SLOW ACT</code> 编译输出示例（与主方案 <code>#slow-output</code> 键结构兼容）</h3>
+<pre><code>&lt;think&gt;
+{
+  "state": {
+    "objects": [{"name": "blue block", "location": "on table, right side, outside yellow bin", "held_by": "none"}],
+    "relations": [{"subject": "right_gripper", "predicate": "offset_from", "object": "blue block"}],
+    "diagnosis": "previous grasp closed 3.5 cm right of the blue block (missed_grasp)"
+  },
+  "forecast": [
+    {"step_index": 0, "expected_outcome": "progressed", "key_relation": "right_gripper above blue block"},
+    {"step_index": 1, "expected_outcome": "progressed", "key_relation": "right_gripper grasping blue block"}
+  ],
+  "check": [
+    "verify right gripper fingers straddle both sides of the blue block before closing",
+    "confirm the blue block lifts off the table with the right gripper"
+  ]
+}
+&lt;/think&gt;
+{"progress":"Realign and grasp the right blue block","steps":[{"left":["wait"],"right":["grip +18.00","move z +3.0","move x -3.5"]},{"left":["wait"],"right":["move z -3.0","grip -14.20"]}]}</code></pre>
+
+<div class="key warn">
+<strong>五条不可违背的防泄露与防污染红线：</strong>
+<ol>
+<li><strong>未来帧绝对隔离</strong>：<code>PREDICT</code> 与 <code>SLOW ACT</code> 的输入消息中绝不允许出现 <code>after</code> 图像、未来子任务文本或事后结果字段；编译器必须用单元测试强制校验图像帧号 <code>&lt;= decision_frame</code>。</li>
+<li><strong>失败动作绝不进入 <code>ACT</code> 监督标签</strong>：仿真 <code>counterfactual</code> 分支里的 <code>a_bad</code> 只能作为 <code>PREDICT / COMPARE</code> 的输入条件，或作为多轮纠错的<strong>历史尝试上下文</strong>，严禁写入任何 <code>ACT</code> 样本的 assistant 动作真值。</li>
+<li><strong>同视觉域对比成对配比</strong>：仿真 <code>PREDICT</code> 数据必须保证同一 <code>fork_group_id</code> 下的 <code>nominal</code> 与 <code>counterfactual</code> 同时进入同一批采样，且控制仿真正负样本比例均衡（建议约 1:1 ~ 1:2）。</li>
+<li><strong>按任务切换 System Prompt</strong>：共享 ROBOT / COORDINATE FRAME / IMAGES / GRIPPER 定义，但 <code>DESCRIBE / COMPARE / PREDICT / SLOW ACT</code> 各自使用对应任务指令与 JSON Schema，不得混用 FAST 动作专用 system prompt。</li>
+<li><strong>Episode / Scene 原子级划分</strong>：来自同一原始 FineART <code>episode_index</code> 或同一仿真 <code>scene_id</code> 的全部 FAST、真机标注、仿真正例及所有反事实/恢复分叉，必须完整划入同一个 train 或 val split。</li>
+</ol>
+</div>
+</section>
+
+<section id="milestones">
+<span class="section-no">06 / DIRECTORY CONTRACT &amp; MILESTONES</span>
+<h2>目录落点约定与分阶段验收里程碑</h2>
+<p>当前本文件作为双轨协作的设计规范草案维护在 <code>reports/</code>。待两条线完成首轮小批验证后，将正式冻结机器可读的 JSON Schema 与编译器到仓库标准位置：</p>
+
+<div class="table-wrap">
+<table>
+<thead>
+<tr><th>层级 / 路径</th><th>状态</th><th>归属流</th><th>职责说明</th></tr>
+</thead>
+<tbody>
+<tr><td><code>reports/semantic_state_and_counterfactual_data_design.html</code></td><td><span class="pill good">本文件</span></td><td>双轨共用</td><td>语义状态打标与仿真反事实构造统一设计规范（草案定稿）</td></tr>
+<tr><td><code>tools/data/export_fineart_annotation_evidence.py</code></td><td><span class="pill good">已实现</span></td><td>真机流 A</td><td>从 verified FAST 分片导出按步对齐的 <code>before / action / after</code> 四视角证据</td></tr>
+<tr><td><code>configs/protocols/state/world_state_v1/</code></td><td><span class="pill slow">小批验证后冻结</span></td><td>双轨共用</td><td>与 <code>configs/protocols/action/ee_delta_mm_deg_v3/</code> 并列，存放 <code>schema.json</code>、关系词表与任务 Prompt 模板</td></tr>
+<tr><td>仿真复现与反事实导出管线（独立 sim 环境）</td><td><span class="pill info">正在验证</span></td><td>仿真流 B</td><td>通过 Nominal Replay Gate 后按本文 2.1~2.3 格式落盘同域正/负/恢复分叉；后续同步封装为 <code>env_runtime/workers/</code> 供 RL 轨道 B 复用</td></tr>
+<tr><td><code>tools/data/compile_slow_sft_jsonl.py</code> + <code>backends/swift/</code> 适配</td><td><span class="pill slow">待接入</span></td><td>训练合流</td><td>将两路统一中间记录编译为 <code>DESCRIBE / COMPARE / PREDICT / SLOW ACT</code> JSONL，执行防泄露与 split 原子校验并接入 SFT 混训</td></tr>
+</tbody>
+</table>
+</div>
+
+<h3>三阶段落地里程碑</h3>
+<div class="pipeline">
+<div>
+<b>M1 · 小批闭环与 Schema 冻结（第 1 周）</b>
+<p><strong>流 B</strong>：跑通 1~2 个刚体 FineART episode 的仿真复现（过 Nominal Replay Gate）并产出 20 组同域正/负反事实分叉 + 特权金标。<br><strong>流 A</strong>：用同一批仿真金标 + 50 条真机 evidence 验证 VLM 打标 Prompt，统计字段准确率与伪决策点比例，据此冻结 <code>world_state_v1</code>。</p>
+</div>
+<div>
+<b>M2 · 规模化生产与质量门禁（第 2~3 周）</b>
+<p><strong>流 A</strong>：对清洗后的高价值事件切点批量执行真机状态描述打标。<br><strong>流 B</strong>：扩展刚体任务覆盖，补齐空间偏移 / 夹爪时序 / 错配三类反事实与失败-恢复分支；接入首版 FAST SFT checkpoint 采集 <strong>on-policy 策略采样反事实</strong>。</p>
+</div>
+<div>
+<b>M3 · 慢思考 SFT 首轮混训与因果验收（第 4 周）</b>
+<p>合并 FAST <code>ACT</code> + <code>DESCRIBE / COMPARE / PREDICT / SLOW ACT</code>，在 episode-disjoint 盲测集上重点验收：<strong>（1）同图不同动作的 <code>PREDICT</code> 因果区分度</strong>（确认未走视觉捷径）；<strong>（2）慢思考 / Best-of-N 相对纯 FAST 的闭环成功率增益</strong>。</p>
+</div>
+</div>
+</section>
+</main>
+
+<footer>
+<p>wmLLM 语义状态打标与反事实数据构造规范 · 单文件离线可读 · <a href="nanoastra_fineart_semantic_world_model_roadmap.html">返回主方案 Roadmap ↗</a> · <a href="fineart_state_action_gap_and_data_flywheel.html">状态/动作边界与数据飞轮 ↗</a> · <a href="hybrid_verifiable_rl_design.html">混合可验证 RL 方案 ↗</a> · <a href="world_model_predictor_survey.html">独立 WorldModel / Predictor 调研 ↗</a></p>
+</footer>
+</body></html>

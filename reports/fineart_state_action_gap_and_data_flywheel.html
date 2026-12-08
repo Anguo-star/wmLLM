@@ -93,6 +93,8 @@ a{color:inherit}
 <div class="meta">
 <span>阶段性研判 · 2026-12-07</span>
 <span>关联主方案：<a href="nanoastra_fineart_semantic_world_model_roadmap.html">LLM 统一操控 · 快慢思考 ↗</a></span>
+<span>关联 RL 方案：<a href="hybrid_verifiable_rl_design.html">混合可验证 RL（离线 RLVR + 仿真闭环）↗</a></span>
+<span>关联慢思考数据：<a href="semantic_state_and_counterfactual_data_design.html">状态打标与仿真反事实规范 ↗</a></span>
 <span>关联复现计划：<code>nanoastra_fineart_reproduction_plan.json</code></span>
 <span>关联评测协议：<code>fineart_gpt_eval</code></span>
 </div>
@@ -195,8 +197,8 @@ a{color:inherit}
 
 <section id="architecture">
 <span class="section-no">03 / HARNESS &amp; RL BOUNDARY</span>
-<h2>系统边界决策：坚持薄协议 Harness，控制 RL 轨迹与 CoT 成本</h2>
-<p>面对通用模型的定量短板和 RL 后训练高昂的长轨迹/长 CoT 开销，核心原则是：<strong>只建设不随基模升级而贬值的“协议层”，把短期补丁压缩到最低，用结构化状态与短程闭环控制后训练成本。</strong></p>
+<h2>系统边界决策：坚持薄协议 Harness，构建混合可验证 RL 环境</h2>
+<p>面对通用模型的定量短板和 RL 后训练高昂的长轨迹/长 CoT 开销，核心原则是：<strong>只建设不随基模升级而贬值的“协议层”，把短期补丁压缩到最低，用“离线可验证 RLVR + 可执行物理仿真”双轨混合环境控制后训练成本并补齐闭环纠错能力。</strong></p>
 
 <div class="grid-2">
 <div class="card">
@@ -231,6 +233,10 @@ a{color:inherit}
 <b>路径 C · SFT 数值打底 → 短程 RL 产纠错 → 蒸馏</b>
 <p>先用 SFT + 数值监督把精细动作分布拉入合理区间；再在易错子任务上做短程 RL / Rejection Sampling，专门采集“失败 → 观察反馈 → 修正成功”的轨迹，筛选后蒸馏回高效学生模型。</p>
 </div>
+</div>
+
+<div class="key">
+<strong>独立 RL 环境与双轨混训方案：</strong>关于 RL 环境为何采用<strong>轨道 A（类数学/代码离线可验证 RLVR）+ 轨道 B（可执行物理仿真闭环）</strong>双轨混合、6 维确定性奖励定义、与具体仿真器解耦设计及 <code>AReaL-v2</code> 落地命令，详见独立方案文档 <a href="hybrid_verifiable_rl_design.html">wmLLM 混合可验证 RL 方案：离线 RLVR 与物理仿真闭环 ↗</a>。
 </div>
 </section>
 
@@ -299,9 +305,10 @@ a{color:inherit}
 <span class="section-no">05 / NEXT STEPS</span>
 <h2>与主方案衔接的近期推进顺序</h2>
 <ol>
+<li><strong>先从轨道 A（离线可验证 RLVR）跑通首条真实 RL 曲线</strong>：基于本地已验证的 FineART FAST 分片，在 <code>env_runtime</code> 落地零仿真依赖的单轮确定性环境（<code>offline_fineart</code>），用 <code>AReaL-v2</code> + <code>Qwen3.5-9B</code> 在 8×H800 上跑通多视角 VLM 的 GRPO 数值/格式/约束闭环，同时验证吞吐、奖励方差与数据飞轮落盘。</li>
 <li><strong>小规模验证“VLM 事后状态标注 + FineART 决策点清洗”</strong>：在已跑通的物理事件窗口上，喂入动作前后真实四视角帧，评估 GPT 对“目标物体变化、物体间关系改变、是否发生阶段切换”的标注一致性，并统计能滤除多少原始伪决策点。</li>
 <li><strong>稳住阶段 1 FAST <code>ACT</code> 数值基线</strong>：继续以确定性脚本生成的 FineART（及后续对齐后的 AGP 成功段）配合 Honey VQA 混训，优先把学生模型的定量动作误差和数值稳定性跑实。</li>
-<li><strong>阶段 2 混入经核验的状态预测与纠错数据</strong>：将通过盲审的 <code>COMPARE / PREDICT</code> 语义标签接入同一模型多任务 SFT，对照评测其对阶段切换与反馈修正的增益；待动作基线稳定后，再以“短程子任务 + 状态关系进度信号 + 轨迹筛选蒸馏”方式接入仿真 RL 产数据。</li>
+<li><strong>阶段 2 接入轨道 B（物理仿真闭环）并开启双轨混训</strong>：选定物理仿真器（RoboTwin / LIBERO / ManiSkill 等）通过 <code>subprocess_rpc</code> worker 接入 <code>env_runtime/backends/</code>，与轨道 A 离线真机 RLVR 按配比混合训练，同步把通过盲审的 <code>COMPARE / PREDICT</code> 语义标签与仿真“失败-恢复”轨迹反哺多任务 SFT 飞轮。</li>
 </ol>
 <div class="key">
 <strong>接口约定：</strong>主方案 <a href="nanoastra_fineart_semantic_world_model_roadmap.html">LLM 统一操控 · 快慢思考</a> 保持 5 节定型蓝图不变；本研判文档作为阶段性技术依据独立维护，后续实验数据与新工作对照均在此迭代更新。
@@ -310,6 +317,6 @@ a{color:inherit}
 </main>
 
 <footer>
-<p>wmLLM 阶段性技术研究文档 · 单文件离线可读 · <a href="nanoastra_fineart_semantic_world_model_roadmap.html">返回主方案 Roadmap ↗</a> · <a href="world_model_predictor_survey.html">独立 WorldModel / Predictor 调研 ↗</a></p>
+<p>wmLLM 阶段性技术研究文档 · 单文件离线可读 · <a href="nanoastra_fineart_semantic_world_model_roadmap.html">返回主方案 Roadmap ↗</a> · <a href="hybrid_verifiable_rl_design.html">混合可验证 RL 方案 ↗</a> · <a href="semantic_state_and_counterfactual_data_design.html">状态打标与反事实数据规范 ↗</a> · <a href="world_model_predictor_survey.html">独立 WorldModel / Predictor 调研 ↗</a></p>
 </footer>
 </body></html>
