@@ -21,10 +21,8 @@ WM_ROOT = Path(__file__).resolve().parents[2]
 if str(WM_ROOT) not in sys.path:
     sys.path.insert(0, str(WM_ROOT))
 
-from wmllm.env.offline_fineart import (
-    map_fineart_data_path,
-    task_spec_from_fineart_row,
-)
+from wmllm.dataset.fineart_fast import resolve_fineart_local_path
+from wmllm.env.offline_fineart import task_spec_from_fineart_row
 
 _EPISODE_RE = re.compile(r"(?:episode|ep)[_-]?\d+", re.IGNORECASE)
 
@@ -62,7 +60,7 @@ def _resolve_system_prompt_path(shards: list[Path]) -> Path | None:
 
 
 def _read_verified_shards(
-    groups_dir: Path, data_root: Path, *, validation: bool, val_group: int | None = None
+    groups_dir: Path, *, validation: bool, val_group: int | None = None
 ) -> tuple[list[Path], int]:
     groups = json.loads((groups_dir / "groups.json").read_text(encoding="utf-8"))["groups"]
     if not groups:
@@ -78,7 +76,7 @@ def _read_verified_shards(
         for entry in manifest["files"].values():
             if entry.get("status") != "data_path_verified" or not entry.get("rows"):
                 continue
-            mapped = Path(map_fineart_data_path(index_path.parent / entry["jsonl"], data_root))
+            mapped = resolve_fineart_local_path(entry["jsonl"], index_path.parent)
             if mapped.is_file():
                 shards.append(mapped)
     if not shards:
@@ -88,18 +86,22 @@ def _read_verified_shards(
     return shards, resolved_val
 
 
+def _resolve_row_anchor(shard: Path, data_root: Path | None) -> Path:
+    return shard.parent if data_root is None else data_root
+
+
 def export_split(
     shards: list[Path],
     *,
-    data_root: Path,
     out_path: Path,
     limit: int,
     stride: int = 1,
-    require_progress: bool = False,
+    allow_null_progress: bool = True,
     verify_images: bool = True,
     balance_by_task: bool = False,
     split_name: str = "train",
     group_id: int | None = None,
+    data_root: Path | None = None,
 ) -> dict[str, Any]:
     out_path.parent.mkdir(parents=True, exist_ok=True)
     system_prompt_path = _resolve_system_prompt_path(shards)
@@ -124,15 +126,15 @@ def export_split(
     if balance_by_task:
         return _export_task_balanced_split(
             shards,
-            data_root=data_root,
             out_path=out_path,
             limit=limit,
             stride=max(1, stride),
-            require_progress=require_progress,
+            allow_null_progress=allow_null_progress,
             verify_images=verify_images,
             split_name=split_name,
             group_id=group_id,
             system_prompt_path=system_prompt_path,
+            data_root=data_root,
         )
 
     exported = 0
@@ -156,7 +158,7 @@ def export_split(
                     if not line.strip():
                         continue
                     row = json.loads(line)
-                    if require_progress:
+                    if not allow_null_progress:
                         ans = json.loads(row["messages"][-1]["content"])
                         if not isinstance(ans.get("progress"), str) or not ans["progress"].strip():
                             skipped_no_progress += 1
@@ -173,7 +175,7 @@ def export_split(
                     spec = task_spec_from_fineart_row(
                         row,
                         task_id=f"fineart_{split_name}_s{shard_idx:03d}_r{row_idx:06d}",
-                        data_root=data_root,
+                        anchor_dir=_resolve_row_anchor(shard, data_root),
                         metadata=meta,
                     )
                     if verify_images and not all(
@@ -207,15 +209,15 @@ def export_split(
 def _export_task_balanced_split(
     shards: list[Path],
     *,
-    data_root: Path,
     out_path: Path,
     limit: int,
     stride: int,
-    require_progress: bool,
+    allow_null_progress: bool,
     verify_images: bool,
     split_name: str,
     group_id: int | None,
     system_prompt_path: Path | None,
+    data_root: Path | None = None,
 ) -> dict[str, Any]:
     """Scan shards at `stride`, bucket candidates by (task, episode), and sample evenly."""
     skipped_missing_img = 0
@@ -233,7 +235,7 @@ def _export_task_balanced_split(
                 if not line.strip():
                     continue
                 row = json.loads(line)
-                if require_progress:
+                if not allow_null_progress:
                     ans = json.loads(row["messages"][-1]["content"])
                     if not isinstance(ans.get("progress"), str) or not ans["progress"].strip():
                         skipped_no_progress += 1
@@ -287,7 +289,7 @@ def _export_task_balanced_split(
                 spec = task_spec_from_fineart_row(
                     row,
                     task_id=f"fineart_{split_name}_s{shard_idx:03d}_r{row_idx:06d}",
-                    data_root=data_root,
+                    anchor_dir=_resolve_row_anchor(shard, data_root),
                     metadata=meta,
                 )
                 if verify_images and not all(
@@ -330,14 +332,16 @@ def main(argv: list[str] | None = None) -> int:
         description="Export FineART Track A RLVR and offline evaluation TaskSpec manifests."
     )
     parser.add_argument(
-        "--data-root",
-        default="/opt/huawei/explorer-env/dataset/wm_share/data",
-        help="Active mount root for FineART data.",
+        "--groups-dir",
+        "--path",
+        dest="groups_dir",
+        required=True,
+        help="FineART file groups directory containing groups.json.",
     )
     parser.add_argument(
-        "--groups-dir",
+        "--data-root",
         default=None,
-        help="FineART file groups directory (default: <data-root>/processed/llm_wm/fineart_file_groups_7).",
+        help="Optional root directory for resolving relative or relocated image paths.",
     )
     parser.add_argument("--out-dir", required=True, help="Output directory for JSONL manifests.")
     parser.add_argument(
@@ -348,7 +352,13 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--val-samples", type=int, default=32)
     parser.add_argument("--stride", type=int, default=17, help="Row sampling stride for diversity.")
-    parser.add_argument("--require-progress", action="store_true")
+    parser.add_argument(
+        "--disallow-null-progress",
+        dest="allow_null_progress",
+        action="store_false",
+        default=True,
+        help="Drop samples whose progress field is null.",
+    )
     parser.add_argument(
         "--balance-by-task",
         action="store_true",
@@ -358,44 +368,40 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--val-group", type=int, default=None)
     args = parser.parse_args(argv)
 
-    data_root = Path(args.data_root).resolve()
-    groups_dir = (
-        Path(args.groups_dir).resolve()
-        if args.groups_dir
-        else data_root / "processed" / "llm_wm" / "fineart_file_groups_7"
-    )
+    groups_dir = Path(args.groups_dir).expanduser().resolve()
+    data_root = Path(args.data_root).expanduser().resolve() if args.data_root else None
     out_dir = Path(args.out_dir).resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
 
     summary: dict[str, Any] = {}
     if args.train_samples > 0:
         train_shards, resolved_val = _read_verified_shards(
-            groups_dir, data_root, validation=False, val_group=args.val_group
+            groups_dir, validation=False, val_group=args.val_group
         )
         summary["train"] = export_split(
             train_shards,
-            data_root=data_root,
             out_path=out_dir / "train.jsonl",
             limit=args.train_samples,
             stride=args.stride,
-            require_progress=args.require_progress,
+            allow_null_progress=args.allow_null_progress,
             balance_by_task=args.balance_by_task,
             split_name="train",
+            data_root=data_root,
         )
     if args.val_samples > 0:
         val_shards, resolved_val = _read_verified_shards(
-            groups_dir, data_root, validation=True, val_group=args.val_group
+            groups_dir, validation=True, val_group=args.val_group
         )
         summary["val"] = export_split(
             val_shards,
-            data_root=data_root,
             out_path=out_dir / args.val_filename,
             limit=args.val_samples,
             stride=args.stride,
-            require_progress=args.require_progress,
+            allow_null_progress=args.allow_null_progress,
             balance_by_task=args.balance_by_task,
             split_name="val",
             group_id=resolved_val,
+            data_root=data_root,
         )
 
     (out_dir / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")

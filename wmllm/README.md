@@ -7,7 +7,7 @@
 | 子包 | 做什么 | 详细文档 |
 | --- | --- | --- |
 | `wmllm/api/` | 数据结构（`TaskSpec`, `Observation`, `ActionBatch`）与动作协议解析（`FineARTEeDeltaProtocol`） | — |
-| `wmllm/dataset/` | FineART 等数据集加载与训练/推理共用的单源 Prompt 渲染 | — |
+| `wmllm/dataset/` | 统一 `datasets` 数据源注册表（`fineart_fast`、`honey_vqa`、`chat_files`）与训练/推理共用的单源 Prompt 渲染 | — |
 | `wmllm/loss/` | SFT 阶段数字 token 加权损失插件（`num_loss_*`） | — |
 | `wmllm/env/` | 交互环境后端：`mock`、`offline_fineart`（离线物理误差测量）、`rpc/` 隔离桥与 `robotwin/`、`libero/` | [environments/sim/README.md](../environments/sim/README.md) |
 | `wmllm/reward/` | RL 奖励与 GRPO 组优势打分（仿真终局/分段校验器 + 离线五档门控打分器） | [reward/README.md](reward/README.md) |

@@ -109,8 +109,8 @@ swift sft --help
 
 ## 训练入口
 
-训练入口把模型路径、FineART Dataset 和训练参数交给 Swift。默认从 `WM_DATA_ROOT` 下的已校验 FAST 索引加载，
-通过 `FineARTFastDataset` 在读取时渲染训练消息。已有 Swift 格式的训练和验证 JSONL 时，也可显式传入对应路径。
+训练入口从训练 YAML 的 `datasets` 段读取各数据集类名（`name`）与路径（`path`），交给通用 Swift 桥接层加载。
+对于 `fineart_fast`，读取时按 `FineARTFastDataset` 动态渲染消息；若已有对话 JSONL/Parquet 文件或目录，可在 `datasets` 中配置 `name: chat_files` 并填入对应路径。
 
 ```bash
 cd /opt/huawei/explorer-env/dataset/ag_data/code/wmLLM
@@ -118,8 +118,9 @@ export MODEL_DIR=/opt/huawei/explorer-env/dataset/ag_data/models/Qwen3-VL-2B-Ins
 
 bash scripts/train/run_sft.sh --dry-run
 # 单卡小样本验证
-CUDA_VISIBLE_DEVICES=0 FINEART_TRAIN_SAMPLES=8 FINEART_VAL_SAMPLES=2 \
-  bash scripts/train/run_sft.sh --MAX_STEPS=1 --GRADIENT_ACCUMULATION_STEPS=1 --EVAL_INTERVAL=1 --SAVE_INTERVAL=1
+CUDA_VISIBLE_DEVICES=0 bash scripts/train/run_sft.sh \
+  --DATASET_SAMPLES.train=8 --DATASET_SAMPLES.val=2 \
+  --MAX_STEPS=1 --GRADIENT_ACCUMULATION_STEPS=1 --EVAL_INTERVAL=1 --SAVE_INTERVAL=1
 ```
 
 默认 BF16 LoRA、冻结视觉主干和 projector、SDPA、非思考模式、长度 4096、每卡 batch=1、梯度累积 8。
@@ -179,7 +180,7 @@ action/progress 输出采用统一 schema；future frame 仅用于构造标签�
 ```bash
 source scripts/env/wm_env.sh
 python tools/data/inspect_lerobot_local.py \
-  --root "$WM_DATA_ROOT/lerobot/FineART" --sample-episodes 3 --decode \
+  --root "$WM_AG_DATA/../wm_share/data/lerobot/FineART" --sample-episodes 3 --decode \
   --output "$WM_RUNTIME/logs/fineart-local-probe.json"
 # 可选：新节点短测所有 GPU 的 NCCL all-reduce
 python -m torch.distributed.run --standalone --nproc_per_node=8 \

@@ -333,14 +333,14 @@ class FineARTOfflineEvaluator:
         self,
         *,
         position_unit: str = "cm",
-        require_progress: bool = False,
+        allow_null_progress: bool = True,
         robot_prompt: str | None = None,
         robot_prompt_file: str | Path | None = None,
         think_mode: ThinkMode | str = ThinkMode.FAST,
         anchor_dir: str | Path | None = None,
     ) -> None:
         self.position_unit = position_unit
-        self.require_progress = require_progress
+        self.allow_null_progress = allow_null_progress
         self.think_mode = ThinkMode(think_mode)
         self.anchor_dir = anchor_dir
         resolved_prompt = robot_prompt
@@ -349,7 +349,7 @@ class FineARTOfflineEvaluator:
         self.robot_prompt = resolved_prompt
         self.protocol = FineARTEeDeltaProtocol(
             position_unit=position_unit,
-            require_progress=require_progress,
+            allow_null_progress=allow_null_progress,
             robot_prompt=resolved_prompt,
         )
 
@@ -365,7 +365,7 @@ class FineARTOfflineEvaluator:
             return self.protocol
         return FineARTEeDeltaProtocol(
             position_unit=self.position_unit,
-            require_progress=self.require_progress,
+            allow_null_progress=self.allow_null_progress,
             robot_prompt=discovered,
         )
 
@@ -430,7 +430,7 @@ class FineARTOfflineEvaluator:
             manifest_sha256=manifest_sha256,
             robot_prompt=self.robot_prompt,
             position_unit=self.position_unit,
-            require_progress=self.require_progress,
+            allow_null_progress=self.allow_null_progress,
             think_mode=self.think_mode,
             concurrency=concurrency,
             top_k_badcases=top_k_badcases,
@@ -897,7 +897,7 @@ def evaluate_fineart_offline(
     manifest_sha256: str | None = None,
     robot_prompt: str | None = None,
     position_unit: str = "cm",
-    require_progress: bool = False,
+    allow_null_progress: bool = True,
     think_mode: ThinkMode = ThinkMode.FAST,
     concurrency: int = 8,
     top_k_badcases: int = 16,
@@ -927,7 +927,7 @@ def evaluate_fineart_offline(
     )
     protocol = FineARTEeDeltaProtocol(
         position_unit=position_unit,
-        require_progress=require_progress,
+        allow_null_progress=allow_null_progress,
         robot_prompt=resolved_prompt,
     )
 
@@ -952,7 +952,7 @@ def evaluate_fineart_offline(
         "model_name": policy.model_name,
         "think_mode": think_mode.value,
         "position_unit": position_unit,
-        "require_progress": require_progress,
+        "allow_null_progress": allow_null_progress,
         "has_structured_robot_prompt": resolved_prompt is not None,
         "manifest_path": str(m_path) if m_path is not None else None,
         "manifest_sha256": resolved_sha,
@@ -1018,7 +1018,13 @@ def build_arg_parser(prog: str | None = None) -> argparse.ArgumentParser:
     )
     parser.add_argument("--think-mode", choices=("fast", "slow_short"), default="fast")
     parser.add_argument("--position-unit", choices=("cm", "mm"), default="cm")
-    parser.add_argument("--require-progress", action="store_true")
+    parser.add_argument(
+        "--disallow-null-progress",
+        dest="allow_null_progress",
+        action="store_false",
+        default=True,
+        help="Reject null progress in prompt and response parsing.",
+    )
     parser.add_argument("--robot-prompt-file", default=None)
     parser.add_argument("--limit", type=int, default=None)
     parser.add_argument("--concurrency", type=int, default=8)
@@ -1073,7 +1079,7 @@ def main(argv: list[str] | None = None, *, prog: str | None = None) -> int:
         manifest_sha256=manifest_sha,
         robot_prompt=robot_prompt,
         position_unit=args.position_unit,
-        require_progress=args.require_progress,
+        allow_null_progress=args.allow_null_progress,
         think_mode=think_mode,
         concurrency=args.concurrency,
         top_k_badcases=args.top_k_badcases,

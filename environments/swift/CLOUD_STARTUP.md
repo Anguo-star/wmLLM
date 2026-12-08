@@ -26,7 +26,7 @@ FAST 数据处理和训练都使用平台的 `algorithm/ag_algo/startup.sh`。�
 --TRAIN_CONFIG=configs/training/sft/qwen3_8_27b_fp8_fineart.yaml
 ```
 
-该配方默认 TP=1、PP=8，训练和验证分别使用 `fineart_train` 和 `fineart_val`。
+该配方默认 TP=1、PP=8，训练和验证数据源均在 YAML 的 `datasets` 块中统一声明（`name` 指定注册的 Dataset 类，`path` 指定数据路径）。
 模型和输出路径已在 YAML 中设置，不用重复传 `MODEL_DIR` 和 `SAVE_DIR`。27B 配方的
 `output_dir` 默认是 `${WM_RUNTIME}/outputs/<配方文件名去掉 .yaml>`。需要写到其他目录时，
 保留 `TRAIN_CONFIG` 并传 `SAVE_DIR` 覆盖。
@@ -47,15 +47,14 @@ export NPROC_PER_NODE=1
 bash /opt/huawei/algorithm/ag_algo/startup.sh \
   --MODEL_DIR=/opt/huawei/dataset/ag_data/models/Qwen3-VL-2B-Instruct \
   --SAVE_DIR=/opt/huawei/dataset/ag_data/wm_runtime/outputs/fast-2b-smoke \
-  --FINEART_TRAIN_SAMPLES=8 --FINEART_VAL_SAMPLES=2 \
+  --DATASET_SAMPLES.train=8 --DATASET_SAMPLES.val=2 \
   --MAX_STEPS=1 --GRADIENT_ACCUMULATION_STEPS=1 --EVAL_INTERVAL=1 --SAVE_INTERVAL=1
 ```
 
 加 `--dry-run` 打印 Swift 命令。`MODEL_DIR` 可换成 `models/Qwen/Qwen3.8-27B` 的绝对路径，
-Swift 根据权重识别模型类型和模板。Dataset 默认读 `wm_share/data` 下的全量 FAST 索引，
-最后一组用于验证，默认取 128 条验证样本。可传 `WM_DATA_ROOT`、`FINEART_GROUPS_DIR`、
-`FINEART_VAL_GROUP` 和 `FINEART_POSITION_UNIT`。数据读取时默认使用 cm 平移，验证也用同一转换。
-已有 Swift train/val JSONL 时，可直接通过 `TRAIN_JSONL`、`VAL_JSONL` 指定。
+Swift 根据权重识别模型类型和模板。代码层不硬编码任何数据盘挂载路径，所有数据集路径均由 YAML 的 `datasets` 定义（默认模板提供示例路径）；
+单独更换某个数据源的挂载位置或样本上限时，可用 `--DATASET_PATH.<name>=/new/path`、`--DATASET_SAMPLES.<name|train|val>=N` 在命令行覆盖。
+已有整理好的 Swift JSONL / Parquet 时，在 `datasets` 中配置 `name: chat_files` 并指定文件或目录 `path` 即可（同一次训练可挂载多个不同路径的同类数据源）。
 
 ### 混合训练数据
 
@@ -65,36 +64,35 @@ Swift 根据权重识别模型类型和模板。Dataset 默认读 `wm_share/data
 --TRAIN_CONFIG=configs/training/sft/qwen3_8_27b_fp8_fineart_honey_vqa.yaml
 ```
 
-权重使用 Swift 原生 `interleave_prob`，顺序和 `dataset` 一致。下面的默认值按样本抽取，
-FineART 和 Honey VQA 的目标比例为 80% 和 20%。
+所有数据源在 `datasets.train` / `datasets.val` 中使用统一的 `{name, path, samples, weight, options}` 结构；`weight` 会自动归一化并生成 Swift 原生 `interleave_prob`。
 
 ```yaml
-dataset: [fineart_train, honey_vqa]
-interleave_prob: [0.8, 0.2]
+datasets:
+  train:
+    - name: fineart_fast
+      path: ${WM_AG_DATA}/../wm_share/data/processed/llm_wm/fineart_file_groups_7
+      weight: 0.8
+      options:
+        position_unit: cm
+        allow_null_progress: true
+    - name: honey_vqa
+      path: ${WM_AG_DATA}/../wm_share/data/HoneyDataV2/Honey-Data-V2
+      weight: 0.2
+  val:
+    - name: fineart_fast
+      path: ${WM_AG_DATA}/../wm_share/data/processed/llm_wm/fineart_file_groups_7
+      samples: 960
+      options:
+        position_unit: cm
+        allow_null_progress: true
+
 stopping_strategy: first_exhausted
-val_dataset: [fineart_val]
 ```
 
-可以改 YAML，也可以单次传 `--INTERLEAVE_PROB=0.9,0.1`。每个训练源应有一个正权重，
-总和为 1。验证集独立加载，仍使用 FineART 最后一组。Honey VQA 仅读取其训练分片。
-`first_exhausted` 在任一来源用尽时结束混合并避免循环重复抽样。
-
-`TRAIN_DATASETS` 和 `VAL_DATASETS` 分别传入逗号分隔的数据源。云端可直接填写整串值，省略引号和空格。
-默认使用 `fineart_train` 和 `fineart_val`，也可以传已注册的 Swift 数据集或已整理成 Swift 格式的本地文件。数据源后缀
-`#数量` 用于设置该源的样本数。下面是 FineART 和 Honey-Data-V2 小批量联合训练的参数。
-
-```text
---TRAIN_DATASETS=fineart_train#20000,honey_vqa#2000
---VAL_DATASETS=fineart_val
-```
-
-`honey_vqa` 直接读取本地 Parquet 中的问答和内嵌图片。`HONEY_DATA_ROOT` 默认是
-`$WM_DATA_ROOT/HoneyDataV2/Honey-Data-V2`，可以指定分类或子集目录。已有其他 Swift JSONL 时，
-把文件路径追加到相应的数据源列表。用单独的验证文件或留出组填写 `VAL_DATASETS`。
-
-默认由 Swift 合并和打乱数据。需要按概率抽取各个源时，可传 `--INTERLEAVE_PROB=0.8,0.2`，概率顺序与
-`TRAIN_DATASETS` 一致。`--STOPPING_STRATEGY=first_exhausted` 在任一来源用完时结束，`all_exhausted` 会重复已经用完的来源。
-对齐按监督 token 统计的数据配方时，先根据实际输出长度换算各数据源的样本数。
+可以改 YAML，也可以单次传 `--INTERLEAVE_PROB=0.9,0.1` 或 `--DATASET_PATH.honey_vqa=/other/mount/Honey-Data-V2`。
+验证集独立加载，`fineart_fast` 在 `val` 分片下默认读取最后一组（也可在 `options` 中指定 `val_group`）；`honey_vqa` 读取其 `train*.parquet` 分片。
+顶层 `stopping_strategy: first_exhausted` 在任一来源用尽时结束当前 epoch 混合，避免小数据源被反复循环抽样；`all_exhausted` 则抽到最大数据源耗尽为止。
+新增自定义数据集只需在 `wmllm/dataset/` 注册一个新的 `BaseDatasetSource` 子类，无需修改 `wmllm/trainer/sft.py` 或 `backends/swift/`。
 
 ### SwanLab 实验记录
 
@@ -127,8 +125,7 @@ Megatron-SWIFT 离线记录可传 `--SWANLAB_MODE=offline`，或在 YAML 的 `EN
 配方按任务放在 `configs/training/sft/`。省略 `TRAIN_CONFIG` 时，入口按后端选用
 [Swift SFT](../../configs/training/sft/defaults/swift_sft.yaml) 或
 [Megatron-SWIFT](../../configs/training/sft/defaults/megatron_sft.yaml) 的默认配方。
-YAML 顶层用 Swift 原生字段，例如 `model`、`dataset`、`val_dataset`、`output_dir`。
-`ENV` 放入口和加载器参数，例如 `TRAIN_BACKEND`、`TRAIN_PRECISION` 和 `FINEART_VAL_SAMPLES`。
+YAML 顶层用 Swift 原生字段（如 `model`、`output_dir`、`stopping_strategy`），`datasets` 统一配置 `train` / `val` 数据源列表（`name`、`path`、`samples`、`weight`、`options`），`ENV` 放运行期后端参数（如 `TRAIN_BACKEND`、`TRAIN_PRECISION`）。
 路径可以使用 `${WM_AG_DATA}`、`${WM_RUNTIME}` 等环境变量，以适配不同挂载位置。
 
 同一项设置按 **命令行 > 启动环境变量 > YAML > Swift 默认值** 生效。入口接受

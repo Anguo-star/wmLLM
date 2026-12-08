@@ -22,7 +22,7 @@ python3 -m wmllm.trainer.rl --dry-run \
 
 # 2. 通过独立 RL 入口启动（单机 local / 多机 CCE 自动拉起 Ray 集群并激活 areal-py312）
 bash scripts/train/run_rl.sh --RL_BACKEND=areal \
-  --TRAIN_CONFIG=configs/training/rl/robotwin_smoke.yaml \
+  --RL_CONFIG=configs/training/rl/robotwin_smoke.yaml \
   --MODEL_DIR=/opt/huawei/explorer-env/dataset/ag_data/models/Qwen/Qwen3.5-9B
 
 # 3. 环境与 GPU 兼容性自检

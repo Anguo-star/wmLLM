@@ -52,7 +52,7 @@ class FineARTRLRewardScorer:
         self,
         *,
         position_unit: str = "cm",
-        require_progress: bool = False,
+        allow_null_progress: bool = True,
         robot_prompt: str | None = None,
         think_mode: ThinkMode | str = ThinkMode.FAST,
         reward_mode: str = "progress_delta",
@@ -63,14 +63,14 @@ class FineARTRLRewardScorer:
         anchor_dir: str | Path | None = None,
     ) -> None:
         self.position_unit = position_unit
-        self.require_progress = require_progress
+        self.allow_null_progress = allow_null_progress
         self.think_mode = ThinkMode(think_mode)
         self.cold_start_format_shaping = cold_start_format_shaping
         self.anchor_dir = anchor_dir
         self.robot_prompt = robot_prompt
         self.protocol = FineARTEeDeltaProtocol(
             position_unit=position_unit,
-            require_progress=require_progress,
+            allow_null_progress=allow_null_progress,
             robot_prompt=robot_prompt,
         )
         self.reward_composer = RewardComposer(
@@ -90,7 +90,7 @@ class FineARTRLRewardScorer:
             return self.protocol
         return FineARTEeDeltaProtocol(
             position_unit=self.position_unit,
-            require_progress=self.require_progress,
+            allow_null_progress=self.allow_null_progress,
             robot_prompt=discovered,
         )
 

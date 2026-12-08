@@ -17,7 +17,7 @@
 
 | 目录 | 定位与职责 | 文档 |
 | --- | --- | --- |
-| `wmllm/` | 核心 Python 包：`api/`（契约与协议）、`dataset/`（FineART 渲染）、`loss/`（数值损失）、`env/`（交互与仿真环境）、`reward/`（校验与奖励）、`workflow/`（多轮闭环流）、`trainer/`（`sft.py` / `rl.py` + `backends/{swift,areal,verl}`）、`eval/`（解耦式评测） | [wmllm/README.md](wmllm/README.md) · [wmllm/trainer/README.md](wmllm/trainer/README.md) · [wmllm/reward/README.md](wmllm/reward/README.md) · [wmllm/eval/README.md](wmllm/eval/README.md) |
+| `wmllm/` | 核心 Python 包：`api/`（契约与协议）、`dataset/`（统一 `datasets` 数据源注册表与 FineART 渲染）、`loss/`（数值损失）、`agent/`（具身主脑、显式未来预演与标准策略服务）、`env/`（交互与仿真/真机环境）、`reward/`（校验与奖励）、`workflow/`（多轮闭环流）、`trainer/`（`sft.py` / `rl.py` + `backends/{swift,areal,verl}`）、`eval/`（解耦式评测） | [wmllm/README.md](wmllm/README.md) · [wmllm/agent/README.md](wmllm/agent/README.md) · [wmllm/trainer/README.md](wmllm/trainer/README.md) · [wmllm/reward/README.md](wmllm/reward/README.md) · [wmllm/eval/README.md](wmllm/eval/README.md) |
 | `tools/` | 离线 CLI 工具集（只单向依赖 `wmllm`）：`data/`（FineART 事件采样、FK/URDF 转换、证据与 RLVR manifest 导出） | [tools/data/README.md](tools/data/README.md) |
 | `configs/` | 动作协议（`protocols/`）、数据准备（`data_preparation/`）与按阶段划分的训练配方（`training/{cpt,sft,rl}/`） | [configs/README.md](configs/README.md) |
 | `scripts/` | 运维与启动脚本：`train/`（`run_sft.sh`, `run_rl.sh`）、`eval/`（`run_eval.sh`）、`env/`（`wm_env.sh`, `setup_*`, `check_*`）、`data/`、`reports/` | [scripts/README.md](scripts/README.md) |
@@ -47,16 +47,26 @@ bash scripts/train/run_rl.sh --dry-run \
 bash scripts/eval/run_eval.sh \
   --MODEL_DIR=/path/to/Qwen3.5-9B \
   --MANIFEST=/path/to/val.jsonl --OUT_DIR=/tmp/eval_out
+
+# 5. 启动具身 Agent 标准 WebSocket 策略服务（支持 direct / predict_replan / lookahead，直连 RoboTwin 2.0 或真机）
+python3 -m wmllm.agent.serve \
+  --backend vlm --base-url http://127.0.0.1:30000/v1 --model-name Qwen3.5-9B --mode lookahead --port 10093
 ```
 
-### FineART FAST Dataset（训练与推理共用）
+### 统一数据源与 FineART FAST Dataset
+
+训练配方统一通过小写 `datasets` 配置项按 `name`（如 `fineart_fast`、`honey_vqa`、`chat_files`）与 `path` 声明数据源（详见 [CLOUD_STARTUP.md](environments/swift/CLOUD_STARTUP.md#混合训练数据)）；Python 侧也可直接复用单源渲染器：
 
 ```python
 from wmllm.dataset import FineARTFastDataset
 
-dataset = FineARTFastDataset.from_indexes("/批次目录/fast/index.json", position_unit="cm")
+dataset = FineARTFastDataset.from_indexes(
+    "/批次目录/fast/index.json",
+    position_unit="cm",
+    allow_null_progress=True,
+)
 training_row = dataset[0]
 inference_row = dataset.inference_input(0)
 ```
 
-传入 `require_progress=True` 时仅保留含非空 `progress` 文本的样本；`position_unit="cm"` 在读取时统一换算末端/基座坐标与 `move` 标签（夹爪保持 mm，旋转保持 deg）。`render_fast_user` 同时被 `wmllm/api/protocol.py` 复用，确保 SFT、离线闭环评测与在线 RL 渲染口径一致。
+默认 `allow_null_progress=True`（保留 `progress: null` 的起步帧样本；设为 `False` 时丢弃 `null` 样本并要求输出非空子任务文本）；`position_unit="cm"` 在读取时统一换算末端/基座坐标与 `move` 标签（夹爪保持 mm，旋转保持 deg）。`render_fast_user` 同时被 `wmllm/api/protocol.py` 复用，确保 SFT、离线闭环评测与在线 RL 渲染口径一致。

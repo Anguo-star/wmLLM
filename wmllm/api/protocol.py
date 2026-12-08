@@ -155,7 +155,7 @@ class FineARTEeDeltaProtocol:
         self,
         *,
         position_unit: str = "cm",
-        require_progress: bool = False,
+        allow_null_progress: bool = True,
         robot_prompt: str | None = None,
         arms: tuple[str, ...] = ("left", "right"),
         max_steps_per_turn: int = 12,
@@ -168,7 +168,7 @@ class FineARTEeDeltaProtocol:
         if max_steps_per_turn < 1:
             raise ValueError("max_steps_per_turn must be >= 1")
         self.position_unit = position_unit
-        self.require_progress = require_progress
+        self.allow_null_progress = allow_null_progress
         self.robot_prompt = robot_prompt
         self.arms = arms
         self.max_steps_per_turn = max_steps_per_turn
@@ -180,15 +180,15 @@ class FineARTEeDeltaProtocol:
         if self.robot_prompt is not None:
             base = render_fast_system(
                 self.robot_prompt,
-                require_progress=self.require_progress,
+                allow_null_progress=self.allow_null_progress,
                 position_unit=self.position_unit,
             )
         else:
             views = "\n".join(f"{idx}. {name}" for idx, (_, name) in enumerate(CAMERAS, 1))
             progress_rule = (
-                'Set "progress" to a short description of the current subtask.'
-                if self.require_progress
-                else 'Set "progress" to a short description of the current subtask. Use null if unknown.'
+                'Set "progress" to a short description of the current subtask. Use null if unknown.'
+                if self.allow_null_progress
+                else 'Set "progress" to a short description of the current subtask.'
             )
             base = "\n\n".join(
                 (
@@ -288,7 +288,7 @@ class FineARTEeDeltaProtocol:
         progress = payload.get("progress")
         if progress is not None and not isinstance(progress, str):
             raise ParseError("'progress' must be a string or null")
-        if self.require_progress and (not progress or not progress.strip()):
+        if not self.allow_null_progress and (not progress or not progress.strip()):
             raise ParseError("'progress' must be a nonempty string")
 
         raw_steps = payload.get("steps")

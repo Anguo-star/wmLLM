@@ -216,6 +216,10 @@ def test_training_preset_and_explicit_overrides(tmp_path):
     groups = tmp_path / 'groups'
     groups.mkdir()
     (groups / 'groups.json').write_text('{}')
+    honey = tmp_path / 'honey'
+    honey.mkdir()
+    extra_jsonl = tmp_path / 'vqa_val.jsonl'
+    extra_jsonl.write_text('{"messages":[{"role":"user","content":"hi"},{"role":"assistant","content":"ok"}]}\n')
     model = tmp_path / 'local model'
     model.mkdir()
     (model / 'config.json').write_text('{}')
@@ -224,7 +228,8 @@ def test_training_preset_and_explicit_overrides(tmp_path):
     runtime = tmp_path / 'venv'
     venv.EnvBuilder(with_pip=False).create(runtime)
     (runtime / '.wm-ready').touch()
-    env = {'PATH': os.environ['PATH'], 'SWIFT_DIR': str(swift), 'FINEART_GROUPS_DIR': str(groups),
+    env = {'PATH': os.environ['PATH'], 'SWIFT_DIR': str(swift),
+           'DATASET_PATH__fineart_fast': str(groups), 'DATASET_PATH__honey_vqa': str(honey),
            'MODEL_DIR': str(model), 'SAVE_DIR': str(tmp_path / 'output'), 'WM_VENV': str(runtime),
            'PYTHONPATH': str(Path(yaml.__file__).resolve().parents[1])}
 
@@ -240,10 +245,13 @@ def test_training_preset_and_explicit_overrides(tmp_path):
     defaults = argv()
     assert defaults[1:4] == ['-m', 'swift.cli.main', 'sft']
     assert defaults[defaults.index('--learning_rate') + 1] == '0.0001'
+    bridge_plugin = str(STARTUP.parents[2] / 'wmllm/trainer/backends/swift/dataset_bridge.py')
+    assert bridge_plugin in defaults
     production_recipe = STARTUP.parents[2] / 'configs/training/sft/qwen3_8_27b_fp8_fineart.yaml'
-    for recipe_path in production_recipe.parent.glob('qwen3_8_27b_fp8*.yaml'):
+    for recipe_path in production_recipe.parent.glob('qwen3_*_fp8*.yaml'):
         configured = yaml.safe_load(recipe_path.read_text())
         assert configured['output_dir'] == f'${{WM_RUNTIME}}/outputs/{recipe_path.stem}'
+        assert 'datasets' in configured and 'train' in configured['datasets']
     production = argv(f'--TRAIN_CONFIG={production_recipe}', expected_order='tp_cp_ep_pp_dp')
     parallel_plugin = str(STARTUP.parents[2] / 'wmllm/trainer/backends/swift/megatron_parallel.py')
     assert parallel_plugin in production
@@ -257,9 +265,9 @@ def test_training_preset_and_explicit_overrides(tmp_path):
         assert recipe_args[recipe_args.index('--pipeline_model_parallel_size') + 1] == '8'
         assert recipe_args[recipe_args.index('--sequence_parallel') + 1] == 'false'
     assert blended[blended.index('--dataset') + 1:blended.index('--val_dataset')] == [
-        'fineart_train', 'honey_vqa'
+        'fineart_fast_train', 'honey_vqa'
     ]
-    assert blended[blended.index('--val_dataset') + 1] == 'fineart_val'
+    assert blended[blended.index('--val_dataset') + 1] == 'fineart_fast_val'
     assert blended[blended.index('--interleave_prob') + 1:blended.index('--interleave_prob') + 3] == ['0.8', '0.2']
     assert blended[blended.index('--stopping_strategy') + 1] == 'first_exhausted'
     customized = argv(f'--TRAIN_CONFIG={blended_recipe}', '--INTERLEAVE_PROB=0.9,0.1')
@@ -296,16 +304,15 @@ def test_training_preset_and_explicit_overrides(tmp_path):
     assert fp8[fp8.index('--save_steps') + 1] == '20'
     assert fp8[fp8.index('--eval_steps') + 1] == '40'
     assert fp8[fp8.index('--num_train_epochs') + 1] == '1'
-    mix = argv('--TRAIN_PRECISION=fp8', '--TRAIN_DATASETS=fineart_train#8,honey_vqa#2',
+    mix = argv(f'--TRAIN_CONFIG={blended_recipe}', '--DATASET_SAMPLES.train=8', '--DATASET_SAMPLES.val=2',
                '--LOG_BACKEND=tensorboard,swanlab', '--SWANLAB_PROJECT=wmLLM',
                '--INTERLEAVE_PROB=0.8,0.2', '--STOPPING_STRATEGY=all_exhausted',
-               SWANLAB_EXP_NAME='mix_trial', SWANLAB_API_KEY='test-key-never-in-argv',
-               VAL_DATASETS='fineart_val#2,vqa_val.jsonl')
-    assert mix[mix.index('--dataset') + 1:mix.index('--val_dataset')] == ['fineart_train#8', 'honey_vqa#2']
-    assert mix[mix.index('--val_dataset') + 1:mix.index('--split_dataset_ratio')] == ['fineart_val#2', 'vqa_val.jsonl']
-    assert str(STARTUP.parents[2] / 'wmllm/trainer/backends/swift/dataset_honeydata.py') in mix
+               SWANLAB_EXP_NAME='mix_trial', SWANLAB_API_KEY='test-key-never-in-argv')
+    assert mix[mix.index('--dataset') + 1:mix.index('--val_dataset')] == ['fineart_fast_train', 'honey_vqa']
+    assert mix[mix.index('--val_dataset') + 1] == 'fineart_fast_val'
+    assert bridge_plugin in mix
     assert mix[mix.index('--report_to') + 1:mix.index('--interleave_prob')] == ['tensorboard', 'swanlab']
-    assert mix[mix.index('--interleave_prob') + 1:mix.index('--stopping_strategy')] == ['0.8', '0.2']
+    assert mix[mix.index('--interleave_prob') + 1] == '0.8'
     assert mix[mix.index('--stopping_strategy') + 1] == 'all_exhausted'
     assert mix[mix.index('--swanlab_project') + 1] == 'wmLLM'
     assert mix[mix.index('--swanlab_exp_name') + 1] == 'mix_trial'
@@ -315,14 +322,14 @@ def test_training_preset_and_explicit_overrides(tmp_path):
     assert explicit_key[explicit_key.index('--report_to') + 1] == 'swanlab'
     from wmllm.trainer.sft import build_launch
 
-    child_env = dict(env, WM_ROOT=str(STARTUP.parents[2]), WM_DATA_ROOT=str(tmp_path),
+    child_env = dict(env, WM_ROOT=str(STARTUP.parents[2]),
                      TRAIN_PRECISION='fp8', SWANLAB_PROJECT='wmLLM', SWANLAB_EXP_NAME='mix trial',
                      SWANLAB_API_KEY='test-key')
     (model / 'config.json').write_text('{"model_type": "qwen3_5"}')
     _, _, _, record = build_launch(child_env, [])
     assert not {'SWANLAB_PROJECT', 'SWANLAB_EXP_NAME'}.intersection(child_env)
     assert child_env['SWANLAB_API_KEY'] == 'test-key'
-    assert record['environment']['TRAIN_DATASETS'] == 'fineart_train'
+    assert record['datasets']['train'][0]['name'] == 'fineart_fast'
     assert record['environment']['TORCHDYNAMO_DISABLE'] == '1'
     assert 'test-key' not in json.dumps(record)
     limited = argv('--TRAIN_PRECISION=fp8', '--MAX_STEPS=1')
@@ -340,34 +347,60 @@ def test_training_preset_and_explicit_overrides(tmp_path):
     assert '--ignore_args_error' not in local
     assert Path(local[local.index('--output_dir') + 1]) == output
 
-    # A single YAML can supply model, output, backend, and data. Both forms of CLI override work.
+    # A single YAML supplies model, output, backend, and multiple structured datasets (including chat_files).
     recipe = tmp_path / 'custom.yaml'
     recipe.write_text(yaml.safe_dump({
-        'ENV': {'TRAIN_BACKEND': 'megatron', 'TRAIN_PRECISION': 'fp8',
-                'FINEART_VAL_SAMPLES': 16, 'TRAIN_DATASETS': ['fineart_train', 'honey_vqa']},
-        'model': str(model), 'output_dir': str(output), 'val_dataset': ['fineart_val'],
+        'ENV': {'TRAIN_BACKEND': 'megatron', 'TRAIN_PRECISION': 'fp8'},
+        'model': str(model), 'output_dir': str(output),
+        'datasets': {
+            'train': [
+                {'name': 'fineart_fast', 'path': str(groups), 'weight': 0.7, 'options': {'position_unit': 'cm'}},
+                {'name': 'honey_vqa', 'path': str(honey), 'weight': 0.2},
+                {'name': 'chat_files', 'path': str(extra_jsonl), 'weight': 0.1},
+            ],
+            'val': [
+                {'name': 'fineart_fast', 'path': str(groups), 'samples': 16},
+            ],
+        },
         'num_train_epochs': 5, 'lr': 0.0001, 'logging_steps': 5,
     }))
-    selected = argv('--TRAIN_CONFIG=custom.yaml', MODEL_DIR=None, SAVE_DIR=None)
+    selected = argv('--TRAIN_CONFIG=custom.yaml', MODEL_DIR=None, SAVE_DIR=None,
+                    DATASET_PATH__fineart_fast=None, DATASET_PATH__honey_vqa=None)
     assert selected[1:4] == ['-m', 'swift.cli._megatron.main', 'sft']
-    assert selected[selected.index('--dataset') + 1:selected.index('--val_dataset')] == ['fineart_train', 'honey_vqa']
+    assert selected[selected.index('--dataset') + 1:selected.index('--val_dataset')] == [
+        'fineart_fast_train', 'honey_vqa', 'chat_files'
+    ]
     assert selected[selected.index('--output_dir') + 1] == str(output)
     assert selected[selected.index('--num_train_epochs') + 1] == '5'
     selected = argv('--TRAIN_CONFIG', 'custom.yaml', '--LEARNING_RATE=0.00003', '--logging_steps=3',
-                    '--MAX_STEPS=1', '--TRAIN_DATASETS=fineart_train', LEARNING_RATE='0.00002')
+                    '--MAX_STEPS=1', f'--DATASET_PATH.chat_files={extra_jsonl}', LEARNING_RATE='0.00002')
     assert selected.count('--lr') == 1 and selected[selected.index('--lr') + 1] == '0.00003'
     assert '--logging_steps=3' in selected and '--logging_steps' not in selected
     assert '--num_train_epochs' not in selected
-    assert selected[selected.index('--dataset') + 1:selected.index('--val_dataset')] == ['fineart_train']
-    selected = argv('--TRAIN_CONFIG=custom.yaml', '--', f'--output_dir={output}', '--dataset', 'fineart_train')
+    selected = argv('--TRAIN_CONFIG=custom.yaml', '--', f'--output_dir={output}', '--dataset', 'native_ds')
     assert selected[selected.index('--output_dir') + 1] == str(output)
-    assert selected[selected.index('--dataset') + 1:selected.index('--val_dataset')] == ['fineart_train']
+    assert selected[selected.index('--dataset') + 1] == 'native_ds'
     fp8_lora = argv('--TRAIN_CONFIG=custom.yaml', '--tuner_type=lora')
     assert fp8_lora[fp8_lora.index('--lora_rank') + 1] == '16'
     explicit_rank = argv('--TRAIN_CONFIG=custom.yaml', '--TUNER_TYPE=lora', '--LORA_RANK=32')
     assert explicit_rank[explicit_rank.index('--lora_rank') + 1] == '32'
     fp8_full = argv('--TRAIN_CONFIG=custom.yaml', '--TUNER_TYPE=full')
     assert '--lora_rank' not in fp8_full
+
+    # Missing dataset path fails fast before dispatching Swift.
+    bad_recipe = tmp_path / 'bad.yaml'
+    bad_recipe.write_text(yaml.safe_dump({
+        'model': str(model),
+        'datasets': {'train': [{'name': 'honey_vqa', 'path': str(tmp_path / 'does_not_exist')}]},
+    }))
+    bad_proc = subprocess.run(
+        ['bash', str(STARTUP), '--dry-run', f'--TRAIN_CONFIG={bad_recipe}'],
+        cwd=tmp_path,
+        env={k: v for k, v in env.items() if not k.startswith('DATASET_PATH')},
+        capture_output=True, text=True, timeout=30,
+    )
+    assert bad_proc.returncode != 0
+    assert "Dataset 'honey_vqa' path does not exist" in bad_proc.stderr
 
 
 def test_console_keeps_stdout_and_traceback_from_failed_rank(tmp_path, monkeypatch, capsys):

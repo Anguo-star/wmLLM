@@ -1,7 +1,20 @@
-# FineART with Swift SFT. A single-node run gets a timestamped output directory.
+# Default Swift SFT template. A single-node run gets a timestamped output directory.
 model: ${WM_AG_DATA}/models/Qwen3-VL-2B-Instruct
-dataset: [fineart_train]
-val_dataset: [fineart_val]
+
+datasets:
+  train:
+    - name: fineart_fast
+      path: ${WM_AG_DATA}/../wm_share/data/processed/llm_wm/fineart_file_groups_7
+      options:
+        position_unit: cm
+        allow_null_progress: true
+  val:
+    - name: fineart_fast
+      path: ${WM_AG_DATA}/../wm_share/data/processed/llm_wm/fineart_file_groups_7
+      samples: 128
+      options:
+        position_unit: cm
+        allow_null_progress: true
 
 # Model and sequence
 tuner_type: lora

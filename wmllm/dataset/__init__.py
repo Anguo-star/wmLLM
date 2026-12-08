@@ -1,5 +1,49 @@
-"""Datasets for robot world model training and inference."""
+"""Framework-agnostic dataset sources and unified DatasetSpec registry for wmLLM."""
 
-from .fineart_fast import FineARTFastDataset
+from . import chat_files as _chat_files  # noqa: F401 - register chat_files
+from . import honey_vqa as _honey_vqa  # noqa: F401 - register honey_vqa
+from .chat_files import ChatFilesSource
+from .fineart_fast import (
+    CAMERAS,
+    FineARTFastDataset,
+    FineARTFastSource,
+    read_fineart_shards,
+    render_fast_system,
+    render_fast_user,
+    resolve_fineart_local_path,
+)
+from .honey_vqa import HoneyVQASource
+from .registry import (
+    BaseDatasetSource,
+    create_dataset_source,
+    get_dataset_class,
+    list_dataset_classes,
+    register_dataset_class,
+)
+from .spec import (
+    DatasetSpec,
+    deserialize_dataset_specs,
+    parse_datasets_config,
+    serialize_dataset_specs,
+)
 
-__all__ = ["FineARTFastDataset"]
+__all__ = [
+    "BaseDatasetSource",
+    "CAMERAS",
+    "ChatFilesSource",
+    "DatasetSpec",
+    "FineARTFastDataset",
+    "FineARTFastSource",
+    "HoneyVQASource",
+    "create_dataset_source",
+    "deserialize_dataset_specs",
+    "get_dataset_class",
+    "list_dataset_classes",
+    "parse_datasets_config",
+    "read_fineart_shards",
+    "register_dataset_class",
+    "render_fast_system",
+    "render_fast_user",
+    "resolve_fineart_local_path",
+    "serialize_dataset_specs",
+]

@@ -18,7 +18,6 @@ wm_apply_recipe_runtime() {
     mapfile -t settings <<< "$resolved"
     export WM_SWIFT_PROFILE="${WM_SWIFT_PROFILE:-${settings[0]}}"
     if [[ -n ${settings[1]:-} ]]; then export SWIFT_DIR="${settings[1]}"; fi
-    if [[ -n ${settings[2]:-} ]]; then export WM_DATA_ROOT="${settings[2]}"; fi
 }
 
 if [[ ${wm_load_train_recipe:-} == 1 ]]; then
@@ -111,7 +110,6 @@ else
     export WM_VENV="${WM_VENV:-$WM_RUNTIME/envs/$wm_venv_name}"
     export SWIFT_DIR="${SWIFT_DIR:-$WM_AG_DATA/code/$wm_swift_repo}"
 fi
-export WM_DATA_ROOT="${WM_DATA_ROOT:-$(dirname -- "$WM_AG_DATA")/wm_share/data}"
 # This shared filesystem does not support hard links, including uv cache locks.
 export UV_CACHE_DIR="${UV_CACHE_DIR:-/tmp/wm-uv-cache-${UID}}"
 export UV_LINK_MODE=copy

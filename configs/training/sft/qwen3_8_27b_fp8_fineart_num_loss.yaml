@@ -5,18 +5,27 @@ ENV:
   NUM_LOSS_WEIGHT: 0.3  # nanoAstra Eq. 3
   MODEL_PARALLEL_ORDER: tp_cp_ep_pp_dp  # Keep one model replica on each 8-GPU node.
   TORCHDYNAMO_DISABLE: 1  # Work around the Qwen GDN + Transformer Engine trace error.
-  FINEART_TRAIN_SAMPLES: 0  # Use all training samples.
-  FINEART_VAL_SAMPLES: 960
-  FINEART_REQUIRE_PROGRESS: false
-  FINEART_POSITION_UNIT: cm
   HF_DATASETS_CACHE: ${WM_RUNTIME}/cache/hf_datasets/qwen3_8_27b_fp8_fineart_num_loss
   LOG_BACKEND: [swanlab]
   SWANLAB_MODE: online  # Use offline to store metrics locally.
 
 model: ${WM_AG_DATA}/models/Qwen/Qwen3.8-27B
 output_dir: ${WM_RUNTIME}/outputs/qwen3_8_27b_fp8_fineart_num_loss
-dataset: [fineart_train]
-val_dataset: [fineart_val]
+
+datasets:
+  train:
+    - name: fineart_fast
+      path: ${WM_AG_DATA}/../wm_share/data/processed/llm_wm/fineart_file_groups_7
+      options:
+        position_unit: cm
+        allow_null_progress: true
+  val:
+    - name: fineart_fast
+      path: ${WM_AG_DATA}/../wm_share/data/processed/llm_wm/fineart_file_groups_7
+      samples: 960
+      options:
+        position_unit: cm
+        allow_null_progress: true
 
 # Model and sequence
 tuner_type: full

@@ -1,11 +1,14 @@
 """Load and render prepared FineART records for FAST ACT."""
 
 import json
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from decimal import Decimal
-from functools import lru_cache
+from functools import lru_cache, partial
+from itertools import islice
 from pathlib import Path
-from typing import NamedTuple
+from typing import Any, NamedTuple
+
+from .registry import BaseDatasetSource, register_dataset_class
 
 CAMERAS = (
     ("cam_high", "high camera"),
@@ -36,7 +39,7 @@ def _render_fineart_system(
     fields: dict[str, str],
     rules: str,
     views: str,
-    require_progress: bool,
+    allow_null_progress: bool,
     position_unit: str | None,
 ) -> tuple[str, _PositionEncoding]:
     frame = json.loads(fields["Frame"])
@@ -78,7 +81,7 @@ def _render_fineart_system(
         "",
     )
     progress = 'Set "progress" to a short description of the current subtask.'
-    if not require_progress:
+    if allow_null_progress:
         progress += " Use null if the current subtask is unknown."
     prompt = "\n\n".join((
         "Use the current images and robot state to choose the next executable steps.",
@@ -98,7 +101,7 @@ def _render_fineart_system(
 
 @lru_cache(maxsize=64)
 def _prepare_fast_system(
-    robot_prompt: str, require_progress: bool, position_unit: str | None
+    robot_prompt: str, allow_null_progress: bool, position_unit: str | None
 ) -> tuple[str, _PositionEncoding | None]:
     _validate_position_unit(position_unit)
     robot, separator, response = robot_prompt.strip().partition("\nMode FAST:")
@@ -111,14 +114,14 @@ def _prepare_fast_system(
         and fields.get("Protocol") == "ee_delta_mm_deg_v3"
         and {"Frame", "Effectors", "Action encoding"} <= fields.keys()
     ):
-        return _render_fineart_system(fields, rules, views, require_progress, position_unit)
+        return _render_fineart_system(fields, rules, views, allow_null_progress, position_unit)
 
     if position_unit is not None:
         raise ValueError("A structured FineART action encoding is required to set position_unit")
 
     sections = [robot, f"CURRENT CAMERA VIEWS\n{views}\nImages follow this order."]
     if separator:
-        if require_progress:
+        if not allow_null_progress:
             response = response.replace(
                 '"progress":text_or_null', '"progress":"<current subtask>"', 1
             )
@@ -127,10 +130,10 @@ def _prepare_fast_system(
 
 
 def render_fast_system(
-    robot_prompt: str, *, require_progress: bool = False, position_unit: str | None = None
+    robot_prompt: str, *, allow_null_progress: bool = True, position_unit: str | None = None
 ) -> str:
     """Render the robot prompt in the requested model-facing position unit."""
-    return _prepare_fast_system(robot_prompt, require_progress, position_unit)[0]
+    return _prepare_fast_system(robot_prompt, allow_null_progress, position_unit)[0]
 
 
 @lru_cache(maxsize=16384)
@@ -208,13 +211,13 @@ class FineARTFastDataset(Sequence[dict]):
         records: Sequence[dict],
         robot_prompt: str | None = None,
         *,
-        require_progress: bool = False,
+        allow_null_progress: bool = True,
         position_unit: str | None = None,
         user_renderer: Callable[[dict], str] = render_fast_user,
         map_path: Callable[[Path], Path] | None = None,
     ):
         _validate_position_unit(position_unit)
-        if require_progress:
+        if not allow_null_progress:
             filter_records = getattr(records, "filter", None)
             if filter_records is None:
                 records = [row for row in records if _has_progress(row["messages"])]
@@ -223,10 +226,10 @@ class FineARTFastDataset(Sequence[dict]):
                     _has_progress, input_columns=["messages"], desc="Select labeled progress"
                 )
         self.records = records
-        self.require_progress = require_progress
+        self.allow_null_progress = allow_null_progress
         self.position_unit = position_unit
         self.system_prompt, self._position_encoding = (
-            _prepare_fast_system(robot_prompt, require_progress, position_unit)
+            _prepare_fast_system(robot_prompt, allow_null_progress, position_unit)
             if robot_prompt else (None, None)
         )
         self.user_renderer = user_renderer
@@ -237,7 +240,7 @@ class FineARTFastDataset(Sequence[dict]):
         cls,
         *paths: str | Path,
         cache_dir: str | Path | None = None,
-        require_progress: bool = False,
+        allow_null_progress: bool = True,
         position_unit: str | None = None,
         **options,
     ):
@@ -268,7 +271,10 @@ class FineARTFastDataset(Sequence[dict]):
             cache_dir=str(cache_dir) if cache_dir is not None else None,
         )
         return cls(
-            records, require_progress=require_progress, position_unit=position_unit, **options
+            records,
+            allow_null_progress=allow_null_progress,
+            position_unit=position_unit,
+            **options,
         )
 
     @classmethod
@@ -276,7 +282,7 @@ class FineARTFastDataset(Sequence[dict]):
         cls,
         *indexes: str | Path,
         map_path: Callable[[Path], Path] | None = None,
-        require_progress: bool = False,
+        allow_null_progress: bool = True,
         position_unit: str | None = None,
         **options,
     ):
@@ -292,7 +298,7 @@ class FineARTFastDataset(Sequence[dict]):
         return cls.from_jsonl(
             *paths,
             map_path=map_path,
-            require_progress=require_progress,
+            allow_null_progress=allow_null_progress,
             position_unit=position_unit,
             **options,
         )
@@ -312,7 +318,7 @@ class FineARTFastDataset(Sequence[dict]):
         roles = [message["role"] for message in messages]
         if roles == ["system", "user", "assistant"]:
             system, encoding = _prepare_fast_system(
-                messages[0]["content"], self.require_progress, self.position_unit
+                messages[0]["content"], self.allow_null_progress, self.position_unit
             )
         elif roles == ["user", "assistant"] and self.system_prompt is not None:
             system, encoding = self.system_prompt, self._position_encoding
@@ -345,3 +351,221 @@ class FineARTFastDataset(Sequence[dict]):
     def inference_input(self, index: int) -> dict:
         sample = self[index]
         return {**sample, "messages": sample["messages"][:-1]}
+
+
+def resolve_fineart_local_path(recorded: str | Path, anchor_dir: Path) -> Path:
+    """Resolve a recorded shard or image path relative to the configured dataset ``anchor_dir``.
+
+    Contains zero hardcoded mount or directory names: if ``recorded`` was saved
+    with an absolute prefix from another mount, it anchors onto the deepest
+    matching parent directory of ``anchor_dir`` that exists locally.
+    """
+    p = Path(recorded)
+    if not p.is_absolute():
+        candidate = anchor_dir / p
+        return candidate.resolve() if candidate.exists() else p
+    if p.exists():
+        return p
+
+    parts = p.parts
+    current = anchor_dir.resolve()
+    for _ in range(5):
+        name = current.name
+        if name:
+            for idx in range(len(parts) - 2, -1, -1):
+                if parts[idx] == name:
+                    candidate = current.joinpath(*parts[idx + 1 :])
+                    if candidate.exists():
+                        return candidate
+        if current.parent == current:
+            break
+        current = current.parent
+    return p
+
+
+def _read_fineart_index_shards(index_path: Path) -> list[tuple[str, int, int]]:
+    manifest = json.loads(index_path.read_text(encoding="utf-8"))
+    if manifest.get("unfinished"):
+        raise ValueError(f"Incomplete FineART index {index_path}")
+    shards: list[tuple[str, int, int]] = []
+    for entry in manifest.get("files", {}).values():
+        if entry.get("status") != "data_path_verified":
+            raise ValueError(f"Unverified FineART shard in {index_path}")
+        if entry.get("rows"):
+            shard_path = resolve_fineart_local_path(entry["jsonl"], index_path.parent)
+            prompt_path = shard_path.with_name("system_prompt.txt")
+            if not prompt_path.is_file():
+                alt = index_path.parent / "system_prompt.txt"
+                prompt_path = alt if alt.is_file() else prompt_path
+            prompt_mtime = prompt_path.stat().st_mtime_ns if prompt_path.is_file() else 0
+            shards.append((str(shard_path), shard_path.stat().st_mtime_ns, prompt_mtime))
+    return shards
+
+
+def read_fineart_shards(
+    dataset_path: Path,
+    *,
+    validation: bool = False,
+    val_group: int | None = None,
+) -> list[tuple[str, int, int]]:
+    """Discover verified FineART JSONL shards from a groups dir, batch dir, index.json, or .jsonl."""
+    root = dataset_path.expanduser().resolve()
+    if root.is_file():
+        if root.name == "index.json":
+            shards = _read_fineart_index_shards(root)
+        elif root.suffix.lower() == ".jsonl":
+            prompt = root.with_name("system_prompt.txt")
+            pmtime = prompt.stat().st_mtime_ns if prompt.is_file() else 0
+            shards = [(str(root), root.stat().st_mtime_ns, pmtime)]
+        else:
+            raise ValueError(f"Unsupported FineART file {root}; expected index.json or *.jsonl")
+    elif (root / "groups.json").is_file():
+        groups = json.loads((root / "groups.json").read_text(encoding="utf-8")).get("groups") or []
+        if not groups:
+            raise ValueError(f"No FineART groups in {root}")
+        resolved_val = groups[-1]["group"] if val_group is None else int(val_group)
+        if resolved_val not in {g["group"] for g in groups}:
+            raise ValueError(f"Validation group {resolved_val} is absent from {root}")
+        shards = []
+        for group in groups:
+            number = group["group"]
+            if (number == resolved_val) != validation:
+                continue
+            index = root / "runs" / f"group-{number}" / "fast" / "index.json"
+            manifest = json.loads(index.read_text(encoding="utf-8"))
+            if manifest.get("unfinished") or len(manifest.get("files", {})) != group["files"]:
+                raise ValueError(f"Incomplete FineART index {index}")
+            shards.extend(_read_fineart_index_shards(index))
+    elif (root / "fast" / "index.json").is_file():
+        shards = _read_fineart_index_shards(root / "fast" / "index.json")
+    elif (root / "index.json").is_file():
+        shards = _read_fineart_index_shards(root / "index.json")
+    else:
+        raise ValueError(
+            f"FineART path {root} does not contain groups.json, fast/index.json, or index.json"
+        )
+
+    if not shards:
+        raise ValueError(
+            f"FineART {'validation' if validation else 'training'} split has no rows in {root}"
+        )
+    return shards
+
+
+def iter_fineart_fast_records(
+    shards: list[tuple[str, int, int]] | tuple[tuple[str, int, int], ...],
+    allow_null_progress: bool,
+    position_unit: str | None,
+    limit: int | None,
+) -> Iterator[dict[str, Any]]:
+    remaining = limit
+    for offset, (filename, _, _) in enumerate(shards):
+        if remaining == 0:
+            break
+        shard_path = Path(filename)
+        prompt_file = shard_path.with_name("system_prompt.txt")
+        if not prompt_file.is_file() and len(shard_path.parents) >= 3:
+            alt = shard_path.parents[2] / "system_prompt.txt"
+            if alt.is_file():
+                prompt_file = alt
+        robot_prompt = prompt_file.read_text(encoding="utf-8") if prompt_file.is_file() else None
+        renderer = FineARTFastDataset(
+            [],
+            robot_prompt,
+            allow_null_progress=allow_null_progress,
+            position_unit=position_unit,
+            map_path=partial(resolve_fineart_local_path, anchor_dir=shard_path.parent),
+        )
+        with shard_path.open("r", encoding="utf-8") as stream:
+            records: Iterator[dict[str, Any]] = (
+                json.loads(line) for line in stream if line.strip()
+            )
+            if not allow_null_progress:
+                records = (row for row in records if _has_progress(row["messages"]))
+            if remaining is not None:
+                pending_shards = len(shards) - offset
+                per_shard = max(1, (remaining + pending_shards - 1) // pending_shards)
+                records = islice(records, per_shard)
+            for record in records:
+                yield renderer.render(record)
+                if remaining is not None:
+                    remaining -= 1
+
+
+@register_dataset_class("fineart_fast")
+class FineARTFastSource(BaseDatasetSource):
+    """Configurable FineART FAST dataset source (groups dir, batch dir, index.json, or .jsonl)."""
+
+    def __init__(
+        self,
+        path: str | Path,
+        *,
+        split: str = "train",
+        seed: int = 42,
+        position_unit: str | None = "cm",
+        allow_null_progress: bool = True,
+        val_group: int | None = None,
+    ) -> None:
+        super().__init__(path, split=split, seed=seed)
+        _validate_position_unit(position_unit)
+        if split not in {"train", "val", "validation", "test"}:
+            raise ValueError(f"Unsupported FineART split {split!r}; expected 'train' or 'val'")
+        self.position_unit = position_unit
+        self.allow_null_progress = bool(allow_null_progress)
+        self.val_group = None if val_group is None else int(val_group)
+
+    @property
+    def is_validation(self) -> bool:
+        return self.split in {"val", "validation", "test"}
+
+    def validate(self) -> None:
+        root = self.path.expanduser()
+        if not root.exists():
+            raise FileNotFoundError(
+                f"Dataset 'fineart_fast' path does not exist: {root}. "
+                "Update datasets in your training YAML or override --DATASET_PATH.fineart_fast=..."
+            )
+        if root.is_file():
+            if root.name != "index.json" and root.suffix.lower() != ".jsonl":
+                raise ValueError(
+                    f"Dataset 'fineart_fast' file must be index.json or *.jsonl, got {root}"
+                )
+            if root.stat().st_size == 0:
+                raise ValueError(f"Dataset 'fineart_fast' file is empty: {root}")
+            return
+        candidates = (
+            root / "groups.json",
+            root / "fast" / "index.json",
+            root / "index.json",
+        )
+        found = next((c for c in candidates if c.is_file()), None)
+        if found is None or found.stat().st_size == 0:
+            raise FileNotFoundError(
+                f"Dataset 'fineart_fast' directory {root} is missing a non-empty "
+                "groups.json or fast/index.json"
+            )
+
+    def _discover_shards(self) -> list[tuple[str, int, int]]:
+        return read_fineart_shards(
+            self.path,
+            validation=self.is_validation,
+            val_group=self.val_group,
+        )
+
+    def generator_and_kwargs(
+        self, limit: int | None = None
+    ) -> tuple[Callable[..., Iterator[dict[str, Any]]], dict[str, Any]]:
+        if limit is not None and limit < 1:
+            raise ValueError("FineARTFastSource sample limit must be positive")
+        shards: list[tuple[str, int, int]] | tuple[tuple[str, int, int], ...] = self._discover_shards()
+        if limit is not None:
+            shards = tuple(shards)
+        return (
+            iter_fineart_fast_records,
+            {
+                "shards": shards,
+                "allow_null_progress": self.allow_null_progress,
+                "position_unit": self.position_unit,
+                "limit": limit,
+            },
+        )

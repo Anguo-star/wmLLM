@@ -192,7 +192,7 @@ bash scripts/data/build_fineart_fast_batch.sh --token-stats
 
 ### FAST Dataset
 
-从仓库根目录的 `dataset` 包导入 `FineARTFastDataset` 可加载本管线产出的 `fast/index.json`。使用示例见 [FineART FAST Dataset](../../README.md#fineart-fast-dataset)。
+从 `wmllm.dataset` 导入 `FineARTFastDataset`（或在训练 YAML 的 `datasets` 中配置 `name: fineart_fast` 与对应 `path`）可加载本管线产出的分组目录或 `fast/index.json`。使用示例见 [统一数据源与 FineART FAST Dataset](../../README.md#统一数据源与-fineart-fast-dataset)。
 
 ### 扩展其他机器
 
@@ -279,7 +279,7 @@ JSONL 的 assistant content 只存 JSON，空 think 由 Swift 模板生成。数
 ```bash
 source scripts/env/wm_env.sh  # 在 wm 仓库根目录执行
 python tools/data/inspect_lerobot_local.py \
-  --root "$WM_DATA_ROOT/lerobot/FineART" --sample-episodes 3 --decode \
+  --root "$WM_AG_DATA/../wm_share/data/lerobot/FineART" --sample-episodes 3 --decode \
   --output "$WM_RUNTIME/logs/fineart-local-probe.json"
 ```
 
@@ -294,7 +294,7 @@ python tools/data/inspect_lerobot_local.py \
 source scripts/env/wm_env.sh
 # --out 必须为新目录，避免覆盖已有审阅记录。
 python tools/data/build_fineart_pilot.py \
-  --root "$WM_DATA_ROOT/lerobot/FineART" \
+  --root "$WM_AG_DATA/../wm_share/data/lerobot/FineART" \
   --out "$WM_RUNTIME/data/processed/fineart_pilot100_v1"
 python tools/data/render_fineart_sample.py \
   --pilot "$WM_RUNTIME/data/processed/fineart_pilot100_v1" \

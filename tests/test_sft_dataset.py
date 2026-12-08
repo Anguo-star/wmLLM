@@ -64,14 +64,14 @@ def assert_labeled_subset(dataset, full):
     assert "Use null" in full[1]["messages"][0]["content"]
 
 
-def test_require_progress_for_in_memory_records(records):
+def test_allow_null_progress_filter_for_in_memory_records(records):
     assert_labeled_subset(
-        FineARTFastDataset(records, require_progress=True), FineARTFastDataset(records)
+        FineARTFastDataset(records, allow_null_progress=False), FineARTFastDataset(records)
     )
 
 
 @pytest.mark.parametrize("indexed", [False, True])
-def test_require_progress_for_prepared_files(tmp_path, records, indexed):
+def test_allow_null_progress_filter_for_prepared_files(tmp_path, records, indexed):
     pytest.importorskip("datasets")
     shard = tmp_path / "candidates.jsonl"
     if indexed:
@@ -88,12 +88,12 @@ def test_require_progress_for_prepared_files(tmp_path, records, indexed):
     shard.write_text("".join(json.dumps(row) + "\n" for row in records), encoding="utf-8")
     options = {"cache_dir": tmp_path / "cache"}
     assert_labeled_subset(
-        load(path, require_progress=True, **options), load(path, **options)
+        load(path, allow_null_progress=False, **options), load(path, **options)
     )
 
 
 def test_older_prompt_keeps_its_original_distance_units():
-    prompt = render_fast_system(archived_prompt(V2_SAMPLE), require_progress=True)
+    prompt = render_fast_system(archived_prompt(V2_SAMPLE), allow_null_progress=False)
     assert " cm" in prompt
     assert '"progress":"<current subtask>"' in prompt
 
@@ -143,7 +143,9 @@ def test_reads_centimeters_with_consistent_prompt_state_and_labels(tmp_path, ind
 def test_swift_sample_limit_applies_across_all_shards(tmp_path, monkeypatch, records):
     datasets = pytest.importorskip("datasets")
     pytest.importorskip("swift")
-    from wmllm.trainer.backends.swift import dataset_fineart as swift_fineart
+    from wmllm.dataset import DatasetSpec
+    from wmllm.dataset import fineart_fast as fineart_mod
+    from wmllm.trainer.backends.swift import dataset_bridge
 
     shards = []
     for number in range(3):
@@ -153,59 +155,166 @@ def test_swift_sample_limit_applies_across_all_shards(tmp_path, monkeypatch, rec
         path.write_text("".join(json.dumps(row) + "\n" for row in records))
         path.with_name("system_prompt.txt").write_text(records[0]["messages"][0]["content"])
         shards.append((str(path), 0, 0))
-    monkeypatch.setattr(swift_fineart, "read_shards", lambda *args: shards)
+    (tmp_path / "groups.json").write_text("{}")
+    monkeypatch.setattr(fineart_mod, "read_fineart_shards", lambda *args, **kwargs: shards)
     monkeypatch.setattr(datasets.config, "HF_DATASETS_CACHE", tmp_path / "cache")
-    for key, value in {
-        "WM_DATA_ROOT": str(tmp_path), "FINEART_GROUPS_DIR": str(tmp_path),
-        "FINEART_TRAIN_SAMPLES": "2", "FINEART_POSITION_UNIT": "cm",
-        "FINEART_REQUIRE_PROGRESS": "false",
-    }.items():
-        monkeypatch.setenv(key, value)
 
-    meta = SimpleNamespace(dataset_name="fineart_train")
-    assert len(swift_fineart.FineARTLoader(num_proc=1).load(None, meta)) == 2
+    spec = DatasetSpec(
+        name="fineart_fast",
+        path=str(tmp_path),
+        split="train",
+        samples=2,
+        options={"position_unit": "cm", "allow_null_progress": True},
+        swift_id="fineart_fast_train",
+    )
+    dataset_bridge.register_swift_dataset_specs([spec])
+    meta = SimpleNamespace(dataset_name="fineart_fast_train")
+    assert len(dataset_bridge.WmSwiftDatasetLoader(num_proc=1).load(None, meta)) == 2
 
 
-def test_swift_blends_fineart_honey_and_jsonl(tmp_path, monkeypatch, records):
+def test_swift_bridge_blends_fineart_honey_and_multiple_chat_files(tmp_path, monkeypatch, records):
     datasets = pytest.importorskip("datasets")
     arrow = pytest.importorskip("pyarrow")
     parquet = pytest.importorskip("pyarrow.parquet")
     pytest.importorskip("swift")
-    from wmllm.trainer.backends.swift import dataset_fineart as swift_fineart, dataset_honeydata as swift_honeydata  # noqa: F401
     from swift.dataset import load_dataset
+    from wmllm.dataset import parse_datasets_config
+    from wmllm.trainer.backends.swift import dataset_bridge
+
+    monkeypatch.setattr(datasets.config, "HF_DATASETS_CACHE", tmp_path / "cache")
 
     fineart = tmp_path / "fineart.jsonl"
-    fineart.write_text("".join(json.dumps(row) + "\n" for row in records))
+    fineart.write_text("".join(json.dumps({**row, "messages": row["messages"][1:]}) + "\n" for row in records))
     fineart.with_name("system_prompt.txt").write_text(records[0]["messages"][0]["content"])
-    monkeypatch.setattr(swift_fineart, "read_shards", lambda *args: [(str(fineart), 0, 0)])
-    monkeypatch.setattr(datasets.config, "HF_DATASETS_CACHE", tmp_path / "cache")
-    for key, value in {
-        "WM_DATA_ROOT": str(tmp_path), "FINEART_GROUPS_DIR": str(tmp_path),
-        "FINEART_TRAIN_SAMPLES": "0", "FINEART_POSITION_UNIT": "cm",
-        "FINEART_REQUIRE_PROGRESS": "false", "HONEY_DATA_ROOT": str(tmp_path / "honey"),
-    }.items():
-        monkeypatch.setenv(key, value)
 
     honey = tmp_path / "honey/train-00000.parquet"
     honey.parent.mkdir()
-    parquet.write_table(arrow.Table.from_pylist([{
-        "images": [{"bytes": b"image", "path": "image.jpg"}],
-        "data": [{"messages": [
-            {"from": "human", "value": "<image>What color is it?"},
-            {"from": "gpt", "value": "Blue."},
-        ]}],
-    }]), honey)
-    extra = tmp_path / "extra.jsonl"
-    extra.write_text(json.dumps({"messages": [
-        {"role": "user", "content": "Say hello."}, {"role": "assistant", "content": "Hello."},
-    ]}) + "\n")
-    monkeypatch.setenv("WM_SWIFT_PREPARED_FILES", json.dumps([str(extra)]))
-    from wmllm.trainer.backends.swift import dataset_prepared as swift_prepared  # noqa: F401
+    parquet.write_table(
+        arrow.Table.from_pylist(
+            [
+                {
+                    "images": [{"bytes": b"image", "path": "image.jpg"}],
+                    "data": [
+                        {
+                            "messages": [
+                                {"from": "human", "value": "<image>What color is it?"},
+                                {"from": "gpt", "value": "Blue."},
+                            ]
+                        }
+                    ],
+                }
+            ]
+        ),
+        honey,
+    )
+    extra_a = tmp_path / "extra_a.jsonl"
+    extra_a.write_text(
+        json.dumps(
+            {
+                "messages": [
+                    {"role": "user", "content": "Say hello."},
+                    {"role": "assistant", "content": "Hello."},
+                ]
+            }
+        )
+        + "\n"
+    )
+    extra_b = tmp_path / "extra_b.jsonl"
+    extra_b.write_text(
+        json.dumps(
+            {
+                "messages": [
+                    {"role": "user", "content": "Say bye."},
+                    {"role": "assistant", "content": "Bye."},
+                ]
+            }
+        )
+        + "\n"
+    )
 
-    dataset, _ = load_dataset(["fineart_train#1", "honey_vqa#1", str(extra)],
-                              shuffle=False, num_proc=1, load_from_cache_file=False)
-    assert len(dataset) == 3
+    train_specs, _, weights = parse_datasets_config(
+        {
+            "train": [
+                {
+                    "name": "fineart_fast",
+                    "path": str(fineart),
+                    "samples": 1,
+                    "weight": 0.5,
+                    "options": {"position_unit": "cm"},
+                },
+                {"name": "honey_vqa", "path": str(honey.parent), "samples": 1, "weight": 0.3},
+                {"name": "chat_files", "path": str(extra_a), "weight": 0.1},
+                {"name": "chat_files", "path": str(extra_b), "weight": 0.1},
+            ]
+        },
+        {},
+    )
+    assert [s.swift_id for s in train_specs] == [
+        "fineart_fast",
+        "honey_vqa",
+        "chat_files_train_0",
+        "chat_files_train_1",
+    ]
+    assert weights == [0.5, 0.3, 0.1, 0.1]
+    ids = dataset_bridge.register_swift_dataset_specs(train_specs)
+    dataset, _ = load_dataset(ids, shuffle=False, num_proc=1, load_from_cache_file=False)
+    assert len(dataset) == 4
     assert dataset[0]["images"][0] == {"path": records[0]["images"][0], "bytes": None}
     assert dataset[1]["images"] == [{"bytes": b"image", "path": None}]
     assert dataset[1]["messages"][-1] == {"role": "assistant", "content": "Blue."}
     assert not dataset[2].get("images")
+    assert dataset[3]["messages"][-1] == {"role": "assistant", "content": "Bye."}
+
+
+def test_fineart_relocated_directory_resolves_without_path_map(tmp_path, records):
+    from wmllm.dataset import FineARTFastSource
+
+    groups_dir = tmp_path / "relocated_anywhere"
+    fast_dir = groups_dir / "runs/group-0/fast/chunk-000/file-001"
+    img_dir = groups_dir / "runs/group-0/events/images/ep0001"
+    fast_dir.mkdir(parents=True)
+    img_dir.mkdir(parents=True)
+    val_dir = groups_dir / "runs/group-1/fast"
+    val_dir.mkdir(parents=True)
+
+    cams = ("cam_high", "cam_low", "cam_left_wrist", "cam_right_wrist")
+    old_prefix = "/unmounted/old_cloud_disk/wm_share/data/processed/fineart_old"
+    old_imgs = []
+    for cam in cams:
+        (img_dir / f"{cam}.jpg").write_bytes(b"jpg")
+        old_imgs.append(f"{old_prefix}/runs/group-0/events/images/ep0001/{cam}.jpg")
+
+    row = {
+        "messages": records[1]["messages"][1:],
+        "images": old_imgs,
+    }
+    shard = fast_dir / "candidates.jsonl"
+    shard.write_text(json.dumps(row) + "\n", encoding="utf-8")
+    (fast_dir / "system_prompt.txt").write_text(records[1]["messages"][0]["content"], encoding="utf-8")
+
+    (groups_dir / "runs/group-0/fast/index.json").write_text(
+        json.dumps(
+            {
+                "unfinished": [],
+                "files": {
+                    "f0": {
+                        "jsonl": f"{old_prefix}/runs/group-0/fast/chunk-000/file-001/candidates.jsonl",
+                        "status": "data_path_verified",
+                        "rows": 1,
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    (val_dir / "index.json").write_text(json.dumps({"unfinished": [], "files": {}}), encoding="utf-8")
+    (groups_dir / "groups.json").write_text(
+        json.dumps({"groups": [{"group": 0, "files": 1}, {"group": 1, "files": 0}]}),
+        encoding="utf-8",
+    )
+
+    source = FineARTFastSource(groups_dir, split="train", position_unit="cm")
+    source.validate()
+    loaded = list(source.iter_records())
+    assert len(loaded) == 1
+    assert loaded[0]["images"] == [str(img_dir / f"{cam}.jpg") for cam in cams]
