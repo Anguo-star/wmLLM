@@ -34,7 +34,6 @@ areal:
     n_gpus_per_node: 8
     name_resolve:
       type: nfs
-      nfs_record_root: /tmp/wmllm-areal-name-resolve
   scheduler:
     type: local
   rollout:
