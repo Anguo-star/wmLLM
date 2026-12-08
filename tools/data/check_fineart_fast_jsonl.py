@@ -23,8 +23,9 @@ from robot_profile import (
 
 
 def check_record(record, template, tokenizer, profile=DEFAULT_PROFILE, system=None):
-    if set(record) != {"messages", "images"}:
-        raise ValueError("Expected only messages and images")
+    if set(record) not in ({"messages", "images"}, {"messages", "images", "post_action_observations"}):
+        raise ValueError("Expected messages and images, with optional post_action_observations")
+    record = {key: record[key] for key in ("messages", "images")}
     messages = record["messages"]
     expected_roles = (
         ["system", "user", "assistant"] if system is None else ["user", "assistant"]

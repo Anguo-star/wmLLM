@@ -231,13 +231,17 @@ def main():
                     if audit["sample_id"] != sample["sample_id"]:
                         raise ValueError("Audit sample ID differs from source")
                     line = raw.rstrip("\n")
+                    record = json.loads(line)
+                    if "post_action_observations" in record:
+                        record.pop("post_action_observations")
+                        line = json.dumps(record, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
                     if (
                         hashlib.sha256(line.encode()).hexdigest()
                         != audit["record_sha256"]
                     ):
                         raise ValueError("JSONL record differs from audit hash")
                     check = check_row(
-                        json.loads(line),
+                        record,
                         sample,
                         audit["knots"],
                         fk,
