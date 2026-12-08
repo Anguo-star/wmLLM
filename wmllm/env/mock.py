@@ -6,7 +6,15 @@ import base64
 import math
 from typing import Any
 
-from wmllm.api.types import ActionBatch, ArmState, CameraFrame, Observation, StepOutcome, TaskSpec
+from wmllm.api.types import (
+    ActionBatch,
+    ActionChunk,
+    ArmState,
+    CameraFrame,
+    Observation,
+    StepOutcome,
+    TaskSpec,
+)
 from wmllm.dataset.fineart_fast import CAMERAS
 
 from .registry import register_env_backend
@@ -96,9 +104,15 @@ class MockEnvBackend:
                 grip = max(0.0, min(50.0, grip + cmd.value))
         return grip
 
-    def step(self, action: ActionBatch) -> StepOutcome:
+    def step(self, action: ActionBatch | ActionChunk) -> StepOutcome:
+        if isinstance(action, ActionChunk):
+            if action.batch is None:
+                raise ValueError("MockEnvBackend expects an EE_DELTA ActionChunk with batch")
+            batch = action.batch
+        else:
+            batch = action
         executed = 0
-        for step in action.steps:
+        for step in batch.steps:
             self._left_grip = self._apply_arm(self._left, self._left_grip, step["left"])
             self._right_grip = self._apply_arm(self._right, self._right_grip, step["right"])
             executed += 1

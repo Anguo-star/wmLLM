@@ -15,6 +15,22 @@ class ThinkMode(str, Enum):
     SLOW_SHORT = "slow_short"
 
 
+class ActionSpace(str, Enum):
+    """Canonical action space representations across VLM, VLA, and simulator backends."""
+
+    EE_DELTA = "ee_delta"
+    EE_POSE = "ee_pose"
+    JOINT_POS = "joint_pos"
+
+
+class AgentMode(str, Enum):
+    """Embodied agent execution strategies."""
+
+    DIRECT = "direct"
+    PREDICT_REPLAN = "predict_replan"
+    LOOKAHEAD = "lookahead"
+
+
 @dataclass(frozen=True)
 class TaskSpec:
     """Identifies one episode task and deterministic reset configuration."""
@@ -85,11 +101,12 @@ class CameraFrame:
 
 @dataclass(frozen=True)
 class ArmState:
-    """Proprioceptive state for one arm in world coordinates."""
+    """Proprioceptive state for one arm in world coordinates (with optional joint positions)."""
 
     position_mm: tuple[float, float, float]
     quaternion_xyzw: tuple[float, float, float, float]
     carriage_mm: float
+    qpos: tuple[float, ...] | None = None
 
     def to_payload_dict(self, position_unit: str = "mm") -> dict[str, Any]:
         if position_unit == "cm":
@@ -174,8 +191,163 @@ class ActionBatch:
 
 
 @dataclass(frozen=True)
+class ActionChunk:
+    """Unified multi-step action carrier bridging language ActionBatch and continuous VLA vectors."""
+
+    space: ActionSpace = ActionSpace.EE_DELTA
+    batch: ActionBatch | None = None
+    vectors: tuple[tuple[float, ...], ...] = ()
+    arm_targets: tuple[dict[str, dict[str, Any]], ...] = ()
+    progress: str | None = None
+    reasoning: str = ""
+    raw_text: str = ""
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def horizon(self) -> int:
+        if self.batch is not None:
+            return len(self.batch.steps)
+        return max(len(self.vectors), len(self.arm_targets))
+
+    @classmethod
+    def from_batch(
+        cls,
+        batch: ActionBatch,
+        *,
+        metadata: dict[str, Any] | None = None,
+    ) -> ActionChunk:
+        return cls(
+            space=ActionSpace.EE_DELTA,
+            batch=batch,
+            progress=batch.progress,
+            reasoning=batch.reasoning,
+            raw_text=batch.raw_text,
+            metadata=dict(metadata or {}),
+        )
+
+    @classmethod
+    def from_vectors(
+        cls,
+        vectors: Any,
+        *,
+        space: ActionSpace = ActionSpace.JOINT_POS,
+        progress: str | None = None,
+        metadata: dict[str, Any] | None = None,
+    ) -> ActionChunk:
+        rows = tuple(tuple(float(x) for x in row) for row in vectors)
+        return cls(
+            space=space,
+            vectors=rows,
+            progress=progress,
+            metadata=dict(metadata or {}),
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "space": self.space.value,
+            "horizon": self.horizon,
+            "progress": self.progress,
+            "reasoning": self.reasoning,
+            "batch": None if self.batch is None else self.batch.to_dict(),
+            "vectors": [list(row) for row in self.vectors],
+            "arm_targets": [dict(step) for step in self.arm_targets],
+            "metadata": dict(self.metadata),
+        }
+
+
+@dataclass(frozen=True)
+class WorldState:
+    """Lightweight structured world-state memory aligned with world_state_v1."""
+
+    subtask: str | None = None
+    held_by: dict[str, str | None] = field(default_factory=dict)
+    relations: tuple[tuple[str, str, str], ...] = ()
+    predicted_outcome: str | None = None
+    failure_reason: str | None = None
+    confidence: float | None = None
+    raw_text: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "subtask": self.subtask,
+            "held_by": dict(self.held_by),
+            "relations": [list(rel) for rel in self.relations],
+            "predicted_outcome": self.predicted_outcome,
+            "failure_reason": self.failure_reason,
+            "confidence": self.confidence,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any], *, raw_text: str = "") -> WorldState:
+        raw_held = data.get("held_by")
+        held_by = (
+            {str(k): (None if v is None else str(v)) for k, v in raw_held.items()}
+            if isinstance(raw_held, dict)
+            else {}
+        )
+        raw_rels = data.get("relations") or ()
+        relations: list[tuple[str, str, str]] = []
+        if isinstance(raw_rels, list | tuple):
+            for item in raw_rels:
+                if isinstance(item, list | tuple) and len(item) == 3:
+                    relations.append((str(item[0]), str(item[1]), str(item[2])))
+        conf = data.get("confidence")
+        return cls(
+            subtask=None if data.get("subtask") is None else str(data["subtask"]),
+            held_by=held_by,
+            relations=tuple(relations),
+            predicted_outcome=(
+                None if data.get("predicted_outcome") is None else str(data["predicted_outcome"])
+            ),
+            failure_reason=(
+                None if data.get("failure_reason") is None else str(data["failure_reason"])
+            ),
+            confidence=None if conf is None else float(conf),
+            raw_text=raw_text,
+        )
+
+    def to_prompt_summary(self) -> str:
+        parts: list[str] = []
+        if self.subtask:
+            parts.append(f"subtask={self.subtask}")
+        if self.held_by:
+            held_str = ", ".join(f"{arm}:{obj or 'empty'}" for arm, obj in sorted(self.held_by.items()))
+            parts.append(f"held=[{held_str}]")
+        if self.relations:
+            rel_str = "; ".join(f"{s} {p} {o}" for s, p, o in self.relations[:6])
+            parts.append(f"relations=[{rel_str}]")
+        if self.predicted_outcome:
+            parts.append(f"predicted={self.predicted_outcome}")
+        if self.failure_reason:
+            parts.append(f"risk={self.failure_reason}")
+        return " | ".join(parts)
+
+
+@dataclass(frozen=True)
+class FuturePrediction:
+    """Explicit action-conditioned future rollout result (from VLM, visual WM, or shadow sim)."""
+
+    next_state: WorldState = field(default_factory=WorldState)
+    predicted_frames: tuple[CameraFrame, ...] = ()
+    acceptable: bool = True
+    score: float | None = None
+    critique: str = ""
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "next_state": self.next_state.to_dict(),
+            "predicted_frames": [f.to_metadata_dict() for f in self.predicted_frames],
+            "acceptable": self.acceptable,
+            "score": self.score,
+            "critique": self.critique,
+            "metadata": dict(self.metadata),
+        }
+
+
+@dataclass(frozen=True)
 class StepOutcome:
-    """Execution result returned by an environment backend after one ActionBatch."""
+    """Execution result returned by an environment backend after one ActionBatch or ActionChunk."""
 
     observation: Observation
     executed_steps: int
@@ -185,6 +357,8 @@ class StepOutcome:
     execution_error: str | None = None
     feedback: str | None = None
     info: dict[str, Any] = field(default_factory=dict)
+    intervened: bool = False
+    executed_action: ActionBatch | ActionChunk | dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -248,11 +422,38 @@ class EnvBackend(Protocol):
 
     def reset(self, task: TaskSpec) -> Observation: ...
 
-    def step(self, action: ActionBatch) -> StepOutcome: ...
+    def step(self, action: ActionBatch | ActionChunk) -> StepOutcome: ...
 
     def privileged_state(self) -> dict[str, Any]: ...
 
     def close(self) -> None: ...
+
+
+class AgentPolicy(Protocol):
+    """Minimal contract implemented by wmLLM agents and swappable external VLA/WAM adapters."""
+
+    name: str
+
+    def reset(self, task: TaskSpec | None = None) -> None: ...
+
+    def act(
+        self,
+        task: TaskSpec,
+        observation: Observation,
+        *,
+        feedback: str | None = None,
+    ) -> ActionChunk: ...
+
+
+class FutureSimulator(Protocol):
+    """Pluggable explicit future rollout backend (VLM PREDICT, visual/video WM, or shadow sim)."""
+
+    def simulate(
+        self,
+        task: TaskSpec,
+        observation: Observation,
+        candidate: ActionChunk,
+    ) -> FuturePrediction: ...
 
 
 @dataclass(frozen=True)

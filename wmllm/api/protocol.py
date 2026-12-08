@@ -14,7 +14,7 @@ from typing import Protocol
 
 from wmllm.dataset.fineart_fast import CAMERAS, render_fast_system, render_fast_user
 
-from .types import ActionBatch, Observation, ParsedCommand, TaskSpec, ThinkMode
+from .types import ActionBatch, ArmState, Observation, ParsedCommand, TaskSpec, ThinkMode
 
 COMMAND_ORDER: tuple[tuple[str, str | None], ...] = (
     ("rotate", "roll"),
@@ -146,6 +146,73 @@ def partial_format_score(raw_text: str) -> float:
     return round(min(0.85, score), 4)
 
 
+def _quat_mul_xyzw(
+    a: tuple[float, float, float, float],
+    b: tuple[float, float, float, float],
+) -> tuple[float, float, float, float]:
+    ax, ay, az, aw = a
+    bx, by, bz, bw = b
+    return (
+        aw * bx + ax * bw + ay * bz - az * by,
+        aw * by - ax * bz + ay * bw + az * bx,
+        aw * bz + ax * by - ay * bx + az * bw,
+        aw * bw - ax * bx - ay * by - az * bz,
+    )
+
+
+def _axis_angle_quat_xyzw(axis: str, deg: float) -> tuple[float, float, float, float]:
+    half = math.radians(deg) * 0.5
+    s, c = math.sin(half), math.cos(half)
+    if axis == "roll":
+        return (s, 0.0, 0.0, c)
+    if axis == "pitch":
+        return (0.0, s, 0.0, c)
+    return (0.0, 0.0, s, c)
+
+
+def compose_arm_step(
+    arm: ArmState,
+    commands: tuple[ParsedCommand, ...],
+) -> ArmState:
+    """Apply one step of `ee_delta_mm_deg_v3` primitive commands to an ArmState."""
+    dx = dy = dz = droll = dpitch = dyaw = dgrip = 0.0
+    for cmd in commands:
+        if cmd.kind == "move":
+            if cmd.axis == "x":
+                dx += cmd.value
+            elif cmd.axis == "y":
+                dy += cmd.value
+            elif cmd.axis == "z":
+                dz += cmd.value
+        elif cmd.kind == "rotate":
+            if cmd.axis == "roll":
+                droll += cmd.value
+            elif cmd.axis == "pitch":
+                dpitch += cmd.value
+            elif cmd.axis == "yaw":
+                dyaw += cmd.value
+        elif cmd.kind == "grip":
+            dgrip += cmd.value
+
+    q = arm.quaternion_xyzw
+    for axis, deg in (("roll", droll), ("pitch", dpitch), ("yaw", dyaw)):
+        if deg != 0.0:
+            q = _quat_mul_xyzw(_axis_angle_quat_xyzw(axis, deg), q)
+    norm = math.sqrt(sum(v * v for v in q)) or 1.0
+    q_unit = (q[0] / norm, q[1] / norm, q[2] / norm, q[3] / norm)
+
+    return ArmState(
+        position_mm=(
+            arm.position_mm[0] + dx,
+            arm.position_mm[1] + dy,
+            arm.position_mm[2] + dz,
+        ),
+        quaternion_xyzw=q_unit,
+        carriage_mm=max(0.0, arm.carriage_mm + dgrip),
+        qpos=arm.qpos,
+    )
+
+
 class FineARTEeDeltaProtocol:
     """ee_delta_mm_deg_v3 action protocol for dual-arm end-effector control."""
 
@@ -219,13 +286,44 @@ class FineARTEeDeltaProtocol:
         turn: int,
         feedback: str | None = None,
     ) -> str:
-        payload: dict = {
-            "task": task.instruction,
-            "state": observation.to_state_payload(position_unit=self.position_unit),
-        }
+        state_payload = observation.to_state_payload(position_unit=self.position_unit)
+        if len(observation.frames) == len(CAMERAS) or len(observation.frames) == 0:
+            payload: dict = {
+                "task": task.instruction,
+                "state": state_payload,
+            }
+            if observation.control is not None:
+                payload["control"] = observation.control
+            return render_fast_user(payload, turn=turn, feedback=feedback)
+
+        # Support non-4-camera embodiments (e.g., 2- or 3-camera RoboTwin / LIBERO / LeRobot rigs)
+        sections = [
+            "\n".join("<image>" for _ in observation.frames),
+            f"TASK\n{task.instruction}",
+            f"TURN {turn}",
+        ]
+        if feedback:
+            sections.append(f"PREVIOUS TURN FEEDBACK\n{feedback}")
+        state_lines = []
+        for arm in self.arms:
+            if arm not in state_payload:
+                continue
+            st = state_payload[arm]
+            p_unit = "cm" if "position_cm" in st else "mm"
+            pos = st[f"position_{p_unit}"]
+            state_lines.append(
+                f"{arm.title()} end-effector position {pos} {p_unit}, "
+                f"quaternion (x, y, z, w) {st['quaternion_xyzw']}, "
+                f"gripper carriage {st['carriage_mm']} mm."
+            )
+        sections.append("CURRENT STATE\n" + "\n".join(state_lines))
         if observation.control is not None:
-            payload["control"] = observation.control
-        return render_fast_user(payload, turn=turn, feedback=feedback)
+            sections.append("CONTROL\n" + json.dumps(observation.control, ensure_ascii=False))
+        sections.append("CAMERA ORDER\n" + ", ".join(f.camera for f in observation.frames))
+        sections.append(
+            "Return one JSON object with the current progress and the next action steps."
+        )
+        return "\n\n".join(sections)
 
     def _parse_command(self, command: str) -> ParsedCommand:
         if command == "wait":

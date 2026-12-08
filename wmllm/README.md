@@ -1,22 +1,35 @@
 # `wmllm/` · 核心 Python 包
 
-`wmllm` 是仓库唯一核心 Python 包，按“协议契约 → 数据/损失 → 环境/奖励/闭环流 → 训练与评测”分层。除 `loss/` 与 `trainer/backends/` 外，其余子包**零 PyTorch / 零训练框架依赖**，可在纯 CPU 或隔离仿真进程中直接导入。
+`wmllm` 是仓库唯一核心 Python 包，把 **训练（SFT/RL）、客观评测、仿真与真机任务执行** 收敛在同一套轻量协议上。除 `loss/` 与 `trainer/backends/` 外，其余子包**零 PyTorch / 零 ROS / 零仿真器重依赖**，可在纯 CPU 或隔离进程中直接导入。
 
-## 子包速查
+## 1. 一张图看懂各子包怎么配合
 
-| 子包 | 做什么 | 详细文档 |
+```text
+                ┌──► trainer/ (ms-swift SFT & GRPO | AReaL-v2 异步闭环 RL) ◄── loss/ + reward/
+                │
+dataset/ + api/ ┼──► agent/   (快直出 | 慢纠偏 | 显式未来预演 | 双向策略服务)
+  (统一协议契约) │       │
+                │       ▼
+                └──► workflow/ + env/ (离线真机回放 | RoboTwin 仿真 | 远程真机) ──► eval/ (纯客观物理评测)
+```
+
+## 2. 子包速查（每个子包只负责一块）
+
+| 子包 | 一句话说明它干嘛 | 详细文档 |
 | --- | --- | --- |
-| `wmllm/api/` | 数据结构（`TaskSpec`, `Observation`, `ActionBatch`）与动作协议解析（`FineARTEeDeltaProtocol`） | — |
-| `wmllm/dataset/` | 统一 `datasets` 数据源注册表（`fineart_fast`、`honey_vqa`、`chat_files`）与训练/推理共用的单源 Prompt 渲染 | — |
-| `wmllm/loss/` | SFT 阶段数字 token 加权损失插件（`num_loss_*`） | — |
-| `wmllm/env/` | 交互环境后端：`mock`、`offline_fineart`（离线物理误差测量）、`rpc/` 隔离桥与 `robotwin/`、`libero/` | [environments/sim/README.md](../environments/sim/README.md) |
-| `wmllm/reward/` | RL 奖励与 GRPO 组优势打分（仿真终局/分段校验器 + 离线五档门控打分器） | [reward/README.md](reward/README.md) |
-| `wmllm/workflow/` | 多轮闭环上下文窗口（`ContextWindow`）、同步/异步执行器（`EpisodeRunner` / `AsyncEpisodeDriver`）与轨迹落盘 | — |
-| `wmllm/trainer/` | SFT / RL 训练入口（`sft.py`, `rl.py`）与外部框架适配（`backends/{swift, areal, verl}`） | [trainer/README.md](trainer/README.md) |
-| `wmllm/eval/` | 模型客观定量评测客户端、离线动作评测与可视化报告（`badcases.html`） | [eval/README.md](eval/README.md) |
+| `wmllm/api/` | **统一语言与契约**：定义观测 `Observation`、通用动作块 `ActionChunk`、世界状态 `WorldState`、未来预演 `FutureSimulator` 及动作文本编解码 | — |
+| `wmllm/dataset/` | **单源数据渲染**：管理数据源注册与 FineART Prompt 渲染，保证训练、评测、执行输入 100% 一致 | — |
+| `wmllm/loss/` | **数值加权损失**：SFT 阶段对动作数字 token 加权的损失插件（`num_loss_*`） | — |
+| `wmllm/agent/` | **具身决策主脑**：支持快直出、慢纠偏、显式未来预演（VLM / 视觉 WM / 影子仿真），兼容外部 `LaWAM/OpenPI` 并可反向暴露为标准策略服务 | [agent/README.md](agent/README.md) |
+| `wmllm/env/` | **环境适配与通信**：含离线几何评估 `offline_fineart`、`mock`、`stdio/WebSocket` 进程隔离通信及 `robotwin/`、`libero/` | [environments/sim/README.md](../environments/sim/README.md) |
+| `wmllm/workflow/` | **闭环回合调度**：管理多轮历史窗口 `ContextWindow`、同步/异步回合执行器与轨迹落盘 `TrajectorySink` | — |
+| `wmllm/reward/` | **可验证 RL 奖励**：独立于评测之外的 5 层防作弊动作奖励、分段仿真进度校验与 GRPO 组过滤 | [reward/README.md](reward/README.md) |
+| `wmllm/eval/` | **纯客观定量评测**：零主观权重的物理轨迹误差评测、耗时统计与单文件离线 `badcases.html` 报告 | [eval/README.md](eval/README.md) |
+| `wmllm/trainer/` | **可切换训练入口**：统一封装 `sft.py` / `rl.py`，按配置切换 `ms-swift`、`AReaL-v2`、`verl` 后端 | [trainer/README.md](trainer/README.md) |
 
-## 快速指引
+## 3. 我该看哪份文档？
 
-- **跑训练（SFT / RL）**：见 [trainer/README.md](trainer/README.md)
-- **跑模型评测（命令行或 Python 模块）**：见 [eval/README.md](eval/README.md)
-- **推理后单独计算 RL Reward / GRPO Advantage**：见 [reward/README.md](reward/README.md)
+- **用 Agent 跑任务、开未来预演或挂标准策略服务** 👉 [agent/README.md](agent/README.md)
+- **跑 SFT / RL 训练** 👉 [trainer/README.md](trainer/README.md)
+- **跑模型客观物理评测与看 Badcase** 👉 [eval/README.md](eval/README.md)
+- **单独给模型输出算 RL Reward / GRPO Advantage** 👉 [reward/README.md](reward/README.md)
