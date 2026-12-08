@@ -53,11 +53,18 @@ class PreparedArrowSource(BaseDatasetSource):
         return iter_arrow, {"path": str(self.path), "limit": limit}
 
 
-def snapshot_key(name, split, gen_fn, kwargs, mount, *, reader_mount=None):
+def snapshot_key(name, split, gen_fn, kwargs, mount, *, reader_mount=None, source_path=None):
     """Identify one rendered split, including its inputs and image path namespace."""
     import hashlib
     import inspect
 
+    if name not in {"fineart_fast", "honey_vqa"}:
+        # Custom sources supply their input versions in generator_and_kwargs.
+        from datasets.fingerprint import Hasher
+
+        return Hasher.hash((name, split, source_path, str(mount), gen_fn, kwargs))
+
+    # Preserve the signatures of the already published cloud snapshots.
     module = Path(inspect.getfile(gen_fn))
     shards = [(str(Path(path).relative_to(mount) if Path(path).is_relative_to(mount) else path), *versions)
               for path, *versions in kwargs["shards"]]
@@ -86,7 +93,7 @@ def wait_for_import(root, key):
         time.sleep(30)
 
 
-def reuse_or_build(root, key, build, rebuild=False):
+def reuse_or_build(root, key, build, rebuild=False, *, namespace=None):
     """Serialize cache misses across jobs and publish only a finished generator split."""
     import os
     import tempfile
@@ -95,6 +102,23 @@ def reuse_or_build(root, key, build, rebuild=False):
     index = Path(root) / "index"
     index.mkdir(parents=True, exist_ok=True)
     ref = index / key
+    directory = Path(root)
+    if namespace:
+        from urllib.parse import quote
+
+        # Registry names can include a module path. Keep each component local.
+        for part in namespace:
+            if not part or part in {".", ".."}:
+                raise ValueError(f"Invalid dataset directory component: {part!r}")
+            directory /= quote(part, safe="._-")
+        directory.mkdir(parents=True, exist_ok=True)
+        entry = directory / key
+        relative = os.path.relpath(ref, directory)
+        try:
+            entry.symlink_to(relative, target_is_directory=True)
+        except FileExistsError:
+            if not entry.is_symlink() or str(entry.readlink()) != relative:
+                raise ValueError(f"Unexpected dataset entry at {entry}")
 
     def ready():
         return (ref / "dataset_info.json").is_file()
@@ -106,7 +130,7 @@ def reuse_or_build(root, key, build, rebuild=False):
         if not rebuild and ready():
             return open_arrow(ref.resolve())
         # Fresh directory also bypasses HF's independent from_generator cache on rebuild.
-        cache = tempfile.mkdtemp(prefix="build-", dir=root)
+        cache = tempfile.mkdtemp(prefix=".build-", dir=directory)
         dataset = build(cache)
         complete = Path(dataset.cache_files[0]["filename"]).parent
         read_manifest(complete)

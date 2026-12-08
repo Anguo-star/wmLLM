@@ -347,6 +347,15 @@ def _collect_dataset_overrides(
     return path_overrides, sample_overrides, strict_selectors
 
 
+def configure_data_paths(env):
+    prepared_dir = env.get("prepared_data_dir") or "${WM_AG_DATA}/data/processed/llm_wm/sft_arrow"
+    env["prepared_data_dir"] = str(Path(expand(prepared_dir, env)).resolve())
+    if env.get("rebuild_dataset", "false").lower() not in {"true", "false"}:
+        fail("rebuild_dataset must be true or false.", 2)
+    if cache_dir := env.get("HF_DATASETS_CACHE"):
+        env["HF_DATASETS_CACHE"] = expand(cache_dir, env)
+
+
 def dataset_arguments(datasets_cfg, recipe, env, root, swift_flags):
     path_overrides, sample_overrides, strict_selectors = _collect_dataset_overrides(env)
     native_dataset = "dataset" in swift_flags or "dataset" in recipe
@@ -522,12 +531,7 @@ def build_launch(env, swift_args, recipe_data=None, output=None):
         env["TORCHDYNAMO_DISABLE"] = env.get("TORCHDYNAMO_DISABLE") or "1"
 
     precision_args = precision_arguments(env, backend, precision)
-    prepared_dir = env.get("prepared_data_dir") or "${WM_AG_DATA}/data/processed/llm_wm/sft_arrow"
-    env["prepared_data_dir"] = str(Path(expand(prepared_dir, env)).resolve())
-    if env.get("rebuild_dataset", "false").lower() not in {"true", "false"}:
-        fail("rebuild_dataset must be true or false.", 2)
-    if cache_dir := env.get("HF_DATASETS_CACHE"):
-        env["HF_DATASETS_CACHE"] = expand(cache_dir, env)
+    configure_data_paths(env)
 
     swift_flags = native_flags(swift_args)
     data_args, plugins, dataset_audit = dataset_arguments(

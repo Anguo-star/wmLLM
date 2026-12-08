@@ -41,5 +41,8 @@ def test_automatic_reuse_and_forced_rebuild(tmp_path):
 
     for key, rebuild in (("train", False), ("train", False), ("train", True),
                          ("train", False), ("val", False)):
-        assert len(reuse_or_build(tmp_path, key, build, rebuild)) == 2
+        dataset = reuse_or_build(tmp_path, key, build, rebuild, namespace=("chat_files", key))
+        assert len(dataset) == 2
+        entry = tmp_path / "chat_files" / key / key
+        assert entry.resolve() == Path(dataset.cache_files[0]["filename"]).parent.resolve()
     assert len(set(calls)) == len(calls) == 3

@@ -2,35 +2,17 @@
 
 from __future__ import annotations
 
-import importlib
-from pathlib import Path
 import os
-from collections.abc import Iterator
-from typing import Any
+from functools import partial
 
-from datasets import Dataset, IterableDataset
 from swift.dataset import DatasetMeta, register_dataset
 from swift.dataset.loader import DatasetLoader
 from swift.utils import safe_ddp_context
 
-from wmllm.dataset import DatasetSpec, PreparedArrowSource, create_dataset_source, deserialize_dataset_specs
-from wmllm.dataset.prepared_arrow import reuse_or_build, snapshot_key, wait_for_import
-from wmllm.trainer.backends.swift.dataset_format import SWIFT_MULTIMODAL_FEATURES, swift_images
+from wmllm.dataset import DatasetSpec, deserialize_dataset_specs
+from wmllm.dataset.materialize import materialize
 
 _REGISTERED_SPECS: dict[str, DatasetSpec] = {}
-
-
-def _iter_swift_records(
-    gen_module: str,
-    gen_func: str,
-    **gen_kwargs: Any,
-) -> Iterator[dict[str, Any]]:
-    fn = getattr(importlib.import_module(gen_module), gen_func)
-    for record in fn(**gen_kwargs):
-        yield {
-            "messages": record["messages"],
-            "images": swift_images(record.get("images")),
-        }
 
 
 class WmSwiftDatasetLoader(DatasetLoader):
@@ -48,44 +30,8 @@ class WmSwiftDatasetLoader(DatasetLoader):
             raise ValueError(f"Dataset #{syntax_limit} sample_size for {swift_id!r} must be positive")
         limit = spec.samples if syntax_limit is None else syntax_limit
 
-        source = create_dataset_source(spec, validate=True)
-        if isinstance(source, PreparedArrowSource):
-            dataset = source.open(limit)
-            return dataset.to_iterable_dataset() if self.streaming else dataset
-
-        gen_fn, gen_kwargs = source.generator_and_kwargs(limit=limit)
-        bridge_kwargs = {
-            "gen_module": gen_fn.__module__,
-            "gen_func": gen_fn.__name__,
-            **gen_kwargs,
-        }
-        if self.streaming:
-            return IterableDataset.from_generator(
-                _iter_swift_records,
-                gen_kwargs=bridge_kwargs,
-                features=SWIFT_MULTIMODAL_FEATURES,
-            )
-        def build(cache_dir=None):
-            return Dataset.from_generator(
-                _iter_swift_records,
-                gen_kwargs=bridge_kwargs,
-                features=SWIFT_MULTIMODAL_FEATURES,
-                num_proc=1 if limit is not None else self.num_proc,
-                cache_dir=cache_dir,
-            )
-
-        prepared_dir = os.environ.get("prepared_data_dir")
-        if prepared_dir and spec.name in {"fineart_fast", "honey_vqa"}:
-            mount = Path(os.environ["WM_AG_DATA"]).resolve().parent
-            key = snapshot_key(spec.name, spec.split, gen_fn, gen_kwargs, mount)
-            rebuild = os.environ.get("rebuild_dataset", "false").lower() == "true"
-            if not rebuild:
-                wait_for_import(prepared_dir, key)
-            with safe_ddp_context(None, True):
-                return reuse_or_build(prepared_dir, key, build, rebuild and int(os.environ.get("RANK", 0)) == 0)
-        with safe_ddp_context(None, True):
-            return build()
-
+        return materialize(spec, limit=limit, num_proc=self.num_proc, streaming=self.streaming,
+                           sync=partial(safe_ddp_context, None, True))
 
 
 def register_swift_dataset_specs(specs: list[DatasetSpec]) -> list[str]:
