@@ -13,6 +13,7 @@ from .fineart_fast import (
     resolve_fineart_local_path,
 )
 from .honey_vqa import HoneyVQASource
+from .prepared_arrow import PreparedArrowSource
 from .registry import (
     BaseDatasetSource,
     create_dataset_source,
@@ -35,6 +36,7 @@ __all__ = [
     "FineARTFastDataset",
     "FineARTFastSource",
     "HoneyVQASource",
+    "PreparedArrowSource",
     "create_dataset_source",
     "deserialize_dataset_specs",
     "get_dataset_class",

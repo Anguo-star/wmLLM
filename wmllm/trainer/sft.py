@@ -76,6 +76,8 @@ SETTINGS = OVERRIDES.keys() | {
     "MODEL_DIR",
     "SAVE_DIR",
     "DATASET_PATH",
+    "prepared_data_dir",
+    "rebuild_dataset",
     "DATASET_SAMPLES",
     "TRAIN_CONFIG",
     "TRAIN_BACKEND",
@@ -520,6 +522,10 @@ def build_launch(env, swift_args, recipe_data=None, output=None):
         env["TORCHDYNAMO_DISABLE"] = env.get("TORCHDYNAMO_DISABLE") or "1"
 
     precision_args = precision_arguments(env, backend, precision)
+    prepared_dir = env.get("prepared_data_dir") or "${WM_AG_DATA}/data/processed/llm_wm/sft_arrow"
+    env["prepared_data_dir"] = str(Path(expand(prepared_dir, env)).resolve())
+    if env.get("rebuild_dataset", "false").lower() not in {"true", "false"}:
+        fail("rebuild_dataset must be true or false.", 2)
     if cache_dir := env.get("HF_DATASETS_CACHE"):
         env["HF_DATASETS_CACHE"] = expand(cache_dir, env)
 

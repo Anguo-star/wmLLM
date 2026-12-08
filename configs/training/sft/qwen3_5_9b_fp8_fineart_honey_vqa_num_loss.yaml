@@ -5,6 +5,8 @@ ENV:
   NUM_LOSS_WEIGHT: 0.3  # nanoAstra Eq. 3
   MODEL_PARALLEL_ORDER: tp_cp_ep_pp_dp  # Keep each 2-stage pipeline within one node.
   TORCHDYNAMO_DISABLE: 1  # Work around the Qwen GDN + Transformer Engine trace error.
+  prepared_data_dir: ${WM_AG_DATA}/data/processed/llm_wm/sft_arrow
+  rebuild_dataset: false  # Reuse matching completed datasets; build missing ones.
   HF_DATASETS_CACHE: ${WM_RUNTIME}/cache/hf_datasets/qwen3_5_9b_fp8_fineart_honey_vqa_num_loss
   LOG_BACKEND: [swanlab]
   SWANLAB_MODE: online

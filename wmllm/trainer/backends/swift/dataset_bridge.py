@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib
+from pathlib import Path
 import os
 from collections.abc import Iterator
 from typing import Any
@@ -12,7 +13,8 @@ from swift.dataset import DatasetMeta, register_dataset
 from swift.dataset.loader import DatasetLoader
 from swift.utils import safe_ddp_context
 
-from wmllm.dataset import DatasetSpec, create_dataset_source, deserialize_dataset_specs
+from wmllm.dataset import DatasetSpec, PreparedArrowSource, create_dataset_source, deserialize_dataset_specs
+from wmllm.dataset.prepared_arrow import reuse_or_build, snapshot_key, wait_for_import
 from wmllm.trainer.backends.swift.dataset_format import SWIFT_MULTIMODAL_FEATURES, swift_images
 
 _REGISTERED_SPECS: dict[str, DatasetSpec] = {}
@@ -47,6 +49,10 @@ class WmSwiftDatasetLoader(DatasetLoader):
         limit = spec.samples if syntax_limit is None else syntax_limit
 
         source = create_dataset_source(spec, validate=True)
+        if isinstance(source, PreparedArrowSource):
+            dataset = source.open(limit)
+            return dataset.to_iterable_dataset() if self.streaming else dataset
+
         gen_fn, gen_kwargs = source.generator_and_kwargs(limit=limit)
         bridge_kwargs = {
             "gen_module": gen_fn.__module__,
@@ -59,13 +65,27 @@ class WmSwiftDatasetLoader(DatasetLoader):
                 gen_kwargs=bridge_kwargs,
                 features=SWIFT_MULTIMODAL_FEATURES,
             )
-        with safe_ddp_context(None, True):
+        def build(cache_dir=None):
             return Dataset.from_generator(
                 _iter_swift_records,
                 gen_kwargs=bridge_kwargs,
                 features=SWIFT_MULTIMODAL_FEATURES,
                 num_proc=1 if limit is not None else self.num_proc,
+                cache_dir=cache_dir,
             )
+
+        prepared_dir = os.environ.get("prepared_data_dir")
+        if prepared_dir and spec.name in {"fineart_fast", "honey_vqa"}:
+            mount = Path(os.environ["WM_AG_DATA"]).resolve().parent
+            key = snapshot_key(spec.name, spec.split, gen_fn, gen_kwargs, mount)
+            rebuild = os.environ.get("rebuild_dataset", "false").lower() == "true"
+            if not rebuild:
+                wait_for_import(prepared_dir, key)
+            with safe_ddp_context(None, True):
+                return reuse_or_build(prepared_dir, key, build, rebuild and int(os.environ.get("RANK", 0)) == 0)
+        with safe_ddp_context(None, True):
+            return build()
+
 
 
 def register_swift_dataset_specs(specs: list[DatasetSpec]) -> list[str]:
