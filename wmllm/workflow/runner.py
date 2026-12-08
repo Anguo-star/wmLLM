@@ -6,7 +6,7 @@ import uuid
 from collections.abc import Callable
 from typing import Any
 
-from wmllm.api.protocol import ActionProtocol, ParseError
+from wmllm.api.protocol import ActionProtocol, ParseError, partial_format_score
 from wmllm.api.types import (
     CameraFrame,
     EnvBackend,
@@ -16,6 +16,7 @@ from wmllm.api.types import (
     TurnRecord,
     VerifyResult,
 )
+from wmllm.reward.reward import RewardComposer
 from wmllm.reward.verifier import TerminalBinaryVerifier, Verifier
 
 from .context import ContextBudget, ContextWindow
@@ -34,12 +35,14 @@ class EpisodeRunner:
         *,
         verifier: Verifier | None = None,
         budget: ContextBudget | None = None,
+        reward_composer: RewardComposer | None = None,
         sink: TrajectorySink | None = None,
     ) -> None:
         self.backend = backend
         self.protocol = protocol
         self.verifier = verifier or TerminalBinaryVerifier()
         self.budget = budget or ContextBudget()
+        self.reward_composer = reward_composer
         self.sink = sink
 
     def run_episode(
@@ -104,6 +107,26 @@ class EpisodeRunner:
                 curr_priv = self.backend.privileged_state()
                 verify = self.verifier.evaluate(prev_priv, curr_priv, outcome)
 
+            is_last = (
+                outcome.terminated
+                or verify.terminal_success
+                or outcome.truncated
+                or turn_idx == self.budget.max_turns
+            )
+            turn_reward = (
+                self.reward_composer.score_turn(
+                    verify,
+                    parse_error=parse_error,
+                    execution_error=outcome.execution_error if parse_error is None else None,
+                    is_terminal=is_last,
+                    format_partial_score=(
+                        partial_format_score(raw_response) if parse_error is not None else 0.0
+                    ),
+                )
+                if self.reward_composer is not None
+                else 0.0
+            )
+
             turns.append(
                 TurnRecord(
                     turn_index=turn_idx,
@@ -116,6 +139,7 @@ class EpisodeRunner:
                     execution_error=outcome.execution_error,
                     feedback=outcome.feedback,
                     verify=verify,
+                    turn_reward=turn_reward,
                 )
             )
             obs = outcome.observation
@@ -137,7 +161,7 @@ class EpisodeRunner:
             turns=tuple(turns),
             success=succeeded,
             final_progress=final_progress,
-            total_reward=sum(turn.turn_reward for turn in turns),
+            total_reward=round(sum(turn.turn_reward for turn in turns), 6),
             terminated=terminated,
             truncated=truncated,
             metadata=dict(metadata or {}),

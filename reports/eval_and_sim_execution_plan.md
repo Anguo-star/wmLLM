@@ -103,7 +103,7 @@ Step 0（目录收敛至 wmllm/） ──► 2.1（离线动作评测，先产�
   - `predictions.jsonl`（逐样本原始回复、解析结果、各项误差与延迟）
   - `summary.json`（总表 + 分任务明细：首答解析率、越界率、首步/累计位置误差 mm 中位数/P95/均值、旋转误差 deg、夹爪幅值误差 mm 与开合三态符号 F1、活跃臂准确率、步数偏差 + 全 `wait` 零基线对照）
   - 单文件离线 Badcase HTML 审阅页（Top-K 误差样本四视角图 + GT/预测动作逐段对照）
-- **验收标准**：纯 CPU 单测全过；对本地 `Qwen3.5-9B`（或现有 SFT checkpoint）跑通 100~300 条验证样本并产出首份 `summary.json` 与 Badcase HTML。（**已验收**：`group-6` 均衡验证集 `N=192`，覆盖全部 48 任务 / 175 episodes，`SHA256=947bc23f07d2b367…`；`Qwen3.5-9B` 零样本基线严格解析率 `17.7%`、渐进格式分 `0.790`、活跃臂准确率 `92.6%`、越界率 `41.2%`、位置误差中位数 `19.82 mm` / P95 `51.85 mm`、旋转误差中位数 `4.92°`、夹爪三态宏 F1 `0.184`、TTFT 中位数 `180 ms`）
+- **验收标准**：纯 CPU 单测全过；对本地 `Qwen3.5-9B`（或现有 SFT checkpoint）跑通 100~300 条验证样本并产出首份 `summary.json` 与 Badcase HTML。（**已验收**：`wmllm/eval/` 严格汇报零主观权重的业界标准物理量，RL 分层硬门控打分独立收归 `wmllm/reward/`；在 `group-6` 均衡验证集 `N=192` / 48 任务 / 175 episodes 上：`Qwen3.5-9B` 零样本基线解析率 `17.7%`、越界率 `41.2%`、活跃臂准确率 `92.6%`、`1-Step L2 / Chunk ADE / Chunk FDE` 中位数 `19.80 / 19.80 / 21.17 mm`、`SO(3) Rot ADE` 中位数 `4.33°`、`Gripper ADE` 中位数 `4.03 mm`、夹爪三态宏 F1 `0.184`、TTFT 中位数 `180 ms`；独立 `wmllm.reward` 在同集上 `Oracle = 1.000`、`all-wait = 0.031 (max 0.05)`）
 
 #### `2.2` 状态预测 / 阶段切换评测模块（衔接状态打标小批产出）
 - [ ] 锁定固定盲测集（50~200 个经人工复核的真实/仿真窗口，遵循 `reports/semantic_state_and_counterfactual_data_design.html` 的 `world_state_v1` 字段）

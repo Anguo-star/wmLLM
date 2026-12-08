@@ -15,8 +15,8 @@ class RewardConfig:
     mode: str = "terminal_binary"  # terminal_binary | progress_delta | hybrid
     terminal_success_reward: float = 1.0
     progress_delta_weight: float = 1.0
-    parse_error_penalty: float = -0.1
-    execution_error_penalty: float = -0.05
+    parse_error_penalty: float = -0.50
+    execution_error_penalty: float = -0.20
     step_cost: float = 0.0
 
     def __post_init__(self) -> None:
@@ -42,8 +42,9 @@ class RewardComposer:
         cfg = self.config
         reward = -cfg.step_cost
         if parse_error is not None:
-            partial = max(0.0, min(0.8, float(format_partial_score)))
-            reward += cfg.parse_error_penalty * (1.0 - partial)
+            partial_ratio = max(0.0, min(1.0, float(format_partial_score) / 0.85))
+            # Keeps Tier 1 [-0.50, -0.25] strictly below Tier 2 execution/safety penalty (-0.20)
+            reward += cfg.parse_error_penalty * (1.0 - 0.50 * partial_ratio)
         elif execution_error is not None:
             reward += cfg.execution_error_penalty
 

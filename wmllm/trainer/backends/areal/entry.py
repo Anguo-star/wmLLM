@@ -5,6 +5,8 @@ from __future__ import annotations
 import sys
 from dataclasses import dataclass
 
+from wmllm.env.offline_fineart import discover_fineart_robot_prompt
+
 from .task_dataset import load_task_manifest
 
 try:
@@ -60,6 +62,17 @@ def main(argv: list[str] | None = None) -> int:
             else train_dataset
         )
 
+    sample_rows = [train_dataset[i] for i in range(min(4, len(train_dataset)))]
+    resolved_robot_prompt = (
+        discover_fineart_robot_prompt(
+            manifest_path=config.wm_task_manifest or None,
+            tasks=sample_rows,
+            explicit_prompt_file=config.wm_robot_prompt_file or None,
+        )
+        if config.wm_env_backend == "offline_fineart" or config.wm_robot_prompt_file
+        else None
+    )
+
     workflow_kwargs = {
         "processor": config.tokenizer_path,
         "gconfig": config.gconfig,
@@ -73,6 +86,7 @@ def main(argv: list[str] | None = None) -> int:
         "reward_mode": config.wm_reward_mode,
         "trajectory_sink": config.wm_trajectory_sink or None,
         "robot_prompt_file": config.wm_robot_prompt_file or None,
+        "robot_prompt_text": resolved_robot_prompt,
         "max_pixels": config.wm_max_pixels,
     }
     eval_gconfig = getattr(config, "eval_gconfig", None) or config.gconfig.new(

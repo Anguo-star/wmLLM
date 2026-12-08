@@ -1,9 +1,10 @@
-"""Privileged verification interfaces: terminal 0/1 and staged progress."""
+"""Privileged RL verification interfaces: sparse terminal 0/1, potential-based net progress, and hierarchical RLVR."""
 
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+import math
 from typing import Any, Protocol
 
 from wmllm.api.types import StepOutcome, VerifyResult
@@ -23,7 +24,7 @@ class Verifier(Protocol):
 
 
 class TerminalBinaryVerifier:
-    """Fast-RUA style sparse terminal 0/1 verifier."""
+    """Fast-RUA / DeepSeek-R1 style sparse outcome 0/1 verifier (Track B default gold standard)."""
 
     def __init__(self, success_key: str = "task_success") -> None:
         self.success_key = success_key
@@ -54,7 +55,7 @@ class TerminalBinaryVerifier:
 
 @dataclass(frozen=True)
 class StageSpec:
-    """One weighted verifiable stage in a staged progress graph."""
+    """One weighted verifiable stage in a staged progress potential function."""
 
     name: str
     weight: float
@@ -66,10 +67,10 @@ def _clamp01(value: float) -> float:
 
 
 class StagedProgressVerifier:
-    """Neso-RL style privileged staged progress verifier with net-delta scoring.
+    """Potential-based net-delta verifier (Ng et al. 1999 / Neso-RL).
 
-    Because turn-level progress deltas sum strictly to the net progress change
-    across the episode, oscillatory reward hacking cancels out automatically.
+    Turn-level progress deltas sum telescopically to Phi(s_T) - Phi(s_0),
+    guaranteeing optimal-policy invariance and zero oscillatory reward hacking.
     """
 
     def __init__(
@@ -90,7 +91,9 @@ class StagedProgressVerifier:
         self.success_key = success_key
         self._last_progress = 0.0
 
-    def _compute(self, state: dict[str, Any], explicit_success: bool | None = None) -> tuple[float, dict[str, float], bool]:
+    def _compute(
+        self, state: dict[str, Any], explicit_success: bool | None = None
+    ) -> tuple[float, dict[str, float], bool]:
         succeeded = bool(explicit_success) or bool(state.get(self.success_key))
         scores = {stage.name: _clamp01(stage.scorer(state)) for stage in self.stages}
         if succeeded:
@@ -122,7 +125,7 @@ class StagedProgressVerifier:
 
 
 def default_pick_place_stages() -> tuple[StageSpec, ...]:
-    """Standard 4-stage pick-and-place progress breakdown (0.2 / 0.2 / 0.2 / 0.4)."""
+    """Standard 4-stage pick-and-place potential breakdown (0.2 / 0.2 / 0.2 / 0.4)."""
     return (
         StageSpec("approaching", 0.2, lambda s: float(s.get("approach_score", 0.0))),
         StageSpec("grasping", 0.2, lambda s: 1.0 if s.get("grasped") else 0.0),
@@ -132,32 +135,39 @@ def default_pick_place_stages() -> tuple[StageSpec, ...]:
 
 
 class OfflineFineARTVerifier:
-    """Track A deterministic offline verifier for FineART FAST action responses."""
+    """Hierarchical gated & active-DoF scale-normalized RLVR verifier for Track A.
+
+    Eliminates both `all-wait` zero-motion collapse AND tiny epsilon-twitch
+    (`move x +0.1`) idle-DoF free-riding via strictly separated reward tiers:
+      1. Kinematic safety violation (`not carriage_in_bounds`): progress = 0.0
+         (with `RewardComposer.execution_error_penalty = -0.20` -> negative reward).
+      2. Discrete intent mismatch (`not active_arm_exact` or `not grip_intent_ok`):
+         progress in {0.0, 0.025}.
+      3. Discrete intent matched:
+         - Active DoFs (where expert actually moved: `zero_ade_k > active_tol_k`)
+           are scored by exact relative error reduction `s_k = max(0, 1 - ADE_k / zero_ade_k)`.
+           Stationary DoFs never contribute free additive points!
+         - Stationary DoFs (where expert held steady) act as a multiplicative
+           stability factor `P_hold = prod exp(-excess_k / hold_scale_k) in (0, 1]`,
+           penalizing spurious wrist twists or unintended gripper motion.
+         - `progress = 0.05 + 0.95 * (min_steps / max_steps) * mean_active(s_k) * P_hold`
+           in [0.05, 1.00].
+    """
 
     def __init__(
         self,
         *,
-        position_weight: float = 0.40,
-        rotation_weight: float = 0.15,
-        gripper_weight: float = 0.20,
-        activity_weight: float = 0.10,
-        step_count_weight: float = 0.10,
-        safety_weight: float = 0.05,
-        progress_text_weight: float = 0.10,
+        active_eps: float = 1e-6,
+        pos_hold_scale_mm: float = 3.0,
+        rot_hold_scale_deg: float = 2.0,
+        grip_hold_scale_mm: float = 1.0,
+        strict_match_threshold: float = 0.75,
     ) -> None:
-        self.action_weights = {
-            "position": position_weight,
-            "rotation": rotation_weight,
-            "gripper": gripper_weight,
-            "activity": activity_weight,
-            "step_count": step_count_weight,
-            "safety": safety_weight,
-        }
-        total = sum(self.action_weights.values())
-        if total <= 0:
-            raise ValueError("OfflineFineARTVerifier weights must sum to a positive value")
-        self.action_weights = {k: v / total for k, v in self.action_weights.items()}
-        self.progress_text_weight = _clamp01(progress_text_weight)
+        self.active_eps = active_eps
+        self.pos_hold_scale_mm = pos_hold_scale_mm
+        self.rot_hold_scale_deg = rot_hold_scale_deg
+        self.grip_hold_scale_mm = grip_hold_scale_mm
+        self.strict_match_threshold = strict_match_threshold
         self._last_progress = 0.0
 
     def reset(self, initial_privileged_state: dict[str, Any]) -> None:
@@ -170,7 +180,7 @@ class OfflineFineARTVerifier:
         curr_privileged_state: dict[str, Any],
         outcome: StepOutcome,
     ) -> VerifyResult:
-        del prev_privileged_state
+        del prev_privileged_state, outcome
         if not curr_privileged_state.get("evaluated"):
             return VerifyResult(
                 progress=self._last_progress,
@@ -179,45 +189,110 @@ class OfflineFineARTVerifier:
                 stage_scores={},
                 reason="not_evaluated",
             )
-        scores = {
-            "position": _clamp01(curr_privileged_state.get("position_score", 0.0)),
-            "rotation": _clamp01(curr_privileged_state.get("rotation_score", 0.0)),
-            "gripper": _clamp01(curr_privileged_state.get("gripper_score", 0.0)),
-            "activity": _clamp01(curr_privileged_state.get("activity_score", 0.0)),
-            "step_count": _clamp01(curr_privileged_state.get("step_count_score", 0.0)),
-            "safety": _clamp01(curr_privileged_state.get("safety_score", 1.0)),
-        }
-        action_score = sum(self.action_weights[k] * scores[k] for k in self.action_weights)
-        raw_progress_text = curr_privileged_state.get("progress_score")
-        if raw_progress_text is not None and self.progress_text_weight > 0.0:
-            scores["progress_text"] = _clamp01(raw_progress_text)
-            progress = (
-                (1.0 - self.progress_text_weight) * action_score
-                + self.progress_text_weight * scores["progress_text"]
-            )
-        else:
-            progress = action_score
 
-        if scores["safety"] < 1.0:
-            progress *= 0.5
-        progress = _clamp01(progress)
-        succeeded = bool(outcome.success) or bool(curr_privileged_state.get("task_success"))
+        in_bounds = bool(curr_privileged_state.get("carriage_in_bounds", True))
+        if not in_bounds:
+            delta = 0.0 - self._last_progress
+            self._last_progress = 0.0
+            return VerifyResult(
+                progress=0.0,
+                progress_delta=round(delta, 6),
+                terminal_success=False,
+                stage_scores={"safety": 0.0},
+                reason="unsafe_carriage_out_of_bounds",
+            )
+
+        arm_exact = bool(curr_privileged_state.get("active_arm_exact", False))
+        grip_ok = bool(
+            curr_privileged_state.get(
+                "grip_intent_ok", curr_privileged_state.get("grip_action_exact", False)
+            )
+        )
+        if not (arm_exact and grip_ok):
+            intent_credit = 0.025 * float(arm_exact) + 0.025 * float(grip_ok)
+            delta = intent_credit - self._last_progress
+            self._last_progress = intent_credit
+            return VerifyResult(
+                progress=round(intent_credit, 6),
+                progress_delta=round(delta, 6),
+                terminal_success=False,
+                stage_scores={
+                    "safety": 1.0,
+                    "active_arm_gate": float(arm_exact),
+                    "grip_action_gate": float(grip_ok),
+                },
+                reason="discrete_intent_mismatch",
+            )
+
+        dof_specs = (
+            (
+                "pos",
+                float(curr_privileged_state["chunk_pos_ade_mm"]),
+                float(curr_privileged_state["zero_pos_ade_mm"]),
+                self.pos_hold_scale_mm,
+            ),
+            (
+                "rot",
+                float(curr_privileged_state["chunk_rot_so3_ade_deg"]),
+                float(curr_privileged_state["zero_rot_so3_ade_deg"]),
+                self.rot_hold_scale_deg,
+            ),
+            (
+                "grip",
+                float(curr_privileged_state["chunk_grip_ade_mm"]),
+                float(curr_privileged_state["zero_grip_ade_mm"]),
+                self.grip_hold_scale_mm,
+            ),
+        )
+
+        active_scores: list[float] = []
+        hold_stability = 1.0
+        stage_scores: dict[str, float] = {
+            "safety": 1.0,
+            "active_arm_gate": 1.0,
+            "grip_action_gate": 1.0,
+        }
+
+        for name, err_val, zero_val, hold_scale in dof_specs:
+            if zero_val > self.active_eps:
+                s_k = _clamp01(1.0 - err_val / zero_val)
+                active_scores.append(s_k)
+                stage_scores[f"{name}_active_score"] = round(s_k, 6)
+            else:
+                excess = max(0.0, err_val - zero_val)
+                p_k = math.exp(-excess / hold_scale)
+                hold_stability *= p_k
+                stage_scores[f"{name}_hold_stability"] = round(p_k, 6)
+
+        pred_n = max(1, int(curr_privileged_state.get("pred_steps", 1)))
+        ref_n = max(1, int(curr_privileged_state.get("ref_steps", 1)))
+        step_ratio = min(pred_n, ref_n) / max(pred_n, ref_n)
+        stage_scores["step_ratio"] = round(step_ratio, 6)
+        stage_scores["hold_stability"] = round(hold_stability, 6)
+
+        active_mean = (
+            sum(active_scores) / len(active_scores) if active_scores else 1.0
+        )
+        traj_quality = step_ratio * active_mean * hold_stability
+        progress = _clamp01(0.05 + 0.95 * traj_quality)
+        expert_match = (
+            pred_n == ref_n
+            and hold_stability >= self.strict_match_threshold
+            and all(s >= self.strict_match_threshold for s in active_scores)
+        )
+
         delta = progress - self._last_progress
         self._last_progress = progress
         reason = (
-            "offline_verified_pass"
-            if succeeded
-            else (
-                f"pos={curr_privileged_state.get('pos_err_mm', -1):.1f}mm "
-                f"rot={curr_privileged_state.get('rot_err_deg', -1):.1f}deg "
-                f"grip={curr_privileged_state.get('grip_err_mm', -1):.2f}mm"
-            )
+            "offline_expert_matched"
+            if expert_match
+            else f"active_mean={active_mean:.2f} hold={hold_stability:.2f}"
         )
         return VerifyResult(
             progress=round(progress, 6),
             progress_delta=round(delta, 6),
-            terminal_success=succeeded,
-            stage_scores=scores,
+            terminal_success=expert_match,
+            stage_scores=stage_scores,
             reason=reason,
         )
 

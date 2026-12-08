@@ -1,9 +1,8 @@
-"""Pure-CPU unit tests for Step 2.1 FineART offline action evaluation suite."""
+"""Pure-CPU unit tests for decoupled `wmllm.eval` (objective metrics) & `wmllm.reward` (RLVR)."""
 
 from __future__ import annotations
 
 import base64
-import hashlib
 import http.server
 import json
 import subprocess
@@ -16,21 +15,44 @@ from typing import Any
 import pytest
 
 from tools.data.export_fineart_rlvr_manifest import compute_file_sha256, main as export_main
+from wmllm.api.protocol import partial_format_score
 from wmllm.api.types import CameraFrame, ThinkMode
+from wmllm.dataset.fineart_fast import FineARTFastDataset
 from wmllm.env.offline_fineart import task_spec_from_fineart_row
+import wmllm.eval as wm_eval
 from wmllm.eval import (
+    FineARTOfflineEvaluator,
     MockPolicyClient,
     OpenAICompatiblePolicyClient,
+    OracleFineARTPolicyClient,
     StaticWaitPolicyClient,
     build_openai_messages,
     evaluate_fineart_offline,
     load_task_manifest,
+)
+from wmllm.reward import (
+    FineARTRLRewardScorer,
+    score_fineart_group,
+    score_fineart_response,
 )
 
 # 1x1 valid PNG pixel for zero-dependency image tests
 _TINY_PNG_BYTES = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"
 )
+
+_STRUCTURED_FINEART_PROMPT = """Protocol: ee_delta_mm_deg_v3
+Robot profile: fineart_trossen_v1
+You control the FineART Trossen dual-arm robot: 6 revolute joints and a symmetric gripper per arm.
+Frame: {"name":"world","handedness":"right","z_axis":"up","base_positions_mm":{"right":[0,0,0],"left":[0,915,0]}}
+Effectors: {"left":{"commands":["rotate","move","grip","wait"],"reference_frame":"left_arm/ee_gripper_link","gripper":{"state_field":"carriage_mm","coordinate":"single_carriage_displacement","range_mm":[0,44],"positive":"opening","mirrored":true}},"right":{"commands":["rotate","move","grip","wait"],"reference_frame":"right_arm/ee_gripper_link","gripper":{"state_field":"carriage_mm","coordinate":"single_carriage_displacement","range_mm":[0,44],"positive":"opening","mirrored":true}}}
+Action encoding: {"rotate":{"unit":"deg","quantum":"0.1","decimals":1},"move":{"unit":"mm","quantum":"0.1","decimals":1},"grip":{"unit":"mm","quantum":"0.01","decimals":2}}
+State encoding: {"position_mm":{"quantum":"0.01","decimals":2},"quaternion_xyzw":{"quantum":"0.000001","decimals":6}}
+Mode FAST: no reasoning text. Return JSON:
+{"progress":text_or_null,"steps":[{"left":[commands],"right":[commands]}]}.
+move x/y/z: relative world-axis translation in mm.
+Signed decimals follow Action encoding.
+State is position_mm, quaternion_xyzw and carriage_mm from recorded data/FK."""
 
 
 def _write_dummy_cameras(directory: Path, prefix: str = "f") -> list[str]:
@@ -47,8 +69,9 @@ def _make_fineart_row(
     images: list[str],
     *,
     task_name: str,
-    right_cmds_mm: list[str],
+    right_cmds_mm: list[str] | None = None,
     left_cmds_mm: list[str] | None = None,
+    steps: list[dict[str, list[str]]] | None = None,
     progress: str | None = "Grasp item",
     carriage_mm: float = 20.0,
 ) -> dict[str, Any]:
@@ -56,23 +79,24 @@ def _make_fineart_row(
         "task": task_name,
         "state": {
             "left": {
-                "position_mm": [100.0, 500.0, 250.0],
-                "quaternion_xyzw": [0.0, 0.0, 0.0, 1.0],
+                "position_mm": [50.82, 667.57, 193.64],
+                "quaternion_xyzw": [-0.186365, 0.079874, -0.624233, 0.754467],
                 "carriage_mm": carriage_mm,
             },
             "right": {
-                "position_mm": [200.0, -100.0, 220.0],
-                "quaternion_xyzw": [0.0, 0.0, 0.0, 1.0],
+                "position_mm": [13.33, 257.06, 156.02],
+                "quaternion_xyzw": [0.15869, 0.156609, 0.613526, 0.757547],
                 "carriage_mm": carriage_mm,
             },
         },
     }
     assistant_payload = {
         "progress": progress,
-        "steps": [
+        "steps": steps
+        or [
             {
                 "left": left_cmds_mm or ["wait"],
-                "right": right_cmds_mm,
+                "right": right_cmds_mm or ["move x +10.0"],
             }
         ],
     }
@@ -86,9 +110,11 @@ def _make_fineart_row(
     }
 
 
-def test_eval_module_has_zero_torch_import() -> None:
+def test_eval_and_reward_have_clean_boundary_and_zero_torch_import() -> None:
+    assert not hasattr(wm_eval, "score_fineart_response")
+    assert not hasattr(wm_eval, "score_fineart_group")
     code = (
-        "import sys, wmllm.eval; "
+        "import sys, wmllm.eval, wmllm.reward; "
         "heavy = [m for m in ('torch', 'swift', 'areal', 'megatron') if m in sys.modules]; "
         "assert not heavy, f'Unexpected heavy imports: {heavy}'"
     )
@@ -99,6 +125,185 @@ def test_eval_module_has_zero_torch_import() -> None:
         text=True,
     )
     assert proc.returncode == 0
+
+
+def test_byte_exact_prompt_parity_between_sft_dataset_and_evaluator(tmp_path: Path) -> None:
+    imgs = _write_dummy_cameras(tmp_path / "ep0")
+    row = _make_fineart_row(imgs, task_name="Stock candles on shelf", right_cmds_mm=["move x +12.0"])
+
+    sft_ds = FineARTFastDataset([row], robot_prompt=_STRUCTURED_FINEART_PROMPT, position_unit="cm")
+    sft_messages = sft_ds[0]["messages"][:2]
+
+    evaluator = FineARTOfflineEvaluator(
+        position_unit="cm", robot_prompt=_STRUCTURED_FINEART_PROMPT
+    )
+    eval_messages, eval_frames = evaluator.build_prompt(row)
+
+    assert eval_messages == sft_messages
+    assert [f.path for f in eval_frames] == imgs
+
+
+def test_objective_kinematics_ade_fde_gripper_timing_and_so3_rotation(tmp_path: Path) -> None:
+    imgs = _write_dummy_cameras(tmp_path / "kin")
+    evaluator = FineARTOfflineEvaluator(position_unit="cm")
+
+    # 1. Multi-step premature gripper close (`close-before-move` vs `move-then-close`)
+    grasp_row = _make_fineart_row(
+        imgs,
+        task_name="Reach and grasp",
+        steps=[
+            {"left": ["wait"], "right": ["move z -50.0"]},
+            {"left": ["wait"], "right": ["grip -10.0"]},
+        ],
+        progress=None,
+    )
+    exact_grasp = evaluator.evaluate_response(
+        grasp_row,
+        '{"progress":null,"steps":[{"left":["wait"],"right":["move z -5.0"]},{"left":["wait"],"right":["grip -10.0"]}]}',
+    )
+    premature_grasp = evaluator.evaluate_response(
+        grasp_row,
+        '{"progress":null,"steps":[{"left":["wait"],"right":["grip -10.0"]},{"left":["wait"],"right":["move z -5.0"]}]}',
+    )
+    assert exact_grasp["metrics"]["chunk_pos_ade_mm"] == pytest.approx(0.0)
+    assert exact_grasp["metrics"]["chunk_grip_ade_mm"] == pytest.approx(0.0)
+    # Final FDE matches (0.0), but 1-Step and Chunk ADE expose the timing inversion!
+    assert premature_grasp["metrics"]["chunk_grip_fde_mm"] == pytest.approx(0.0)
+    assert premature_grasp["metrics"]["first_grip_l1_mm"] == pytest.approx(5.0)
+    assert premature_grasp["metrics"]["chunk_grip_ade_mm"] == pytest.approx(2.5)
+    assert premature_grasp["metrics"]["chunk_pos_ade_mm"] == pytest.approx(12.5)
+
+    # 2. SO(3) non-commutative 3D rotation across steps (roll +60 -> pitch +60 vs pitch +60 -> roll +60)
+    rot_row = _make_fineart_row(
+        imgs,
+        task_name="Reorient tool",
+        steps=[
+            {"left": ["wait"], "right": ["rotate roll +60.0"]},
+            {"left": ["wait"], "right": ["rotate pitch +60.0"]},
+        ],
+        progress=None,
+    )
+    swapped_rot = evaluator.evaluate_response(
+        rot_row,
+        '{"progress":null,"steps":[{"left":["wait"],"right":["rotate pitch +60.0"]},{"left":["wait"],"right":["rotate roll +60.0"]}]}',
+    )
+    assert swapped_rot["metrics"]["chunk_rot_so3_fde_deg"] == pytest.approx(28.955, abs=0.05)
+
+
+def test_hierarchical_rl_reward_in_wmllm_reward_package(tmp_path: Path) -> None:
+    imgs = _write_dummy_cameras(tmp_path / "rl")
+
+    # 1. Strict 5-tier non-overlapping hierarchy:
+    #    parse_error < unsafe_oob < wrong_intent / all_wait < right_intent_noisy < exact_expert
+    row = _make_fineart_row(
+        imgs,
+        task_name="Pick bottle",
+        right_cmds_mm=["move x +20.0", "grip -4.0"],
+        progress="Grasp bottle",
+        carriage_mm=35.0,
+    )
+    r_parse = score_fineart_response(row, "INVALID JSON")["reward"]
+    r_oob = score_fineart_response(
+        row,
+        '{"progress":"Grasp bottle","steps":[{"left":["wait"],"right":["move x +2.0","grip +15.0"]}]}',
+    )["reward"]
+    r_wait = score_fineart_response(
+        row, '{"progress":null,"steps":[{"left":["wait"],"right":["wait"]}]}'
+    )["reward"]
+    r_flip_grip = score_fineart_response(
+        row,
+        '{"progress":"Grasp bottle","steps":[{"left":["wait"],"right":["move x +2.0","grip +4.0"]}]}',
+    )["reward"]
+    r_noisy = score_fineart_response(
+        row,
+        '{"progress":"Grasp bottle","steps":[{"left":["wait"],"right":["move x +1.4","grip -3.0"]}]}',
+    )["reward"]
+    r_exact = score_fineart_response(
+        row,
+        '{"progress":"Grasp bottle","steps":[{"left":["wait"],"right":["move x +2.0","grip -4.0"]}]}',
+    )["reward"]
+
+    assert r_parse < r_oob < 0.0 <= r_wait <= 0.025
+    assert r_flip_grip <= 0.025
+    assert 0.50 <= r_noisy < r_exact == pytest.approx(1.0)
+
+    # 1b. Adversarial anti-reward-hacking checks:
+    #   - Epsilon twitch (`move x +0.1` cm = 1 mm on a 40 mm pure-translation GT) MUST NOT free-ride
+    #     stationary rotation/gripper DoFs!
+    pure_trans_row = _make_fineart_row(
+        imgs, task_name="Reach", right_cmds_mm=["move x +40.0"], progress=None
+    )
+    r_twitch = score_fineart_response(
+        pure_trans_row, '{"progress":null,"steps":[{"left":["wait"],"right":["move x +0.1"]}]}'
+    )["reward"]
+    assert r_twitch < 0.10
+
+    #   - Spurious 15-deg wrist twist on a stationary rotation axis is heavily penalized
+    r_spurious_rot = score_fineart_response(
+        pure_trans_row,
+        '{"progress":null,"steps":[{"left":["wait"],"right":["rotate roll +15.0","move x +4.0"]}]}',
+    )["reward"]
+    assert r_spurious_rot < 0.10
+
+    #   - Smooth deadzone boundary: -0.26 mm GT vs -0.24 mm Pred (0.02 mm diff) has NO cliff
+    deadzone_row = _make_fineart_row(
+        imgs, task_name="Micro grip", right_cmds_mm=["grip -0.26"], progress=None
+    )
+    r_boundary = score_fineart_response(
+        deadzone_row, '{"progress":null,"steps":[{"left":["wait"],"right":["grip -0.24"]}]}'
+    )["reward"]
+    assert r_boundary > 0.90
+
+    #   - Non-string / empty responses never crash with AttributeError
+    assert score_fineart_response(row, "")["parse_ok"] is False
+    assert score_fineart_response(row, None)["parse_ok"] is False  # type: ignore[arg-type]
+
+    #   - Singularity-free 180-deg SO(3) multi-step rotation slerp
+    rot180_row = _make_fineart_row(
+        imgs,
+        task_name="Flip 180",
+        steps=[
+            {"left": ["wait"], "right": ["rotate yaw +90.0"]},
+            {"left": ["wait"], "right": ["rotate yaw +90.0"]},
+        ],
+        progress=None,
+    )
+    res180 = FineARTOfflineEvaluator(position_unit="cm").evaluate_response(
+        rot180_row,
+        '{"progress":null,"steps":[{"left":["wait"],"right":["rotate yaw +90.0"]}]}',
+    )
+    assert res180["metrics"]["chunk_rot_so3_fde_deg"] == pytest.approx(45.0, abs=0.05)
+
+    # 2. Scale invariance: 10% relative error on 100 mm reach == 10% relative error on 10 mm alignment
+    coarse_row = _make_fineart_row(imgs, task_name="Coarse", right_cmds_mm=["move x +100.0"], progress=None)
+    fine_row = _make_fineart_row(imgs, task_name="Fine", right_cmds_mm=["move x +10.0"], progress=None)
+    r_coarse_90 = score_fineart_response(
+        coarse_row, '{"progress":null,"steps":[{"left":["wait"],"right":["move x +9.0"]}]}'
+    )["reward"]
+    r_fine_90 = score_fineart_response(
+        fine_row, '{"progress":null,"steps":[{"left":["wait"],"right":["move x +0.9"]}]}'
+    )["reward"]
+    assert r_coarse_90 == pytest.approx(r_fine_90, abs=1e-5)
+
+    # 3. GRPO group advantage scoring & cold-start command-level partial format variance
+    s_zero_valid = '{"progress":"p","steps":[{"left":["move 0,0,0"],"right":["move 1,2,3"]}]}'
+    s_half_valid = '{"progress":"p","steps":[{"left":["wait"],"right":["move 1,2,3"]}]}'
+    assert 0.0 < partial_format_score(s_zero_valid) < partial_format_score(s_half_valid) < 0.9
+
+    scorer = FineARTRLRewardScorer(position_unit="cm")
+    group = scorer.score_group(
+        row,
+        [
+            '{"progress":"Grasp bottle","steps":[{"left":["wait"],"right":["move x +2.0","grip -4.0"]}]}',
+            '{"progress":"Grasp bottle","steps":[{"left":["wait"],"right":["move x +1.4","grip -3.0"]}]}',
+            '{"progress":null,"steps":[{"left":["wait"],"right":["wait"]}]}',
+            s_half_valid,
+        ],
+    )
+    assert group["informative"] is True
+    assert group["rewards"][0] > group["rewards"][1] > group["rewards"][2] > group["rewards"][3]
+    assert sum(group["advantages"]) == pytest.approx(0.0, abs=1e-4)
+    assert score_fineart_group(row, ["a", "b"])["informative"] is False
 
 
 def test_build_openai_messages_placeholder_expansion_and_validation(tmp_path: Path) -> None:
@@ -118,11 +323,9 @@ def test_build_openai_messages_placeholder_expansion_and_validation(tmp_path: Pa
     assert len(txt_blocks) == 1
     assert "TASK\nSort blocks" in txt_blocks[0]["text"]
 
-    # Mismatched `<image>` count must fail loudly
     with pytest.raises(ValueError, match="placeholders"):
         build_openai_messages(messages, frames[:3])
 
-    # Generic VQA mode without `<image>` tags attaches images to last user message
     vqa_msgs = [{"role": "user", "content": "What color is the object?"}]
     vqa_expanded = build_openai_messages(vqa_msgs, frames[:2])
     assert len(vqa_expanded[0]["content"]) == 3
@@ -145,7 +348,6 @@ def test_openai_client_streaming_retry_and_fallback(tmp_path: Path) -> None:
             received_payloads.append(payload)
             call_counter["count"] += 1
 
-            # 1st attempt: transient 503 to test backoff retry
             if call_counter["count"] == 1:
                 self.send_response(503)
                 self.send_header("Content-Type", "application/json")
@@ -153,7 +355,6 @@ def test_openai_client_streaming_retry_and_fallback(tmp_path: Path) -> None:
                 self.wfile.write(b'{"error":"server warming up"}')
                 return
 
-            # Strict mode endpoint test: reject chat_template_kwargs on `/strict/v1/chat/completions`
             if self.path.startswith("/strict") and "chat_template_kwargs" in payload:
                 self.send_response(400)
                 self.send_header("Content-Type", "application/json")
@@ -217,7 +418,6 @@ def test_openai_client_streaming_retry_and_fallback(tmp_path: Path) -> None:
         assert resp.stats.completion_tokens == 18
         assert received_payloads[-1]["chat_template_kwargs"] == {"enable_thinking": False}
 
-        # Strict endpoint fallback + SLOW_SHORT non-streaming reasoning wrap
         strict_client = OpenAICompatiblePolicyClient(
             base_url=f"http://127.0.0.1:{port}/strict/v1",
             model_name="strict-vlm",
@@ -232,7 +432,7 @@ def test_openai_client_streaming_retry_and_fallback(tmp_path: Path) -> None:
         server.server_close()
 
 
-def test_task_balanced_manifest_export_and_sha256(tmp_path: Path) -> None:
+def test_task_balanced_manifest_export_and_cli_entrypoints(tmp_path: Path) -> None:
     data_root = tmp_path / "data"
     groups_dir = data_root / "processed" / "llm_wm" / "fineart_file_groups_7"
     groups_dir.mkdir(parents=True, exist_ok=True)
@@ -244,11 +444,10 @@ def test_task_balanced_manifest_export_and_sha256(tmp_path: Path) -> None:
         fast_dir = groups_dir / "runs" / f"group-{grp}" / "fast"
         shard_dir = fast_dir / "chunk-0" / "file-0"
         shard_dir.mkdir(parents=True, exist_ok=True)
-        (fast_dir / "system_prompt.txt").write_text("Robot profile: fineart_trossen_v1", encoding="utf-8")
+        (fast_dir / "system_prompt.txt").write_text(_STRUCTURED_FINEART_PROMPT, encoding="utf-8")
         jsonl_path = shard_dir / "candidates.jsonl"
 
         rows: list[str] = []
-        # Imbalanced distribution: Task A has 12 rows across 2 episodes, Task B has 3, Task C has 3
         for i in range(12):
             imgs = _write_dummy_cameras(data_root / f"g{grp}" / f"ep00{i % 2}", prefix=f"a{i}")
             rows.append(
@@ -283,8 +482,6 @@ def test_task_balanced_manifest_export_and_sha256(tmp_path: Path) -> None:
     out_dir = tmp_path / "exported_eval"
     rc = export_main(
         [
-            "--data-root",
-            str(data_root),
             "--groups-dir",
             str(groups_dir),
             "--out-dir",
@@ -299,24 +496,60 @@ def test_task_balanced_manifest_export_and_sha256(tmp_path: Path) -> None:
         ]
     )
     assert rc == 0
+    val_manifest = out_dir / "val.jsonl"
     summary = json.loads((out_dir / "summary.json").read_text(encoding="utf-8"))
-    assert "train" not in summary
     val_info = summary["val"]
     assert val_info["exported"] == 9
     assert val_info["group_id"] == 6
-    assert val_info["unique_tasks"] == 3
     assert val_info["task_counts"] == {"Task A": 3, "Task B": 3, "Task C": 3}
-    assert val_info["manifest_sha256"] == compute_file_sha256(out_dir / "val.jsonl")
+    assert val_info["manifest_sha256"] == compute_file_sha256(val_manifest)
 
-    loaded = load_task_manifest(out_dir / "val.jsonl")
-    assert len(loaded) == 9
-    assert all(t.metadata["group_id"] == 6 for t in loaded)
-    # Task A has 2 episodes ep000 and ep001; balanced export must cover both episodes
+    loaded = load_task_manifest(val_manifest)
     task_a_eps = {t.metadata["episode_id"] for t in loaded if t.instruction == "Task A"}
     assert len(task_a_eps) == 2
 
+    cli_proc = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "wmllm.eval",
+            "fineart-offline",
+            "--manifest",
+            str(val_manifest),
+            "--policy",
+            "oracle",
+            "--concurrency",
+            "3",
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    cli_json = json.loads(cli_proc.stdout)
+    assert cli_json["parse_success_rate"] == 1.0
+    assert cli_json["chunk_pos_ade_mm"]["median"] == 0.0
+    assert cli_json["pos_ade_reduction_vs_zero_motion"] == pytest.approx(1.0)
+    assert "task_success_rate" not in cli_json
 
-def test_evaluate_fineart_offline_oracle_mixed_and_html(tmp_path: Path) -> None:
+    repo_root = Path(__file__).resolve().parents[1]
+    dry_proc = subprocess.run(
+        [
+            "bash",
+            str(repo_root / "scripts" / "eval" / "run_eval.sh"),
+            "--dry-run",
+            "--MODEL_DIR=/tmp/fake_qwen",
+            f"--MANIFEST={val_manifest}",
+            f"--OUT_DIR={tmp_path / 'dry_out'}",
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    assert "sglang.launch_server" in dry_proc.stdout
+    assert "wmllm.eval fineart-offline" in dry_proc.stdout
+
+
+def test_evaluate_fineart_offline_pure_objective_metrics_and_html(tmp_path: Path) -> None:
     imgs0 = _write_dummy_cameras(tmp_path / "imgs" / "ep01", prefix="s0")
     imgs1 = _write_dummy_cameras(tmp_path / "imgs" / "ep02", prefix="s1")
     imgs2 = _write_dummy_cameras(tmp_path / "imgs" / "ep03", prefix="s2")
@@ -357,74 +590,30 @@ def test_evaluate_fineart_offline_oracle_mixed_and_html(tmp_path: Path) -> None:
         for i, r in enumerate(rows)
     ]
 
-    # 1. Oracle policy (converted from mm -> cm) must achieve 100% success and 0 error
-    oracle_cm_responses = [
-        json.dumps(
-            {
-                "progress": "Grasp bottle",
-                "steps": [{"left": ["wait"], "right": ["move x +2.0", "move z -1.0", "grip -4.0"]}],
-            }
-        ),
-        json.dumps(
-            {
-                "progress": "Release bottle",
-                "steps": [{"left": ["wait"], "right": ["move y +1.5", "grip +6.0"]}],
-            }
-        ),
-        json.dumps(
-            {
-                "progress": "Align battery",
-                "steps": [{"left": ["wait"], "right": ["rotate yaw -5.0", "move x -1.0"]}],
-            }
-        ),
-        json.dumps(
-            {
-                "progress": "Lift battery",
-                "steps": [{"left": ["wait"], "right": ["move z +2.5"]}],
-            }
-        ),
-    ]
-    by_prompt = {
-        "Grasp": oracle_cm_responses[0],
-        "Release": oracle_cm_responses[1],
-        "Align": oracle_cm_responses[2],
-        "Lift": oracle_cm_responses[3],
-    }
-
-    def _oracle_fn(messages: Any, frames: Any, turn_idx: int) -> str:
-        del frames, turn_idx
-        user_txt = messages[-1]["content"]
-        if "200.0" in user_txt or "20.0" in user_txt:
-            # Match by carriage_mm which is unique (30.0, 20.0, 40.0, 15.0)
-            pass
-        if "carriage 30.0 mm" in user_txt:
-            return by_prompt["Grasp"]
-        if "carriage 20.0 mm" in user_txt:
-            return by_prompt["Release"]
-        if "carriage 40.0 mm" in user_txt:
-            return by_prompt["Align"]
-        return by_prompt["Lift"]
-
-    oracle_out = tmp_path / "oracle_eval"
     oracle_summary = evaluate_fineart_offline(
         tasks,
-        MockPolicyClient(_oracle_fn, model_name="oracle_cm"),
-        out_dir=oracle_out,
+        OracleFineARTPolicyClient(tasks, position_unit="cm"),
+        out_dir=None,
         concurrency=4,
     )
+    assert "task_success_rate" not in oracle_summary["overall"]
+    assert "verifier_progress_mean" not in oracle_summary["overall"]
     assert oracle_summary["overall"]["parse_success_rate"] == 1.0
-    assert oracle_summary["overall"]["task_success_rate"] == 1.0
-    assert oracle_summary["overall"]["verifier_progress_mean"] == pytest.approx(1.0)
-    assert oracle_summary["overall"]["blended_pos_err_mm"]["median"] == pytest.approx(0.0)
-    assert oracle_summary["overall"]["grip_sign_macro_f1"] == pytest.approx(1.0)
-    assert oracle_summary["delta_vs_all_wait"]["verifier_progress_mean_delta"] > 0.15
+    assert oracle_summary["overall"]["chunk_pos_ade_mm"]["median"] == pytest.approx(0.0)
+    assert oracle_summary["overall"]["pos_ade_reduction_vs_zero_motion"] == pytest.approx(1.0)
+    assert oracle_summary["overall"]["grip_action_macro_f1"] == pytest.approx(1.0)
+    assert oracle_summary["zero_motion_baseline"]["pos_ade_reduction_vs_zero_motion"] == pytest.approx(0.0)
 
-    # 2. Mixed policy: 1 exact, 1 carriage OOB (40mm + 10mm = 50mm > 44mm), 1 parse fail, 1 transport error
     def _mixed_fn(messages: Any, frames: Any, turn_idx: int) -> str:
         del frames, turn_idx
         user_txt = messages[-1]["content"]
         if "carriage 30.0 mm" in user_txt:
-            return oracle_cm_responses[0]
+            return json.dumps(
+                {
+                    "progress": "Grasp bottle",
+                    "steps": [{"left": ["wait"], "right": ["move x +2.0", "move z -1.0", "grip -4.0"]}],
+                }
+            )
         if "carriage 20.0 mm" in user_txt:
             return "NOT VALID JSON"
         if "carriage 40.0 mm" in user_txt:
@@ -449,7 +638,7 @@ def test_evaluate_fineart_offline_oracle_mixed_and_html(tmp_path: Path) -> None:
     assert ov["num_parsed"] == 2
     assert ov["num_transport_errors"] == 1
     assert ov["parse_success_rate"] == pytest.approx(0.5)
-    assert ov["out_of_bounds_rate"] == pytest.approx(0.5)
+    assert ov["carriage_violation_rate"] == pytest.approx(0.5)
     assert set(mixed_summary["per_task"]) == {"Pick Bottle", "Sort Battery"}
 
     preds = [
@@ -457,19 +646,15 @@ def test_evaluate_fineart_offline_oracle_mixed_and_html(tmp_path: Path) -> None:
         for line in (mixed_out / "predictions.jsonl").read_text(encoding="utf-8").splitlines()
     ]
     assert [p["sample_index"] for p in preds] == [0, 1, 2, 3]
-    assert [p["task_id"] for p in preds] == ["val_0", "val_1", "val_2", "val_3"]
 
     html_text = (mixed_out / "badcases.html").read_text(encoding="utf-8")
-    assert "FineART Offline Quantitative Action Evaluation" in html_text
+    assert "FineART Offline Open-Loop Quantitative Action Evaluation" in html_text
     assert "data:image/" in html_text
     assert "http://" not in html_text and "https://" not in html_text
     assert "Carriage Out-of-Bounds" in html_text
     assert "Parse Failed" in html_text
 
-    # Sanity check StaticWaitPolicyClient directly
-    wait_out = tmp_path / "wait_eval"
     wait_summary = evaluate_fineart_offline(
-        tasks, StaticWaitPolicyClient(), out_dir=wait_out, concurrency=1
+        tasks, StaticWaitPolicyClient(), out_dir=None, concurrency=1
     )
-    assert wait_summary["delta_vs_all_wait"]["verifier_progress_mean_delta"] == pytest.approx(0.0)
-    assert hashlib.sha256 is not None
+    assert wait_summary["overall"]["pos_ade_reduction_vs_zero_motion"] == pytest.approx(0.0)

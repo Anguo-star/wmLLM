@@ -161,18 +161,15 @@ a{color:inherit}
 <h3><span class="pill good">已实现</span> FineART 动作与状态 RLVR（<code>offline_fineart</code>）</h3>
 <ul>
 <li><strong>输入完全对齐 SFT</strong>：复用 <code>wmllm/dataset/fineart_fast.py</code> 与分片同级 <code>system_prompt.txt</code>，确保四视角顺序、坐标系、单位（<code>cm</code>/<code>mm</code>）与 <code>ee_delta_mm_deg_v3</code> 协议字节级一致。</li>
-<li><strong>多维确定性评分（总分严格落于 <code>[0, 1]</code>）</strong>：
+<li><strong>五档严格不重叠分层硬门控 + 无量纲归一化评分（零主观 <code>sigma</code> 权重）</strong>：
   <ul>
-  <li><code>position_score</code>（0.40）：融合首步位移与累计净位移的 L2 误差核函数 <code>exp(-err_mm / 15.0)</code>，兼顾即时执行方向与多步总位移（对不同 knot 切分鲁棒）；</li>
-  <li><code>gripper_score</code>（0.20）：夹爪增量幅值精度 + 开/合/保持三态符号精确匹配；</li>
-  <li><code>rotation_score</code>（0.15）：首步与累计欧拉角误差核函数 <code>exp(-err_deg / 8.0)</code>；</li>
-  <li><code>activity_score</code>（0.10）：双臂主动运动 vs <code>wait</code> 静止一致性，防止误动空闲臂；</li>
-  <li><code>step_count_score</code>（0.10）：步数长度匹配 <code>exp(-|ΔN| / 1.5)</code>；</li>
-  <li><code>safety_score</code>（0.05 + 越界折半惩罚）：逐步累加验证双臂夹爪行程不超出 <code>[0, 44] mm</code> 物理限位；</li>
-  <li><code>progress_text</code>（GT 非空时占 10%）：子任务语义进度的 token F1 校验。</li>
+  <li><strong>Tier 1 · 语法非法</strong>（<code>[-0.50, -0.25]</code>）：协议或 JSON 解析失败，严格低于一切合法输出；</li>
+  <li><strong>Tier 2 · 物理越界</strong>（<code>-0.20</code>）：双臂夹爪逐步行程超出 <code>[0, 44] mm</code> 机械限位一票否决，绝不得正分；</li>
+  <li><strong>Tier 3 · 定性意图错误</strong>（<code>{0.00, 0.025}</code>）：工作臂激活不匹配（含偷懒 <code>all-wait</code>）或夹爪开/合/保持三态反相时直接封顶，杜绝不动刷分与反向松手；</li>
+  <li><strong>Tier 4/5 · 活跃自由度无量纲精度 × 静止轴稳定约束</strong>（<code>[0.05, 1.00]</code>）：意图全对后，仅对专家实际运动的活跃自由度计算相对零动作误差下降率 <code>s_k = max(0, 1 - ADE_k / ADE_zero_k)</code>，静止自由度不给免费加分而作乘性稳定因子 <code>P_hold</code>，既封堵 <code>move x +0.1</code> 伪微颤蹭分，又使粗细动作尺度完全公平。</li>
   </ul>
 </li>
-<li><strong>GRPO 组方差保障</strong>：默认采用 <code>reward.mode=progress_delta</code>（连续可验证分，解析失败给 <code>-0.1</code> 罚分），模型冷启动尚未达到严格 10mm 终局阈值时仍具清晰组内梯度信号；收敛后可切 <code>hybrid</code> 或 <code>terminal_binary</code> 强化精确收敛。</li>
+<li><strong>GRPO 组方差保障与独立复用</strong>：所有 RL 打分与组优势计算统一收于 <code>wmllm/reward/</code>（<code>OfflineFineARTVerifier</code> + <code>FineARTRLRewardScorer</code>），既支持 <code>AReaL-v2</code> 在线 rollout，也支持外部推理后单独调用 <code>score_fineart_group</code> 并通过 <code>is_group_informative</code> 执行 DAPO 零方差组过滤。</li>
 </ul>
 </div>
 <div class="card slow">
@@ -254,8 +251,8 @@ a{color:inherit}
 <tr><th>组件</th><th>路径</th><th>职责</th></tr>
 </thead>
 <tbody>
-<tr><td>轨道 A 离线环境</td><td><a href="../wmllm/env/offline_fineart.py"><code>wmllm/env/offline_fineart.py</code></a></td><td>单轮 FineART 确定性运动学/数值/安全/进度评估与行转换</td></tr>
-<tr><td>轨道 A 验证器</td><td><a href="../wmllm/reward/verifier.py"><code>wmllm/reward/verifier.py</code></a></td><td><code>OfflineFineARTVerifier</code>（注册名 <code>offline_fineart</code>）</td></tr>
+<tr><td>轨道 A 离线环境</td><td><a href="../wmllm/env/offline_fineart.py"><code>wmllm/env/offline_fineart.py</code></a></td><td>零超参纯客观物理轨迹（1-Step L2 / ADE / FDE / SO(3) / 夹爪行程）测量与行转换</td></tr>
+<tr><td>轨道 A 奖励与打分器</td><td><a href="../wmllm/reward/verifier.py"><code>wmllm/reward/verifier.py</code></a> · <a href="../wmllm/reward/fineart.py"><code>wmllm/reward/fineart.py</code></a></td><td><code>OfflineFineARTVerifier</code> 分层硬门控与独立 GRPO 组打分器 <code>FineARTRLRewardScorer</code></td></tr>
 <tr><td>Manifest 导出</td><td><a href="../tools/data/export_fineart_rlvr_manifest.py"><code>tools/data/export_fineart_rlvr_manifest.py</code></a></td><td>从已验证 FineART 分片采样导出 train/val RLVR JSONL</td></tr>
 <tr><td>AReaL-v2 工作流</td><td><a href="../wmllm/trainer/backends/areal/workflow_vlm.py"><code>wmllm/trainer/backends/areal/workflow_vlm.py</code></a></td><td>SGLang Qwen-VL 多图 rollout + <code>InteractionWithTokenLogpReward</code> 导出</td></tr>
 <tr><td>轨道 A 配方</td><td><a href="../configs/training/rl/fineart_rlvr_smoke.yaml"><code>configs/training/rl/fineart_rlvr_smoke.yaml</code></a></td><td>8×H800（4 卡 SGLang + 4 卡 FSDP）GRPO smoke 配方</td></tr>
@@ -266,6 +263,7 @@ a{color:inherit}
 
 <pre><code># 1. 从本地已验证 FineART 分片导出轨道 A 离线 RLVR manifest
 python tools/data/export_fineart_rlvr_manifest.py \
+  --groups-dir /opt/huawei/explorer-env/dataset/wm_share/data/processed/llm_wm/fineart_file_groups_7 \
   --out-dir /tmp/wmllm-track-a-smoke-data \
   --train-samples 16 --val-samples 8 --require-progress
 

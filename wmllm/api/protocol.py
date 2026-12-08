@@ -60,6 +60,8 @@ class ActionProtocol(Protocol):
 
 def split_think_and_body(raw_text: str) -> tuple[str, str]:
     """Split optional <think>...</think> prefix from the JSON response body."""
+    if not isinstance(raw_text, str):
+        raise ParseError(f"Model response must be a string, got {type(raw_text).__name__}")
     text = raw_text.strip()
     if "</think>" in text:
         head, body = text.split("</think>", 1)
@@ -88,27 +90,60 @@ def _extract_json_object(body: str) -> dict:
     return parsed
 
 
-def partial_format_score(raw_text: str) -> float:
-    """Return a graduated format score in [0.0, 0.8] for invalid outputs.
+def _is_valid_primitive_command(cmd: object) -> bool:
+    if cmd == "wait":
+        return True
+    if not isinstance(cmd, str) or not (match := _COMMAND_RE.fullmatch(cmd.strip())):
+        return False
+    kind, axis, grip, raw_num = match.groups()
+    kind = grip or kind
+    if (kind, axis) not in COMMAND_ORDER:
+        return False
+    try:
+        val = float(Decimal(raw_num))
+    except Exception:
+        return False
+    return math.isfinite(val) and val != 0.0
 
-    Used only when strict parsing fails so cold-start base models still receive
-    non-zero GRPO group variance toward valid JSON and action schema while
-    remaining strictly below any valid protocol output.
+
+def partial_format_score(raw_text: str) -> float:
+    """Return a graduated format score in [0.0, 0.85] for invalid outputs.
+
+    Awards 0.0..0.60 for JSON schema structure and 0.0..0.25 for the fraction of
+    individual arm commands matching primitive syntax, giving cold-start GRPO
+    fine-grained intra-group variance while remaining strictly < 1.0.
     """
     try:
         _, body = split_think_and_body(raw_text)
         payload = _extract_json_object(body)
     except ParseError:
         return 0.0
-    score = 0.2
-    if "progress" in payload:
-        score += 0.2
+    score = 0.15
+    if "progress" in payload and (
+        payload["progress"] is None or isinstance(payload["progress"], str)
+    ):
+        score += 0.15
     steps = payload.get("steps")
     if isinstance(steps, list) and len(steps) >= 1:
-        score += 0.2
-        if isinstance(steps[0], dict) and {"left", "right"} <= set(steps[0]):
-            score += 0.2
-    return round(score, 4)
+        score += 0.15
+        arm_dicts = [s for s in steps if isinstance(s, dict) and {"left", "right"} <= set(s)]
+        if arm_dicts:
+            score += 0.15 * (len(arm_dicts) / len(steps))
+            total_cmds = 0
+            valid_cmds = 0
+            for step_obj in arm_dicts:
+                for arm in ("left", "right"):
+                    arm_cmds = step_obj.get(arm)
+                    if not isinstance(arm_cmds, list) or not arm_cmds:
+                        total_cmds += 1
+                        continue
+                    for cmd in arm_cmds:
+                        total_cmds += 1
+                        if _is_valid_primitive_command(cmd):
+                            valid_cmds += 1
+            if total_cmds > 0:
+                score += 0.25 * (valid_cmds / total_cmds)
+    return round(min(0.85, score), 4)
 
 
 class FineARTEeDeltaProtocol:

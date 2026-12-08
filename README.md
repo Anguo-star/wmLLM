@@ -17,10 +17,10 @@
 
 | 目录 | 定位与职责 | 文档 |
 | --- | --- | --- |
-| `wmllm/` | 核心 Python 包：`api/`（契约与协议）、`dataset/`（FineART 渲染）、`loss/`（数值损失）、`env/`（交互与仿真环境）、`reward/`（校验与奖励）、`workflow/`（多轮闭环流）、`trainer/`（`sft.py` / `rl.py` + `backends/{swift,areal,verl}`）、`eval/`（解耦式评测） | [wmllm/README.md](wmllm/README.md) · [wmllm/trainer/README.md](wmllm/trainer/README.md) |
+| `wmllm/` | 核心 Python 包：`api/`（契约与协议）、`dataset/`（FineART 渲染）、`loss/`（数值损失）、`env/`（交互与仿真环境）、`reward/`（校验与奖励）、`workflow/`（多轮闭环流）、`trainer/`（`sft.py` / `rl.py` + `backends/{swift,areal,verl}`）、`eval/`（解耦式评测） | [wmllm/README.md](wmllm/README.md) · [wmllm/trainer/README.md](wmllm/trainer/README.md) · [wmllm/reward/README.md](wmllm/reward/README.md) · [wmllm/eval/README.md](wmllm/eval/README.md) |
 | `tools/` | 离线 CLI 工具集（只单向依赖 `wmllm`）：`data/`（FineART 事件采样、FK/URDF 转换、证据与 RLVR manifest 导出） | [tools/data/README.md](tools/data/README.md) |
 | `configs/` | 动作协议（`protocols/`）、数据准备（`data_preparation/`）与按阶段划分的训练配方（`training/{cpt,sft,rl}/`） | [configs/README.md](configs/README.md) |
-| `scripts/` | 运维与启动脚本：`train/`（`run_sft.sh`, `run_rl.sh`）、`env/`（`wm_env.sh`, `setup_*`, `check_*`）、`data/`、`reports/` | [scripts/README.md](scripts/README.md) |
+| `scripts/` | 运维与启动脚本：`train/`（`run_sft.sh`, `run_rl.sh`）、`eval/`（`run_eval.sh`）、`env/`（`wm_env.sh`, `setup_*`, `check_*`）、`data/`、`reports/` | [scripts/README.md](scripts/README.md) |
 | `environments/` | 按技术栈隔离的持久化环境锁与核验记录（`swift/`, `areal/`, `geometry/`, `sim/`；零业务代码） | [environments/README.md](environments/README.md) |
 | `reports/` & `examples/` | 方案/研判/调研 HTML、执行计划与单条真实数据样例 | — |
 | `tests/` | 按域命名的单元测试（`test_sft_*`, `test_rl_*`, `test_env_runtime`, `test_fineart_*`） | — |
@@ -42,6 +42,11 @@ bash scripts/env/setup_areal_env.sh
 bash scripts/train/run_rl.sh --startup-check
 bash scripts/train/run_rl.sh --dry-run \
   --RL_CONFIG=configs/training/rl/fineart_rlvr_smoke.yaml --MODEL_DIR=/path/to/Qwen3.5-9B
+
+# 4. 离线定量动作评测（支持自动拉起本地 SGLang 测 checkpoint、连接已有服务或纯 CPU Oracle 自检）
+bash scripts/eval/run_eval.sh \
+  --MODEL_DIR=/path/to/Qwen3.5-9B \
+  --MANIFEST=/path/to/val.jsonl --OUT_DIR=/tmp/eval_out
 ```
 
 ### FineART FAST Dataset（训练与推理共用）

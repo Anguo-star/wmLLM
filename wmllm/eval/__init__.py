@@ -1,4 +1,4 @@
-"""Decoupled unified evaluation suite for wmLLM (offline action, state, VQA, sim)."""
+"""Decoupled unified evaluation suite for wmLLM (strictly objective physical & VQA benchmarks)."""
 
 from __future__ import annotations
 
@@ -17,7 +17,10 @@ from .client import (
 
 _FINEART_OFFLINE_EXPORTS = frozenset(
     {
+        "FineARTOfflineEvaluator",
+        "OracleFineARTPolicyClient",
         "aggregate_sample_records",
+        "coerce_fineart_task",
         "evaluate_fineart_offline",
         "load_task_manifest",
         "render_badcases_html",
@@ -25,14 +28,17 @@ _FINEART_OFFLINE_EXPORTS = frozenset(
 )
 
 __all__ = [
+    "FineARTOfflineEvaluator",
     "MockPolicyClient",
     "OpenAICompatiblePolicyClient",
+    "OracleFineARTPolicyClient",
     "PolicyCallStats",
     "PolicyClient",
     "PolicyResponse",
     "StaticWaitPolicyClient",
     "aggregate_sample_records",
     "build_openai_messages",
+    "coerce_fineart_task",
     "encode_camera_frame_data_url",
     "evaluate_fineart_offline",
     "load_task_manifest",

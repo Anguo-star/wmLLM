@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from decimal import Decimal
 from enum import Enum
 from typing import Any, Protocol
 
@@ -92,7 +93,10 @@ class ArmState:
 
     def to_payload_dict(self, position_unit: str = "mm") -> dict[str, Any]:
         if position_unit == "cm":
-            pos = [round(v / 10.0, 2) for v in self.position_mm]
+            pos = [
+                float(Decimal(str(round(v, 2))) * Decimal("0.1"))
+                for v in self.position_mm
+            ]
             key = "position_cm"
         elif position_unit == "mm":
             pos = [round(v, 2) for v in self.position_mm]
@@ -101,7 +105,7 @@ class ArmState:
             raise ValueError(f"Unsupported position_unit: {position_unit!r}")
         return {
             key: pos,
-            "quaternion_xyzw": [round(v, 4) for v in self.quaternion_xyzw],
+            "quaternion_xyzw": [round(v, 6) for v in self.quaternion_xyzw],
             "carriage_mm": round(self.carriage_mm, 2),
         }
 

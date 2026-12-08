@@ -15,6 +15,7 @@ from typing import Any
 from wmllm.api.protocol import FineARTEeDeltaProtocol
 from wmllm.api.types import CameraFrame, TaskSpec, ThinkMode
 from wmllm.env import create_env_backend
+from wmllm.env.offline_fineart import discover_fineart_robot_prompt
 from wmllm.reward import RewardComposer, RewardConfig, create_verifier
 from wmllm.workflow import AsyncEpisodeDriver, ContextBudget, ModelTurn, TrajectorySink
 
@@ -84,6 +85,7 @@ class WmVlmRolloutWorkflow(_RolloutWorkflowBase):
         reward_mode: str = "terminal_binary",
         trajectory_sink: str | None = None,
         robot_prompt_file: str | None = None,
+        robot_prompt_text: str | None = None,
         max_pixels: int = 784000,
     ) -> None:
         from transformers import AutoProcessor
@@ -93,8 +95,9 @@ class WmVlmRolloutWorkflow(_RolloutWorkflowBase):
         self.gconfig = gconfig
         self.env_backend_name = env_backend
         self.verifier_name = verifier
-        robot_prompt = None
-        if robot_prompt_file:
+        self.position_unit = position_unit
+        robot_prompt = robot_prompt_text
+        if robot_prompt is None and robot_prompt_file:
             robot_prompt = Path(robot_prompt_file).read_text(encoding="utf-8")
         self.protocol = FineARTEeDeltaProtocol(
             position_unit=position_unit,
@@ -156,11 +159,20 @@ class WmVlmRolloutWorkflow(_RolloutWorkflowBase):
         from areal.utils.sglang_image import image_prompt_metadata
 
         task = TaskSpec.from_dict(data)
+        protocol = self.protocol
+        if protocol.robot_prompt is None and self.env_backend_name == "offline_fineart":
+            auto_prompt = discover_fineart_robot_prompt(tasks=(task,))
+            if auto_prompt is not None:
+                self.protocol = FineARTEeDeltaProtocol(
+                    position_unit=self.position_unit,
+                    robot_prompt=auto_prompt,
+                )
+                protocol = self.protocol
         backend = create_env_backend(self.env_backend_name)
         verifier = create_verifier(self.verifier_name)
         driver = AsyncEpisodeDriver(
             backend=backend,
-            protocol=self.protocol,
+            protocol=protocol,
             verifier=verifier,
             budget=self.budget,
             reward_composer=self.reward_composer,

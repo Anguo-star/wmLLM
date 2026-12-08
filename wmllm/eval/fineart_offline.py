@@ -1,11 +1,12 @@
-"""Step 2.1: Offline quantitative action evaluation suite for FineART FAST tasks.
+"""Step 2.1: Pure objective offline quantitative action evaluation for FineART FAST.
 
-Reuses `EpisodeRunner`, `FineARTEeDeltaProtocol`, `OfflineFineARTEnvBackend`, and
-`OfflineFineARTVerifier` to evaluate any `PolicyClient` concurrently against an
-episode-disjoint validation manifest, producing:
-  - `predictions.jsonl` (sample-ordered raw outputs, parsed actions, errors, latency)
-  - `summary.json` (overall + per-task metrics + all-`wait` zero-motion baseline)
-  - `badcases.html` (standalone single-file offline visual badcase viewer)
+Reports strictly parameter-free, industry-standard physical & protocol metrics
+(Parse Rate, Kinematic Violation Rate, 1-Step Pos L2 / Chunk ADE / Chunk FDE in mm,
+Relative Error Reduction vs Zero-Motion, 3D Direction Cosine, Exact SO(3) Geodesic
+Rotation Error in deg, Gripper L1 & Open/Close/Hold 3-Class Macro-F1, Active-Arm
+Accuracy, Step Count MAE, and TTFT / Latency).
+
+All RL reward shaping and GRPO group scoring live separately in `wmllm.reward`.
 """
 
 from __future__ import annotations
@@ -17,28 +18,35 @@ import hashlib
 import html
 import json
 import math
+import threading
 from collections import defaultdict
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from wmllm.api.protocol import FineARTEeDeltaProtocol, partial_format_score
+from wmllm.api.protocol import FineARTEeDeltaProtocol, ParseError
 from wmllm.api.types import CameraFrame, TaskSpec, ThinkMode
 from wmllm.dataset.fineart_fast import CAMERAS
-from wmllm.env.offline_fineart import OfflineFineARTEnvBackend
-from wmllm.reward.verifier import OfflineFineARTVerifier
-from wmllm.workflow.context import ContextBudget
-from wmllm.workflow.runner import EpisodeRunner
+from wmllm.env.offline_fineart import (
+    OfflineFineARTEnvBackend,
+    convert_fineart_reference_to_unit,
+    discover_fineart_robot_prompt,
+    task_spec_from_fineart_row,
+)
+from wmllm.workflow.context import ContextBudget, ContextWindow
 
 from .client import (
     OpenAICompatiblePolicyClient,
     PolicyCallStats,
     PolicyClient,
+    PolicyResponse,
     StaticWaitPolicyClient,
+    _ThreadLocalHistoryMixin,
     encode_camera_frame_data_url,
 )
 
 _GRIP_CLASSES = ("close", "hold", "open")
+discover_robot_prompt = discover_fineart_robot_prompt
 
 
 def compute_manifest_sha256(path: Path) -> str:
@@ -49,14 +57,34 @@ def compute_manifest_sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def coerce_fineart_task(
+    task_or_row: TaskSpec | dict[str, Any],
+    *,
+    task_id: str = "fineart_sample",
+    anchor_dir: str | Path | None = None,
+) -> TaskSpec:
+    """Accept a `TaskSpec`, a serialized `TaskSpec` dict, or a raw FineART JSONL row."""
+    if isinstance(task_or_row, TaskSpec):
+        return task_or_row
+    if not isinstance(task_or_row, dict):
+        raise TypeError(f"Expected TaskSpec or dict, got {type(task_or_row).__name__}")
+    if "task_id" in task_or_row and "init_kwargs" in task_or_row:
+        return TaskSpec.from_dict(task_or_row)
+    if "messages" in task_or_row and "images" in task_or_row:
+        return task_spec_from_fineart_row(
+            task_or_row, task_id=task_id, anchor_dir=anchor_dir
+        )
+    raise ValueError("Unrecognized FineART task/row dict schema")
+
+
 def load_task_manifest(path: str | Path, *, limit: int | None = None) -> list[TaskSpec]:
     manifest_path = Path(path)
     tasks: list[TaskSpec] = []
     with manifest_path.open("r", encoding="utf-8") as reader:
-        for line in reader:
+        for idx, line in enumerate(reader):
             if not line.strip():
                 continue
-            tasks.append(TaskSpec.from_dict(json.loads(line)))
+            tasks.append(coerce_fineart_task(json.loads(line), task_id=f"manifest_{idx:05d}"))
             if limit is not None and len(tasks) >= limit:
                 break
     if not tasks:
@@ -64,39 +92,56 @@ def load_task_manifest(path: str | Path, *, limit: int | None = None) -> list[Ta
     return tasks
 
 
-def discover_robot_prompt(
-    manifest_path: Path | None,
-    tasks: Sequence[TaskSpec],
-    explicit_prompt_file: str | Path | None = None,
-) -> str | None:
-    """Locate FineART `system_prompt.txt` so eval matches SFT prompt rendering."""
-    if explicit_prompt_file is not None:
-        return Path(explicit_prompt_file).read_text(encoding="utf-8")
+class OracleFineARTPolicyClient(_ThreadLocalHistoryMixin):
+    """Ground-truth reference policy client (converts GT unit to target unit) for self-tests."""
 
-    if manifest_path is not None:
-        meta_path = manifest_path.with_name("summary.json")
-        if meta_path.is_file():
-            try:
-                meta = json.loads(meta_path.read_text(encoding="utf-8"))
-                for split_key in ("val", "train"):
-                    sp = (meta.get(split_key) or {}).get("system_prompt_path")
-                    if sp and Path(sp).is_file():
-                        return Path(sp).read_text(encoding="utf-8")
-            except Exception:
-                pass
+    model_name = "baseline:oracle_gt"
 
-    for task in tasks[:4]:
-        shard_str = task.metadata.get("source_shard")
-        if not shard_str:
-            continue
-        shard = Path(str(shard_str))
-        for candidate in (
-            shard.with_name("system_prompt.txt"),
-            *(shard.parents[idx] / "system_prompt.txt" for idx in range(min(3, len(shard.parents)))),
-        ):
-            if candidate.is_file():
-                return candidate.read_text(encoding="utf-8")
-    return None
+    def __init__(self, tasks: Sequence[TaskSpec], *, position_unit: str = "cm") -> None:
+        self._init_history()
+        self.position_unit = position_unit
+        self._lock = threading.Lock()
+        self._tls_task = threading.local()
+        self._ordered_answers = [
+            convert_fineart_reference_to_unit(
+                t.init_kwargs["reference_response"],
+                source_unit=str(t.init_kwargs.get("source_position_unit", "mm")),
+                target_unit=position_unit,
+            )
+            for t in tasks
+        ]
+        self._cursor = 0
+
+    def bind_sample_index(self, sample_index: int) -> None:
+        self._tls_task.sample_index = sample_index
+
+    def generate(
+        self,
+        messages: Sequence[dict[str, str]],
+        frames: Sequence[CameraFrame] = (),
+        turn_index: int = 1,
+    ) -> PolicyResponse:
+        del messages, frames, turn_index
+        bound_idx: int | None = getattr(self._tls_task, "sample_index", None)
+        if bound_idx is not None:
+            self._tls_task.sample_index = None
+            text = self._ordered_answers[bound_idx]
+        else:
+            with self._lock:
+                idx = min(self._cursor, len(self._ordered_answers) - 1)
+                self._cursor += 1
+                text = self._ordered_answers[idx]
+        stats = PolicyCallStats(latency_ms=0.0, ttft_ms=0.0, prompt_tokens=0, completion_tokens=0)
+        self._record_stats(stats)
+        return PolicyResponse(text=text, stats=stats)
+
+    def __call__(
+        self,
+        messages: list[dict[str, str]],
+        frames: list[CameraFrame],
+        turn_index: int,
+    ) -> str:
+        return self.generate(messages, frames, turn_index).text
 
 
 def _percentile(sorted_vals: Sequence[float], q: float) -> float:
@@ -147,7 +192,7 @@ def _compute_grip_sign_f1(
 
 
 def aggregate_sample_records(records: Sequence[dict[str, Any]]) -> dict[str, Any]:
-    """Aggregate sample-level offline evaluation records into summary metrics."""
+    """Aggregate sample-level offline evaluation records into parameter-free physical stats."""
     n_total = len(records)
     if n_total == 0:
         raise ValueError("Cannot aggregate empty evaluation records")
@@ -156,17 +201,27 @@ def aggregate_sample_records(records: Sequence[dict[str, Any]]) -> dict[str, Any
     n_parsed = len(parsed_recs)
     n_transport_err = sum(1 for r in records if r.get("transport_error") is not None)
 
-    first_pos = [r["metrics"]["first_pos_err_mm"] for r in parsed_recs]
-    cum_pos = [r["metrics"]["cum_pos_err_mm"] for r in parsed_recs]
-    blended_pos = [r["metrics"]["pos_err_mm"] for r in parsed_recs]
-    rot_err = [r["metrics"]["rot_err_deg"] for r in parsed_recs]
-    first_rot = [r["metrics"]["first_rot_err_deg"] for r in parsed_recs]
-    cum_rot = [r["metrics"]["cum_rot_err_deg"] for r in parsed_recs]
-    grip_err = [r["metrics"]["grip_err_mm"] for r in parsed_recs]
+    first_pos = [r["metrics"]["first_pos_l2_mm"] for r in parsed_recs]
+    ade_pos = [r["metrics"]["chunk_pos_ade_mm"] for r in parsed_recs]
+    fde_pos = [r["metrics"]["chunk_pos_fde_mm"] for r in parsed_recs]
+    zero_ade_pos = [r["metrics"]["zero_pos_ade_mm"] for r in parsed_recs]
+    cos_sims = [
+        r["metrics"]["active_dir_cos_sim"]
+        for r in parsed_recs
+        if r["metrics"].get("active_dir_cos_sim") is not None
+    ]
+
+    first_rot = [r["metrics"]["first_rot_so3_deg"] for r in parsed_recs]
+    ade_rot = [r["metrics"]["chunk_rot_so3_ade_deg"] for r in parsed_recs]
+    fde_rot = [r["metrics"]["chunk_rot_so3_fde_deg"] for r in parsed_recs]
+
+    first_grip = [r["metrics"]["first_grip_l1_mm"] for r in parsed_recs]
+    ade_grip = [r["metrics"]["chunk_grip_ade_mm"] for r in parsed_recs]
+    fde_grip = [r["metrics"]["chunk_grip_fde_mm"] for r in parsed_recs]
 
     in_bounds_count = sum(1 for r in parsed_recs if r["metrics"]["carriage_in_bounds"])
     carriage_in_bounds_rate = (in_bounds_count / n_parsed) if n_parsed else 0.0
-    out_of_bounds_rate = (1.0 - carriage_in_bounds_rate) if n_parsed else 0.0
+    carriage_violation_rate = (1.0 - carriage_in_bounds_rate) if n_parsed else 0.0
 
     grip_pairs: list[tuple[str, str]] = []
     for rec in parsed_recs:
@@ -175,14 +230,43 @@ def aggregate_sample_records(records: Sequence[dict[str, Any]]) -> dict[str, Any
             if arm in sign_map:
                 grip_pairs.append((sign_map[arm]["pred"], sign_map[arm]["ref"]))
     grip_acc, grip_macro_f1, grip_class_f1 = _compute_grip_sign_f1(grip_pairs)
+    grip_exact_rate = (
+        round(sum(1 for r in parsed_recs if r["metrics"]["grip_action_exact"]) / n_parsed, 6)
+        if n_parsed
+        else None
+    )
 
-    activity_scores = [r["metrics"]["activity_score"] for r in parsed_recs]
+    arm_acc = (
+        round(sum(r["metrics"]["active_arm_accuracy"] for r in parsed_recs) / n_parsed, 6)
+        if n_parsed
+        else None
+    )
+    arm_exact_rate = (
+        round(sum(1 for r in parsed_recs if r["metrics"]["active_arm_exact"]) / n_parsed, 6)
+        if n_parsed
+        else None
+    )
+    zero_collapse_rate = (
+        round(sum(1 for r in parsed_recs if r["metrics"]["zero_motion_collapse"]) / n_parsed, 6)
+        if n_parsed
+        else None
+    )
+
     step_diffs = [r["metrics"]["step_count_diff"] for r in parsed_recs]
     progress_f1s = [
-        r["metrics"]["progress_score"]
+        r["metrics"]["progress_token_f1"]
         for r in parsed_recs
-        if r["metrics"].get("progress_score") is not None
+        if r["metrics"].get("progress_token_f1") is not None
     ]
+
+    # Dimensionless error reduction relative to zero-motion on parsed samples:
+    #   1.0 = exact match (0 error), 0.0 = equal to zero-motion, < 0.0 = worse than standing still
+    sum_zero_pos = sum(zero_ade_pos)
+    pos_ade_reduction = (
+        round(1.0 - (sum(ade_pos) / sum_zero_pos), 6)
+        if n_parsed and sum_zero_pos > 1e-6
+        else None
+    )
 
     latencies = [
         r["call_stats"]["latency_ms"]
@@ -203,32 +287,28 @@ def aggregate_sample_records(records: Sequence[dict[str, Any]]) -> dict[str, Any
         "num_parsed": n_parsed,
         "num_transport_errors": n_transport_err,
         "parse_success_rate": round(n_parsed / n_total, 6),
-        "partial_format_score_mean": round(
-            sum(float(r["partial_format_score"]) for r in records) / n_total, 6
-        ),
         "carriage_in_bounds_rate": round(carriage_in_bounds_rate, 6),
-        "out_of_bounds_rate": round(out_of_bounds_rate, 6),
-        "task_success_rate": round(
-            sum(1 for r in records if r["task_success"]) / n_total, 6
+        "carriage_violation_rate": round(carriage_violation_rate, 6),
+        "first_pos_l2_mm": _dist_stats(first_pos),
+        "chunk_pos_ade_mm": _dist_stats(ade_pos),
+        "chunk_pos_fde_mm": _dist_stats(fde_pos),
+        "pos_ade_reduction_vs_zero_motion": pos_ade_reduction,
+        "active_dir_cos_sim_mean": (
+            round(sum(cos_sims) / len(cos_sims), 6) if cos_sims else None
         ),
-        "verifier_progress_mean": round(
-            sum(float(r["verifier_progress"]) for r in records) / n_total, 6
-        ),
-        "first_pos_err_mm": _dist_stats(first_pos),
-        "cum_pos_err_mm": _dist_stats(cum_pos),
-        "blended_pos_err_mm": _dist_stats(blended_pos),
-        "rot_err_deg": _dist_stats(rot_err),
-        "first_rot_err_deg": _dist_stats(first_rot),
-        "cum_rot_err_deg": _dist_stats(cum_rot),
-        "grip_err_mm": _dist_stats(grip_err),
-        "grip_sign_accuracy": grip_acc,
-        "grip_sign_macro_f1": grip_macro_f1,
-        "grip_sign_per_class_f1": grip_class_f1,
-        "activity_accuracy": (
-            round(sum(activity_scores) / len(activity_scores), 6)
-            if activity_scores
-            else None
-        ),
+        "first_rot_so3_deg": _dist_stats(first_rot),
+        "chunk_rot_so3_ade_deg": _dist_stats(ade_rot),
+        "chunk_rot_so3_fde_deg": _dist_stats(fde_rot),
+        "first_grip_l1_mm": _dist_stats(first_grip),
+        "chunk_grip_ade_mm": _dist_stats(ade_grip),
+        "chunk_grip_fde_mm": _dist_stats(fde_grip),
+        "grip_action_accuracy": grip_acc,
+        "grip_action_exact_rate": grip_exact_rate,
+        "grip_action_macro_f1": grip_macro_f1,
+        "grip_action_per_class_f1": grip_class_f1,
+        "active_arm_accuracy": arm_acc,
+        "active_arm_exact_rate": arm_exact_rate,
+        "zero_motion_collapse_rate": zero_collapse_rate,
         "step_count_mae": (
             round(sum(step_diffs) / len(step_diffs), 4) if step_diffs else None
         ),
@@ -246,34 +326,144 @@ def aggregate_sample_records(records: Sequence[dict[str, Any]]) -> dict[str, Any
     }
 
 
+class FineARTOfflineEvaluator:
+    """Pure objective evaluator for FineART FAST tasks (callable in-memory or with file export)."""
+
+    def __init__(
+        self,
+        *,
+        position_unit: str = "cm",
+        require_progress: bool = False,
+        robot_prompt: str | None = None,
+        robot_prompt_file: str | Path | None = None,
+        think_mode: ThinkMode | str = ThinkMode.FAST,
+        anchor_dir: str | Path | None = None,
+    ) -> None:
+        self.position_unit = position_unit
+        self.require_progress = require_progress
+        self.think_mode = ThinkMode(think_mode)
+        self.anchor_dir = anchor_dir
+        resolved_prompt = robot_prompt
+        if resolved_prompt is None and robot_prompt_file is not None:
+            resolved_prompt = Path(robot_prompt_file).read_text(encoding="utf-8")
+        self.robot_prompt = resolved_prompt
+        self.protocol = FineARTEeDeltaProtocol(
+            position_unit=position_unit,
+            require_progress=require_progress,
+            robot_prompt=resolved_prompt,
+        )
+
+    def _protocol_for_tasks(
+        self,
+        tasks: Sequence[TaskSpec],
+        manifest_path: Path | None = None,
+    ) -> FineARTEeDeltaProtocol:
+        if self.robot_prompt is not None:
+            return self.protocol
+        discovered = discover_fineart_robot_prompt(manifest_path, tasks)
+        if discovered is None:
+            return self.protocol
+        return FineARTEeDeltaProtocol(
+            position_unit=self.position_unit,
+            require_progress=self.require_progress,
+            robot_prompt=discovered,
+        )
+
+    def build_prompt(
+        self,
+        task_or_row: TaskSpec | dict[str, Any],
+    ) -> tuple[list[dict[str, str]], list[CameraFrame]]:
+        """Render exact SFT/RL chat messages and ordered CameraFrames for one sample."""
+        task = coerce_fineart_task(task_or_row, anchor_dir=self.anchor_dir)
+        proto = self._protocol_for_tasks((task,))
+        backend = OfflineFineARTEnvBackend()
+        obs = backend.reset(task)
+        budget = ContextBudget(max_turns=1, think_mode=self.think_mode)
+        window = ContextWindow(proto.render_system(think_mode=self.think_mode), budget)
+        user_text = proto.render_user(task, obs, turn=1)
+        window.push_observation(user_text, obs.frames)
+        return window.build_model_inputs()
+
+    def evaluate_response(
+        self,
+        task_or_row: TaskSpec | dict[str, Any],
+        raw_response: str,
+        *,
+        sample_index: int = 0,
+    ) -> dict[str, Any]:
+        """Compute pure objective physical metrics for one raw model response."""
+        task = coerce_fineart_task(
+            task_or_row, task_id=f"sample_{sample_index:04d}", anchor_dir=self.anchor_dir
+        )
+        proto = self._protocol_for_tasks((task,))
+        return _evaluate_one_sample(
+            sample_index=sample_index,
+            task=task,
+            policy=lambda _m, _f, _t: raw_response,
+            protocol=proto,
+            think_mode=self.think_mode,
+        )
+
+    def evaluate(
+        self,
+        tasks: Sequence[TaskSpec | dict[str, Any]],
+        policy: PolicyClient,
+        *,
+        out_dir: str | Path | None = None,
+        manifest_path: str | Path | None = None,
+        manifest_sha256: str | None = None,
+        concurrency: int = 8,
+        top_k_badcases: int = 16,
+        thumb_max_edge: int = 240,
+        include_predictions: bool = False,
+    ) -> dict[str, Any]:
+        """Run batch offline evaluation; writes JSONL/JSON/HTML only when `out_dir` is set."""
+        normalized_tasks = [
+            coerce_fineart_task(t, task_id=f"sample_{idx:04d}", anchor_dir=self.anchor_dir)
+            for idx, t in enumerate(tasks)
+        ]
+        return evaluate_fineart_offline(
+            normalized_tasks,
+            policy,
+            out_dir=out_dir,
+            manifest_path=manifest_path,
+            manifest_sha256=manifest_sha256,
+            robot_prompt=self.robot_prompt,
+            position_unit=self.position_unit,
+            require_progress=self.require_progress,
+            think_mode=self.think_mode,
+            concurrency=concurrency,
+            top_k_badcases=top_k_badcases,
+            thumb_max_edge=thumb_max_edge,
+            include_predictions=include_predictions,
+        )
+
+
 def _evaluate_one_sample(
     sample_index: int,
     task: TaskSpec,
-    policy: PolicyClient,
+    policy: Any,
     protocol: FineARTEeDeltaProtocol,
     think_mode: ThinkMode,
 ) -> dict[str, Any]:
     backend = OfflineFineARTEnvBackend()
-    verifier = OfflineFineARTVerifier()
+    obs = backend.reset(task)
     budget = ContextBudget(max_turns=1, think_mode=think_mode)
-    runner = EpisodeRunner(
-        backend=backend,
-        protocol=protocol,
-        verifier=verifier,
-        budget=budget,
-    )
+    window = ContextWindow(protocol.render_system(think_mode=think_mode), budget)
+    user_text = protocol.render_user(task, obs, turn=1)
+    window.push_observation(user_text, obs.frames)
+    messages, frames = window.build_model_inputs()
+
+    bind_idx = getattr(policy, "bind_sample_index", None)
+    if callable(bind_idx):
+        bind_idx(sample_index)
 
     reset_history = getattr(policy, "reset_thread_stats", None)
     if callable(reset_history):
         reset_history()
 
-    transport_error: str | None = None
     try:
-        ep_record = runner.run_episode(
-            task,
-            policy,
-            episode_id=f"eval_{sample_index:04d}_{task.task_id}",
-        )
+        raw_response = policy(messages, frames, 1)
     except Exception as exc:
         transport_error = f"{type(exc).__name__}: {exc}"
         pop_stats = getattr(policy, "pop_thread_stats", None)
@@ -291,10 +481,6 @@ def _evaluate_one_sample(
             "parse_ok": False,
             "parse_error": None,
             "transport_error": transport_error,
-            "partial_format_score": 0.0,
-            "task_success": False,
-            "verifier_progress": 0.0,
-            "stage_scores": {},
             "raw_response": "",
             "predicted_action": None,
             "reference_response": task.init_kwargs.get("reference_response"),
@@ -312,29 +498,32 @@ def _evaluate_one_sample(
         else PolicyCallStats(latency_ms=0.0).to_dict()
     )
 
-    turn = ep_record.turns[0]
-    parse_ok = turn.parse_error is None and turn.action is not None
-    priv = backend.privileged_state() if parse_ok else None
-    fmt_score = 1.0 if parse_ok else partial_format_score(turn.raw_response)
+    parse_error: str | None = None
+    action = None
+    try:
+        action = protocol.parse_response(raw_response, think_mode=think_mode)
+    except ParseError as exc:
+        parse_error = str(exc)
+
+    metrics = None
+    if action is not None:
+        outcome = backend.step(action)
+        metrics = outcome.info
 
     return {
         "sample_index": sample_index,
         "task_id": task.task_id,
         "instruction": task.instruction,
         "episode_id": task.metadata.get("episode_id"),
-        "parse_ok": parse_ok,
-        "parse_error": turn.parse_error,
+        "parse_ok": action is not None,
+        "parse_error": parse_error,
         "transport_error": None,
-        "partial_format_score": fmt_score,
-        "task_success": bool(ep_record.success),
-        "verifier_progress": float(ep_record.final_progress),
-        "stage_scores": dict(turn.verify.stage_scores),
-        "raw_response": turn.raw_response,
-        "predicted_action": None if turn.action is None else turn.action.to_dict(),
+        "raw_response": raw_response,
+        "predicted_action": None if action is None else action.to_dict(),
         "reference_response": task.init_kwargs.get("reference_response"),
         "initial_state": task.init_kwargs.get("state"),
         "images": task.init_kwargs.get("images"),
-        "metrics": priv,
+        "metrics": metrics,
         "call_stats": call_stats,
     }
 
@@ -426,15 +615,16 @@ def render_badcases_html(
 ) -> str:
     """Render a 100% self-contained single-file offline HTML badcase report."""
     overall = summary["overall"]
-    wait_base = summary["all_wait_baseline"]
+    wait_base = summary["zero_motion_baseline"]
     per_task: dict[str, dict[str, Any]] = summary["per_task"]
 
-    def _badness_key(rec: dict[str, Any]) -> tuple[int, int, float, float]:
-        # Higher tuple = worse sample
-        not_parsed = 1 if not rec["parse_ok"] else 0
-        oob = 1 if (rec["parse_ok"] and not rec["metrics"]["carriage_in_bounds"]) else 0
-        pos_err = float(rec["metrics"]["pos_err_mm"]) if rec["parse_ok"] else 1e6
-        return (not_parsed, oob, -float(rec["verifier_progress"]), pos_err)
+    def _badness_key(rec: dict[str, Any]) -> tuple[int, int, int, float]:
+        if not rec["parse_ok"]:
+            return (1, 1, 1, 1e9)
+        m = rec["metrics"]
+        oob = 0 if m["carriage_in_bounds"] else 1
+        intent_miss = 0 if (m["active_arm_exact"] and m["grip_action_exact"]) else 1
+        return (0, oob, intent_miss, float(m["chunk_pos_ade_mm"]))
 
     ranked_worst = sorted(records, key=_badness_key, reverse=True)[: max(1, top_k_badcases)]
     worst_indices = {r["sample_index"] for r in ranked_worst}
@@ -442,8 +632,18 @@ def render_badcases_html(
         r
         for r in sorted(
             records,
-            key=lambda r: (1 if r["parse_ok"] else 0, float(r["verifier_progress"])),
-            reverse=True,
+            key=lambda r: (
+                0 if r["parse_ok"] else 1,
+                0
+                if (
+                    r["parse_ok"]
+                    and r["metrics"]["carriage_in_bounds"]
+                    and r["metrics"]["active_arm_exact"]
+                    and r["metrics"]["grip_action_exact"]
+                )
+                else 1,
+                float(r["metrics"]["chunk_pos_ade_mm"]) if r["parse_ok"] else 1e9,
+            ),
         )
         if r["sample_index"] not in worst_indices
     ][: max(0, top_k_best)]
@@ -455,49 +655,51 @@ def render_badcases_html(
             f'<div class="card-sub">{html.escape(sub_val)}</div></div>'
         )
 
-    pos_med = (overall.get("blended_pos_err_mm") or {}).get("median")
-    pos_p95 = (overall.get("blended_pos_err_mm") or {}).get("p95")
-    wait_pos_med = (wait_base.get("blended_pos_err_mm") or {}).get("median")
-    rot_med = (overall.get("rot_err_deg") or {}).get("median")
-    rot_p95 = (overall.get("rot_err_deg") or {}).get("p95")
-    grip_med = (overall.get("grip_err_mm") or {}).get("median")
+    ade_med = (overall.get("chunk_pos_ade_mm") or {}).get("median")
+    ade_p95 = (overall.get("chunk_pos_ade_mm") or {}).get("p95")
+    wait_ade_med = (wait_base.get("chunk_pos_ade_mm") or {}).get("median")
+    p1_med = (overall.get("first_pos_l2_mm") or {}).get("median")
+    fde_med = (overall.get("chunk_pos_fde_mm") or {}).get("median")
+    rot_med = (overall.get("chunk_rot_so3_ade_deg") or {}).get("median")
+    rot_p95 = (overall.get("chunk_rot_so3_ade_deg") or {}).get("p95")
+    grip_med = (overall.get("chunk_grip_ade_mm") or {}).get("median")
     lat_med = (overall.get("latency_ms") or {}).get("median")
     ttft_med = (overall.get("ttft_ms") or {}).get("median")
 
     cards_html = "".join(
         [
             _metric_card(
-                "Parse / In-Bounds",
+                "Valid Parse / In-Bounds",
                 f"{_fmt_pct(overall['parse_success_rate'])} / {_fmt_pct(overall['carriage_in_bounds_rate'])}",
-                f"OOB: {_fmt_pct(overall['out_of_bounds_rate'])} | N={overall['num_samples']}",
+                f"OOB Violation: {_fmt_pct(overall['carriage_violation_rate'])} | N={overall['num_samples']}",
             ),
             _metric_card(
-                "Verifier Progress",
-                _fmt_num(overall["verifier_progress_mean"], 3),
-                f"All-Wait baseline: {_fmt_num(wait_base['verifier_progress_mean'], 3)}",
+                "Chunk Pos ADE (Med / P95)",
+                f"{_fmt_num(ade_med, 1, ' mm')} / {_fmt_num(ade_p95, 1, ' mm')}",
+                f"Zero-Motion Med: {_fmt_num(wait_ade_med, 1, ' mm')}",
             ),
             _metric_card(
-                "Task Success Rate",
-                _fmt_pct(overall["task_success_rate"]),
-                f"All-Wait baseline: {_fmt_pct(wait_base['task_success_rate'])}",
+                "1-Step L2 / Chunk FDE (Med)",
+                f"{_fmt_num(p1_med, 1, ' mm')} / {_fmt_num(fde_med, 1, ' mm')}",
+                f"ADE Reduction vs Zero: {_fmt_pct(overall.get('pos_ade_reduction_vs_zero_motion'))}",
             ),
             _metric_card(
-                "Pos Error (Med / P95)",
-                f"{_fmt_num(pos_med, 1, ' mm')} / {_fmt_num(pos_p95, 1, ' mm')}",
-                f"All-Wait Med: {_fmt_num(wait_pos_med, 1, ' mm')}",
+                "Direction CosSim / Active Arm",
+                f"{_fmt_num(overall.get('active_dir_cos_sim_mean'), 3)} / {_fmt_pct(overall['active_arm_accuracy'])}",
+                f"Zero-Motion Collapse: {_fmt_pct(overall['zero_motion_collapse_rate'])}",
             ),
             _metric_card(
-                "Rot Error (Med / P95)",
+                "SO(3) Rot ADE (Med / P95)",
                 f"{_fmt_num(rot_med, 1, '°')} / {_fmt_num(rot_p95, 1, '°')}",
-                f"Activity Acc: {_fmt_pct(overall['activity_accuracy'])}",
+                f"Zero-Motion Rot Med: {_fmt_num((wait_base.get('chunk_rot_so3_ade_deg') or {}).get('median'), 1, '°')}",
             ),
             _metric_card(
-                "Gripper Err / 3-State F1",
-                f"{_fmt_num(grip_med, 2, ' mm')} / {_fmt_num(overall['grip_sign_macro_f1'], 3)}",
-                f"All-Wait F1: {_fmt_num(wait_base['grip_sign_macro_f1'], 3)}",
+                "Gripper ADE / 3-Class Macro-F1",
+                f"{_fmt_num(grip_med, 2, ' mm')} / {_fmt_num(overall['grip_action_macro_f1'], 3)}",
+                f"Grip Sign Acc: {_fmt_pct(overall['grip_action_accuracy'])}",
             ),
             _metric_card(
-                "Step MAE / Exact",
+                "Step Count MAE / Exact",
                 f"{_fmt_num(overall['step_count_mae'], 2)} / {_fmt_pct(overall['step_count_exact_rate'])}",
                 f"Progress Text F1: {_fmt_num(overall['progress_token_f1_mean'], 3)}",
             ),
@@ -509,24 +711,30 @@ def render_badcases_html(
         ]
     )
 
+    def _task_sort_key(kv: tuple[str, dict[str, Any]]) -> tuple[float, float]:
+        st = kv[1]
+        ade = (st.get("chunk_pos_ade_mm") or {}).get("median")
+        return (float(st["parse_success_rate"]), -(ade if ade is not None else 1e9))
+
     task_rows: list[str] = []
-    for task_name, t_stats in sorted(
-        per_task.items(), key=lambda kv: float(kv[1]["verifier_progress_mean"])
-    ):
-        t_pos = (t_stats.get("blended_pos_err_mm") or {}).get("median")
-        t_rot = (t_stats.get("rot_err_deg") or {}).get("median")
-        t_grip = (t_stats.get("grip_err_mm") or {}).get("median")
+    for task_name, t_stats in sorted(per_task.items(), key=_task_sort_key):
+        t_p1 = (t_stats.get("first_pos_l2_mm") or {}).get("median")
+        t_ade = (t_stats.get("chunk_pos_ade_mm") or {}).get("median")
+        t_fde = (t_stats.get("chunk_pos_fde_mm") or {}).get("median")
+        t_rot = (t_stats.get("chunk_rot_so3_ade_deg") or {}).get("median")
+        t_grip = (t_stats.get("chunk_grip_ade_mm") or {}).get("median")
         task_rows.append(
             "<tr>"
             f"<td>{html.escape(task_name)}</td>"
             f"<td>{t_stats['num_samples']}</td>"
             f"<td>{_fmt_pct(t_stats['parse_success_rate'])}</td>"
-            f"<td>{_fmt_num(t_stats['verifier_progress_mean'], 3)}</td>"
-            f"<td>{_fmt_pct(t_stats['task_success_rate'])}</td>"
-            f"<td>{_fmt_num(t_pos, 1, ' mm')}</td>"
+            f"<td>{_fmt_pct(t_stats['carriage_violation_rate'])}</td>"
+            f"<td>{_fmt_num(t_p1, 1, ' mm')}</td>"
+            f"<td>{_fmt_num(t_ade, 1, ' mm')}</td>"
+            f"<td>{_fmt_num(t_fde, 1, ' mm')}</td>"
             f"<td>{_fmt_num(t_rot, 1, '°')}</td>"
             f"<td>{_fmt_num(t_grip, 2, ' mm')}</td>"
-            f"<td>{_fmt_num(t_stats['grip_sign_macro_f1'], 3)}</td>"
+            f"<td>{_fmt_num(t_stats['grip_action_macro_f1'], 3)}</td>"
             "</tr>"
         )
 
@@ -556,11 +764,11 @@ def render_badcases_html(
             )
             badges = (
                 f'{oob_badge}'
-                f'<span class="badge">progress={rec["verifier_progress"]:.3f}</span>'
-                f'<span class="badge">pos_err={m.get("pos_err_mm", 0.0):.1f} mm '
-                f'(1st {m.get("first_pos_err_mm", 0.0):.1f} / cum {m.get("cum_pos_err_mm", 0.0):.1f})</span>'
-                f'<span class="badge">rot_err={m.get("rot_err_deg", 0.0):.1f}°</span>'
-                f'<span class="badge">grip_err={m.get("grip_err_mm", 0.0):.2f} mm</span>'
+                f'<span class="badge">1-Step={m.get("first_pos_l2_mm", 0.0):.1f} mm</span>'
+                f'<span class="badge">ADE={m.get("chunk_pos_ade_mm", 0.0):.1f} mm</span>'
+                f'<span class="badge">FDE={m.get("chunk_pos_fde_mm", 0.0):.1f} mm</span>'
+                f'<span class="badge">SO(3)={m.get("chunk_rot_so3_ade_deg", 0.0):.1f}°</span>'
+                f'<span class="badge">Grip ADE={m.get("chunk_grip_ade_mm", 0.0):.2f} mm</span>'
                 f'<span class="badge">steps={m.get("pred_steps")}/{m.get("ref_steps")}</span>'
             )
 
@@ -580,8 +788,8 @@ def render_badcases_html(
             f'<div class="cam-grid">{"".join(cam_cells)}</div>'
             f'<div class="state-bar"><strong>Initial State (mm):</strong> <code>{state_pretty}</code></div>'
             f'<div class="diff-grid">'
-            f'<div><div class="col-title">Ground Truth Action (source mm)</div><pre>{gt_pretty}</pre></div>'
-            f'<div><div class="col-title">Model Raw Response ({html.escape(summary["position_unit"])})</div><pre>{pred_raw}</pre></div>'
+            f'<div><div class="col-title">Expert Reference Action (source mm)</div><pre>{gt_pretty}</pre></div>'
+            f'<div><div class="col-title">Model Raw Output ({html.escape(summary["position_unit"])})</div><pre>{pred_raw}</pre></div>'
             f'</div>'
             f'</section>'
         )
@@ -591,7 +799,7 @@ def render_badcases_html(
         for rank, rec in enumerate(ranked_worst, 1)
     )
     best_html = "".join(
-        _render_case(rec, f"Best #{rank}", "tag-good")
+        _render_case(rec, f"Lowest-ADE #{rank}", "tag-good")
         for rank, rec in enumerate(ranked_best, 1)
     )
 
@@ -645,7 +853,7 @@ def render_badcases_html(
 </head>
 <body>
 <header>
-  <h1>FineART Offline Quantitative Action Evaluation</h1>
+  <h1>FineART Offline Open-Loop Quantitative Action Evaluation</h1>
   <div class="meta">
     Model: <strong>{html.escape(summary['model_name'])}</strong> ·
     Mode: <code>{html.escape(summary['think_mode'])}</code> ·
@@ -658,12 +866,13 @@ def render_badcases_html(
 
 <div class="cards">{cards_html}</div>
 
-<h2>Per-Task Breakdown (Sorted by Lowest Verifier Progress)</h2>
+<h2>Per-Task Physical Error Breakdown (Sorted by Lowest Parse Rate / Highest ADE)</h2>
 <table>
   <thead>
     <tr>
-      <th>Task</th><th>N</th><th>Parse Rate</th><th>Verifier Progress</th>
-      <th>Success</th><th>Med Pos Err</th><th>Med Rot Err</th><th>Med Grip Err</th><th>Grip Sign F1</th>
+      <th>Task</th><th>N</th><th>Parse</th><th>OOB</th>
+      <th>1-Step L2</th><th>Chunk ADE</th><th>Chunk FDE</th>
+      <th>SO(3) ADE</th><th>Grip ADE</th><th>Grip F1</th>
     </tr>
   </thead>
   <tbody>{"".join(task_rows)}</tbody>
@@ -672,7 +881,7 @@ def render_badcases_html(
 <h2>Top-{len(ranked_worst)} Badcases</h2>
 {worst_html}
 
-<h2>Reference Best Cases ({len(ranked_best)})</h2>
+<h2>Lowest-Error Reference Cases ({len(ranked_best)})</h2>
 {best_html}
 </body>
 </html>
@@ -683,7 +892,7 @@ def evaluate_fineart_offline(
     tasks: Sequence[TaskSpec],
     policy: PolicyClient,
     *,
-    out_dir: str | Path,
+    out_dir: str | Path | None = None,
     manifest_path: str | Path | None = None,
     manifest_sha256: str | None = None,
     robot_prompt: str | None = None,
@@ -693,13 +902,12 @@ def evaluate_fineart_offline(
     concurrency: int = 8,
     top_k_badcases: int = 16,
     thumb_max_edge: int = 240,
+    include_predictions: bool = False,
 ) -> dict[str, Any]:
-    """Run FineART offline quantitative evaluation and write JSONL/JSON/HTML artifacts."""
+    """Run pure objective FineART offline evaluation (writes disk files only if `out_dir` is set)."""
     if not tasks:
         raise ValueError("evaluate_fineart_offline requires at least one TaskSpec")
 
-    out_root = Path(out_dir)
-    out_root.mkdir(parents=True, exist_ok=True)
     m_path = Path(manifest_path) if manifest_path is not None else None
     resolved_sha = (
         manifest_sha256
@@ -715,7 +923,7 @@ def evaluate_fineart_offline(
     resolved_prompt = (
         robot_prompt
         if robot_prompt is not None
-        else discover_robot_prompt(m_path, tasks)
+        else discover_fineart_robot_prompt(m_path, tasks)
     )
     protocol = FineARTEeDeltaProtocol(
         position_unit=position_unit,
@@ -739,34 +947,6 @@ def evaluate_fineart_offline(
         for task_name, task_recs in sorted(by_task.items())
     }
 
-    model_pos_med = (overall.get("blended_pos_err_mm") or {}).get("median")
-    wait_pos_med = (wait_summary.get("blended_pos_err_mm") or {}).get("median")
-    delta_vs_wait = {
-        "verifier_progress_mean_delta": round(
-            overall["verifier_progress_mean"] - wait_summary["verifier_progress_mean"], 6
-        ),
-        "task_success_rate_delta": round(
-            overall["task_success_rate"] - wait_summary["task_success_rate"], 6
-        ),
-        "blended_pos_err_mm_median_delta": (
-            round(model_pos_med - wait_pos_med, 4)
-            if model_pos_med is not None and wait_pos_med is not None
-            else None
-        ),
-        "grip_sign_macro_f1_delta": (
-            round(overall["grip_sign_macro_f1"] - wait_summary["grip_sign_macro_f1"], 6)
-            if overall["grip_sign_macro_f1"] is not None
-            and wait_summary["grip_sign_macro_f1"] is not None
-            else None
-        ),
-        "activity_accuracy_delta": (
-            round(overall["activity_accuracy"] - wait_summary["activity_accuracy"], 6)
-            if overall["activity_accuracy"] is not None
-            and wait_summary["activity_accuracy"] is not None
-            else None
-        ),
-    }
-
     summary: dict[str, Any] = {
         "suite": "fineart_offline",
         "model_name": policy.model_name,
@@ -779,52 +959,62 @@ def evaluate_fineart_offline(
         "num_samples": len(records),
         "timestamp_utc": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "overall": overall,
-        "all_wait_baseline": wait_summary,
-        "delta_vs_all_wait": delta_vs_wait,
+        "zero_motion_baseline": wait_summary,
         "per_task": per_task,
     }
 
-    predictions_path = out_root / "predictions.jsonl"
-    with predictions_path.open("w", encoding="utf-8") as writer:
-        for rec in records:
-            writer.write(json.dumps(rec, ensure_ascii=False) + "\n")
+    if out_dir is not None:
+        out_root = Path(out_dir)
+        out_root.mkdir(parents=True, exist_ok=True)
+        predictions_path = out_root / "predictions.jsonl"
+        with predictions_path.open("w", encoding="utf-8") as writer:
+            for rec in records:
+                writer.write(json.dumps(rec, ensure_ascii=False) + "\n")
 
-    summary_path = out_root / "summary.json"
-    summary_path.write_text(
-        json.dumps(summary, indent=2, ensure_ascii=False), encoding="utf-8"
-    )
+        summary_path = out_root / "summary.json"
+        summary_path.write_text(
+            json.dumps(summary, indent=2, ensure_ascii=False), encoding="utf-8"
+        )
 
-    html_path = out_root / "badcases.html"
-    html_path.write_text(
-        render_badcases_html(
-            summary,
-            records,
-            top_k_badcases=top_k_badcases,
-            thumb_max_edge=thumb_max_edge,
-        ),
-        encoding="utf-8",
-    )
+        html_path = out_root / "badcases.html"
+        html_path.write_text(
+            render_badcases_html(
+                summary,
+                records,
+                top_k_badcases=top_k_badcases,
+                thumb_max_edge=thumb_max_edge,
+            ),
+            encoding="utf-8",
+        )
+
+    if include_predictions:
+        return {**summary, "predictions": records}
     return summary
 
 
-def main(argv: list[str] | None = None) -> int:
+def build_arg_parser(prog: str | None = None) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Run FineART offline quantitative action evaluation (Step 2.1)."
+        prog=prog,
+        description="Run pure objective FineART offline quantitative action evaluation (Step 2.1).",
     )
     parser.add_argument("--manifest", required=True, help="Path to FineART TaskSpec JSONL manifest.")
-    parser.add_argument("--out-dir", required=True, help="Output directory for predictions/summary/HTML.")
+    parser.add_argument(
+        "--out-dir",
+        default=None,
+        help="Output directory for predictions/summary/HTML (omit for stdout-only run).",
+    )
     parser.add_argument(
         "--base-url",
         default=None,
-        help="OpenAI-compatible server base URL (e.g. http://127.0.0.1:30000/v1). Omit when --policy=all_wait.",
+        help="OpenAI-compatible server base URL (e.g. http://127.0.0.1:30000/v1). Omit when --policy=all_wait|oracle.",
     )
     parser.add_argument("--model", default="Qwen3.5-9B", help="Served model identifier.")
     parser.add_argument("--api-key", default="EMPTY")
     parser.add_argument(
         "--policy",
-        choices=("openai", "all_wait"),
+        choices=("openai", "all_wait", "oracle"),
         default="openai",
-        help="Policy client backend (`openai` HTTP client or deterministic `all_wait` baseline).",
+        help="Policy client (`openai` HTTP endpoint, `all_wait` zero-motion baseline, or `oracle` GT self-test).",
     )
     parser.add_argument("--think-mode", choices=("fast", "slow_short"), default="fast")
     parser.add_argument("--position-unit", choices=("cm", "mm"), default="cm")
@@ -839,15 +1029,24 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--max-image-edge", type=int, default=None)
     parser.add_argument("--no-stream", action="store_true")
     parser.add_argument("--top-k-badcases", type=int, default=16)
+    return parser
+
+
+def main(argv: list[str] | None = None, *, prog: str | None = None) -> int:
+    parser = build_arg_parser(prog=prog)
     args = parser.parse_args(argv)
 
     think_mode = ThinkMode(args.think_mode)
     manifest_path = Path(args.manifest).resolve()
     tasks = load_task_manifest(manifest_path, limit=args.limit)
-    robot_prompt = discover_robot_prompt(manifest_path, tasks, args.robot_prompt_file)
+    robot_prompt = discover_fineart_robot_prompt(
+        manifest_path, tasks, args.robot_prompt_file
+    )
 
     if args.policy == "all_wait":
         client: PolicyClient = StaticWaitPolicyClient()
+    elif args.policy == "oracle":
+        client = OracleFineARTPolicyClient(tasks, position_unit=args.position_unit)
     else:
         if not args.base_url:
             raise SystemExit("--base-url is required when --policy=openai")
@@ -865,10 +1064,11 @@ def main(argv: list[str] | None = None) -> int:
         )
 
     manifest_sha = compute_manifest_sha256(manifest_path) if args.limit is None else None
+    out_dir = Path(args.out_dir).resolve() if args.out_dir else None
     summary = evaluate_fineart_offline(
         tasks,
         client,
-        out_dir=Path(args.out_dir).resolve(),
+        out_dir=out_dir,
         manifest_path=manifest_path,
         manifest_sha256=manifest_sha,
         robot_prompt=robot_prompt,
@@ -878,20 +1078,24 @@ def main(argv: list[str] | None = None) -> int:
         concurrency=args.concurrency,
         top_k_badcases=args.top_k_badcases,
     )
+    ov = summary["overall"]
     compact = {
         "model_name": summary["model_name"],
         "num_samples": summary["num_samples"],
         "manifest_sha256": summary["manifest_sha256"],
-        "parse_success_rate": summary["overall"]["parse_success_rate"],
-        "verifier_progress_mean": summary["overall"]["verifier_progress_mean"],
-        "all_wait_progress_mean": summary["all_wait_baseline"]["verifier_progress_mean"],
-        "task_success_rate": summary["overall"]["task_success_rate"],
-        "blended_pos_err_mm": summary["overall"]["blended_pos_err_mm"],
-        "rot_err_deg": summary["overall"]["rot_err_deg"],
-        "grip_err_mm": summary["overall"]["grip_err_mm"],
-        "grip_sign_macro_f1": summary["overall"]["grip_sign_macro_f1"],
-        "latency_ms": summary["overall"]["latency_ms"],
-        "ttft_ms": summary["overall"]["ttft_ms"],
+        "parse_success_rate": ov["parse_success_rate"],
+        "carriage_violation_rate": ov["carriage_violation_rate"],
+        "first_pos_l2_mm": ov["first_pos_l2_mm"],
+        "chunk_pos_ade_mm": ov["chunk_pos_ade_mm"],
+        "chunk_pos_fde_mm": ov["chunk_pos_fde_mm"],
+        "pos_ade_reduction_vs_zero_motion": ov["pos_ade_reduction_vs_zero_motion"],
+        "active_dir_cos_sim_mean": ov["active_dir_cos_sim_mean"],
+        "chunk_rot_so3_ade_deg": ov["chunk_rot_so3_ade_deg"],
+        "chunk_grip_ade_mm": ov["chunk_grip_ade_mm"],
+        "grip_action_macro_f1": ov["grip_action_macro_f1"],
+        "active_arm_accuracy": ov["active_arm_accuracy"],
+        "latency_ms": ov["latency_ms"],
+        "ttft_ms": ov["ttft_ms"],
     }
     print(json.dumps(compact, indent=2, ensure_ascii=False))
     return 0
