@@ -6,6 +6,7 @@ and single-shot parse repair, while delegating inference to swappable backends.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 from collections.abc import Callable
 from typing import Any
@@ -127,11 +128,7 @@ class EmbodiedAgent:
         self.name = name or f"wmllm:{getattr(client, 'model_name', 'vlm')}:{self.mode.value}"
         self.budget = budget or ContextBudget(think_mode=self.think_mode)
         if self.budget.think_mode != self.think_mode:
-            self.budget = ContextBudget(
-                max_turns=self.budget.max_turns,
-                keep_recent_observations=self.budget.keep_recent_observations,
-                think_mode=self.think_mode,
-            )
+            self.budget = dataclasses.replace(self.budget, think_mode=self.think_mode)
         self.world_model: WorldModelFn = world_model or VlmWorldStatePredictor(
             client, position_unit=self.protocol.position_unit
         )
@@ -242,7 +239,11 @@ class EmbodiedAgent:
         base_messages, frames = self._window.build_model_inputs()
 
         working_messages = list(base_messages)
-        batch, raw_text, repaired = self._generate_and_parse(working_messages, frames)
+        try:
+            batch, raw_text, repaired = self._generate_and_parse(working_messages, frames)
+        except Exception:
+            self._window.discard_pending()
+            raise
         lookahead_trials = 0
         future_pred: FuturePrediction | None = None
 
@@ -250,7 +251,11 @@ class EmbodiedAgent:
             for trial in range(self.max_lookahead_trials):
                 lookahead_trials = trial + 1
                 candidate = ActionChunk.from_batch(batch)
-                future_pred = self.future_simulator.simulate(task, observation, candidate)
+                try:
+                    future_pred = self.future_simulator.simulate(task, observation, candidate)
+                except Exception:
+                    self._window.discard_pending()
+                    raise
                 if future_pred.acceptable or trial + 1 >= self.max_lookahead_trials:
                     break
                 reason = future_pred.critique or "Predicted unsafe or ineffective outcome."
@@ -264,7 +269,11 @@ class EmbodiedAgent:
                         ),
                     },
                 ]
-                batch, raw_text, step_repaired = self._generate_and_parse(working_messages, frames)
+                try:
+                    batch, raw_text, step_repaired = self._generate_and_parse(working_messages, frames)
+                except Exception:
+                    self._window.discard_pending()
+                    raise
                 repaired = repaired or step_repaired
 
         self._window.record_assistant(raw_text)

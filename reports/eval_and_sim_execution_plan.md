@@ -84,7 +84,7 @@ wmLLM/
 | **外部 WAM / VLA** | **`LaWAM` / `starVLA`**（`../LaWAM`） | 潜空间视觉子目标 + 动作块世界动作模型，同台闭环对照或作子策略执行器 | `WebSocket + msgpack_numpy` | `agent/backends/ws_policy.py` | Phase 2 接入 |
 | **外部 VLA** | **`OpenPI`（$\pi_0 / \pi_{0.5} / \pi_0\text{-FAST}$）** | 社区标准通用双臂 VLA 基线即插即用 | `WebSocket + msgpack_numpy` (`infer`) | `agent/backends/ws_policy.py` | Phase 2 接入 |
 | **策略评测生态** | **`XPolicyLab`（40+ 策略集）** | **双向适配**：可调用其策略服务；也可把 `wmLLM` 暴露给 `RoboTwin / RoboDojo` 原生评测脚本直接评测 | `WebSocket + msgpack_numpy` (`WsModelClient`) | `ws_policy.py` + `agent/serve.py` | Phase 2 接入 |
-| **外部世界模型 / VLA** | **`ContextWorld` / 视觉视频 WM / `ShadowSim`** | **显式未来预演 (`FutureSimulator`)**：输入 `(当前帧, 候选动作)` 生成未来画面/状态供 `lookahead` 审阅择优（与 VLM `PREDICT`、影子仿真快照试演同接口可换） | `WebSocket + msgpack_numpy` / `EnvBackend` | `agent/world_model.py` | **已支持接口与 WS/VLM 适配**（Phase 3 接 RoboTwin 快照） |
+| **外部世界模型 / VLA** | **`ContextWorld` / 视觉视频 WM / `ShadowSim`** | **显式未来预演 (`FutureSimulator`)**：输入 `(当前帧, 候选动作)` 生成未来画面/状态供 `lookahead` 审阅择优（已原生支持 VLM `PREDICT`、外部视觉 WM 与 `RoboTwin 2.0` SAPIEN 3.0 `physx_system` 物理快照试演） | `WebSocket + msgpack_numpy` / `EnvBackend` | `agent/world_model.py` + `env/robotwin/worker.py` | **已完成** |
 
 ---
 
@@ -130,10 +130,10 @@ Phase 1 [已完成]  FineART 客观离线物理评测 (wmllm/eval) + 5 层硬门
 Phase 2 [已完成]  统一动作/状态契约 + 轻量具身 Agent 核心 (快直出 & 慢推演) + 双向策略后端适配 (OpenAI HTTP + OpenPI/LaWAM WS)
    │
    ▼
-Phase 3 [下一步]  极薄环境护栏 (EnvGuard) + 双模 RPC 底座 (stdio/WS) + RoboTwin 2.0 仿真闭环执行与评测
+Phase 3 [已完成]  极薄环境护栏 (EnvGuard) + 双模 RPC 底座 (stdio/WS) + RoboTwin 2.0 仿真闭环执行与评测
    │
    ▼
-Phase 4          多后端可切换 RL (补齐 ms-swift GRPO + 连通 AReaL-v2 仿真闭环 RL) + 失败/接管恢复轨迹数据飞轮
+Phase 4 [下一步]  多后端可切换 RL (补齐 ms-swift GRPO + 连通 AReaL-v2 仿真闭环 RL) + 失败/接管恢复轨迹数据飞轮
    │
    ▼
 Phase 5          世界状态推演评测 (DESCRIBE/COMPARE/PREDICT) + VQA 防遗忘与多模型对比总表 + 真机边缘端接入模板
@@ -181,20 +181,20 @@ Phase 5          世界状态推演评测 (DESCRIBE/COMPARE/PREDICT) + VQA 防�
 
 ---
 
-### Phase 3 · 极薄环境护栏、双模 RPC 底座与 RoboTwin 2.0 仿真闭环
+### Phase 3 · 极薄环境护栏、双模 RPC 底座与 RoboTwin 2.0 仿真闭环（已完成）
 
 #### `3.1` 薄安全护栏 `EnvGuard` 与 `stdio` / `WebSocket` 环境通信底座
-- [ ] 实现 `wmllm/env/guard.py`：跨仿真/真机复用的轻量外层装饰器（单步位移/行程限幅校验、底层控制报错转化为模型可读的自然语言 `feedback`、透传真机手柄人工接管 `intervened` 与实际示教动作）
-- [ ] 实现 `wmllm/env/rpc/server.py`（纯标准库 `stdio` JSON-RPC 服务端，自动隔离仿真器 stdout 杂日志）与 `wmllm/env/rpc/ws.py` + `wmllm/env/remote.py`（远程 WebSocket 环境服务端/客户端）
-- **验收标准**：纯 CPU 子进程 `stdio` Worker 与本地 `WebSocket` 环境服务的连接、报错恢复、超时回收单测全通。
+- [x] 实现 `wmllm/env/guard.py`：跨仿真/真机复用的轻量外层装饰器（单步位移/行程/工作空间限幅校验、`NaN/Inf` 拦截、底层控制报错转化为模型可读的自然语言 `feedback`、透传真机手柄人工接管 `intervened` 与实际示教动作）
+- [x] 实现 `wmllm/env/rpc/server.py`（纯标准库 `stdio` JSON-RPC 服务端，自动复制 `fd 1` 并把底层 C++/SAPIEN 杂日志重定向至 `stderr`）与 `wmllm/env/remote.py`（远程 WebSocket 环境服务端/客户端）
+- **验收标准**：纯 CPU 子进程 `stdio` Worker 与本地 `WebSocket` 环境服务的连接、报错恢复、超时回收单测全通。（**已验收**）
 
 #### `3.2` RoboTwin 2.0 薄隔离 Worker（`wmllm/env/robotwin/worker.py`）
-- [ ] 在隔离仿真环境中实现 `wmllm/env/robotwin/worker.py`：直接调用 RoboTwin 2.0 原生控制器执行 `ee_delta / ee_pose / qpos`（不重复实现 IK 与碰撞规划），返回标准多视角图像、本体状态与标准化 `privileged_state`（对接 `wmllm.reward.StagedProgressVerifier`）
-- **验收标准**：在 RoboTwin 隔离环境中跑通至少 1 个双臂任务的 `reset → step → close` 全链路，进程退出干净无残留。
+- [x] 在隔离仿真环境中实现 `wmllm/env/robotwin/worker.py`：直接调用 RoboTwin 2.0 原生控制器执行 `ee_delta / ee_pose / qpos`（精确对齐 `wxyz ↔ xyzw` 四元数与 `[0, 1] ↔ [0, 44] mm` 夹爪映射，不重复实现 IK 与碰撞规划），返回标准多视角图像（3×D435 320×240 RGB）、本体状态与标准化 `privileged_state`
+- **验收标准**：在 RoboTwin 隔离环境中跑通至少 1 个双臂任务的 `reset → step → close` 全链路，进程退出干净无残留。（**已验收**：在真实 `RoboTwin 2.0` `click_bell` 任务上跑通完整闭环，退出后进程零残留、GPU 显存归零）
 
 #### `3.3` 统一闭环任务执行入口与多策略基线评测
-- [ ] 实现 `wmllm/eval/sim_closed_loop.py` 及一键运行脚本 `scripts/run/{run_task.sh, serve_agent.sh}`：同一入口可切换运行 `wmLLM` VLM（直出 / 推演模式）、B0（`nanoAstra`）或外部 `LaWAM` 服务，输出成功率、阶段进度、纠错恢复率、步均延迟与轨迹记录
-- **验收标准**：在 RoboTwin 上跑通最小闭环基线对照并产出标准 `summary.json`。
+- [x] 实现 `wmllm/eval/sim_closed_loop.py` 及一键运行脚本 `scripts/run/{run_task.sh, serve_agent.sh}`，并同步交付直观版 [wmllm/env/README.md](../wmllm/env/README.md)：同一入口可切换运行 `wmLLM` VLM（`direct / predict_replan / lookahead`）或外部 `LaWAM / OpenPI` 服务，输出客观成功率、报错恢复率、人工接管占比、步均延迟与 `trajectories.jsonl` 轨迹记录
+- **验收标准**：单测与真实 RoboTwin 最小闭环运行验证通过并产出标准 `summary.json`。（**已验收**：35/35 核心单测 + RoboTwin 实测全通）
 
 ---
 
@@ -231,4 +231,5 @@ Phase 5          世界状态推演评测 (DESCRIBE/COMPARE/PREDICT) + VQA 防�
 | 2026-12-07 | Phase 0 目录收敛 | 已完成 | 收拢至 `wmllm/` 单根包，核心单测全通 |
 | 2026-12-07 | Phase 1 离线评测与 RL 奖励解耦 | 已完成 | 完成 `group-6` 192 条均衡验证集、`Qwen3.5-9B` 客观物理评测基线、5 层防作弊 RL 奖励（0/192 倒挂）与精简版 README |
 | 2026-12-08 | 训评执一体化架构与后端清单升级 | 已完成 | 明确极简轻耦合定位，增补 `wmllm/agent/`、三维度可插拔后端全景清单与 `Phase 2 → Phase 5` 新执行顺序 |
-| 2026-12-08 | Phase 2 轻量具身 Agent 与双向策略适配 | 已完成 | 完成 `ActionChunk/WorldState`、`msgpack_numpy` + 纯标准库 RFC 6455 WS、`EmbodiedAgent`（`direct`/`predict_replan`）及兼容 `OpenPI/LaWAM/XPolicyLab` 的 `WebsocketAgentServer`，30/30 单测全通 |
+| 2026-12-08 | Phase 2 轻量具身 Agent 与双向策略适配 | 已完成 | 完成 `ActionChunk/WorldState`、`msgpack_numpy` + 纯标准库 RFC 6455 WS、`EmbodiedAgent`（`direct`/`predict_replan`/`lookahead`）及兼容 `OpenPI/LaWAM/XPolicyLab` 的 `WebsocketAgentServer` |
+| 2026-12-08 | Phase 3 环境护栏、RPC 底座与 RoboTwin 闭环 | 已完成 | 完成 `EnvGuard`、`StdioJsonRpcServer`、`remote.py`、`robotwin/worker.py`、`sim_closed_loop.py` 及 `scripts/run/*`；35/35 单测与真实 `RoboTwin 2.0` (`click_bell`) 闭环实测全通 |

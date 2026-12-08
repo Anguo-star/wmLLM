@@ -4,9 +4,10 @@
 
 | 文件 | 作用 |
 | --- | --- |
-| [`client.py`](client.py) | 推理客户端（连接本地 `SGLang / vLLM` 或远程 OpenAI 接口，处理四视角图片与耗时统计） |
-| [`fineart_offline.py`](fineart_offline.py) | FineART 离线开环动作评测与离线 `badcases.html` 生成 |
-| [`__main__.py`](__main__.py) | 统一命令行入口 `python -m wmllm.eval` |
+| [`client.py`](client.py) | 推理客户端兼容导出（实现位于 [`wmllm/agent/backends/openai_api.py`](../agent/backends/openai_api.py)） |
+| [`fineart_offline.py`](fineart_offline.py) | FineART 真机数据离线开环动作物理误差评测与单文件 `badcases.html` 生成 |
+| [`sim_closed_loop.py`](sim_closed_loop.py) | 仿真与远程环境（`RoboTwin 2.0` / `Mock` / `Remote`）多轮闭环任务执行与客观成功率评测 |
+| [`__main__.py`](__main__.py) | 统一命令行入口 `python -m wmllm.eval <fineart-offline \| sim-closed-loop>` |
 
 ## 1. 怎么执行
 
@@ -68,3 +69,24 @@ summary = evaluator.evaluate(tasks, client, out_dir=None)  # 传 out_dir="/tmp/o
 | `chunk_grip_ade_mm` / `grip_action_macro_f1` | 夹爪行程误差 mm（越小越好）与“开/合/保持”三态分类宏 F1（越高越好） |
 | `active_arm_accuracy` | 左右哪只机械臂该动、哪只该 `wait` 的判断准确率（越高越好） |
 | `ttft_ms` / `latency_ms` | 首 token 延迟与单轮总耗时 ms |
+
+---
+
+## 3. 仿真与远程闭环任务评测（`sim-closed-loop`）
+
+同一入口可驱动自有 VLM（`direct / predict_replan / lookahead`）或外部 `LaWAM / OpenPI` 服务在 `RoboTwin 2.0`、`Mock` 或远程环境上执行闭环任务：
+
+```bash
+# 1) 在 RoboTwin 2.0 上跑闭环评测并保存轨迹与 summary.json
+CUDA_VISIBLE_DEVICES=0 bash scripts/run/run_task.sh \
+  --ENV=robotwin --TASKS=click_bell,beat_block_hammer --EPISODES=5 \
+  --BASE_URL=http://127.0.0.1:30000/v1 --MODEL_NAME=Qwen3.5-9B --MODE=lookahead \
+  --OUT_DIR=/tmp/eval_robotwin
+
+# 2) 同口径评测外部 LaWAM / OpenPI WebSocket 策略服务
+CUDA_VISIBLE_DEVICES=0 bash scripts/run/run_task.sh \
+  --ENV=robotwin --TASKS=click_bell --AGENT=lawam --WS_URI=ws://127.0.0.1:10093 \
+  --OUT_DIR=/tmp/eval_lawam
+```
+
+产出 `summary.json`（含客观 `success_rate`、平均轮数/步数、安全护栏/报错率 `turn_error_rate`、报错后自纠恢复率 `error_recovery_rate`、人工接管占比 `intervention_turn_rate`、单轮延迟分位数及 `per_task` 明细）与完整闭环轨迹 `trajectories.jsonl`。

@@ -27,6 +27,15 @@ _FINEART_OFFLINE_EXPORTS = frozenset(
     }
 )
 
+_SIM_CLOSED_LOOP_EXPORTS = frozenset(
+    {
+        "aggregate_closed_loop_records",
+        "build_task_specs",
+        "evaluate_sim_closed_loop",
+        "run_agent_episode",
+    }
+)
+
 __all__ = [
     "FineARTOfflineEvaluator",
     "MockPolicyClient",
@@ -36,13 +45,17 @@ __all__ = [
     "PolicyClient",
     "PolicyResponse",
     "StaticWaitPolicyClient",
+    "aggregate_closed_loop_records",
     "aggregate_sample_records",
     "build_openai_messages",
+    "build_task_specs",
     "coerce_fineart_task",
     "encode_camera_frame_data_url",
     "evaluate_fineart_offline",
+    "evaluate_sim_closed_loop",
     "load_task_manifest",
     "render_badcases_html",
+    "run_agent_episode",
 ]
 
 
@@ -51,4 +64,8 @@ def __getattr__(name: str) -> Any:
         from . import fineart_offline
 
         return getattr(fineart_offline, name)
+    if name in _SIM_CLOSED_LOOP_EXPORTS:
+        from . import sim_closed_loop
+
+        return getattr(sim_closed_loop, name)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

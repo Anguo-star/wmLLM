@@ -1,4 +1,4 @@
-"""Subprocess JSON-RPC bridge for isolating external simulators from training venvs.
+"""Subprocess JSON-RPC client & codecs for isolating external simulators from training venvs.
 
 Each simulator runs in its own Python interpreter (e.g., ROBOTWIN_PY_EXECUTABLE)
 with strict per-call timeouts and process-group cleanup so a hung physics engine
@@ -15,7 +15,17 @@ import subprocess
 import time
 from typing import Any
 
-from wmllm.api.types import ActionBatch, ArmState, CameraFrame, Observation, StepOutcome, TaskSpec
+from wmllm.api.types import (
+    ActionBatch,
+    ActionChunk,
+    ActionSpace,
+    ArmState,
+    CameraFrame,
+    Observation,
+    ParsedCommand,
+    StepOutcome,
+    TaskSpec,
+)
 
 
 class RpcTimeoutError(TimeoutError):
@@ -24,6 +34,36 @@ class RpcTimeoutError(TimeoutError):
 
 class RpcProtocolError(RuntimeError):
     """Raised when an isolated simulator worker exits or returns malformed data."""
+
+
+def serialize_observation(obs: Observation) -> dict[str, Any]:
+    return {
+        "step_index": obs.step_index,
+        "timestamp_s": obs.timestamp_s,
+        "control": obs.control,
+        "extra": dict(obs.extra),
+        "frames": [
+            {
+                "camera": f.camera,
+                "path": f.path,
+                "image_base64": f.image_base64,
+                "mime_type": f.mime_type,
+                "width": f.width,
+                "height": f.height,
+                "timestamp_s": f.timestamp_s,
+            }
+            for f in obs.frames
+        ],
+        "arms": {
+            arm: {
+                "position_mm": list(st.position_mm),
+                "quaternion_xyzw": list(st.quaternion_xyzw),
+                "carriage_mm": st.carriage_mm,
+                "qpos": None if st.qpos is None else list(st.qpos),
+            }
+            for arm, st in obs.arms.items()
+        },
+    }
 
 
 def deserialize_observation(raw: dict[str, Any]) -> Observation:
@@ -41,9 +81,14 @@ def deserialize_observation(raw: dict[str, Any]) -> Observation:
     )
     arms = {
         arm: ArmState(
-            position_mm=tuple(float(x) for x in state["position_mm"]),
-            quaternion_xyzw=tuple(float(x) for x in state["quaternion_xyzw"]),
+            position_mm=tuple(float(x) for x in state["position_mm"]),  # type: ignore[arg-type]
+            quaternion_xyzw=tuple(float(x) for x in state["quaternion_xyzw"]),  # type: ignore[arg-type]
             carriage_mm=float(state["carriage_mm"]),
+            qpos=(
+                None
+                if state.get("qpos") is None
+                else tuple(float(x) for x in state["qpos"])
+            ),
         )
         for arm, state in raw["arms"].items()
     }
@@ -54,6 +99,117 @@ def deserialize_observation(raw: dict[str, Any]) -> Observation:
         timestamp_s=float(raw.get("timestamp_s", 0.0)),
         control=raw.get("control"),
         extra=dict(raw.get("extra") or {}),
+    )
+
+
+def serialize_action(action: ActionBatch | ActionChunk) -> dict[str, Any]:
+    if isinstance(action, ActionChunk):
+        out = action.to_dict()
+        out["__kind__"] = "ActionChunk"
+        if action.batch is not None:
+            out["raw_text"] = action.batch.raw_text
+        return out
+    out = action.to_dict()
+    out["__kind__"] = "ActionBatch"
+    out["raw_text"] = action.raw_text
+    return out
+
+
+def deserialize_action(raw: dict[str, Any]) -> ActionBatch | ActionChunk:
+    def _parse_batch_dict(d: dict[str, Any]) -> ActionBatch:
+        steps = tuple(
+            {
+                str(arm): tuple(
+                    ParsedCommand(
+                        kind=str(c["kind"]),
+                        axis=c.get("axis"),
+                        value=float(c["value"]),
+                        unit=str(c.get("unit", "")),
+                    )
+                    for c in cmds
+                )
+                for arm, cmds in step_obj.items()
+            }
+            for step_obj in (d.get("steps") or ())
+        )
+        return ActionBatch(
+            raw_text=str(d.get("raw_text", "")),
+            progress=d.get("progress"),
+            steps=steps,
+            reasoning=str(d.get("reasoning", "")),
+            protocol_id=str(d.get("protocol_id", "ee_delta_mm_deg_v3")),
+            position_unit=str(d.get("position_unit", "mm")),
+        )
+
+    if raw.get("__kind__") == "ActionChunk" or "space" in raw:
+        batch_raw = raw.get("batch")
+        batch = _parse_batch_dict(batch_raw) if isinstance(batch_raw, dict) else None
+        if batch is not None and not batch.raw_text and raw.get("raw_text"):
+            batch = ActionBatch(
+                raw_text=str(raw["raw_text"]),
+                progress=batch.progress,
+                steps=batch.steps,
+                reasoning=batch.reasoning,
+                protocol_id=batch.protocol_id,
+                position_unit=batch.position_unit,
+            )
+        return ActionChunk(
+            space=ActionSpace(str(raw.get("space", "ee_delta"))),
+            batch=batch,
+            vectors=tuple(tuple(float(v) for v in row) for row in (raw.get("vectors") or ())),
+            arm_targets=tuple(dict(t) for t in (raw.get("arm_targets") or ())),
+            progress=raw.get("progress"),
+            reasoning=str(raw.get("reasoning", "")),
+            raw_text=str(raw.get("raw_text", "")),
+            metadata=dict(raw.get("metadata") or {}),
+        )
+    return _parse_batch_dict(raw)
+
+
+def serialize_step_outcome(
+    outcome: StepOutcome,
+    *,
+    privileged_state: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    exec_act: dict[str, Any] | None = None
+    if isinstance(outcome.executed_action, ActionBatch | ActionChunk):
+        exec_act = serialize_action(outcome.executed_action)
+    elif isinstance(outcome.executed_action, dict):
+        exec_act = dict(outcome.executed_action)
+    return {
+        "observation": serialize_observation(outcome.observation),
+        "executed_steps": outcome.executed_steps,
+        "terminated": outcome.terminated,
+        "truncated": outcome.truncated,
+        "success": outcome.success,
+        "execution_error": outcome.execution_error,
+        "feedback": outcome.feedback,
+        "info": dict(outcome.info),
+        "intervened": outcome.intervened,
+        "executed_action": exec_act,
+        "privileged_state": dict(privileged_state or {}),
+    }
+
+
+def deserialize_step_outcome(raw: dict[str, Any], *, default_steps: int = 0) -> StepOutcome:
+    raw_exec = raw.get("executed_action")
+    exec_act: ActionBatch | ActionChunk | dict[str, Any] | None = None
+    if isinstance(raw_exec, dict):
+        if "__kind__" in raw_exec or "steps" in raw_exec or "space" in raw_exec:
+            exec_act = deserialize_action(raw_exec)
+        else:
+            exec_act = dict(raw_exec)
+    return StepOutcome(
+        observation=deserialize_observation(raw["observation"]),
+        executed_steps=int(raw.get("executed_steps", default_steps)),
+        terminated=bool(raw.get("terminated", False)),
+        truncated=bool(raw.get("truncated", False)),
+        success=raw.get("success"),
+        execution_error=raw.get("execution_error"),
+        feedback=raw.get("feedback"),
+        info=dict(raw.get("info") or {}),
+        intervened=bool(raw.get("intervened", False)),
+        executed_action=exec_act,
     )
 
 
@@ -163,22 +319,23 @@ class SubprocessRpcEnvBackend:
         self._last_privileged = dict(result.get("privileged_state") or {})
         return deserialize_observation(result["observation"])
 
-    def step(self, action: ActionBatch) -> StepOutcome:
-        result = self._call("step", {"action": action.to_dict()})
+    def step(self, action: ActionBatch | ActionChunk) -> StepOutcome:
+        default_steps = action.horizon if isinstance(action, ActionChunk) else len(action.steps)
+        result = self._call("step", {"action": serialize_action(action)})
         self._last_privileged = dict(result.get("privileged_state") or {})
-        return StepOutcome(
-            observation=deserialize_observation(result["observation"]),
-            executed_steps=int(result.get("executed_steps", len(action.steps))),
-            terminated=bool(result.get("terminated", False)),
-            truncated=bool(result.get("truncated", False)),
-            success=result.get("success"),
-            execution_error=result.get("execution_error"),
-            feedback=result.get("feedback"),
-            info=dict(result.get("info") or {}),
-        )
+        return deserialize_step_outcome(result, default_steps=default_steps)
 
     def privileged_state(self) -> dict[str, Any]:
         return dict(self._last_privileged)
+
+    def snapshot(self) -> str:
+        """Request an in-worker simulator state snapshot (if supported by worker)."""
+        res = self._call("snapshot", {})
+        return str(res["snapshot_id"])
+
+    def restore(self, snapshot_id: str) -> None:
+        """Restore a previously saved in-worker simulator state snapshot."""
+        self._call("restore", {"snapshot_id": snapshot_id})
 
     def close(self) -> None:
         if self._proc is None:

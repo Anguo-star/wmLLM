@@ -1,4 +1,4 @@
-"""RoboTwin subprocess-isolated environment bridge (Track B simulator)."""
+"""RoboTwin 2.0 subprocess-isolated environment bridge (Track B simulator)."""
 
 from __future__ import annotations
 
@@ -12,8 +12,32 @@ from ..rpc.client import SubprocessRpcEnvBackend
 _WM_ROOT = Path(__file__).resolve().parents[3]
 
 
+def discover_robotwin_runtime() -> tuple[str | None, str | None]:
+    """Resolve `(python_or_wrapper, robotwin_root)` from env vars or sibling workspace paths."""
+    py = os.environ.get("ROBOTWIN_PY_EXECUTABLE")
+    root = os.environ.get("ROBOTWIN_ROOT")
+    code_parent = _WM_ROOT.parent
+
+    if not root:
+        for candidate in (code_parent / "RoboTwin_lawam", code_parent / "RoboTwin"):
+            if candidate.is_dir():
+                root = str(candidate.resolve())
+                break
+
+    if not py:
+        wrapper = code_parent / ".lawam_runtime" / "sim_python.sh"
+        if wrapper.is_file() and os.access(wrapper, os.X_OK):
+            py = str(wrapper.resolve())
+        else:
+            env_py = code_parent / ".envs" / "robotwin" / "bin" / "python"
+            if env_py.is_file() and os.access(env_py, os.X_OK):
+                py = str(env_py.resolve())
+
+    return py, root
+
+
 class RoboTwinEnvBackend(SubprocessRpcEnvBackend):
-    """Launches RoboTwin in its isolated Python interpreter via SubprocessRpcEnvBackend."""
+    """Launches RoboTwin 2.0 in its isolated Python interpreter via SubprocessRpcEnvBackend."""
 
     name = "robotwin"
 
@@ -23,11 +47,12 @@ class RoboTwinEnvBackend(SubprocessRpcEnvBackend):
         python_executable: str | None = None,
         robotwin_root: str | None = None,
         worker_module: str = "wmllm.env.robotwin.worker",
-        timeout_s: float = 60.0,
+        timeout_s: float = 120.0,
         extra_env: dict[str, str] | None = None,
     ) -> None:
-        py = python_executable or os.environ.get("ROBOTWIN_PY_EXECUTABLE")
-        root = robotwin_root or os.environ.get("ROBOTWIN_ROOT")
+        auto_py, auto_root = discover_robotwin_runtime()
+        py = python_executable or auto_py
+        root = robotwin_root or auto_root
         if not py:
             raise RuntimeError(
                 "RoboTwinEnvBackend requires ROBOTWIN_PY_EXECUTABLE (or python_executable=) "
@@ -39,11 +64,21 @@ class RoboTwinEnvBackend(SubprocessRpcEnvBackend):
         wm_root = str(Path(env.get("WM_ROOT") or _WM_ROOT).resolve())
         existing_pp = env.get("PYTHONPATH", "")
         env["PYTHONPATH"] = f"{wm_root}{os.pathsep}{existing_pp}" if existing_pp else wm_root
+        env["WM_ROOT"] = wm_root
         if root:
             env["ROBOTWIN_ROOT"] = str(Path(root).resolve())
         if extra_env:
             env.update(extra_env)
-        super().__init__([py, "-m", worker_module], cwd=root, env=env, timeout_s=timeout_s)
+
+        worker_script = Path(wm_root) / "wmllm" / "env" / "robotwin" / "worker.py"
+        if py.endswith(".sh"):
+            if worker_module == "wmllm.env.robotwin.worker" and worker_script.is_file():
+                cmd = ["bash", py, str(worker_script)]
+            else:
+                cmd = ["bash", py, "-m", worker_module]
+        else:
+            cmd = [py, "-m", worker_module]
+        super().__init__(cmd, cwd=root, env=env, timeout_s=timeout_s)
 
 
 def _create_robotwin(**kwargs: Any) -> RoboTwinEnvBackend:

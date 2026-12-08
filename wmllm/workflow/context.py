@@ -59,6 +59,11 @@ class ContextWindow:
             assistant_text=assistant_text,
         )
 
+    def discard_pending(self) -> None:
+        """Remove an unpaired user observation if generation failed before an assistant reply."""
+        if self._turns and self._turns[-1].assistant_text is None:
+            self._turns.pop()
+
     def build_model_inputs(self) -> tuple[list[dict[str, str]], list[CameraFrame]]:
         """Build bounded chat messages and ordered CameraFrames for the current turn."""
         if not self._turns:

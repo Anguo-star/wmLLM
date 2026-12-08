@@ -289,6 +289,10 @@ class ShadowSimFutureSimulator:
         restore_fn: Callable[[EnvBackend, Any], None] | None = None,
     ) -> None:
         self.shadow_env = shadow_env
+        if snapshot_fn is None and callable(getattr(shadow_env, "snapshot", None)):
+            snapshot_fn = lambda e: e.snapshot()  # type: ignore[attr-defined]
+        if restore_fn is None and callable(getattr(shadow_env, "restore", None)):
+            restore_fn = lambda e, s: e.restore(s)  # type: ignore[attr-defined]
         self.snapshot_fn = snapshot_fn
         self.restore_fn = restore_fn
 

@@ -21,7 +21,7 @@ dataset/ + api/ ┼──► agent/   (快直出 | 慢纠偏 | 显式未来预�
 | `wmllm/dataset/` | **单源数据渲染**：管理数据源注册与 FineART Prompt 渲染，保证训练、评测、执行输入 100% 一致 | — |
 | `wmllm/loss/` | **数值加权损失**：SFT 阶段对动作数字 token 加权的损失插件（`num_loss_*`） | — |
 | `wmllm/agent/` | **具身决策主脑**：支持快直出、慢纠偏、显式未来预演（VLM / 视觉 WM / 影子仿真），兼容外部 `LaWAM/OpenPI` 并可反向暴露为标准策略服务 | [agent/README.md](agent/README.md) |
-| `wmllm/env/` | **环境适配与通信**：含离线几何评估 `offline_fineart`、`mock`、`stdio/WebSocket` 进程隔离通信及 `robotwin/`、`libero/` | [environments/sim/README.md](../environments/sim/README.md) |
+| `wmllm/env/` | **环境适配与通信**：含安全护栏 `EnvGuard`、离线几何评估 `offline_fineart`、`stdio/WebSocket` 隔离桥、`remote.py` 及 `robotwin/` | [env/README.md](env/README.md) |
 | `wmllm/workflow/` | **闭环回合调度**：管理多轮历史窗口 `ContextWindow`、同步/异步回合执行器与轨迹落盘 `TrajectorySink` | — |
 | `wmllm/reward/` | **可验证 RL 奖励**：独立于评测之外的 5 层防作弊动作奖励、分段仿真进度校验与 GRPO 组过滤 | [reward/README.md](reward/README.md) |
 | `wmllm/eval/` | **纯客观定量评测**：零主观权重的物理轨迹误差评测、耗时统计与单文件离线 `badcases.html` 报告 | [eval/README.md](eval/README.md) |
@@ -30,6 +30,7 @@ dataset/ + api/ ┼──► agent/   (快直出 | 慢纠偏 | 显式未来预�
 ## 3. 我该看哪份文档？
 
 - **用 Agent 跑任务、开未来预演或挂标准策略服务** 👉 [agent/README.md](agent/README.md)
+- **接入 RoboTwin 2.0 仿真或远程真机环境** 👉 [env/README.md](env/README.md)
 - **跑 SFT / RL 训练** 👉 [trainer/README.md](trainer/README.md)
 - **跑模型客观物理评测与看 Badcase** 👉 [eval/README.md](eval/README.md)
 - **单独给模型输出算 RL Reward / GRPO Advantage** 👉 [reward/README.md](reward/README.md)

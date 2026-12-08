@@ -74,7 +74,9 @@ def _extract_arms_from_payload(payload: Mapping[str, Any]) -> dict[str, ArmState
         if arms:
             return arms
 
-    # XPolicyLab state dict (`left_ee_pose` in meters + quat, `left_ee_joint_state`, `left_arm_joint_state`)
+    # XPolicyLab / RoboTwin state dict:
+    # - `left_ee_pose` is `[x_m, y_m, z_m, qw, qx, qy, qz]` (SAPIEN/t3d `wxyz` in meters)
+    # - `left_ee_joint_state` is normalized gripper opening in `[0.0, 1.0]` (`<-> [0.0, 44.0]` mm)
     xpl_state = payload.get("state")
     if isinstance(xpl_state, Mapping):
         arms = {}
@@ -84,7 +86,7 @@ def _extract_arms_from_payload(payload: Mapping[str, Any]) -> dict[str, ArmState
                 arr = np.asarray(pose_raw, dtype=np.float64).reshape(-1)
                 pos_mm = (float(arr[0] * 1000.0), float(arr[1] * 1000.0), float(arr[2] * 1000.0))
                 quat = (
-                    (float(arr[3]), float(arr[4]), float(arr[5]), float(arr[6]))
+                    (float(arr[4]), float(arr[5]), float(arr[6]), float(arr[3]))
                     if arr.size >= 7
                     else (0.0, 0.0, 0.0, 1.0)
                 )
@@ -93,8 +95,7 @@ def _extract_arms_from_payload(payload: Mapping[str, Any]) -> dict[str, ArmState
                 quat = (0.0, 0.0, 0.0, 1.0)
             grip_raw = xpl_state.get(f"{arm_name}_ee_joint_state", 0.0)
             grip_val = float(np.asarray(grip_raw, dtype=np.float64).reshape(-1)[0])
-            # Convert meters -> mm if value is clearly in meters (<= 0.15)
-            grip_mm = grip_val * 1000.0 if abs(grip_val) <= 0.15 else grip_val
+            grip_mm = max(0.0, min(44.0, grip_val * 44.0)) if grip_val <= 1.5 else grip_val
             q_raw = xpl_state.get(f"{arm_name}_arm_joint_state")
             qpos = None if q_raw is None else tuple(float(x) for x in np.asarray(q_raw).reshape(-1))
             arms[arm_name] = ArmState(pos_mm, quat, grip_mm, qpos=qpos)
@@ -182,7 +183,7 @@ def action_batch_to_pose_arrays(
         curr_left = compose_arm_step(curr_left, step.get("left", ()))
         curr_right = compose_arm_step(curr_right, step.get("right", ()))
 
-        left_pose = np.array(
+        left_pose_xyzw = np.array(
             [
                 curr_left.position_mm[0] * 0.001,
                 curr_left.position_mm[1] * 0.001,
@@ -191,7 +192,7 @@ def action_batch_to_pose_arrays(
             ],
             dtype=np.float32,
         )
-        right_pose = np.array(
+        right_pose_xyzw = np.array(
             [
                 curr_right.position_mm[0] * 0.001,
                 curr_right.position_mm[1] * 0.001,
@@ -200,20 +201,53 @@ def action_batch_to_pose_arrays(
             ],
             dtype=np.float32,
         )
+        lqx, lqy, lqz, lqw = curr_left.quaternion_xyzw
+        rqx, rqy, rqz, rqw = curr_right.quaternion_xyzw
+        left_pose_wxyz = np.array(
+            [
+                curr_left.position_mm[0] * 0.001,
+                curr_left.position_mm[1] * 0.001,
+                curr_left.position_mm[2] * 0.001,
+                lqw,
+                lqx,
+                lqy,
+                lqz,
+            ],
+            dtype=np.float32,
+        )
+        right_pose_wxyz = np.array(
+            [
+                curr_right.position_mm[0] * 0.001,
+                curr_right.position_mm[1] * 0.001,
+                curr_right.position_mm[2] * 0.001,
+                rqw,
+                rqx,
+                rqy,
+                rqz,
+            ],
+            dtype=np.float32,
+        )
         left_grip_m = np.float32(curr_left.carriage_mm * 0.001)
         right_grip_m = np.float32(curr_right.carriage_mm * 0.001)
+        left_grip_01 = float(max(0.0, min(1.0, curr_left.carriage_mm / 44.0)))
+        right_grip_01 = float(max(0.0, min(1.0, curr_right.carriage_mm / 44.0)))
         rows.append(
             np.concatenate(
-                [left_pose, np.array([left_grip_m], dtype=np.float32), right_pose, np.array([right_grip_m], dtype=np.float32)]
+                [
+                    left_pose_xyzw,
+                    np.array([left_grip_m], dtype=np.float32),
+                    right_pose_xyzw,
+                    np.array([right_grip_m], dtype=np.float32),
+                ]
             )
         )
         xpl_steps.append(
             {
                 "action_type": "endpose",
-                "left_ee_pose": left_pose,
-                "left_gripper": float(left_grip_m),
-                "right_ee_pose": right_pose,
-                "right_gripper": float(right_grip_m),
+                "left_ee_pose": left_pose_wxyz,
+                "left_gripper": left_grip_01,
+                "right_ee_pose": right_pose_wxyz,
+                "right_gripper": right_grip_01,
             }
         )
     mat = np.stack(rows, axis=0) if rows else np.zeros((0, 16), dtype=np.float32)

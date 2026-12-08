@@ -5,16 +5,24 @@ from __future__ import annotations
 import sys
 from collections.abc import Callable
 
-from . import fineart_offline
+from . import fineart_offline, sim_closed_loop
 
 _SUITES: dict[str, tuple[str, Callable[[list[str] | None], int]]] = {
     "fineart-offline": (
-        "Step 2.1: FineART offline quantitative action evaluation & badcase HTML",
+        "FineART offline quantitative action evaluation & badcase HTML",
         lambda argv: fineart_offline.main(argv, prog="python -m wmllm.eval fineart-offline"),
     ),
     "fineart_offline": (
         "Alias for fineart-offline",
         lambda argv: fineart_offline.main(argv, prog="python -m wmllm.eval fineart-offline"),
+    ),
+    "sim-closed-loop": (
+        "Closed-loop task execution & evaluation across RoboTwin 2.0 / Mock / Remote envs",
+        lambda argv: sim_closed_loop.main(argv, prog="python -m wmllm.eval sim-closed-loop"),
+    ),
+    "sim_closed_loop": (
+        "Alias for sim-closed-loop",
+        lambda argv: sim_closed_loop.main(argv, prog="python -m wmllm.eval sim-closed-loop"),
     ),
 }
 

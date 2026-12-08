@@ -280,10 +280,11 @@ def test_websocket_agent_server_openpi_and_xpolicylab_dialects() -> None:
                             "cam_right_wrist": {"color": np.zeros((16, 16, 3), dtype=np.uint8)},
                         },
                         "state": {
-                            "left_ee_pose": np.array([0.0, -0.1, 0.1, 0.0, 0.0, 0.0, 1.0], dtype=np.float32),
-                            "left_ee_joint_state": np.array([0.04], dtype=np.float32),
-                            "right_ee_pose": np.array([0.0, 0.0, 0.1, 0.0, 0.0, 0.0, 1.0], dtype=np.float32),
-                            "right_ee_joint_state": np.array([0.04], dtype=np.float32),
+                            # SAPIEN / RoboTwin wxyz quaternion (90 deg yaw around Z: qw=cos(45), qz=sin(45)) + [0, 1] gripper
+                            "left_ee_pose": np.array([0.0, -0.1, 0.1, 1.0, 0.0, 0.0, 0.0], dtype=np.float32),
+                            "left_ee_joint_state": np.array([0.9], dtype=np.float32),
+                            "right_ee_pose": np.array([0.0, 0.0, 0.1, 0.70710678, 0.0, 0.0, 0.70710678], dtype=np.float32),
+                            "right_ee_joint_state": np.array([40.0 / 44.0], dtype=np.float32),
                         },
                     },
                 },
@@ -297,9 +298,12 @@ def test_websocket_agent_server_openpi_and_xpolicylab_dialects() -> None:
             assert isinstance(actions, list) and len(actions) == 1
             step0 = actions[0]
             assert step0["action_type"] == "endpose"
-            # Right arm moved +0.05m along x from 0.0 -> 0.05m, gripper closed -0.01m from 0.04 -> 0.03m
+            # Right arm moved +0.05m along x, preserved wxyz quaternion (qw=0.7071, qz=0.7071),
+            # and closed gripper by -10mm from 40mm -> 30mm => normalized 30/44
             assert step0["right_ee_pose"][0] == pytest.approx(0.05, abs=1e-5)
-            assert step0["right_gripper"] == pytest.approx(0.03, abs=1e-5)
+            assert step0["right_ee_pose"][3] == pytest.approx(0.70710678, abs=1e-4)
+            assert step0["right_ee_pose"][6] == pytest.approx(0.70710678, abs=1e-4)
+            assert step0["right_gripper"] == pytest.approx(30.0 / 44.0, abs=1e-4)
         finally:
             raw_conn.close()
     finally:
