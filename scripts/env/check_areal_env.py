@@ -57,8 +57,8 @@ def main() -> int:
     from areal.api.cli_args import GRPOConfig  # noqa: F401
     from areal.api.io_struct import ModelRequest  # noqa: F401
     from areal.utils.qwen_vl_image import prepare_sglang_qwen_images  # noqa: F401
-    import backends.areal.entry  # noqa: F401
-    import backends.areal.workflow_vlm  # noqa: F401
+    import wmllm.trainer.backends.areal.entry  # noqa: F401
+    import wmllm.trainer.backends.areal.workflow_vlm  # noqa: F401
 
     areal_source = Path(areal.__file__).resolve()
     expected_areal = Path(os.environ["AREAL_DIR"]).resolve()

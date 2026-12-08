@@ -3,7 +3,7 @@
 `scripts/train/run_sft.sh` 是 wmLLM 的训练入口。云任务通过平台的 `algorithm/ag_algo/startup.sh`
 调用它，本机可直接运行。入口定位已安装环境、设置 CUDA 库和分布式拓扑，再执行选中的 trainer。
 
-`--TRAINER=trainer_sft` 选择 [FineART 训练任务](../../trainer/trainer_sft.py)，也是默认值。新增任务时，将 Python
+`--TRAINER=sft`（兼容 `--TRAINER=trainer_sft`）选择 [FineART 训练任务](../../wmllm/trainer/sft.py)，也是默认值。新增任务时，将 Python
 入口放到 `trainer/<名称>.py`，再传 `--TRAINER=<名称>`。训练参数原样交给任务入口。
 
 ## 先检查环境
@@ -23,15 +23,16 @@ FAST 数据处理和训练都使用平台的 `algorithm/ag_algo/startup.sh`。�
 训练参数可以直接从这份配方读取。默认向 SwanLab 上传指标，首次登录时另给凭证。
 
 ```text
---TRAIN_CONFIG=configs/training/sft/qwen3_8_27b_fp8.yaml
+--TRAIN_CONFIG=configs/training/sft/qwen3_8_27b_fp8_fineart.yaml
 ```
 
-该配方按 6 节点、每节点 8 卡组织，训练和验证分别使用 `fineart_train` 和 `fineart_val`。
-模型和输出路径已在 YAML 中设置，不用重复传 `MODEL_DIR` 和 `SAVE_DIR`。需要覆盖本次运行的设置时，
-保留 `TRAIN_CONFIG` 并追加对应参数。
+该配方默认 TP=1、PP=8，训练和验证分别使用 `fineart_train` 和 `fineart_val`。
+模型和输出路径已在 YAML 中设置，不用重复传 `MODEL_DIR` 和 `SAVE_DIR`。27B 配方的
+`output_dir` 默认是 `${WM_RUNTIME}/outputs/<配方文件名去掉 .yaml>`。需要写到其他目录时，
+保留 `TRAIN_CONFIG` 并传 `SAVE_DIR` 覆盖。
 
 ```text
---TRAIN_CONFIG=configs/training/sft/qwen3_8_27b_fp8.yaml
+--TRAIN_CONFIG=configs/training/sft/qwen3_8_27b_fp8_fineart.yaml
 --LEARNING_RATE=0.00002
 --SAVE_DIR=/opt/huawei/dataset/ag_data/wm_runtime/outputs/fineart-27b-fp8-lr2e5
 ```
@@ -65,11 +66,11 @@ Swift 根据权重识别模型类型和模板。Dataset 默认读 `wm_share/data
 ```
 
 权重使用 Swift 原生 `interleave_prob`，顺序和 `dataset` 一致。下面的默认值按样本抽取，
-FineART 和 Honey VQA 的目标比例为 95% 和 5%。
+FineART 和 Honey VQA 的目标比例为 80% 和 20%。
 
 ```yaml
 dataset: [fineart_train, honey_vqa]
-interleave_prob: [0.95, 0.05]
+interleave_prob: [0.8, 0.2]
 stopping_strategy: first_exhausted
 val_dataset: [fineart_val]
 ```
@@ -169,13 +170,13 @@ YAML 顶层用 Swift 原生字段，例如 `model`、`dataset`、`val_dataset`�
 指定其他兼容环境。设置 `WM_SWIFT_PROFILE=fp8` 并传 `--startup-check` 可先运行单卡 FP8
 前向和反向检查。默认注意力后端为 FlashAttention，离线包包含匹配 PyTorch 2.8 和 CUDA 12
 的官方 wheel。环境重建命令见 [离线安装](README.md#首次安装--显式重建)。
-普通 Swift SFT 可用 `NUM_LOSS_WEIGHT=0.3` 加载 [FineART 数字损失插件](../../loss/num_loss_sft.py)，
+普通 Swift SFT 可用 `NUM_LOSS_WEIGHT=0.3` 加载 [FineART 数字损失插件](../../wmllm/loss/num_loss_sft.py)，
 对未打包序列中的动作数字和符号增加监督。
 
 Megatron 的两份 [nanoAstra 数字损失](https://arxiv.org/html/2611.29338v1#S2.SS2) 对照配方为：
 
-- [FineART + num_loss](../../configs/training/sft/qwen3_8_27b_fp8_num_loss.yaml)
-- [FineART + Honey VQA + num_loss](../../configs/training/sft/qwen3_8_27b_fp8_honey_vqa_num_loss.yaml)
+- [FineART + num_loss](../../configs/training/sft/qwen3_8_27b_fp8_fineart_num_loss.yaml)
+- [FineART + Honey VQA + num_loss](../../configs/training/sft/qwen3_8_27b_fp8_fineart_honey_vqa_num_loss.yaml)
 
 用 `TRAIN_CONFIG` 选其中一份。默认 `NUM_LOSS_WEIGHT=0.3`，主交叉熵和数字损失按原始样本等权平均。
 数字项只看动作里的数字和显式符号，普通 VQA 数字不计算这一项。Megatron 日志单列未乘权重的

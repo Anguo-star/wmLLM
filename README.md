@@ -10,22 +10,19 @@
 - **[语义状态打标与反事实数据规范 HTML](reports/semantic_state_and_counterfactual_data_design.html)** · **[在线预览](https://htmlpreview.github.io/?https://github.com/Anguo-star/wmLLM/blob/main/reports/semantic_state_and_counterfactual_data_design.html)**：真机状态描述打标与仿真复现反事实分叉的统一 `world_state_v1` Schema、防视觉域捷径对比分叉、伪决策点清洗与慢思考 SFT 编译契约。
 - **[历史归档：通用 WorldModel / Predictor 调研](reports/world_model_predictor_survey.html)** · [容量核验与重建说明](reports/world_model_predictor_survey.md)。
 
-## 仓库目录总览（四层正交结构）
+## 仓库目录总览（单根包 `wmllm/` + 7 个外围目录）
 
-- **用户入口按阶段（`cpt / sft / rl`）** · **外部框架按后端（`swift / areal / verl`）** · **核心能力与运行时跨阶段共享**
+- **唯一核心 Python 包 `wmllm/`**（对标 `AReaL-v2/areal`，与 `ms-swift` / `AReaL-v2` / 隔离仿真 `PYTHONPATH` 零撞名）
+- **对外配置与启动入口保持稳定（`configs/`、`scripts/`、`environments/`）**
 
 | 目录 | 定位与职责 | 文档 |
 | --- | --- | --- |
+| `wmllm/` | 核心 Python 包：`api/`（契约与协议）、`dataset/`（FineART 渲染）、`loss/`（数值损失）、`env/`（交互与仿真环境）、`reward/`（校验与奖励）、`workflow/`（多轮闭环流）、`trainer/`（`sft.py` / `rl.py` + `backends/{swift,areal,verl}`）、`eval/`（解耦式评测） | [wmllm/README.md](wmllm/README.md) · [wmllm/trainer/README.md](wmllm/trainer/README.md) |
+| `tools/` | 离线 CLI 工具集（只单向依赖 `wmllm`）：`data/`（FineART 事件采样、FK/URDF 转换、证据与 RLVR manifest 导出） | [tools/data/README.md](tools/data/README.md) |
 | `configs/` | 动作协议（`protocols/`）、数据准备（`data_preparation/`）与按阶段划分的训练配方（`training/{cpt,sft,rl}/`） | [configs/README.md](configs/README.md) |
 | `scripts/` | 运维与启动脚本：`train/`（`run_sft.sh`, `run_rl.sh`）、`env/`（`wm_env.sh`, `setup_*`, `check_*`）、`data/`、`reports/` | [scripts/README.md](scripts/README.md) |
-| `trainer/` | 极薄阶段入口：`trainer_sft.py`、`trainer_rl.py`（预留 `trainer_cpt.py`），向下分发给 `backends/` | — |
-| `backends/` | 外部框架适配层（SFT/CPT/RL 通用）：`swift/`（ms-swift & Megatron-SWIFT）、`areal/`（外接 AReaL-v2）、`verl/`（预留） | [backends/README.md](backends/README.md) |
-| `dataset/` | 跨阶段共享的 `FineARTFastDataset` 与单源 prompt 渲染（`fineart_fast.py`） | — |
-| `env_runtime/` | 框架无关闭环运行时（SFT 评测 / RL / 轨迹采集共用）：协议解析、上下文窗口、隔离仿真、Verifier、奖励与异步驱动 | [env_runtime/README.md](env_runtime/README.md) |
-| `loss/` | 自定义损失插件（`num_loss_sft.py`） | — |
-| `environments/` | 按技术栈隔离的持久化环境锁与核验记录（`swift/`, `areal/`, `geometry/`, `sim/`；不放业务代码） | [environments/README.md](environments/README.md) |
-| `tools/data/` | FineART 离线事件采样、FK/URDF 转换、几何与数值校验管线 | [tools/data/README.md](tools/data/README.md) |
-| `reports/` & `examples/` | 方案/研判/调研 HTML 与单条真实数据样例 | — |
+| `environments/` | 按技术栈隔离的持久化环境锁与核验记录（`swift/`, `areal/`, `geometry/`, `sim/`；零业务代码） | [environments/README.md](environments/README.md) |
+| `reports/` & `examples/` | 方案/研判/调研 HTML、执行计划与单条真实数据样例 | — |
 | `tests/` | 按域命名的单元测试（`test_sft_*`, `test_rl_*`, `test_env_runtime`, `test_fineart_*`） | — |
 
 ## 常用入口
@@ -44,17 +41,17 @@ bash scripts/train/run_sft.sh \
 bash scripts/env/setup_areal_env.sh
 bash scripts/train/run_rl.sh --startup-check
 bash scripts/train/run_rl.sh --dry-run \
-  --TRAIN_CONFIG=configs/training/rl/robotwin_smoke.yaml --MODEL_DIR=/path/to/Qwen3.5-9B
+  --RL_CONFIG=configs/training/rl/fineart_rlvr_smoke.yaml --MODEL_DIR=/path/to/Qwen3.5-9B
 ```
 
 ### FineART FAST Dataset（训练与推理共用）
 
 ```python
-from dataset import FineARTFastDataset
+from wmllm.dataset import FineARTFastDataset
 
 dataset = FineARTFastDataset.from_indexes("/批次目录/fast/index.json", position_unit="cm")
 training_row = dataset[0]
 inference_row = dataset.inference_input(0)
 ```
 
-传入 `require_progress=True` 时仅保留含非空 `progress` 文本的样本；`position_unit="cm"` 在读取时统一换算末端/基座坐标与 `move` 标签（夹爪保持 mm，旋转保持 deg）。`render_fast_user` 同时被 `env_runtime/protocol.py` 复用，确保 SFT、离线闭环评测与在线 RL 渲染口径一致。
+传入 `require_progress=True` 时仅保留含非空 `progress` 文本的样本；`position_unit="cm"` 在读取时统一换算末端/基座坐标与 `move` 标签（夹爪保持 mm，旋转保持 deg）。`render_fast_user` 同时被 `wmllm/api/protocol.py` 复用，确保 SFT、离线闭环评测与在线 RL 渲染口径一致。

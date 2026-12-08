@@ -1,4 +1,4 @@
-"""Unit tests for wmLLM RL driver, reward composition, and trainer/rl.py launcher."""
+"""Unit tests for wmLLM RL driver, reward composition, and wmllm/trainer/rl.py launcher."""
 
 from __future__ import annotations
 
@@ -8,17 +8,14 @@ from pathlib import Path
 
 import pytest
 
-import backends  # noqa: F401
-from backends.base import get_rl_backend, list_rl_backends
-from env_runtime.backends import MockEnvBackend
-from env_runtime.context import ContextBudget
-from env_runtime.driver import AsyncEpisodeDriver, ModelTurn
-from env_runtime.protocol import FineARTEeDeltaProtocol
-from env_runtime.reward import RewardComposer, RewardConfig, is_group_informative
-from env_runtime.sink import TrajectorySink
-from env_runtime.types import TaskSpec
-from env_runtime.verifier import create_verifier
-from trainer import trainer_rl as rl_trainer
+import wmllm.trainer.backends  # noqa: F401
+from wmllm.api.protocol import FineARTEeDeltaProtocol
+from wmllm.api.types import TaskSpec
+from wmllm.env import MockEnvBackend
+from wmllm.reward import RewardComposer, RewardConfig, create_verifier, is_group_informative
+from wmllm.trainer import rl as rl_trainer
+from wmllm.trainer.backends.base import get_rl_backend, list_rl_backends
+from wmllm.workflow import AsyncEpisodeDriver, ContextBudget, ModelTurn, TrajectorySink
 
 
 def _action_json(right_cmds: list[str], progress: str = "step") -> str:
@@ -113,7 +110,7 @@ def test_rl_launcher_dry_run_areal_and_secret_redaction(tmp_path: Path, capsys):
     assert rc == 0
     out = capsys.readouterr().out
     assert "super-secret-value" not in out
-    assert "backends.areal.entry" in out
+    assert "wmllm.trainer.backends.areal.entry" in out
     assert "wm_max_turns=4" in out
     assert "actor.optimizer.lr=2e-6" in out
     assert "gconfig.n_samples=8" in out
@@ -143,7 +140,7 @@ def test_rl_launcher_recipe_runtime_and_reserved_backends(tmp_path: Path, capsys
     with pytest.raises(NotImplementedError, match="verl"):
         get_rl_backend("verl").build_launch(spec)
 
-    # Passing secret directly to trainer/rl.py is blocked.
+    # Passing secret directly to wmllm/trainer/rl.py is blocked.
     with pytest.raises(SystemExit) as exc:
         rl_trainer.main(["--SWANLAB_API_KEY=leak"], base_env={"WM_ROOT": str(wm_root)})
     assert exc.value.code == 2
@@ -221,4 +218,37 @@ def test_run_rl_sh_single_and_multinode_cce_dry_run(tmp_path: Path):
     )
     assert "nodes=2 rank=1" in res_worker.stdout
     assert "Dry-run Ray worker: ray start --address=127.0.0.1:6060" in res_worker.stdout
+
+
+def test_track_a_fineart_rlvr_recipe_dry_run(tmp_path: Path):
+    import os
+    import subprocess
+
+    wm_root = Path(__file__).resolve().parents[1]
+    script = wm_root / "scripts/train/run_rl.sh"
+    base_env = {
+        k: v
+        for k, v in os.environ.items()
+        if k not in {"NNODES", "NODE_RANK", "MA_NUM_HOSTS", "MA_NUM_GPUS", "VC_TASK_INDEX", "VC_WORKER_HOSTS"}
+    }
+    res = subprocess.run(
+        [
+            "bash",
+            str(script),
+            "--dry-run",
+            "--RL_CONFIG=configs/training/rl/fineart_rlvr_smoke.yaml",
+            f"--MODEL_DIR={tmp_path / 'model'}",
+        ],
+        env=base_env,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert "wm_env_backend=offline_fineart" in res.stdout
+    assert "wm_verifier=offline_fineart" in res.stdout
+    assert "wm_max_turns=1" in res.stdout
+    assert "wm_reward_mode=progress_delta" in res.stdout
+    assert "actor.backend=fsdp:d4p1t1" in res.stdout
+    assert "rollout.backend=sglang:d2p1t2" in res.stdout
+
 

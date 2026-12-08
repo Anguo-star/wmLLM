@@ -36,7 +36,7 @@ Options:
   --dry-run               Print resolved topology, Ray plan, and backend command without launching.
   --RAY_MODE=auto|local|ray
                           auto (default): local on 1 node, Ray cluster on >1 nodes.
-  --SWANLAB_API_KEY=...   Captured as env var before forwarding remaining flags to trainer/rl.py.
+  --SWANLAB_API_KEY=...   Captured as env var before forwarding remaining flags to wmllm/trainer/rl.py.
 HELP
 }
 
@@ -204,7 +204,7 @@ main() {
     if [[ $mode == check ]]; then
         export WM_RUNTIME_PROFILE="${WM_RUNTIME_PROFILE:-areal}"
     else
-        resolved_rl=$(PYTHONPATH="$WM_ROOT${PYTHONPATH:+:$PYTHONPATH}" python3 -m trainer.trainer_rl --recipe-runtime "${rl_args[@]}") || exit $?
+        resolved_rl=$(PYTHONPATH="$WM_ROOT${PYTHONPATH:+:$PYTHONPATH}" python3 -m wmllm.trainer.rl --recipe-runtime "${rl_args[@]}") || exit $?
         mapfile -t rl_settings <<< "$resolved_rl"
         export WM_RUNTIME_PROFILE="${WM_RUNTIME_PROFILE:-${rl_settings[0]:-areal}}"
         if [[ -n ${rl_settings[1]:-} ]]; then export AREAL_DIR="${rl_settings[1]}"; fi
@@ -221,6 +221,7 @@ main() {
     log "cwd=$PWD runtime_profile=$WM_RUNTIME_PROFILE nodes=$NNODES rank=$NODE_RANK gpus_per_node=$GPUS_PER_NODE ray=$use_ray master=$RAY_ADDRESS"
 
     if [[ $mode == check ]]; then
+        wm_stage_areal_local
         [[ -x "$WM_VENV/bin/python" ]] || fail "RL environment not installed: $WM_VENV. Run bash scripts/env/setup_areal_env.sh first."
         wm_set_cuda_library_path
         exec "$WM_VENV/bin/python" "$WM_ROOT/scripts/env/check_areal_env.py" --gpu "${rl_args[@]}"
@@ -257,22 +258,26 @@ main() {
             if [[ "$arg" == "--" ]]; then has_sep=1; break; fi
         done
         if (( has_sep == 1 )); then
-            exec "$py_bin" -m trainer.trainer_rl "${rl_args[@]}" "${extra_cluster_args[@]}"
+            exec "$py_bin" -m wmllm.trainer.rl "${rl_args[@]}" "${extra_cluster_args[@]}"
         else
-            exec "$py_bin" -m trainer.trainer_rl "${rl_args[@]}" -- "${extra_cluster_args[@]}"
+            exec "$py_bin" -m wmllm.trainer.rl "${rl_args[@]}" -- "${extra_cluster_args[@]}"
         fi
     fi
 
+    wm_stage_areal_local
     [[ -x "$WM_VENV/bin/python" && -f "$WM_VENV/.wm-ready" ]] ||
         fail "RL environment is not ready: $WM_VENV. Run bash $WM_ROOT/scripts/env/setup_areal_env.sh first."
     wm_set_cuda_library_path
+    export PATH="$WM_VENV/bin:$PATH"
+    export NO_PROXY='*' no_proxy='*'
+    unset AREAL_SPMD_MODE
     export PYTHONUNBUFFERED=1
 
     local has_sep=0 arg
     for arg in "${rl_args[@]}"; do
         if [[ "$arg" == "--" ]]; then has_sep=1; break; fi
     done
-    local -a train_cmd=("$WM_VENV/bin/python" -m trainer.trainer_rl "${rl_args[@]}")
+    local -a train_cmd=("$WM_VENV/bin/python" -m wmllm.trainer.rl "${rl_args[@]}")
     if (( has_sep == 0 )); then
         train_cmd+=(--)
     fi

@@ -3,8 +3,8 @@ from types import SimpleNamespace
 import pytest
 import torch
 
-from loss.num_loss_megatron import LossBatch, number_loss_sum, sample_loss
-from loss.num_loss_targets import NumberTargets
+from wmllm.loss.num_loss_megatron import LossBatch, number_loss_sum, sample_loss
+from wmllm.loss.num_loss_targets import NumberTargets
 
 
 class CharTokenizer:
@@ -54,3 +54,14 @@ def test_packed_numeric_loss_uses_equal_sample_denominator_and_gradients():
     assert logits.grad[split:].abs().sum().item() == 0
     assert token_losses.grad[0, :split].sum().item() == pytest.approx(0.5)
     assert token_losses.grad[0, split:stop].sum().item() == pytest.approx(0.5)
+
+
+def test_zero_weight_control_still_averages_by_original_sample():
+    labels = torch.tensor([[1, -100], [2, 3]])
+    batch = LossBatch()
+    batch.prepare({'labels': labels}, targets=None)
+    batch.numeric_sum = torch.zeros(())
+    total, count, metrics = sample_loss(torch.tensor([[2., 99.], [4., 8.]]), batch, 0)
+    assert count.item() == 2
+    assert (total / count).item() == 4
+    assert metrics['num_loss'].tolist() == [0, 2]

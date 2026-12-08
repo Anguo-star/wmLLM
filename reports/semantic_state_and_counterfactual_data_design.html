@@ -149,7 +149,7 @@ a{color:inherit}
 <section id="schema">
 <span class="section-no">02 / UNIFIED WORLD STATE SCHEMA (DRAFT v1)</span>
 <h2>统一状态描述与前后变化 Schema（<code>world_state_v1</code> 草案）</h2>
-<p>设计目标：<strong>结构紧凑（适合塞进慢思考短 <code>&lt;think&gt;</code>）、受控词表（真机 VLM 与仿真特权状态可同口径产出、可程序化评测）、显式不确定性（未知填 <code>null</code> 不编造）</strong>。为与 FineART 原始任务文本及 <a href="../dataset/fineart_fast.py"><code>dataset/fineart_fast.py</code></a> 英文 prompt 保持统一，<strong>建议训练字段值默认采用简洁英文</strong>（人工审阅界面可按需翻译，不混用中英文标签）。</p>
+<p>设计目标：<strong>结构紧凑（适合塞进慢思考短 <code>&lt;think&gt;</code>）、受控词表（真机 VLM 与仿真特权状态可同口径产出、可程序化评测）、显式不确定性（未知填 <code>null</code> 不编造）</strong>。为与 FineART 原始任务文本及 <a href="../wmllm/dataset/fineart_fast.py"><code>wmllm/dataset/fineart_fast.py</code></a> 英文 prompt 保持统一，<strong>建议训练字段值默认采用简洁英文</strong>（人工审阅界面可按需翻译，不混用中英文标签）。</p>
 
 <h3>2.1 统一中间证据 + 分支元数据（两条数据流共用的输入/落盘外壳）</h3>
 <p>完全向下兼容 <a href="../tools/data/export_fineart_annotation_evidence.py"><code>export_fineart_annotation_evidence.py</code></a> 当前输出（保留 <code>sample_id / episode_index / task / subtask / steps[]</code>），仅在顶层补充来源域与分叉元数据，使真机记录与仿真分叉记录可走同一套下游编译器：</p>
@@ -476,8 +476,8 @@ a{color:inherit}
 <tr><td><code>reports/semantic_state_and_counterfactual_data_design.html</code></td><td><span class="pill good">本文件</span></td><td>双轨共用</td><td>语义状态打标与仿真反事实构造统一设计规范（草案定稿）</td></tr>
 <tr><td><code>tools/data/export_fineart_annotation_evidence.py</code></td><td><span class="pill good">已实现</span></td><td>真机流 A</td><td>从 verified FAST 分片导出按步对齐的 <code>before / action / after</code> 四视角证据</td></tr>
 <tr><td><code>configs/protocols/state/world_state_v1/</code></td><td><span class="pill slow">小批验证后冻结</span></td><td>双轨共用</td><td>与 <code>configs/protocols/action/ee_delta_mm_deg_v3/</code> 并列，存放 <code>schema.json</code>、关系词表与任务 Prompt 模板</td></tr>
-<tr><td>仿真复现与反事实导出管线（独立 sim 环境）</td><td><span class="pill info">正在验证</span></td><td>仿真流 B</td><td>通过 Nominal Replay Gate 后按本文 2.1~2.3 格式落盘同域正/负/恢复分叉；后续同步封装为 <code>env_runtime/workers/</code> 供 RL 轨道 B 复用</td></tr>
-<tr><td><code>tools/data/compile_slow_sft_jsonl.py</code> + <code>backends/swift/</code> 适配</td><td><span class="pill slow">待接入</span></td><td>训练合流</td><td>将两路统一中间记录编译为 <code>DESCRIBE / COMPARE / PREDICT / SLOW ACT</code> JSONL，执行防泄露与 split 原子校验并接入 SFT 混训</td></tr>
+<tr><td>仿真复现与反事实导出管线（独立 sim 环境）</td><td><span class="pill info">正在验证</span></td><td>仿真流 B</td><td>通过 Nominal Replay Gate 后按本文 2.1~2.3 格式落盘同域正/负/恢复分叉；后续同步封装为 <code>wmllm/env/&lt;sim&gt;/worker.py</code> 供 RL 轨道 B 复用</td></tr>
+<tr><td><code>tools/data/compile_slow_sft_jsonl.py</code> + <code>wmllm/trainer/backends/swift/</code> 适配</td><td><span class="pill slow">待接入</span></td><td>训练合流</td><td>将两路统一中间记录编译为 <code>DESCRIBE / COMPARE / PREDICT / SLOW ACT</code> JSONL，执行防泄露与 split 原子校验并接入 SFT 混训</td></tr>
 </tbody>
 </table>
 </div>

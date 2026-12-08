@@ -33,14 +33,14 @@ def job(tmp_path):
     root = tmp_path / 'wm project'
     (root / 'scripts/env').mkdir(parents=True)
     (root / 'scripts/train').mkdir(parents=True)
-    (root / 'trainer').mkdir()
+    (root / 'wmllm/trainer').mkdir(parents=True)
     (root / 'swift-src/swift').mkdir(parents=True)
     venv.EnvBuilder(with_pip=False).create(root / 'venv')
     (root / 'venv/.wm-ready').touch()
     (root / 'scripts/env/wm_env.sh').write_text((SCRIPTS_ROOT / 'env/wm_env.sh').read_text())
     capture = tmp_path / 'result.json'
     task = CAPTURE_TASK + "sys.exit(int(os.environ.get('TEST_EXIT_CODE', '0')))\n"
-    (root / 'trainer/trainer_sft.py').write_text(task)
+    (root / 'wmllm/trainer/sft.py').write_text(task)
     custom_dir = tmp_path / 'job directory'
     custom_dir.mkdir()
     (custom_dir / 'custom task.sh').write_text(f'python - "$@" <<\'PY\'\n{task}PY\n')
@@ -112,7 +112,7 @@ def test_startup_consumes_swanlab_key_before_dispatch(job, key_args):
 def test_platform_parameter_cannot_select_a_training_task(job):
     proc = launch(job, run_shell_script='/missing/train.sh')
     assert proc.returncode == 0, proc.stderr
-    assert 'trainer/trainer_sft.py' in proc.stdout
+    assert 'wmllm/trainer/sft.py' in proc.stdout
     env = result(job)['env']
     assert env['run_shell_script'] == '/missing/train.sh'
     assert env['WM_PLATFORM_LAUNCH'] == '0'
@@ -121,7 +121,7 @@ def test_platform_parameter_cannot_select_a_training_task(job):
 @pytest.mark.parametrize('args', [[], ['--TRAINER=alternate'], ['--trainer', 'alternate']])
 def test_trainer_selection_and_argument_forwarding(job, args):
     root, _, _, _ = job
-    (root / 'trainer/alternate.py').write_text(CAPTURE_TASK + 'sys.exit(17)\n')
+    (root / 'wmllm/trainer/alternate.py').write_text(CAPTURE_TASK + 'sys.exit(17)\n')
     proc = launch(job, ['--label', 'two words', *args, '--', '--TRAINER=passed_through'],
                   TRAINER='missing' if args else 'alternate', SWIFT_DIR=str(root / 'unused-swift'))
     assert proc.returncode == 17, proc.stderr
@@ -240,9 +240,12 @@ def test_training_preset_and_explicit_overrides(tmp_path):
     defaults = argv()
     assert defaults[1:4] == ['-m', 'swift.cli.main', 'sft']
     assert defaults[defaults.index('--learning_rate') + 1] == '0.0001'
-    production_recipe = STARTUP.parents[2] / 'configs/training/sft/qwen3_8_27b_fp8.yaml'
+    production_recipe = STARTUP.parents[2] / 'configs/training/sft/qwen3_8_27b_fp8_fineart.yaml'
+    for recipe_path in production_recipe.parent.glob('qwen3_8_27b_fp8*.yaml'):
+        configured = yaml.safe_load(recipe_path.read_text())
+        assert configured['output_dir'] == f'${{WM_RUNTIME}}/outputs/{recipe_path.stem}'
     production = argv(f'--TRAIN_CONFIG={production_recipe}', expected_order='tp_cp_ep_pp_dp')
-    parallel_plugin = str(STARTUP.parents[2] / 'backends/swift/megatron_parallel.py')
+    parallel_plugin = str(STARTUP.parents[2] / 'wmllm/trainer/backends/swift/megatron_parallel.py')
     assert parallel_plugin in production
     report_index = production.index('--report_to')
     assert production[report_index + 1] == 'swanlab'
@@ -257,7 +260,7 @@ def test_training_preset_and_explicit_overrides(tmp_path):
         'fineart_train', 'honey_vqa'
     ]
     assert blended[blended.index('--val_dataset') + 1] == 'fineart_val'
-    assert blended[blended.index('--interleave_prob') + 1:blended.index('--interleave_prob') + 3] == ['0.95', '0.05']
+    assert blended[blended.index('--interleave_prob') + 1:blended.index('--interleave_prob') + 3] == ['0.8', '0.2']
     assert blended[blended.index('--stopping_strategy') + 1] == 'first_exhausted'
     customized = argv(f'--TRAIN_CONFIG={blended_recipe}', '--INTERLEAVE_PROB=0.9,0.1')
     weights_index = customized.index('--interleave_prob')
@@ -270,15 +273,16 @@ def test_training_preset_and_explicit_overrides(tmp_path):
     assert parallel_plugin in old_layout and 'custom.py' in old_layout
     numeric_loss = argv('--NUM_LOSS_WEIGHT=0.3')
     assert numeric_loss[numeric_loss.index('--loss_type') + 1] == 'fineart_num_loss'
-    assert str(STARTUP.parents[2] / 'loss/num_loss_sft.py') in numeric_loss
-    megatron_num_loss = str(STARTUP.parents[2] / 'loss/num_loss_megatron.py')
+    assert str(STARTUP.parents[2] / 'wmllm/loss/num_loss_sft.py') in numeric_loss
+    megatron_num_loss = str(STARTUP.parents[2] / 'wmllm/loss/num_loss_megatron.py')
     assert megatron_num_loss not in production and megatron_num_loss not in blended
-    for name in ('qwen3_8_27b_fp8_num_loss.yaml', 'qwen3_8_27b_fp8_honey_vqa_num_loss.yaml'):
+    for name in ('qwen3_8_27b_fp8_fineart_num_loss.yaml',
+                 'qwen3_8_27b_fp8_fineart_honey_vqa_num_loss.yaml'):
         recipe_path = production_recipe.with_name(name)
         num_args = argv(f'--TRAIN_CONFIG={recipe_path}', expected_order='tp_cp_ep_pp_dp')
         assert megatron_num_loss in num_args
         assert num_args[num_args.index('--calculate_per_token_loss') + 1] == 'true'
-        assert megatron_num_loss not in argv(f'--TRAIN_CONFIG={recipe_path}', '--NUM_LOSS_WEIGHT=0')
+        assert megatron_num_loss in argv(f'--TRAIN_CONFIG={recipe_path}', '--NUM_LOSS_WEIGHT=0')
     overrides = argv('--SAVE_INTERVAL=25', '--OPTIMIZER', 'adamw_torch',
                      EVAL_INTERVAL='50', LEARNING_RATE='0.00002')
     for flag, value in (('--save_steps', '25'), ('--eval_steps', '50'),
@@ -299,7 +303,7 @@ def test_training_preset_and_explicit_overrides(tmp_path):
                VAL_DATASETS='fineart_val#2,vqa_val.jsonl')
     assert mix[mix.index('--dataset') + 1:mix.index('--val_dataset')] == ['fineart_train#8', 'honey_vqa#2']
     assert mix[mix.index('--val_dataset') + 1:mix.index('--split_dataset_ratio')] == ['fineart_val#2', 'vqa_val.jsonl']
-    assert str(STARTUP.parents[2] / 'backends/swift/dataset_honeydata.py') in mix
+    assert str(STARTUP.parents[2] / 'wmllm/trainer/backends/swift/dataset_honeydata.py') in mix
     assert mix[mix.index('--report_to') + 1:mix.index('--interleave_prob')] == ['tensorboard', 'swanlab']
     assert mix[mix.index('--interleave_prob') + 1:mix.index('--stopping_strategy')] == ['0.8', '0.2']
     assert mix[mix.index('--stopping_strategy') + 1] == 'all_exhausted'
@@ -309,7 +313,7 @@ def test_training_preset_and_explicit_overrides(tmp_path):
     explicit_key = argv('--SWANLAB_API_KEY=test-secret', '--LOG_BACKEND=swanlab')
     assert '--SWANLAB_API_KEY=test-secret' not in explicit_key and 'test-secret' not in explicit_key
     assert explicit_key[explicit_key.index('--report_to') + 1] == 'swanlab'
-    from trainer.trainer_sft import build_launch
+    from wmllm.trainer.sft import build_launch
 
     child_env = dict(env, WM_ROOT=str(STARTUP.parents[2]), WM_DATA_ROOT=str(tmp_path),
                      TRAIN_PRECISION='fp8', SWANLAB_PROJECT='wmLLM', SWANLAB_EXP_NAME='mix trial',
@@ -367,7 +371,7 @@ def test_training_preset_and_explicit_overrides(tmp_path):
 
 
 def test_console_keeps_stdout_and_traceback_from_failed_rank(tmp_path, monkeypatch, capsys):
-    from trainer import trainer_sft as fineart
+    from wmllm.trainer import sft as fineart
 
     command = [sys.executable, '-u', '-c', (
         'import os, sys\n'

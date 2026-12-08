@@ -6,7 +6,7 @@ entry_file=$(realpath -- "${BASH_SOURCE[0]}")
 temporary_runtime=
 
 main() {
-    local mode=train trainer=${TRAINER:-trainer_sft}
+    local mode=train trainer=${TRAINER:-sft}
     local -a training_args=()
 
     case "${1:-}" in
@@ -41,6 +41,7 @@ main() {
         shift
     done
     [[ $trainer =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]*$ ]] || fail "Invalid trainer name: $trainer"
+    if [[ $trainer == trainer_sft ]]; then trainer=sft; fi
 
     local job_dir=${work_dir:-$PWD}
     configure_platform
@@ -75,7 +76,7 @@ prepare_runtime() {
     local mode=$1 trainer=$2 scripts_dir=${entry_file%/*}
     shift 2
     local wm_load_train_recipe=0
-    if [[ $mode == train && $trainer == trainer_sft && -z ${WM_RUN_SHELL_SCRIPT:-} ]]; then
+    if [[ $mode == train && $trainer == sft && -z ${WM_RUN_SHELL_SCRIPT:-} ]]; then
         wm_load_train_recipe=1
     fi
     export WM_ROOT="${WM_ROOT:-$(cd -- "$scripts_dir/../.." && pwd -P)}"
@@ -195,7 +196,7 @@ launch_task() {
         task=$WM_RUN_SHELL_SCRIPT
         interpreter=bash
     else
-        task="$WM_ROOT/trainer/$trainer.py"
+        task="$WM_ROOT/wmllm/trainer/$trainer.py"
         [[ -f $task ]] || fail "Unknown trainer '$trainer': $task"
         interpreter="$WM_VENV/bin/python"
     fi
@@ -227,7 +228,7 @@ Usage: bash scripts/train/run_sft.sh [--TRAIN_CONFIG=path/to/recipe.yaml] [--NAM
 
 Command-line values override the recipe. Without TRAIN_CONFIG, SFT uses the backend's default recipe.
 SWANLAB_API_KEY can be provided as an environment variable or as --SWANLAB_API_KEY=value.
-TRAINER selects trainer/<name>.py (default: trainer_sft).
+TRAINER selects wmllm/trainer/<name>.py (default: sft; trainer_sft is accepted as an alias).
 WM_RUN_SHELL_SCRIPT selects an explicit shell task.
 work_dir defaults to the caller's working directory.
 

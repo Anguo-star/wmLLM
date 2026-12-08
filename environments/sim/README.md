@@ -2,7 +2,7 @@
 
 物理仿真器（RoboTwin / SAPIEN、LIBERO / MuJoCo、RoboDojo / Isaac Sim）依赖特定渲染与物理引擎版本，**严禁**装入 `swift-*` 或 `areal-py312` 训练环境。
 
-`env_runtime/backends/subprocess_rpc.py` 统一通过子进程 stdio 换行分隔 JSON-RPC 与仿真器通信：
+`wmllm/env/rpc/client.py` 统一通过子进程 stdio 换行分隔 JSON-RPC 与仿真器通信：
 
 | 后端 | 环境变量 | 说明 |
 | --- | --- | --- |

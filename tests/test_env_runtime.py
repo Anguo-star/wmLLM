@@ -1,4 +1,4 @@
-"""Unit tests for the framework-agnostic env_runtime package."""
+"""Unit tests for the framework-agnostic wmllm api/env/reward/workflow packages."""
 
 from __future__ import annotations
 
@@ -8,24 +8,22 @@ from pathlib import Path
 
 import pytest
 
-from env_runtime.backends import (
+from wmllm.api.protocol import FineARTEeDeltaProtocol, ParseError
+from wmllm.api.types import TaskSpec, ThinkMode
+from wmllm.env import (
     MockEnvBackend,
+    RpcTimeoutError,
     SubprocessRpcEnvBackend,
     create_env_backend,
     list_env_backends,
 )
-from env_runtime.backends.subprocess_rpc import RpcTimeoutError
-from env_runtime.context import ContextBudget, ContextWindow
-from env_runtime.protocol import FineARTEeDeltaProtocol, ParseError
-from env_runtime.runner import EpisodeRunner
-from env_runtime.sink import TrajectorySink
-from env_runtime.types import TaskSpec, ThinkMode
-from env_runtime.verifier import (
+from wmllm.reward import (
     StagedProgressVerifier,
     TerminalBinaryVerifier,
     create_verifier,
     default_pick_place_stages,
 )
+from wmllm.workflow import ContextBudget, ContextWindow, EpisodeRunner, TrajectorySink
 
 
 def _action_json(right_cmds: list[str], left_cmds: list[str] | None = None, progress: str = "act") -> str:
@@ -231,3 +229,154 @@ for line in sys.stdin:
             backend.reset(TaskSpec(task_id="hang", instruction="timeout test"))
     finally:
         backend.close()
+
+
+def test_offline_fineart_backend_and_verifier_monotonic_scoring(tmp_path: Path):
+    from wmllm.env.offline_fineart import task_spec_from_fineart_row
+    from wmllm.reward import RewardComposer, RewardConfig
+
+    assert "offline_fineart" in list_env_backends()
+    # Build a synthetic FineART FAST row matching production schema.
+    img_paths = [str(tmp_path / f"cam_{i}.jpg") for i in range(4)]
+    gt_answer = {
+        "progress": "Place canned beverage on shelf",
+        "steps": [
+            {
+                "left": ["wait"],
+                "right": ["rotate yaw -5.0", "move x +20.0", "move z -10.0", "grip -4.0"],
+            },
+            {
+                "left": ["wait"],
+                "right": ["move x +10.0", "grip -2.0"],
+            },
+        ],
+    }
+    raw_row = {
+        "images": img_paths,
+        "messages": [
+            {
+                "role": "user",
+                "content": (
+                    "cam_high: <image>\ncam_low: <image>\ncam_left_wrist: <image>\ncam_right_wrist: <image>\n"
+                    + json.dumps(
+                        {
+                            "task": "Place canned beverage on shelf",
+                            "state": {
+                                "left": {
+                                    "position_mm": [100.0, 700.0, 200.0],
+                                    "quaternion_xyzw": [0.0, 0.0, 0.0, 1.0],
+                                    "carriage_mm": 30.0,
+                                },
+                                "right": {
+                                    "position_mm": [150.0, 200.0, 180.0],
+                                    "quaternion_xyzw": [0.0, 0.0, 0.0, 1.0],
+                                    "carriage_mm": 30.0,
+                                },
+                            },
+                        }
+                    )
+                ),
+            },
+            {"role": "assistant", "content": json.dumps(gt_answer)},
+        ],
+    }
+    task = task_spec_from_fineart_row(raw_row, task_id="fa_0")
+    proto = FineARTEeDeltaProtocol(position_unit="cm")
+    composer = RewardComposer(RewardConfig(mode="progress_delta"))
+
+    def run_with_response(response_text: str):
+        runner = EpisodeRunner(
+            backend=create_env_backend("offline_fineart"),
+            protocol=proto,
+            verifier=create_verifier("offline_fineart"),
+            budget=ContextBudget(max_turns=1),
+        )
+        rec = runner.run_episode(task, lambda _m, _f, _t: response_text)
+        t0 = rec.turns[0]
+        reward = composer.score_turn(
+            t0.verify,
+            parse_error=t0.parse_error,
+            execution_error=t0.execution_error if t0.parse_error is None else None,
+            is_terminal=True,
+        )
+        return rec, reward
+
+    # 1. Exact GT match (converted to cm for policy output!) -> score == 1.0, success == True
+    exact_cm = json.dumps(
+        {
+            "progress": "Place canned beverage on shelf",
+            "steps": [
+                {
+                    "left": ["wait"],
+                    "right": ["rotate yaw -5.0", "move x +2.0", "move z -1.0", "grip -4.0"],
+                },
+                {
+                    "left": ["wait"],
+                    "right": ["move x +1.0", "grip -2.0"],
+                },
+            ],
+        }
+    )
+    rec_exact, r_exact = run_with_response(exact_cm)
+    assert rec_exact.success is True
+    assert rec_exact.terminated is True
+    assert len(rec_exact.turns) == 1
+    assert r_exact == pytest.approx(1.0)
+
+    # 2. Small numerical error -> high dense reward but < exact
+    near_cm = json.dumps(
+        {
+            "progress": "Place canned beverage",
+            "steps": [
+                {
+                    "left": ["wait"],
+                    "right": ["rotate yaw -4.0", "move x +1.5", "move z -0.8", "grip -3.5"],
+                },
+                {
+                    "left": ["wait"],
+                    "right": ["move x +0.9", "grip -2.0"],
+                },
+            ],
+        }
+    )
+    rec_near, r_near = run_with_response(near_cm)
+    assert 0.7 < r_near < r_exact
+
+    # 3. Wrong direction / wrong arm / wrong gripper sign -> much lower reward
+    bad_cm = json.dumps(
+        {
+            "progress": "Open drawer",
+            "steps": [
+                {
+                    "left": ["move x -10.0"],
+                    "right": ["move x -10.0", "grip +10.0"],
+                }
+            ],
+        }
+    )
+    rec_bad, r_bad = run_with_response(bad_cm)
+    assert rec_bad.success is False
+    assert r_bad < r_near
+
+    # 4. Gripper safety violation (30mm + 20mm = 50mm > 44mm) triggers penalty
+    unsafe_cm = json.dumps(
+        {
+            "progress": "Place canned beverage on shelf",
+            "steps": [
+                {
+                    "left": ["wait"],
+                    "right": ["rotate yaw -5.0", "move x +2.0", "move z -1.0", "grip +20.0"],
+                },
+                {"left": ["wait"], "right": ["move x +1.0"]},
+            ],
+        }
+    )
+    rec_unsafe, r_unsafe = run_with_response(unsafe_cm)
+    assert rec_unsafe.success is False
+    assert rec_unsafe.turns[0].execution_error is not None
+    assert r_unsafe < r_near
+
+    # 5. Parse error yields negative reward
+    rec_err, r_err = run_with_response("not json at all")
+    assert rec_err.turns[0].parse_error is not None
+    assert r_err < 0.0

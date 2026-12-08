@@ -305,10 +305,10 @@ a{color:inherit}
 <span class="section-no">05 / NEXT STEPS</span>
 <h2>与主方案衔接的近期推进顺序</h2>
 <ol>
-<li><strong>先从轨道 A（离线可验证 RLVR）跑通首条真实 RL 曲线</strong>：基于本地已验证的 FineART FAST 分片，在 <code>env_runtime</code> 落地零仿真依赖的单轮确定性环境（<code>offline_fineart</code>），用 <code>AReaL-v2</code> + <code>Qwen3.5-9B</code> 在 8×H800 上跑通多视角 VLM 的 GRPO 数值/格式/约束闭环，同时验证吞吐、奖励方差与数据飞轮落盘。</li>
+<li><strong>先从轨道 A（离线可验证 RLVR）跑通首条真实 RL 曲线</strong>：基于本地已验证的 FineART FAST 分片，在 <code>wmllm/env/</code> 落地零仿真依赖的单轮确定性环境（<code>offline_fineart</code>），用 <code>AReaL-v2</code> + <code>Qwen3.5-9B</code> 在 8×H800 上跑通多视角 VLM 的 GRPO 数值/格式/约束闭环，同时验证吞吐、奖励方差与数据飞轮落盘。</li>
 <li><strong>小规模验证“VLM 事后状态标注 + FineART 决策点清洗”</strong>：在已跑通的物理事件窗口上，喂入动作前后真实四视角帧，评估 GPT 对“目标物体变化、物体间关系改变、是否发生阶段切换”的标注一致性，并统计能滤除多少原始伪决策点。</li>
 <li><strong>稳住阶段 1 FAST <code>ACT</code> 数值基线</strong>：继续以确定性脚本生成的 FineART（及后续对齐后的 AGP 成功段）配合 Honey VQA 混训，优先把学生模型的定量动作误差和数值稳定性跑实。</li>
-<li><strong>阶段 2 接入轨道 B（物理仿真闭环）并开启双轨混训</strong>：选定物理仿真器（RoboTwin / LIBERO / ManiSkill 等）通过 <code>subprocess_rpc</code> worker 接入 <code>env_runtime/backends/</code>，与轨道 A 离线真机 RLVR 按配比混合训练，同步把通过盲审的 <code>COMPARE / PREDICT</code> 语义标签与仿真“失败-恢复”轨迹反哺多任务 SFT 飞轮。</li>
+<li><strong>阶段 2 接入轨道 B（物理仿真闭环）并开启双轨混训</strong>：选定物理仿真器（RoboTwin / LIBERO / ManiSkill 等）通过 <code>wmllm/env/rpc/</code> 隔离 worker 接入 <code>wmllm/env/</code>，与轨道 A 离线真机 RLVR 按配比混合训练，同步把通过盲审的 <code>COMPARE / PREDICT</code> 语义标签与仿真“失败-恢复”轨迹反哺多任务 SFT 飞轮。</li>
 </ol>
 <div class="key">
 <strong>接口约定：</strong>主方案 <a href="nanoastra_fineart_semantic_world_model_roadmap.html">LLM 统一操控 · 快慢思考</a> 保持 5 节定型蓝图不变；本研判文档作为阶段性技术依据独立维护，后续实验数据与新工作对照均在此迭代更新。

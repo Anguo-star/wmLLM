@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>wmLLM 混合可验证 RL 方案 · 离线 RLVR 与物理仿真闭环</title>
-<meta name="description" content="wmLLM 强化学习环境与训练框架设计：轨道 A 离线可验证 RLVR、轨道 B 可执行物理仿真闭环、轨道 C 学习型校验边界、env_runtime 与 AReaL-v2 双轨异步混训架构。">
+<meta name="description" content="wmLLM 强化学习环境与训练框架设计：轨道 A 离线可验证 RLVR、轨道 B 可执行物理仿真闭环、轨道 C 学习型校验边界、wmllm 闭环框架与 AReaL-v2 双轨异步混训架构。">
 <style>
 :root{--ink:#102a43;--muted:#526579;--accent:#087e80;--line:#dbe4ec;--paper:#fff;--bg:#f2f6f9;--slow:#7259a5;--warn:#a85712;--warn-bg:#fdf6ee;--good:#156947;--good-bg:#edf8f2}
 *{box-sizing:border-box}
@@ -91,13 +91,13 @@ a{color:inherit}
 <header>
 <div class="eyebrow">WMLLM · HYBRID VERIFIABLE RL DESIGN</div>
 <h1>混合可验证 RL 方案：离线 RLVR 与物理仿真闭环</h1>
-<p class="lead">面向语言原生具身世界模型（Semantic World Model + Action Reasoner）的强化学习环境与训练架构。将高吞吐、零 Sim2Real 鸿沟的<strong>轨道 A（类数学/代码离线 RLVR）</strong>与提供真实物理因果反馈的<strong>轨道 B（可执行物理仿真闭环）</strong>统一在同一套 <code>env_runtime</code> 与 <code>AReaL-v2</code> 异步训练管线下，按阶段平滑推进。</p>
+<p class="lead">面向语言原生具身世界模型（Semantic World Model + Action Reasoner）的强化学习环境与训练架构。将高吞吐、零 Sim2Real 鸿沟的<strong>轨道 A（类数学/代码离线 RLVR）</strong>与提供真实物理因果反馈的<strong>轨道 B（可执行物理仿真闭环）</strong>统一在同一套 <code>wmllm</code>（<code>api / env / reward / workflow</code>）与 <code>AReaL-v2</code> 异步训练管线下，按阶段平滑推进。</p>
 <div class="meta">
 <span>RL 设计定稿 · 2026-12-07</span>
 <span>主方案：<a href="nanoastra_fineart_semantic_world_model_roadmap.html">LLM 统一操控 · 快慢思考 ↗</a></span>
 <span>上游研判：<a href="fineart_state_action_gap_and_data_flywheel.html">状态/动作边界与数据飞轮 ↗</a></span>
 <span>慢思考数据：<a href="semantic_state_and_counterfactual_data_design.html">状态打标与仿真反事实规范 ↗</a></span>
-<span>运行时底座：<a href="../env_runtime/README.md"><code>env_runtime/</code> ↗</a></span>
+<span>运行时底座：<a href="../wmllm/README.md"><code>wmllm/</code> ↗</a></span>
 </div>
 </header>
 
@@ -160,7 +160,7 @@ a{color:inherit}
 <div class="card good">
 <h3><span class="pill good">已实现</span> FineART 动作与状态 RLVR（<code>offline_fineart</code>）</h3>
 <ul>
-<li><strong>输入完全对齐 SFT</strong>：复用 <code>dataset/fineart_fast.py</code> 与分片同级 <code>system_prompt.txt</code>，确保四视角顺序、坐标系、单位（<code>cm</code>/<code>mm</code>）与 <code>ee_delta_mm_deg_v3</code> 协议字节级一致。</li>
+<li><strong>输入完全对齐 SFT</strong>：复用 <code>wmllm/dataset/fineart_fast.py</code> 与分片同级 <code>system_prompt.txt</code>，确保四视角顺序、坐标系、单位（<code>cm</code>/<code>mm</code>）与 <code>ee_delta_mm_deg_v3</code> 协议字节级一致。</li>
 <li><strong>多维确定性评分（总分严格落于 <code>[0, 1]</code>）</strong>：
   <ul>
   <li><code>position_score</code>（0.40）：融合首步位移与累计净位移的 L2 误差核函数 <code>exp(-err_mm / 15.0)</code>，兼顾即时执行方向与多步总位移（对不同 knot 切分鲁棒）；</li>
@@ -212,8 +212,8 @@ a{color:inherit}
 <h2>双轨统一架构与异步混训配比</h2>
 <p><code>wmLLM</code> 采用四层正交结构，使轨道 A 与轨道 B 共享完全一致的训练管线：</p>
 <ul>
-<li><strong>领域运行时（<code>env_runtime/</code>）</strong>：零 PyTorch / 零训练框架依赖。轨道 A（<code>offline_fineart</code>）与轨道 B（<code>subprocess_rpc</code>）实现同一个 <code>EnvBackend</code> + <code>Verifier</code> + <code>AsyncEpisodeDriver</code> 契约。</li>
-<li><strong>训练后端适配（<code>backends/{areal,swift,verl}/</code>）</strong>：当前主力为外部 <code>AReaL-v2</code>（SGLang 多模态异步推理 + FSDP / Megatron 训练），天然适合把“极快的 1-turn 离线 RLVR”与“较慢的多轮仿真 rollout”混合异步调度，最大化 H800 利用率。</li>
+<li><strong>领域闭环包（<code>wmllm/{api,env,reward,workflow}/</code>）</strong>：零 PyTorch / 零训练框架依赖。轨道 A（<code>offline_fineart</code>）与轨道 B（<code>rpc</code> 隔离仿真）实现同一个 <code>EnvBackend</code> + <code>Verifier</code> + <code>AsyncEpisodeDriver</code> 契约。</li>
+<li><strong>训练后端适配（<code>wmllm/trainer/backends/{areal,swift,verl}/</code>）</strong>：当前主力为外部 <code>AReaL-v2</code>（SGLang 多模态异步推理 + FSDP / Megatron 训练），天然适合把“极快的 1-turn 离线 RLVR”与“较慢的多轮仿真 rollout”混合异步调度，最大化 H800 利用率。</li>
 </ul>
 
 <div class="table-wrap">
@@ -254,10 +254,10 @@ a{color:inherit}
 <tr><th>组件</th><th>路径</th><th>职责</th></tr>
 </thead>
 <tbody>
-<tr><td>轨道 A 离线环境</td><td><a href="../env_runtime/backends/offline_fineart.py"><code>env_runtime/backends/offline_fineart.py</code></a></td><td>单轮 FineART 确定性运动学/数值/安全/进度评估与行转换</td></tr>
-<tr><td>轨道 A 验证器</td><td><a href="../env_runtime/verifier.py"><code>env_runtime/verifier.py</code></a></td><td><code>OfflineFineARTVerifier</code>（注册名 <code>offline_fineart</code>）</td></tr>
+<tr><td>轨道 A 离线环境</td><td><a href="../wmllm/env/offline_fineart.py"><code>wmllm/env/offline_fineart.py</code></a></td><td>单轮 FineART 确定性运动学/数值/安全/进度评估与行转换</td></tr>
+<tr><td>轨道 A 验证器</td><td><a href="../wmllm/reward/verifier.py"><code>wmllm/reward/verifier.py</code></a></td><td><code>OfflineFineARTVerifier</code>（注册名 <code>offline_fineart</code>）</td></tr>
 <tr><td>Manifest 导出</td><td><a href="../tools/data/export_fineart_rlvr_manifest.py"><code>tools/data/export_fineart_rlvr_manifest.py</code></a></td><td>从已验证 FineART 分片采样导出 train/val RLVR JSONL</td></tr>
-<tr><td>AReaL-v2 工作流</td><td><a href="../backends/areal/workflow_vlm.py"><code>backends/areal/workflow_vlm.py</code></a></td><td>SGLang Qwen-VL 多图 rollout + <code>InteractionWithTokenLogpReward</code> 导出</td></tr>
+<tr><td>AReaL-v2 工作流</td><td><a href="../wmllm/trainer/backends/areal/workflow_vlm.py"><code>wmllm/trainer/backends/areal/workflow_vlm.py</code></a></td><td>SGLang Qwen-VL 多图 rollout + <code>InteractionWithTokenLogpReward</code> 导出</td></tr>
 <tr><td>轨道 A 配方</td><td><a href="../configs/training/rl/fineart_rlvr_smoke.yaml"><code>configs/training/rl/fineart_rlvr_smoke.yaml</code></a></td><td>8×H800（4 卡 SGLang + 4 卡 FSDP）GRPO smoke 配方</td></tr>
 <tr><td>RL 启动入口</td><td><a href="../scripts/train/run_rl.sh"><code>scripts/train/run_rl.sh</code></a></td><td>单机 local / 多机 CCE Ray 统一启动器</td></tr>
 </tbody>

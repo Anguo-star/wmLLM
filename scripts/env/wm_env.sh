@@ -14,7 +14,7 @@ wm_apply_recipe_runtime() {
     done
     [[ -n $recipe ]] || return 0
 
-    resolved=$(python3 "$WM_ROOT/trainer/trainer_sft.py" --recipe-runtime "$@") || return
+    resolved=$(python3 "$WM_ROOT/wmllm/trainer/sft.py" --recipe-runtime "$@") || return
     mapfile -t settings <<< "$resolved"
     export WM_SWIFT_PROFILE="${WM_SWIFT_PROFILE:-${settings[0]}}"
     if [[ -n ${settings[1]:-} ]]; then export SWIFT_DIR="${settings[1]}"; fi
@@ -89,6 +89,7 @@ wm_prepare_fp8_gdn_overlay() {
 }
 
 export WM_RUNTIME_PROFILE="${WM_RUNTIME_PROFILE:-swift}"
+_WM_EXPLICIT_VENV=${WM_VENV:+1}
 if [[ $WM_RUNTIME_PROFILE == areal ]]; then
     export WM_VENV="${WM_VENV:-$WM_RUNTIME/envs/areal-py312}"
     export AREAL_DIR="${AREAL_DIR:-$WM_AG_DATA/code/AReaL-v2}"
@@ -125,6 +126,117 @@ export TILELANG_CACHE_DIR="${TILELANG_CACHE_DIR:-/tmp/wm-tilelang-${UID}}"
 export TORCH_EXTENSIONS_DIR="${TORCH_EXTENSIONS_DIR:-/tmp/wm-torch-extensions-${UID}}"
 export TOKENIZERS_PARALLELISM=false
 
+wm_stage_areal_local() {
+    # Stage areal-py312 + managed CPython onto node-local NVMe to avoid SFS Turbo
+    # metadata latency during multi-process SGLang/FSDP/Ray Python imports.
+    local mode="${WM_LOCAL_ENV_CACHE:-auto}"
+    [[ "$mode" != "0" && "$mode" != "false" && "$mode" != "off" ]] || return 0
+    [[ -z "${_WM_EXPLICIT_VENV:-}" ]] || return 0
+    [[ "${WM_RUNTIME_PROFILE:-}" == "areal" ]] || return 0
+
+    local shared_venv="$WM_RUNTIME/envs/areal-py312"
+    local bundle="$WM_RUNTIME/overlays/areal-py312.tar"
+    local bundle_stamp="$WM_RUNTIME/overlays/areal-py312.stamp"
+    [[ -f "$shared_venv/.wm-ready" ]] || return 0
+
+    # In auto mode, stage only when a fast single-file bundle exists (or mode=1).
+    if [[ "$mode" == "auto" && ! -s "$bundle" ]]; then
+        return 0
+    fi
+
+    local cache_base="${WM_LOCAL_ENV_ROOT:-${TMPDIR:-/tmp}/wm-local-runtime-${UID}}"
+    local local_root="$cache_base/areal-py312"
+    local local_venv="$local_root/envs/areal-py312"
+    local expected_stamp
+    if [[ -s "$bundle_stamp" ]]; then
+        expected_stamp=$(<"$bundle_stamp")
+    else
+        expected_stamp=$(<"$shared_venv/.wm-ready")
+    fi
+
+    # Fast cache hit path (0.01s)
+    if [[ -f "$local_root/.wm-local-stamp" && "$(<"$local_root/.wm-local-stamp")" == "$expected_stamp" && -x "$local_venv/bin/python" ]]; then
+        export WM_VENV="$local_venv"
+        export VIRTUAL_ENV="$local_venv"
+        export PATH="$local_venv/bin:$PATH"
+        return 0
+    fi
+
+    # Require at least 25 GiB free on local cache filesystem before staging.
+    mkdir -p -- "$cache_base" 2>/dev/null || return 0
+    local avail_kb
+    avail_kb=$(df -Pk "$cache_base" 2>/dev/null | awk 'NR==2 {print $4}')
+    if [[ -z "$avail_kb" || "$avail_kb" -lt 26214400 ]]; then
+        printf '[wm-env] Local cache %s has <25 GiB free; using shared venv %s\n' "$cache_base" "$shared_venv" >&2
+        return 0
+    fi
+
+    (
+        flock 9 || exit 1
+        if [[ -f "$local_root/.wm-local-stamp" && "$(<"$local_root/.wm-local-stamp")" == "$expected_stamp" && -x "$local_venv/bin/python" ]]; then
+            exit 0
+        fi
+        local unpack
+        unpack=$(mktemp -d -- "$cache_base/.stage-areal.XXXXXX") || exit 1
+        trap 'rm -rf -- "$unpack"' EXIT
+
+        if [[ -s "$bundle" ]]; then
+            printf '[wm-env] Staging local NVMe areal-py312 from %s -> %s ...\n' "$bundle" "$local_root" >&2
+            tar -xf "$bundle" -C "$unpack" || exit 1
+        else
+            printf '[wm-env] Staging local NVMe areal-py312 directly from %s -> %s ...\n' "$WM_RUNTIME" "$local_root" >&2
+            local py_target py_name
+            py_target=$(readlink -f -- "$shared_venv/bin/python")
+            py_name=$(basename -- "$(dirname -- "$(dirname -- "$py_target")")")
+            tar -C "$WM_RUNTIME" -cf - "python/$py_name" "envs/areal-py312" | tar -C "$unpack" -xf - || exit 1
+        fi
+
+        local staged_venv="$unpack/envs/areal-py312"
+        local py_dir
+        py_dir=$(find "$unpack/python" -mindepth 1 -maxdepth 1 -type d | head -n 1)
+        [[ -n "$py_dir" && -d "$staged_venv/bin" ]] || exit 1
+        local py_rel="${py_dir#"$unpack/"}"
+        local final_py_home="$local_root/$py_rel/bin"
+        local final_py_bin="$final_py_home/python3.12"
+        [[ -x "$py_dir/bin/python3.12" ]] || final_py_bin="$final_py_home/python3"
+
+        # Relocate python symlink, pyvenv.cfg, and console script shebangs to local NVMe.
+        ln -snf "$final_py_bin" "$staged_venv/bin/python"
+        ln -snf python "$staged_venv/bin/python3"
+        ln -snf python "$staged_venv/bin/python3.12"
+        if [[ -f "$staged_venv/pyvenv.cfg" ]]; then
+            sed -i "s|^home = .*|home = $final_py_home|" "$staged_venv/pyvenv.cfg"
+        fi
+        local old_venv_prefix="$shared_venv"
+        local f first_line
+        for f in "$staged_venv/bin"/*; do
+            [[ -f "$f" && ! -L "$f" ]] || continue
+            IFS= read -r first_line < "$f" || true
+            case "$first_line" in
+                "#!"*"/areal-py312/bin/python"*)
+                    sed -i "1s|^#!.*|#!$local_venv/bin/python|" "$f"
+                    ;;
+            esac
+        done
+        if [[ -f "$staged_venv/bin/activate" ]]; then
+            sed -i "s|VIRTUAL_ENV=.*|VIRTUAL_ENV='$local_venv'|g" "$staged_venv/bin/activate"
+        fi
+        printf '%s\n' "$expected_stamp" > "$unpack/.wm-local-stamp"
+        rm -rf -- "$local_root"
+        mv -T -- "$unpack" "$local_root"
+        trap - EXIT
+    ) 9>"$cache_base/.areal-stage.lock" || {
+        printf '[wm-env] Local staging failed; falling back to shared venv %s\n' "$shared_venv" >&2
+        return 0
+    }
+
+    if [[ -x "$local_venv/bin/python" ]]; then
+        export WM_VENV="$local_venv"
+        export VIRTUAL_ENV="$local_venv"
+        export PATH="$local_venv/bin:$PATH"
+    fi
+}
+
 wm_set_cuda_library_path() {
     local site_packages path preferred
     local -a library_paths=() inherited_paths=()
@@ -149,7 +261,7 @@ wm_set_cuda_library_path() {
 if [[ $WM_RUNTIME_PROFILE == areal ]]; then
     export PYTHONPATH="$WM_ROOT:$AREAL_DIR${PYTHONPATH:+:$PYTHONPATH}"
 else
-    export PYTHONPATH="$SWIFT_DIR${WM_SWIFT_OVERLAY:+:$WM_SWIFT_OVERLAY}${PYTHONPATH:+:$PYTHONPATH}"
+    export PYTHONPATH="$WM_ROOT:$SWIFT_DIR${WM_SWIFT_OVERLAY:+:$WM_SWIFT_OVERLAY}${PYTHONPATH:+:$PYTHONPATH}"
 fi
 export PATH="$WM_RUNTIME/bin:$PATH"
 if [[ -x "$WM_VENV/bin/python" ]]; then

@@ -5,8 +5,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from dataset import FineARTFastDataset
-from dataset.fineart_fast import render_fast_system
+from wmllm.dataset import FineARTFastDataset
+from wmllm.dataset.fineart_fast import render_fast_system
 
 FAST_EXAMPLES = Path(__file__).resolve().parents[1] / "examples/fineart/fast"
 V2_SAMPLE = FAST_EXAMPLES / "ee_gripper_candidate_v2.jsonl"
@@ -143,7 +143,7 @@ def test_reads_centimeters_with_consistent_prompt_state_and_labels(tmp_path, ind
 def test_swift_sample_limit_applies_across_all_shards(tmp_path, monkeypatch, records):
     datasets = pytest.importorskip("datasets")
     pytest.importorskip("swift")
-    from backends.swift import dataset_fineart as swift_fineart
+    from wmllm.trainer.backends.swift import dataset_fineart as swift_fineart
 
     shards = []
     for number in range(3):
@@ -171,7 +171,7 @@ def test_swift_blends_fineart_honey_and_jsonl(tmp_path, monkeypatch, records):
     arrow = pytest.importorskip("pyarrow")
     parquet = pytest.importorskip("pyarrow.parquet")
     pytest.importorskip("swift")
-    from backends.swift import dataset_fineart as swift_fineart, dataset_honeydata as swift_honeydata  # noqa: F401
+    from wmllm.trainer.backends.swift import dataset_fineart as swift_fineart, dataset_honeydata as swift_honeydata  # noqa: F401
     from swift.dataset import load_dataset
 
     fineart = tmp_path / "fineart.jsonl"
@@ -200,7 +200,7 @@ def test_swift_blends_fineart_honey_and_jsonl(tmp_path, monkeypatch, records):
         {"role": "user", "content": "Say hello."}, {"role": "assistant", "content": "Hello."},
     ]}) + "\n")
     monkeypatch.setenv("WM_SWIFT_PREPARED_FILES", json.dumps([str(extra)]))
-    from backends.swift import dataset_prepared as swift_prepared  # noqa: F401
+    from wmllm.trainer.backends.swift import dataset_prepared as swift_prepared  # noqa: F401
 
     dataset, _ = load_dataset(["fineart_train#1", "honey_vqa#1", str(extra)],
                               shuffle=False, num_proc=1, load_from_cache_file=False)
