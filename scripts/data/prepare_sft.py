@@ -43,7 +43,7 @@ def main(argv):
     env.pop("WM_DATASET_SPECS", None)
     dataset_arguments(sources, recipe, env, root, set())
     if "WM_DATASET_SPECS" not in env:
-        raise SystemExit("Expected registered sources in datasets.train or datasets.val.")
+        raise SystemExit("Expected registered sources in datasets.train or datasets.validation.")
     workers = int(env.get("DATASET_NUM_PROC") or recipe.get("dataset_num_proc", 1))
     if workers < 1:
         raise SystemExit("dataset_num_proc must be positive")

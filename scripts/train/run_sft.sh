@@ -20,11 +20,11 @@ main() {
 
     while (( $# )); do
         case "$1" in
-            --CODE_DIR=*|--DATA_DIR=*|--WM_RUNTIME=*|--WM_VENV=*|--SWIFT_DIR=*)
+            --CODE_DIR=*|--DATA_DIR=*|--MODELS_DIR=*|--RUNTIME_DIR=*|--WM_RUNTIME=*|--WM_VENV=*|--SWIFT_DIR=*)
                 [[ -n ${1#*=} ]] || fail "Missing path for ${1%%=*}"
                 export "${1#--}"
                 ;;
-            --CODE_DIR|--DATA_DIR|--WM_RUNTIME|--WM_VENV|--SWIFT_DIR)
+            --CODE_DIR|--DATA_DIR|--MODELS_DIR|--RUNTIME_DIR|--WM_RUNTIME|--WM_VENV|--SWIFT_DIR)
                 (( $# > 1 )) && [[ -n $2 && $2 != --* ]] || fail "Missing path for $1"
                 export "${1#--}=$2"
                 shift
@@ -244,7 +244,7 @@ TRAINER selects wmllm/trainer/<name>.py (default: sft; trainer_sft is accepted a
 WM_RUN_SHELL_SCRIPT selects an explicit shell task.
 work_dir defaults to the caller's working directory.
 
-CODE_DIR / DATA_DIR / WM_RUNTIME / WM_VENV / SWIFT_DIR may override paths.
+CODE_DIR / DATA_DIR / MODELS_DIR / RUNTIME_DIR / WM_VENV / SWIFT_DIR may override paths.
 WM_NETWORK_PROFILE selects auto, cloud, or default. WM_SOCKET_IFNAME selects an interface.
 Distributed settings use CCE topology or explicit NNODES, NODE_RANK, MASTER_ADDR,
 MASTER_PORT and NPROC_PER_NODE. NPROC_PER_NODE defaults to 1 locally.

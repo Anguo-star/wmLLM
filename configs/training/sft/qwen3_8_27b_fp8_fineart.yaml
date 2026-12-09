@@ -4,24 +4,26 @@ ENV:
   TRAIN_PRECISION: fp8
   MODEL_PARALLEL_ORDER: tp_cp_ep_pp_dp  # Keep one model replica on each 8-GPU node.
   TORCHDYNAMO_DISABLE: 1  # Work around the Qwen GDN + Transformer Engine trace error.
-  HF_DATASETS_CACHE: ${WM_RUNTIME}/cache/hf_datasets/qwen3_8_27b_fp8_fineart
+  HF_DATASETS_CACHE: ${RUNTIME_DIR}/cache/hf_datasets/qwen3_8_27b_fp8_fineart
   LOG_BACKEND: [swanlab]
   SWANLAB_MODE: online  # Use offline to store metrics locally.
 
-model: ${WM_AG_DATA}/models/Qwen/Qwen3.8-27B
-output_dir: ${WM_RUNTIME}/outputs/qwen3_8_27b_fp8_fineart
+model: ${MODELS_DIR}/Qwen/Qwen3.8-27B
+output_dir: ${RUNTIME_DIR}/outputs/qwen3_8_27b_fp8_fineart
 
 streaming: true  # 训练时按需读取数据
 datasets:
   train:
     - name: fineart_fast
-      path: ${DATA_DIR}/processed/llm_wm/fineart_file_groups_7
+      split: train
+      path: ${DATA_DIR}/processed/llm_wm/fineart_fast
       options:
         position_unit: cm
         allow_null_progress: true
-  val:
+  validation:
     - name: fineart_fast
-      path: ${DATA_DIR}/processed/llm_wm/fineart_file_groups_7
+      split: test
+      path: ${DATA_DIR}/processed/llm_wm/fineart_fast
       samples: 960
       options:
         position_unit: cm

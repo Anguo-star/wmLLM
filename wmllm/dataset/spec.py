@@ -65,12 +65,12 @@ class DatasetSpec:
 def _parse_entry(
     raw: Any,
     *,
-    default_split: str,
+    section: str,
     index: int,
     env: dict[str, str],
     seed: int,
 ) -> dict[str, Any]:
-    label = f"datasets.{default_split}[{index}]"
+    label = f"datasets.{section}[{index}]"
     if not isinstance(raw, dict):
         raise ValueError(f"{label} must be a mapping with 'name' and 'path'")
     unknown = set(raw) - _ENTRY_KEYS
@@ -89,7 +89,7 @@ def _parse_entry(
         raise ValueError(f"{label} ({name}) is missing a non-empty 'path'")
     expanded_path = expand_vars(raw_path.strip(), env)
 
-    split = raw.get("split", default_split)
+    split = raw.get("split", "train")
     if not isinstance(split, str) or not split.strip():
         raise ValueError(f"{label} ({name}) 'split' must be a non-empty string")
     split = split.strip()
@@ -142,6 +142,8 @@ def _apply_cli_overrides(
 
     def select_targets(selector: str) -> list[dict[str, Any]]:
         strict = is_strict(selector)
+        if selector == "validation" or selector.startswith("validation."):
+            selector = "val" + selector[len("validation"):]
         if selector == "*":
             return [*entries["train"], *entries["val"]]
         if selector in {"train", "val"}:
@@ -230,26 +232,28 @@ def parse_datasets_config(
 ) -> tuple[list[DatasetSpec], list[DatasetSpec], list[float] | None]:
     """Parse and validate a recipe ``datasets`` block into normalized specs."""
     if not isinstance(datasets_cfg, dict):
-        raise ValueError("Recipe must define a datasets mapping with 'train' (and optional 'val')")
-    unknown_sections = set(datasets_cfg) - {"train", "val"}
+        raise ValueError("Recipe must define a datasets mapping with 'train' (and optional 'validation')")
+    if "validation" in datasets_cfg and "val" in datasets_cfg:
+        raise ValueError("Specify only one of datasets.validation and its legacy alias datasets.val")
+    unknown_sections = set(datasets_cfg) - {"train", "validation", "val"}
     if unknown_sections:
         raise ValueError(
-            f"datasets has unsupported keys {sorted(unknown_sections)}; only 'train' and 'val' are allowed"
+            f"datasets has unsupported keys {sorted(unknown_sections)}; expected 'train' and optional 'validation'"
         )
     raw_train = datasets_cfg.get("train")
     if not isinstance(raw_train, list) or not raw_train:
         raise ValueError("datasets.train must be a non-empty list of dataset mappings")
-    raw_val = datasets_cfg.get("val") or []
+    raw_val = datasets_cfg.get("validation", datasets_cfg.get("val", []))
     if not isinstance(raw_val, list):
-        raise ValueError("datasets.val must be a list of dataset mappings")
+        raise ValueError("datasets.validation must be a list of dataset mappings")
 
     entries = {
         "train": [
-            _parse_entry(item, default_split="train", index=idx, env=env, seed=seed)
+            _parse_entry(item, section="train", index=idx, env=env, seed=seed)
             for idx, item in enumerate(raw_train)
         ],
         "val": [
-            _parse_entry(item, default_split="val", index=idx, env=env, seed=seed)
+            _parse_entry(item, section="validation", index=idx, env=env, seed=seed)
             for idx, item in enumerate(raw_val)
         ],
     }

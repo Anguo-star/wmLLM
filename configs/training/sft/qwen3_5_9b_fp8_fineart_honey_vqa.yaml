@@ -10,24 +10,27 @@ ENV:
   LOG_BACKEND: [swanlab]
   SWANLAB_MODE: online
 
-model: ${WM_AG_DATA}/models/Qwen/Qwen3.5-9B
-output_dir: ${WM_RUNTIME}/outputs/qwen3_5_9b_fp8_fineart_honey_vqa
+model: ${MODELS_DIR}/Qwen/Qwen3.5-9B
+output_dir: ${RUNTIME_DIR}/outputs/qwen3_5_9b_fp8_fineart_honey_vqa
 
 streaming: true  # 训练时按需读取数据
 datasets:
   train:
     - name: fineart_fast
-      path: ${DATA_DIR}/processed/llm_wm/fineart_file_groups_7
+      split: train
+      path: ${DATA_DIR}/processed/llm_wm/fineart_fast
       weight: 0.8
       options:
         position_unit: cm
         allow_null_progress: true
     - name: honey_vqa
+      split: train
       path: ${DATA_DIR}/HoneyDataV2/Honey-Data-V2
       weight: 0.2
-  val:
+  validation:
     - name: fineart_fast
-      path: ${DATA_DIR}/processed/llm_wm/fineart_file_groups_7
+      split: test
+      path: ${DATA_DIR}/processed/llm_wm/fineart_fast
       samples: 960
       options:
         position_unit: cm

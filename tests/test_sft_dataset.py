@@ -318,3 +318,31 @@ def test_fineart_relocated_directory_resolves_without_path_map(tmp_path, records
     loaded = list(source.iter_records())
     assert len(loaded) == 1
     assert loaded[0]["images"] == [str(img_dir / f"{cam}.jpg") for cam in cams]
+
+
+@pytest.mark.parametrize("name,suffix", [("fineart_fast", ".jsonl"), ("chat_files", ".jsonl"), ("honey_vqa", ".parquet")])
+def test_local_dataset_split_layouts(tmp_path, name, suffix):
+    from wmllm.dataset.registry import get_dataset_class
+
+    def paths(root, split="train"):
+        return {Path(s[0]) for s in get_dataset_class(name)(root, split=split)._discover_shards()}
+
+    def make(relative):
+        path = tmp_path / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch()
+        return path
+
+    train = make("named/train/part" + suffix)
+    test = make("named/test/part" + suffix)
+    assert paths(tmp_path / "named") == {train}
+    assert paths(tmp_path / "named", "test") == {test}
+    assert paths(test.parent) == {test}
+    assert paths(test) == {test}
+    with pytest.raises(ValueError, match="Available"):
+        paths(tmp_path / "named", "validation")
+    flat = make("unsplit/part" + suffix)
+    assert paths(flat.parent, "test") == {flat}
+    make("shards/data/train-00000" + suffix)
+    named_test = make("shards/data/test-00000" + suffix)
+    assert paths(tmp_path / "shards", "test") == {named_test}

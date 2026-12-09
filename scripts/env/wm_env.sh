@@ -9,7 +9,9 @@ wm_code_path() {
 }
 export WM_AG_DATA="$(wm_code_path "${WM_AG_DATA:-../..}")"
 export DATA_DIR="$(wm_code_path "${DATA_DIR:-$WM_AG_DATA/data}")"
-export WM_RUNTIME="$(wm_code_path "${WM_RUNTIME:-$WM_AG_DATA/wm_runtime}")"
+export MODELS_DIR="$(wm_code_path "${MODELS_DIR:-$WM_AG_DATA/models}")"
+export RUNTIME_DIR="$(wm_code_path "${RUNTIME_DIR:-${WM_RUNTIME:-$WM_AG_DATA/wm_runtime}}")"
+export WM_RUNTIME="$RUNTIME_DIR"
 
 # An explicit FineART recipe can select the backend before activating its venv.
 wm_apply_recipe_runtime() {

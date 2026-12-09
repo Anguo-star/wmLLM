@@ -34,7 +34,7 @@ YAML 中的 `logging_interval`、`eval_interval`、`save_interval` 以优化步�
 
 ## 准备 SFT 数据
 
-在仓库根目录用训练环境的 Python 执行。脚本读取同一份训练 YAML，按其中的 train、val 和采样设置生成 Arrow。每行保存对话 `messages` 和图片路径或字节 `images`。这一步只准备数据。
+在仓库根目录用训练环境的 Python 执行。脚本读取同一份训练 YAML，按其中的 train、validation 和采样设置生成 Arrow。每行保存对话 `messages` 和图片路径或字节 `images`。这一步只准备数据。
 
 ```bash
 python scripts/data/prepare_sft.py --TRAIN_CONFIG=configs/training/sft/qwen3_5_9b_fp8_fineart_honey_vqa.yaml
@@ -42,10 +42,12 @@ python scripts/data/prepare_sft.py --TRAIN_CONFIG=configs/training/sft/qwen3_5_9
 
 | 设置 | 含义 |
 | --- | --- |
-| `--TRAIN_CONFIG` | 必填。选择 SFT 配方，数据源路径在 YAML 的 `datasets.train` 和 `datasets.val` 中。 |
+| `--TRAIN_CONFIG` | 必填。选择 SFT 配方，数据源路径在 YAML 的 `datasets.train` 和 `datasets.validation` 中。 |
 | `dataset_num_proc` | 每个全量数据源的构建进程数，可用 `--DATASET_NUM_PROC=8` 覆盖。按输入分片并行，有样本数上限的 split 使用单进程。 |
 | `ENV.prepared_data_dir` | 共享产物父目录，默认 `${DATA_DIR}/processed/llm_wm/sft_arrow`。训练和预处理使用同一路径。 |
 | `ENV.rebuild_dataset` | 默认 `false`，复用匹配且已完成的快照，缺失时构建。`true` 要求重建。 |
+
+条目省略 `split` 时默认读 `train`，包括 validation 段中的条目。数据集父目录按 train、validation 或 test 子目录或标准分片文件名读取。直接指定某个 split 目录、单文件或未切分目录时，读取其中全部匹配的数据文件。FineART 配方的 validation 段指定 `split: test`，从 `fineart_fast/test/` 读取留出数据。
 
 每个数据源完成后打印 `Ready: train/<数据集标识>, <行数> rows`。新建快照可以在 `<prepared_data_dir>/<数据源>/<split>/<指纹>/` 下打开，目录包含 Arrow 分片和 `dataset_info.json`。随后用同一配方运行 `bash scripts/train/run_sft.sh --TRAIN_CONFIG=<配方路径>`。
 

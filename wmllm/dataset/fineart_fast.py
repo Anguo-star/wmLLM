@@ -8,6 +8,7 @@ from itertools import islice
 from pathlib import Path
 from typing import Any, NamedTuple
 
+from .split_files import split_files, stream_rows
 from .registry import BaseDatasetSource, register_dataset_class
 
 CAMERAS = (
@@ -403,49 +404,38 @@ def _read_fineart_index_shards(index_path: Path) -> list[tuple[str, int, int]]:
 def read_fineart_shards(
     dataset_path: Path,
     *,
-    validation: bool = False,
-    val_group: int | None = None,
+    split: str = "train",
 ) -> list[tuple[str, int, int]]:
-    """Discover verified FineART JSONL shards from a groups dir, batch dir, index.json, or .jsonl."""
-    root = dataset_path.expanduser().resolve()
-    if root.is_file():
-        if root.name == "index.json":
-            shards = _read_fineart_index_shards(root)
-        elif root.suffix.lower() == ".jsonl":
-            prompt = root.with_name("system_prompt.txt")
-            pmtime = prompt.stat().st_mtime_ns if prompt.is_file() else 0
-            shards = [(str(root), root.stat().st_mtime_ns, pmtime)]
-        else:
-            raise ValueError(f"Unsupported FineART file {root}; expected index.json or *.jsonl")
-    elif (root / "groups.json").is_file():
-        groups = json.loads((root / "groups.json").read_text(encoding="utf-8")).get("groups") or []
-        if not groups:
-            raise ValueError(f"No FineART groups in {root}")
-        resolved_val = groups[-1]["group"] if val_group is None else int(val_group)
-        if resolved_val not in {g["group"] for g in groups}:
-            raise ValueError(f"Validation group {resolved_val} is absent from {root}")
+    """Read explicit files, indexed processing outputs, or standard split directories."""
+    root = dataset_path.expanduser().absolute()
+    if root.is_file() and root.name == "index.json":
+        return _read_fineart_index_shards(root.resolve())
+    if root.is_file() and root.suffix.lower() != ".jsonl":
+        raise ValueError(f"Unsupported FineART file {root}")
+    if (root / "groups.json").is_file():
+        # A processing group is a storage unit. It has no train/evaluation meaning.
         shards = []
-        for group in groups:
-            number = group["group"]
-            if (number == resolved_val) != validation:
-                continue
-            index = root / "runs" / f"group-{number}" / "fast" / "index.json"
-            manifest = json.loads(index.read_text(encoding="utf-8"))
-            if manifest.get("unfinished") or len(manifest.get("files", {})) != group["files"]:
+        for group in json.loads((root / "groups.json").read_bytes())["groups"]:
+            index = root / "runs" / f"group-{group['group']}" / "fast" / "index.json"
+            if len(json.loads(index.read_bytes())["files"]) != group["files"]:
                 raise ValueError(f"Incomplete FineART index {index}")
             shards.extend(_read_fineart_index_shards(index))
-    elif (root / "fast" / "index.json").is_file():
-        shards = _read_fineart_index_shards(root / "fast" / "index.json")
+    elif (root / "fast/index.json").is_file():
+        shards = _read_fineart_index_shards(root / "fast/index.json")
     elif (root / "index.json").is_file():
         shards = _read_fineart_index_shards(root / "index.json")
     else:
-        raise ValueError(
-            f"FineART path {root} does not contain groups.json, fast/index.json, or index.json"
-        )
+        shards = []
+        for path in split_files(root, split, (".jsonl",)):
+            prompt = path.with_name("system_prompt.txt")
+            if not prompt.is_file() and len(path.parents) >= 3:
+                prompt = path.parents[2] / "system_prompt.txt"
+            shards.append((str(path), path.stat().st_mtime_ns,
+                           prompt.stat().st_mtime_ns if prompt.is_file() else 0))
 
     if not shards:
         raise ValueError(
-            f"FineART {'validation' if validation else 'training'} split has no rows in {root}"
+            f"FineART split {split!r} has no rows in {root}"
         )
     return shards
 
@@ -474,20 +464,17 @@ def iter_fineart_fast_records(
             position_unit=position_unit,
             map_path=partial(resolve_fineart_local_path, anchor_dir=shard_path.parent),
         )
-        with shard_path.open("r", encoding="utf-8") as stream:
-            records: Iterator[dict[str, Any]] = (
-                json.loads(line) for line in stream if line.strip()
-            )
-            if not allow_null_progress:
-                records = (row for row in records if _has_progress(row["messages"]))
+        records = stream_rows(shard_path)
+        if not allow_null_progress:
+            records = (row for row in records if _has_progress(row["messages"]))
+        if remaining is not None:
+            pending_shards = len(shards) - offset
+            per_shard = max(1, (remaining + pending_shards - 1) // pending_shards)
+            records = islice(records, per_shard)
+        for record in records:
+            yield renderer.render(record)
             if remaining is not None:
-                pending_shards = len(shards) - offset
-                per_shard = max(1, (remaining + pending_shards - 1) // pending_shards)
-                records = islice(records, per_shard)
-            for record in records:
-                yield renderer.render(record)
-                if remaining is not None:
-                    remaining -= 1
+                remaining -= 1
 
 
 @register_dataset_class("fineart_fast")
@@ -502,19 +489,13 @@ class FineARTFastSource(BaseDatasetSource):
         seed: int = 42,
         position_unit: str | None = "cm",
         allow_null_progress: bool = True,
-        val_group: int | None = None,
     ) -> None:
         super().__init__(path, split=split, seed=seed)
         _validate_position_unit(position_unit)
         if split not in {"train", "val", "validation", "test"}:
-            raise ValueError(f"Unsupported FineART split {split!r}; expected 'train' or 'val'")
+            raise ValueError(f"Unsupported FineART split {split!r}; expected train, validation, or test")
         self.position_unit = position_unit
         self.allow_null_progress = bool(allow_null_progress)
-        self.val_group = None if val_group is None else int(val_group)
-
-    @property
-    def is_validation(self) -> bool:
-        return self.split in {"val", "validation", "test"}
 
     def validate(self) -> None:
         root = self.path.expanduser()
@@ -531,24 +512,9 @@ class FineARTFastSource(BaseDatasetSource):
             if root.stat().st_size == 0:
                 raise ValueError(f"Dataset 'fineart_fast' file is empty: {root}")
             return
-        candidates = (
-            root / "groups.json",
-            root / "fast" / "index.json",
-            root / "index.json",
-        )
-        found = next((c for c in candidates if c.is_file()), None)
-        if found is None or found.stat().st_size == 0:
-            raise FileNotFoundError(
-                f"Dataset 'fineart_fast' directory {root} is missing a non-empty "
-                "groups.json or fast/index.json"
-            )
 
     def _discover_shards(self) -> list[tuple[str, int, int]]:
-        return read_fineart_shards(
-            self.path,
-            validation=self.is_validation,
-            val_group=self.val_group,
-        )
+        return read_fineart_shards(self.path, split=self.split)
 
     def generator_and_kwargs(
         self, limit: int | None = None

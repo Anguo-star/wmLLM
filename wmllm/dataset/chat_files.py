@@ -2,30 +2,14 @@
 
 from __future__ import annotations
 
-import json
-import os
 from collections.abc import Callable, Iterator
 from itertools import islice
 from pathlib import Path
 from typing import Any
 
 from .honey_vqa import _resolve_images
+from .split_files import split_files, stream_rows
 from .registry import BaseDatasetSource, register_dataset_class
-
-
-def _read_file_rows(path: Path) -> Iterator[dict[str, Any]]:
-    if path.suffix.lower() == ".parquet":
-        import pyarrow.parquet as pq
-
-        parquet = pq.ParquetFile(path)
-        columns = ["messages", "images"] if "images" in parquet.schema_arrow.names else ["messages"]
-        for batch in parquet.iter_batches(batch_size=16, columns=columns):
-            yield from batch.to_pylist()
-    else:
-        with path.open("r", encoding="utf-8") as stream:
-            for line in stream:
-                if line.strip():
-                    yield json.loads(line)
 
 
 def iter_chat_file_records(
@@ -35,7 +19,7 @@ def iter_chat_file_records(
     def _all_rows() -> Iterator[dict[str, Any]]:
         for filename, _ in shards:
             p = Path(filename)
-            for row in _read_file_rows(p):
+            for row in stream_rows(p):
                 yield {
                     "messages": row["messages"],
                     "images": _resolve_images(row.get("images"), p.parent),
@@ -62,18 +46,8 @@ class ChatFilesSource(BaseDatasetSource):
                 raise ValueError(f"Dataset 'chat_files' file is empty: {p}")
 
     def _discover_shards(self) -> list[tuple[str, int]]:
-        p = self.path.expanduser().resolve()
-        if p.is_file():
-            return [(str(p), p.stat().st_mtime_ns)]
-        files: list[Path] = []
-        for dirpath, dirnames, filenames in os.walk(p):
-            dirnames[:] = sorted(d for d in dirnames if not d.startswith("."))
-            for fname in sorted(filenames):
-                if not fname.startswith(".") and Path(fname).suffix.lower() in {".jsonl", ".parquet"}:
-                    files.append(Path(dirpath) / fname)
-        if not files:
-            raise ValueError(f"No .jsonl or .parquet files found in {p}")
-        return [(str(f), f.stat().st_mtime_ns) for f in files]
+        files = split_files(self.path, self.split, (".jsonl", ".parquet"))
+        return [(str(p), p.stat().st_mtime_ns) for p in files]
 
     def generator_and_kwargs(
         self, limit: int | None = None

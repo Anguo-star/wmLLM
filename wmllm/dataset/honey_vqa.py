@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-import fnmatch
-import os
 import random
 from collections.abc import Callable, Iterator
 from itertools import islice
 from pathlib import Path
 from typing import Any
 
+from .split_files import split_files, stream_rows
 from .registry import BaseDatasetSource, register_dataset_class
 
 _ROLE_MAP = {
@@ -67,19 +66,16 @@ def _resolve_images(raw_images: Any, base_dir: Path) -> list[Any]:
 
 
 def iter_honey_vqa_records(shards: list[tuple[str, int]] | tuple[tuple[str, int], ...], limit: int | None) -> Iterator[dict[str, Any]]:
-    import pyarrow.parquet as pq
-
     def _dialogues() -> Iterator[dict[str, Any]]:
         for filename, _ in shards:
             shard = Path(filename)
-            for batch in pq.ParquetFile(shard).iter_batches(batch_size=16, columns=["data", "images"]):
-                for row in batch.to_pylist():
-                    images = _resolve_images(row.get("images"), shard.parent)
-                    for dialogue in row.get("data") or []:
-                        raw_msgs = dialogue.get("messages") if isinstance(dialogue, dict) else None
-                        messages = _normalize_messages(raw_msgs)
-                        if messages is not None:
-                            yield {"messages": messages, "images": images}
+            for row in stream_rows(shard, columns=["data", "images"], batch_size=16):
+                images = _resolve_images(row.get("images"), shard.parent)
+                for dialogue in row.get("data") or []:
+                    raw_msgs = dialogue.get("messages") if isinstance(dialogue, dict) else None
+                    messages = _normalize_messages(raw_msgs)
+                    if messages is not None:
+                        yield {"messages": messages, "images": images}
 
     yield from islice(_dialogues(), limit)
 
@@ -97,7 +93,7 @@ class HoneyVQASource(BaseDatasetSource):
         pattern: str | None = None,
     ) -> None:
         super().__init__(path, split=split, seed=seed)
-        self.pattern = pattern or ("val*.parquet" if split in {"val", "validation", "test"} else "train*.parquet")
+        self.pattern = pattern
 
     def validate(self) -> None:
         resolved = self.path.expanduser()
@@ -110,18 +106,23 @@ class HoneyVQASource(BaseDatasetSource):
             raise ValueError(f"Dataset 'honey_vqa' file must be .parquet, got {resolved}")
 
     def _discover_shards(self) -> list[tuple[str, int]]:
-        root = self.path.expanduser().resolve()
-        if root.is_file():
-            return [(str(root), root.stat().st_mtime_ns)]
-        matched: list[Path] = []
-        for dirpath, dirnames, filenames in os.walk(root):
-            dirnames[:] = sorted(d for d in dirnames if not d.startswith("."))
-            for fname in sorted(filenames):
-                if not fname.startswith(".") and fnmatch.fnmatch(fname, self.pattern):
-                    matched.append(Path(dirpath) / fname)
-        if not matched:
-            raise ValueError(f"No Parquet files matching {self.pattern!r} found in {root}")
-        return [(str(p), p.stat().st_mtime_ns) for p in matched]
+        root = self.path.expanduser().absolute()
+        patterns = []
+        if (root / "README.md").is_file() and root.name not in {"train", "test", "val", "validation"}:
+            from datasets.data_files import sanitize_patterns
+            from datasets.utils.metadata import MetadataConfigs
+            from huggingface_hub import DatasetCard
+
+            configs = MetadataConfigs.from_dataset_card_data(DatasetCard.load(root / "README.md").data)
+            for config in configs.values():
+                if "data_files" in config:
+                    declared = sanitize_patterns(config["data_files"])
+                    requested = "validation" if self.split == "val" else self.split
+                    patterns.extend(declared.get(requested, []))
+            if configs and all("data_files" in c for c in configs.values()) and not patterns:
+                raise ValueError(f"No {self.split!r} split declared in {root}/README.md")
+        files = split_files(root, self.split, (".parquet",), self.pattern, patterns=patterns or None)
+        return [(str(p), p.stat().st_mtime_ns) for p in files]
 
     def generator_and_kwargs(
         self, limit: int | None = None

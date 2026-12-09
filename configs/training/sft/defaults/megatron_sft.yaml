@@ -2,19 +2,21 @@
 ENV:
   TRAIN_BACKEND: megatron
 
-model: ${WM_AG_DATA}/models/Qwen3-VL-2B-Instruct
+model: ${MODELS_DIR}/Qwen3-VL-2B-Instruct
 
 streaming: true  # 训练时按需读取数据
 datasets:
   train:
     - name: fineart_fast
-      path: ${DATA_DIR}/processed/llm_wm/fineart_file_groups_7
+      split: train
+      path: ${DATA_DIR}/processed/llm_wm/fineart_fast
       options:
         position_unit: cm
         allow_null_progress: true
-  val:
+  validation:
     - name: fineart_fast
-      path: ${DATA_DIR}/processed/llm_wm/fineart_file_groups_7
+      split: test
+      path: ${DATA_DIR}/processed/llm_wm/fineart_fast
       samples: 128
       options:
         position_unit: cm

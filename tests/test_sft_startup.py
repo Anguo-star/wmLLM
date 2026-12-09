@@ -250,9 +250,13 @@ def test_training_preset_and_explicit_overrides(tmp_path):
     production_recipe = STARTUP.parents[2] / 'configs/training/sft/qwen3_8_27b_fp8_fineart.yaml'
     for recipe_path in production_recipe.parent.glob('qwen3_*_fp8*.yaml'):
         configured = yaml.safe_load(recipe_path.read_text())
-        assert configured['output_dir'] == f'${{WM_RUNTIME}}/outputs/{recipe_path.stem}'
+        assert configured['output_dir'] == f'${{RUNTIME_DIR}}/outputs/{recipe_path.stem}'
         assert 'datasets' in configured and 'train' in configured['datasets']
     production = argv(f'--TRAIN_CONFIG={production_recipe}', expected_order='tp_cp_ep_pp_dp')
+    explicit_default = tmp_path / 'default_loss.yaml'
+    baseline = yaml.safe_load(production_recipe.read_text())
+    explicit_default.write_text(yaml.safe_dump({**baseline, 'loss': 'default'}, sort_keys=False))
+    assert argv(f'--TRAIN_CONFIG={explicit_default}') == production
     parallel_plugin = str(STARTUP.parents[2] / 'wmllm/trainer/backends/swift/megatron_parallel.py')
     assert parallel_plugin in production
     report_index = production.index('--report_to')

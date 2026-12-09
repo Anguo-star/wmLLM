@@ -74,6 +74,8 @@ OVERRIDES = {
 SETTINGS = OVERRIDES.keys() | {
     "CODE_DIR",
     "DATA_DIR",
+    "MODELS_DIR",
+    "RUNTIME_DIR",
     "WM_RUNTIME",
     "MODEL_DIR",
     "SAVE_DIR",
@@ -207,7 +209,9 @@ def read_recipe(env, root):
     storage = (root / env.get("WM_AG_DATA", "../..")).resolve()
     env["WM_AG_DATA"] = str(storage)
     env["DATA_DIR"] = str((root / env.get("DATA_DIR", storage / "data")).resolve())
-    env["WM_RUNTIME"] = str((root / env.get("WM_RUNTIME", storage / "wm_runtime")).resolve())
+    env["MODELS_DIR"] = str((root / env.get("MODELS_DIR", storage / "models")).resolve())
+    runtime = env.get("RUNTIME_DIR") or env.get("WM_RUNTIME") or storage / "wm_runtime"
+    env["RUNTIME_DIR"] = env["WM_RUNTIME"] = str((root / runtime).resolve())
     recipe_path = env.get("TRAIN_CONFIG")
     if not recipe_path:
         backend, _ = training_mode(env)
@@ -236,6 +240,24 @@ def read_recipe(env, root):
         for key in configured_env
     ):
         fail(f"Expected an ENV mapping in training config {config}", 2)
+    losses = recipe.pop("loss", [])
+    if losses == "default":
+        losses = []
+    if not isinstance(losses, list):
+        fail("loss must be default or a list of {type, weight} entries", 2)
+    weight_keys = {"num_loss": "NUM_LOSS_WEIGHT"}
+    for term in losses:
+        if not isinstance(term, dict) or set(term) != {"type", "weight"}:
+            fail("Each loss entry must specify type and weight", 2)
+        kind, weight = term["type"], term["weight"]
+        if not isinstance(kind, str) or kind not in weight_keys:
+            fail(f"Unknown loss type {kind!r}. Supported: {', '.join(weight_keys)}", 2)
+        if isinstance(weight, bool) or not isinstance(weight, (int, float)) or not math.isfinite(weight) or weight < 0:
+            fail(f"Invalid weight for {kind}: expected a finite nonnegative number", 2)
+        key = weight_keys[kind]
+        if key in configured_env:
+            fail(f"Configure {kind} only once in the recipe", 2)
+        configured_env[key] = weight
     has_lower_ds = "datasets" in recipe
     has_upper_ds = "DATASETS" in recipe
     if has_lower_ds and has_upper_ds:
