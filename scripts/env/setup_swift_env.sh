@@ -139,8 +139,8 @@ if $relock || [[ ! -f "$requirements/$lock" ]]; then
         "${sync_options[@]}" --no-header --output-file "$requirements/$lock"
 fi
 "$uv" pip sync "$requirements/$lock" --python "$WM_VENV/bin/python" "${sync_options[@]}"
-# Editable installation registers the CLI and metadata while importing the working tree.
-"$uv" pip install --python "$WM_VENV/bin/python" --no-deps --no-build-isolation -e "$SWIFT_DIR"
+swift_pkg_spec="${SWIFT_DIR:-git+https://github.com/modelscope/ms-swift.git@7bbbe488b19f303c92ae62f60777e1d02eb893bd}"
+"$uv" pip install --python "$WM_VENV/bin/python" --no-deps --no-build-isolation --reinstall-package ms-swift "$swift_pkg_spec"
 "$WM_VENV/bin/python" "$WM_ROOT/scripts/env/fix_decord_wheel_tag.py"
 "$uv" pip check --python "$WM_VENV/bin/python"
 if [[ $profile == fp8 ]]; then

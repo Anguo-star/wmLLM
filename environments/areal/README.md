@@ -1,11 +1,11 @@
-# wmLLM 外接 AReaL-v2 运行环境
+# wmLLM 持久化 AReaL 运行环境
 
-本目录管理 `wmLLM` 的在线 RL 训练运行时，与 `environments/swift/` 彻底隔离，沿用同级源码外接模式（类似 `SWIFT_DIR -> code/ms-swift`）：
+本目录管理 `wmLLM` 的在线 RL 训练运行时，与 `environments/swift/` 彻底隔离，`areal` 及所有第三方依赖均按锁定版本以**非 editable 实体包**安装进 `site-packages`（运行时零外部源码目录依赖）：
 
 | 项目 | 约定 |
 | --- | --- |
-| 外部源码目录 | `code/AReaL-v2`（环境变量 `AREAL_DIR` 可覆盖，不复用旧版 `code/AReaL`） |
-| 锁定版本 / Commit | `v2.1.2` / `112f6643fcbcaabea0af3c28983488f277a758a8`（见 [pins.env](pins.env)） |
+| 锁定包版本 / Commit | `areal==2.1.2`（`inclusionAI/AReaL` @ `112f6643fcbcaabea0af3c28983488f277a758a8`，见 [pins.env](pins.env)） |
+| 安装方式 | 非 editable 实体包直接装入 `wm_runtime/envs/areal-py312/lib/python3.12/site-packages/areal`（无需本地保留源码目录；仅做框架源码联调时才可选导出 `AREAL_DIR`） |
 | 推理后端 | 默认 **SGLang**（原生启用 `AREAL_VLM_ALIGN_SGLANG=true` 对齐 Qwen3-VL / Qwen3.5 / Qwen3.8-27B 图像预处理） |
 | Python & 持久化 venv | CPython `3.12.14` → `wm_runtime/envs/areal-py312` |
 | 仿真器隔离 | 物理仿真器**禁止**装入本环境，必须通过 `wmllm/env/rpc/client.py` 独立解释器子进程运行 |

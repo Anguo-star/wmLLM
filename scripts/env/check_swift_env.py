@@ -30,10 +30,10 @@ def main():
     from transformers import Qwen3_5ForConditionalGeneration  # noqa: F401
     from swift.pipelines import sft_main  # noqa: F401
 
-    expected = Path(os.environ['SWIFT_DIR']).resolve()
-    source = Path(swift.__file__).resolve()
-    assert source.is_relative_to(expected), f'Wrong Swift import: {source}'
     assert Path(sys.prefix).resolve() == Path(os.environ['WM_VENV']).resolve()
+    expected = Path(os.environ['SWIFT_DIR']).resolve() if os.environ.get('SWIFT_DIR') else Path(sys.prefix).resolve()
+    source = Path(swift.__file__).resolve()
+    assert source.is_relative_to(expected), f'Wrong Swift import: {source} (expected under {expected})'
     report = {'python': sys.version, 'executable': sys.executable, 'swift_source': str(source),
               'versions': versions, 'cuda_runtime': torch.version.cuda,
               'visible_gpus': torch.cuda.device_count()}

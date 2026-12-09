@@ -1,0 +1,11 @@
+absl-py==2.5.1
+av==14.2.0
+etils==1.13.0
+fsspec==2026.9.0
+glfw==2.11.0
+importlib-resources==7.1.0
+mujoco==3.3.7
+pillow==9.2.0
+pyopengl==3.1.10
+typing-extensions==4.16.0
+zipp==4.1.2

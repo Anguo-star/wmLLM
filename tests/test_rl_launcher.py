@@ -114,7 +114,8 @@ def test_rl_launcher_dry_run_areal_and_secret_redaction(tmp_path: Path, capsys):
     assert "wm_max_turns=4" in out
     assert "actor.optimizer.lr=2e-6" in out
     assert "gconfig.n_samples=8" in out
-    assert "AReaL-v2" in out
+    assert '"AREAL_DIR"' not in out
+    assert '"areal_source": "package:areal==' in out
 
 
 def test_rl_launcher_recipe_runtime_and_reserved_backends(tmp_path: Path, capsys):

@@ -61,14 +61,17 @@ def main() -> int:
     import wmllm.trainer.backends.areal.workflow_vlm  # noqa: F401
 
     areal_source = Path(areal.__file__).resolve()
-    expected_areal = Path(os.environ["AREAL_DIR"]).resolve()
-    assert areal_source.is_relative_to(expected_areal), (
-        f"Expected areal import from {expected_areal}, got {areal_source}"
-    )
     if wm_venv := os.environ.get("WM_VENV"):
         assert Path(sys.prefix).resolve() == Path(wm_venv).resolve(), (
             f"Expected sys.prefix={wm_venv}, got {sys.prefix}"
         )
+    if explicit_areal := os.environ.get("AREAL_DIR"):
+        expected_areal = Path(explicit_areal).resolve()
+    else:
+        expected_areal = Path(sys.prefix).resolve()
+    assert areal_source.is_relative_to(expected_areal), (
+        f"Expected areal import from {expected_areal}, got {areal_source}"
+    )
 
     report: dict = {
         "python": sys.version,

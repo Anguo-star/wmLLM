@@ -59,7 +59,7 @@ bash scripts/run/run_task.sh \
 bash scripts/run/run_task.sh \
   --ENV=robotwin --TASKS=click_bell --BASE_URL=http://127.0.0.1:30000/v1 --MODEL_NAME=Qwen3.5-9B --MODE=lookahead
 ```
-> 若机器旁存在共享的 `../RoboTwin_lawam` 与 `../.lawam_runtime/sim_python.sh`（或 `../.envs/robotwin`），会自动识别无需配环境变量；也可手动导出 `ROBOTWIN_ROOT` 与 `ROBOTWIN_PY_EXECUTABLE`。
+> 默认自动从统一共享盘运行时 `$WM_RUNTIME/envs/robotwin/bin/sim_python.sh` 与 `$WM_RUNTIME/simulators/robotwin` 加载（由 `bash scripts/env/setup_robotwin_env.sh` 离线安装校验，不依赖外部同级源码目录）；也可通过 `ROBOTWIN_ROOT` 与 `ROBOTWIN_PY_EXECUTABLE` 自定义覆盖。
 
 ### 场景 B：跨机器连接真机边缘端或远程仿真服
 

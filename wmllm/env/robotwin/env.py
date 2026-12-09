@@ -13,25 +13,25 @@ _WM_ROOT = Path(__file__).resolve().parents[3]
 
 
 def discover_robotwin_runtime() -> tuple[str | None, str | None]:
-    """Resolve `(python_or_wrapper, robotwin_root)` from env vars or sibling workspace paths."""
+    """Resolve `(python_or_wrapper, robotwin_root)` from env vars or standardized `$WM_RUNTIME`."""
     py = os.environ.get("ROBOTWIN_PY_EXECUTABLE")
     root = os.environ.get("ROBOTWIN_ROOT")
-    code_parent = _WM_ROOT.parent
+    wm_ag_data = Path(os.environ.get("WM_AG_DATA") or _WM_ROOT.parent.parent).resolve()
+    wm_runtime = Path(os.environ.get("WM_RUNTIME") or (wm_ag_data / "wm_runtime")).resolve()
 
     if not root:
-        for candidate in (code_parent / "RoboTwin_lawam", code_parent / "RoboTwin"):
-            if candidate.is_dir():
-                root = str(candidate.resolve())
-                break
+        std_root = wm_runtime / "simulators" / "robotwin"
+        if std_root.is_dir():
+            root = str(std_root.resolve())
 
     if not py:
-        wrapper = code_parent / ".lawam_runtime" / "sim_python.sh"
-        if wrapper.is_file() and os.access(wrapper, os.X_OK):
-            py = str(wrapper.resolve())
+        std_wrapper = wm_runtime / "envs" / "robotwin" / "bin" / "sim_python.sh"
+        if std_wrapper.is_file() and os.access(std_wrapper, os.X_OK):
+            py = str(std_wrapper.resolve())
         else:
-            env_py = code_parent / ".envs" / "robotwin" / "bin" / "python"
-            if env_py.is_file() and os.access(env_py, os.X_OK):
-                py = str(env_py.resolve())
+            std_py = wm_runtime / "envs" / "robotwin" / "bin" / "python"
+            if std_py.is_file() and os.access(std_py, os.X_OK):
+                py = str(std_py.resolve())
 
     return py, root
 

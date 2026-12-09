@@ -6,6 +6,8 @@ Reuses `wmllm.reward` via `orm_plugin.py` and single-source prompt rendering fro
 
 from __future__ import annotations
 
+import importlib.metadata
+import importlib.util
 import os
 import sys
 from pathlib import Path
@@ -15,15 +17,19 @@ from ..base import BaseRLBackend, LaunchPlan, RLJobSpec, register_rl_backend
 from .orm_plugin import prepare_swift_grpo_dataset
 
 
-def resolve_swift_dir(env: dict[str, str], recipe: dict[str, Any]) -> Path:
+def resolve_swift_override_dir(env: dict[str, str], recipe: dict[str, Any]) -> Path | None:
+    """Return an explicit ms-swift source directory override only when configured."""
     explicit = env.get("SWIFT_DIR") or recipe.get("swift_dir")
     if explicit:
         return Path(explicit).expanduser().resolve()
-    wm_ag_data = env.get("WM_AG_DATA")
-    if wm_ag_data:
-        return (Path(wm_ag_data) / "code" / "ms-swift").resolve()
-    wm_root = Path(env.get("WM_ROOT") or Path(__file__).resolve().parents[4])
-    return (wm_root.parent / "ms-swift").resolve()
+    return None
+
+
+def _installed_swift_version() -> str | None:
+    try:
+        return importlib.metadata.version("ms-swift")
+    except importlib.metadata.PackageNotFoundError:
+        return None
 
 
 def _format_cli_val(val: Any) -> str:
@@ -40,11 +46,18 @@ class SwiftRLBackend(BaseRLBackend):
 
     def validate(self, spec: RLJobSpec) -> None:
         super().validate(spec)
-        swift_dir = resolve_swift_dir(spec.env, spec.recipe)
-        if not spec.dry_run and not (swift_dir / "swift").is_dir():
-            raise FileNotFoundError(
-                f"External ms-swift checkout not found at {swift_dir}. Set SWIFT_DIR."
-            )
+        swift_dir = resolve_swift_override_dir(spec.env, spec.recipe)
+        if not spec.dry_run:
+            if swift_dir is not None:
+                if not (swift_dir / "swift").is_dir():
+                    raise FileNotFoundError(
+                        f"Explicit SWIFT_DIR override does not contain package 'swift': {swift_dir}"
+                    )
+            elif importlib.util.find_spec("swift") is None:
+                raise ModuleNotFoundError(
+                    "Installed package 'ms-swift' (`swift`) not found in active Python environment. "
+                    "Run `bash scripts/env/setup_swift_env.sh` to install the locked version."
+                )
         swift_cfg = spec.recipe.get("swift") or {}
         env_cfg = spec.recipe.get("env") or {}
         has_manifest = bool(env_cfg.get("task_manifest"))
@@ -58,7 +71,7 @@ class SwiftRLBackend(BaseRLBackend):
     def build_launch(self, spec: RLJobSpec) -> LaunchPlan:
         self.validate(spec)
         wm_root = Path(spec.env.get("WM_ROOT") or Path(__file__).resolve().parents[4]).resolve()
-        swift_dir = resolve_swift_dir(spec.env, spec.recipe)
+        swift_dir = resolve_swift_override_dir(spec.env, spec.recipe)
         plugin_path = (wm_root / "wmllm" / "trainer" / "backends" / "swift" / "orm_plugin.py").resolve()
 
         env_cfg = spec.recipe.get("env") or {}
@@ -196,16 +209,20 @@ class SwiftRLBackend(BaseRLBackend):
         cmd.extend(spec.backend_args)
 
         existing_pp = spec.env.get("PYTHONPATH", "")
-        pp_parts = [str(wm_root), str(swift_dir)]
+        pp_parts = [str(wm_root)]
+        if swift_dir is not None:
+            pp_parts.append(str(swift_dir))
         if existing_pp:
             pp_parts.append(existing_pp)
 
         env_overrides = {
-            "PYTHONPATH": os.pathsep.join(pp_parts),
-            "SWIFT_DIR": str(swift_dir),
+            "PYTHONPATH": os.pathsep.join(dict.fromkeys(p for p in pp_parts if p)),
             "WM_POSITION_UNIT": pos_unit,
             "WM_THINK_MODE": think_mode,
         }
+        if swift_dir is not None:
+            env_overrides["SWIFT_DIR"] = str(swift_dir)
+        pkg_ver = _installed_swift_version()
         return LaunchPlan(
             backend=self.name,
             cwd=wm_root,
@@ -213,7 +230,8 @@ class SwiftRLBackend(BaseRLBackend):
             env_overrides=env_overrides,
             generated_files=tuple(generated_files),
             audit_extra={
-                "swift_source": str(swift_dir),
+                "swift_source": str(swift_dir) if swift_dir is not None else f"package:ms-swift=={pkg_ver or 'locked'}",
+                "swift_version": pkg_ver,
                 "orm_plugin": str(plugin_path),
                 "reward_funcs": list(reward_funcs),
                 "train_datasets": train_datasets,

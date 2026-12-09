@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import copy
+import importlib.metadata
+import importlib.util
 import os
 import sys
 from pathlib import Path
@@ -13,15 +15,19 @@ import yaml
 from ..base import BaseRLBackend, LaunchPlan, RLJobSpec, flatten_overrides, register_rl_backend
 
 
-def resolve_areal_dir(env: dict[str, str], recipe: dict[str, Any]) -> Path:
+def resolve_areal_override_dir(env: dict[str, str], recipe: dict[str, Any]) -> Path | None:
+    """Return an explicit AReaL source directory override only when configured."""
     explicit = env.get("AREAL_DIR") or recipe.get("areal_dir")
     if explicit:
         return Path(explicit).expanduser().resolve()
-    wm_ag_data = env.get("WM_AG_DATA")
-    if wm_ag_data:
-        return (Path(wm_ag_data) / "code" / "AReaL-v2").resolve()
-    wm_root = Path(env.get("WM_ROOT") or Path(__file__).resolve().parents[4])
-    return (wm_root.parent / "AReaL-v2").resolve()
+    return None
+
+
+def _installed_areal_version() -> str | None:
+    try:
+        return importlib.metadata.version("areal")
+    except importlib.metadata.PackageNotFoundError:
+        return None
 
 
 def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
@@ -35,19 +41,25 @@ def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any
 
 
 class ArealRLBackend(BaseRLBackend):
-    """Launches wmLLM RL episodes on an external AReaL-v2 checkout (no fork needed)."""
+    """Launches wmLLM RL episodes on the version-locked `areal` package."""
 
     name = "areal"
     runtime_profile = "areal"
 
     def validate(self, spec: RLJobSpec) -> None:
         super().validate(spec)
-        areal_dir = resolve_areal_dir(spec.env, spec.recipe)
-        if not spec.dry_run and not (areal_dir / "areal").is_dir():
-            raise FileNotFoundError(
-                f"External AReaL-v2 checkout not found at {areal_dir}. "
-                "Clone inclusionAI/AReaL into code/AReaL-v2 or set AREAL_DIR."
-            )
+        areal_dir = resolve_areal_override_dir(spec.env, spec.recipe)
+        if not spec.dry_run:
+            if areal_dir is not None:
+                if not (areal_dir / "areal").is_dir():
+                    raise FileNotFoundError(
+                        f"Explicit AREAL_DIR override does not contain package 'areal': {areal_dir}"
+                    )
+            elif importlib.util.find_spec("areal") is None:
+                raise ModuleNotFoundError(
+                    "Installed package 'areal' not found in active Python environment. "
+                    "Run `bash scripts/env/setup_areal_env.sh` to install the locked version."
+                )
         backend_cfg = spec.recipe.get("areal") or {}
         rollout_backend = str((backend_cfg.get("rollout") or {}).get("backend", "sglang:d1p1t1"))
         engine_kind = rollout_backend.split(":", 1)[0]
@@ -194,7 +206,7 @@ class ArealRLBackend(BaseRLBackend):
     def build_launch(self, spec: RLJobSpec) -> LaunchPlan:
         self.validate(spec)
         wm_root = Path(spec.env.get("WM_ROOT") or Path(__file__).resolve().parents[4]).resolve()
-        areal_dir = resolve_areal_dir(spec.env, spec.recipe)
+        areal_dir = resolve_areal_override_dir(spec.env, spec.recipe)
         areal_cfg = self._build_areal_config(spec, wm_root)
 
         base_cfg = (spec.recipe.get("areal") or {}).get("base_config")
@@ -223,15 +235,19 @@ class ArealRLBackend(BaseRLBackend):
         cli_args.extend(spec.backend_args)
 
         existing_pp = spec.env.get("PYTHONPATH", "")
-        pythonpath_parts = [str(wm_root), str(areal_dir)]
+        pythonpath_parts = [str(wm_root)]
+        if areal_dir is not None:
+            pythonpath_parts.append(str(areal_dir))
         if existing_pp:
             pythonpath_parts.append(existing_pp)
 
         env_overrides = {
-            "PYTHONPATH": os.pathsep.join(pythonpath_parts),
-            "AREAL_DIR": str(areal_dir),
+            "PYTHONPATH": os.pathsep.join(dict.fromkeys(p for p in pythonpath_parts if p)),
             "AREAL_VLM_ALIGN_SGLANG": spec.env.get("AREAL_VLM_ALIGN_SGLANG", "true"),
         }
+        if areal_dir is not None:
+            env_overrides["AREAL_DIR"] = str(areal_dir)
+        pkg_ver = _installed_areal_version()
         return LaunchPlan(
             backend=self.name,
             cwd=wm_root,
@@ -239,7 +255,8 @@ class ArealRLBackend(BaseRLBackend):
             env_overrides=env_overrides,
             generated_files=tuple(generated_files),
             audit_extra={
-                "areal_source": str(areal_dir),
+                "areal_source": str(areal_dir) if areal_dir is not None else f"package:areal=={pkg_ver or 'locked'}",
+                "areal_version": pkg_ver,
                 "rollout_backend": (areal_cfg.get("rollout") or {}).get("backend"),
                 "actor_backend": (areal_cfg.get("actor") or {}).get("backend"),
                 "wm_env_backend": areal_cfg["wm_env_backend"],
