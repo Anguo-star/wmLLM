@@ -11,6 +11,41 @@ from wmllm.api.types import TaskSpec
 
 def default_smoke_tasks(env_name: str = "mock") -> list[dict[str, Any]]:
     """Minimal built-in task list so smoke runs work without external manifests."""
+    if env_name == "bimanual_code":
+        return [
+            TaskSpec(
+                task_id="handover_reorient_s0100",
+                instruction="Transfer the blue rod from the far-left table zone into the far-right yellow target socket with its orange tip free.",
+                env_name="bimanual_code",
+                seed=100,
+                layout_index=0,
+                init_kwargs={"scenario_name": "handover_reorient", "seed": 100, "causal_trace_eval": True},
+            ).to_dict(),
+            TaskSpec(
+                task_id="hold_and_pull_s1100",
+                instruction="Open the drawer of the lightweight cabinet by at least 7 cm without letting the cabinet housing slide.",
+                env_name="bimanual_code",
+                seed=1100,
+                layout_index=1,
+                init_kwargs={"scenario_name": "hold_and_pull", "seed": 1100, "causal_trace_eval": True},
+            ).to_dict(),
+            TaskSpec(
+                task_id="obstacle_deconfliction_s2100",
+                instruction="Clear the red obstacle blocking the yellow tray, then place the green cube into the yellow tray without dual-arm collision.",
+                env_name="bimanual_code",
+                seed=2100,
+                layout_index=2,
+                init_kwargs={"scenario_name": "obstacle_deconfliction", "seed": 2100, "causal_trace_eval": True},
+            ).to_dict(),
+            TaskSpec(
+                task_id="simultaneous_lift_s3100",
+                instruction="Lift the heavy purple balance beam horizontally above 13 cm while keeping its tilt below 12 degrees.",
+                env_name="bimanual_code",
+                seed=3100,
+                layout_index=3,
+                init_kwargs={"scenario_name": "simultaneous_lift", "seed": 3100, "causal_trace_eval": True},
+            ).to_dict(),
+        ]
     if env_name == "robotwin":
         return [
             TaskSpec(

@@ -509,7 +509,7 @@ def build_argparser() -> argparse.ArgumentParser:
         default=None,
         help="Optional external visual World Model WebSocket URI (e.g. ContextWorld) for --mode=lookahead",
     )
-    parser.add_argument("--think-mode", type=str, default="fast", choices=["fast", "slow_short"])
+    parser.add_argument("--think-mode", type=str, default="fast", choices=["fast", "slow_short", "slow_free", "slow"])
     parser.add_argument(
         "--position-unit",
         type=str,

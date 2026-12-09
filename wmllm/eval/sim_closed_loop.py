@@ -366,7 +366,7 @@ def build_argparser(prog: str | None = None) -> argparse.ArgumentParser:
         prog=prog,
         description="Run closed-loop embodied task execution & objective evaluation.",
     )
-    p.add_argument("--env", type=str, default="mock", choices=["mock", "robotwin", "remote"])
+    p.add_argument("--env", type=str, default="mock", choices=["mock", "bimanual_code", "robotwin", "remote"])
     p.add_argument("--remote-uri", type=str, default="ws://127.0.0.1:10096")
     p.add_argument("--tasks", type=str, default="click_bell", help="Comma-separated task names")
     p.add_argument("--manifest", type=str, default=None, help="Optional JSONL TaskSpec manifest")
@@ -383,7 +383,7 @@ def build_argparser(prog: str | None = None) -> argparse.ArgumentParser:
     p.add_argument("--model-name", type=str, default="Qwen3.5-9B")
     p.add_argument("--api-key", type=str, default="EMPTY")
     p.add_argument("--mode", type=str, default="direct", choices=["direct", "predict_replan", "lookahead"])
-    p.add_argument("--think-mode", type=str, default="fast", choices=["fast", "slow_short"])
+    p.add_argument("--think-mode", type=str, default="fast", choices=["fast", "slow_short", "slow_free", "slow"])
     p.add_argument(
         "--position-unit",
         type=str,

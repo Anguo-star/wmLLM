@@ -297,6 +297,71 @@ class OfflineFineARTVerifier:
         )
 
 
+class BimanualCausalTraceVerifier:
+    """Dual verifiable causal reward (`R_world` + `R_task` + `R_bridge`) verifier for `bimanual_code`.
+
+    Consumes `causal_eval` computed inside `BimanualCodeWorkerBackend` so `AsyncEpisodeDriver`
+    (`AReaL` RLVR) and `WmCausalTraceORM` (`ms-swift` GRPO) produce exact byte-parity rewards.
+    """
+
+    def __init__(self) -> None:
+        self._last_progress = 0.0
+
+    def reset(self, initial_privileged_state: dict[str, Any]) -> None:
+        del initial_privileged_state
+        self._last_progress = 0.0
+
+    def evaluate(
+        self,
+        prev_privileged_state: dict[str, Any],
+        curr_privileged_state: dict[str, Any],
+        outcome: StepOutcome,
+    ) -> VerifyResult:
+        del prev_privileged_state
+        causal_eval = curr_privileged_state.get("causal_eval")
+        if not isinstance(causal_eval, dict):
+            prog = _clamp01(float(curr_privileged_state.get("stage_progress", 0.0)))
+            succeeded = bool(outcome.success) or bool(curr_privileged_state.get("task_success"))
+            if succeeded:
+                prog = 1.0
+            delta = prog - self._last_progress
+            self._last_progress = prog
+            return VerifyResult(
+                progress=round(prog, 6),
+                progress_delta=round(delta, 6),
+                terminal_success=succeeded,
+                stage_scores={"stage_progress": prog},
+                reason="task_completed" if succeeded else f"progress={prog:.3f}",
+            )
+
+        if not bool(causal_eval.get("carriage_in_bounds", True)):
+            delta = 0.0 - self._last_progress
+            self._last_progress = 0.0
+            return VerifyResult(
+                progress=0.0,
+                progress_delta=round(delta, 6),
+                terminal_success=False,
+                stage_scores={"safety": 0.0},
+                reason="carriage_out_of_bounds",
+            )
+
+        reward = _clamp01(float(causal_eval.get("reward", 0.0)))
+        succeeded = bool(causal_eval.get("task_success", False))
+        delta = reward - self._last_progress
+        self._last_progress = reward
+        return VerifyResult(
+            progress=round(reward, 6),
+            progress_delta=round(delta, 6),
+            terminal_success=succeeded,
+            stage_scores={
+                "r_world": float(causal_eval.get("r_world", 0.0)),
+                "r_task": float(causal_eval.get("r_task", 0.0)),
+                "r_bridge": float(causal_eval.get("r_bridge", 0.0)),
+            },
+            reason="causal_task_succeeded" if succeeded else "partial_causal_rollout",
+        )
+
+
 def create_verifier(kind: str = "terminal_binary") -> Verifier:
     """Instantiate a built-in verifier by config name."""
     if kind == "terminal_binary":
@@ -305,4 +370,6 @@ def create_verifier(kind: str = "terminal_binary") -> Verifier:
         return StagedProgressVerifier(default_pick_place_stages())
     if kind == "offline_fineart":
         return OfflineFineARTVerifier()
+    if kind == "bimanual_causal_trace":
+        return BimanualCausalTraceVerifier()
     raise ValueError(f"Unknown verifier kind: {kind!r}")

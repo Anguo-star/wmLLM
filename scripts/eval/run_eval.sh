@@ -52,7 +52,7 @@ Options:
   --PORT=PORT               Local port for temporary SGLang server (default: 30189).
   --MEM_FRACTION=FLOAT      SGLang --mem-fraction-static (default: 0.50).
   --CONCURRENCY=N           Parallel evaluation worker threads (default: 8).
-  --THINK_MODE=fast|slow_short
+  --THINK_MODE=fast|slow_short|slow_free|slow
   --POSITION_UNIT=cm|mm
   --dry-run                 Print resolved server and evaluation commands without executing.
 HELP

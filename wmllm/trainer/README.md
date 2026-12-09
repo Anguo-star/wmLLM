@@ -14,10 +14,10 @@
          └──► scripts/train/run_rl.sh  ──► trainer/rl.py
                    │
                    ├── [backend: swift] 轻量单轮 GRPO (零 Ray 依赖，单机/多卡 torchrun 快速迭代)
-                   │     └─► orm_plugin.py 直调 wmllm.reward (五档防作弊动作奖励 & 格式奖励)
+                   │     └─► orm_plugin.py 直调 wmllm.reward (FineART 五档动作奖励 | 双臂无头因果轨迹内化奖励 | 格式奖励)
                    │
-                   └── [backend: areal] 异步多轮闭环 RL (SGLang 异步推理 + FSDP/Megatron + Ray)
-                         └─► workflow_vlm.py ──► AsyncEpisodeDriver + EnvGuard + RoboTwin / OfflineFineART
+                   └── [backend: areal] 异步在线 RL (SGLang 异步推理 + FSDP/Megatron + Ray)
+                         └─► workflow_vlm.py ──► AsyncEpisodeDriver + EnvGuard + RoboTwin / BimanualCode / OfflineFineART
                                                        │
                                                        ▼  TrajectorySink 落盘闭环轨迹
                                          tools/data/curate_rollout_trajectories.py
@@ -58,7 +58,19 @@ bash scripts/train/run_rl.sh \
   --MODEL_DIR=/path/to/Qwen3.5-9B \
   --WM_TASK_MANIFEST=/path/to/fineart_train.jsonl
 
-# 2) 多轮物理仿真闭环 RL（用 AReaL-v2 + SGLang 后端，在隔离 RoboTwin 2.0 环境中在线交互）
+# 2) 路线一：自由自然 <think> + 弹性 1..24 步长动作链直接 RL（无头纯物理结果奖励 wmllm_bimanual_exec）
+bash scripts/train/run_rl.sh \
+  --RL_CONFIG=configs/training/rl/bimanual_direct_free_cot_grpo_smoke.yaml \
+  --MODEL_DIR=/path/to/Qwen3.5-9B \
+  --WM_TASK_MANIFEST=/path/to/rlvr_manifest.jsonl
+
+# 3) 路线三：零渲染“执行轨迹内化”因果 RLVR（支持 ms-swift GRPO 或 AReaL 双后端，同步校验 <sim> 探针与 ee_delta 物理达成）
+bash scripts/train/run_rl.sh \
+  --RL_CONFIG=configs/training/rl/bimanual_causal_swift_grpo_smoke.yaml \
+  --MODEL_DIR=/path/to/Qwen3.5-9B \
+  --WM_TASK_MANIFEST=/path/to/rlvr_manifest.jsonl
+
+# 4) 多轮物理仿真闭环 RL（用 AReaL-v2 + SGLang 后端，在隔离 RoboTwin 2.0 环境中在线交互）
 bash scripts/train/run_rl.sh \
   --RL_CONFIG=configs/training/rl/robotwin_smoke.yaml \
   --MODEL_DIR=/path/to/Qwen3.5-9B

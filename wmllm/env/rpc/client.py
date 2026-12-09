@@ -335,7 +335,9 @@ class SubprocessRpcEnvBackend:
 
     def restore(self, snapshot_id: str) -> None:
         """Restore a previously saved in-worker simulator state snapshot."""
-        self._call("restore", {"snapshot_id": snapshot_id})
+        res = self._call("restore", {"snapshot_id": snapshot_id})
+        if isinstance(res.get("privileged_state"), dict):
+            self._last_privileged = dict(res["privileged_state"])
 
     def close(self) -> None:
         if self._proc is None:

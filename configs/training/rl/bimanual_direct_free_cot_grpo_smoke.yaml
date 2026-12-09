@@ -1,0 +1,40 @@
+# Direct Free-CoT RLVR recipe via ms-swift GRPO (`outcome_only` pure headless physics execution reward).
+# Zero `<sim>` / JSON CoT constraints inside `<think>`: the model thinks freely in natural language and
+# emits an elastic 1..24 step `ee_delta` action chain executed directly in headless Trossen MuJoCo.
+rl_backend: swift
+
+env:
+  backend: bimanual_code
+  verifier: bimanual_causal_trace
+  task_manifest: null
+  valid_task_manifest: null
+
+protocol:
+  id: ee_delta_mm_deg_v3
+  position_unit: cm
+
+context:
+  think_mode: slow_free
+  max_turns: 1
+
+reward:
+  mode: progress_delta
+
+swift:
+  reward_funcs:
+    - wmllm_bimanual_exec
+  torch_dtype: bfloat16
+  tuner_type: lora
+  lora_rank: 16
+  lora_alpha: 32
+  learning_rate: 5.0e-6
+  max_steps: 20
+  per_device_train_batch_size: 1
+  gradient_accumulation_steps: 4
+  num_generations: 4
+  max_completion_length: 1024
+  temperature: 1.0
+  beta: 0.01
+  logging_interval: 1
+  save_interval: 20
+  use_vllm: false

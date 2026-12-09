@@ -3,16 +3,22 @@
 一句话定位：**`wmLLM` 的纯客观物理与闭环能力标尺**——输入渲染与 SFT/RL 100% 同源，但**只汇报零主观权重的业界通用物理误差与真实闭环成功率**（零 PyTorch 依赖；RL 训练打分请用 [`wmllm/reward/`](../reward/README.md)）。
 
 ```text
-待测模型 / 服务 ──┬──► fineart-offline (真机留出集开环) ──► 毫米/角度 ADE·FDE + 夹爪 F1 + 离线单文件 badcases.html
-                  └──► sim-closed-loop (RoboTwin/远程闭环) ──► 真实任务成功率 + 报错自纠恢复率 + trajectories.jsonl
+待测模型 / 服务 ──┬──► fineart-offline (真机留出集动作)   ──► 毫米/角度 ADE·FDE + 夹爪 F1 + 单文件 badcases.html
+                  ├──► state-predict   (状态与反事实推演) ──► DESCRIBE/COMPARE + 同图异动成对区分度 + 仅看首帧 I_0 纯 ee_delta 达成率
+                  ├──► sim-closed-loop (RoboTwin/远程闭环)──► 真实任务成功率 + 反馈适应恢复率 + trajectories.jsonl
+                  ├──► vqa-guard       (通用多模态防遗忘) ──► 精确/多选/数值容差空间问答准确率
+                  └──► compare         (多模型四维总表)   ──► 一键聚合各维度 summary.json 产出 comparison.{json,md,html}
 ```
 
 | 文件 | 一句话职责 |
 | --- | --- |
 | [`client.py`](client.py) | **多模态推理客户端接口**：统一导出 [`wmllm/agent/backends/openai_api.py`](../agent/backends/openai_api.py) 客户端能力。 |
 | [`fineart_offline.py`](fineart_offline.py) | **真机离线动作评测**：并发测量双臂三维位移、`SO(3)` 旋转、夹爪轨迹误差并生成可视化 `badcases.html`。 |
-| [`sim_closed_loop.py`](sim_closed_loop.py) | **仿真与远程闭环评测**：驱动任意 Agent（含外部 `LaWAM/OpenPI`）在 `RoboTwin 2.0` 等环境测真实闭环成功率。 |
-| [`__main__.py`](__main__.py) | **统一命令行入口**：`python -m wmllm.eval <fineart-offline \| sim-closed-loop>`。 |
+| [`state_predict.py`](state_predict.py) | **世界状态与反事实因果推演评测**：评测 `DESCRIBE / COMPARE / PREDICT`（含 `fork_group_id` 同图异动成对区分度）及 4 大双臂刚体场景仅看首帧 $I_0$ 的一次规划纯 `ee_delta` 执行成功率。 |
+| [`sim_closed_loop.py`](sim_closed_loop.py) | **仿真与远程闭环评测**：驱动任意 Agent（含外部 `LaWAM/OpenPI`）在 `RoboTwin 2.0` 或真机边缘端测真实闭环成功率。 |
+| [`vqa_guard.py`](vqa_guard.py) | **通用多模态防遗忘抽测**：支持精确文本、多选选项与数值容差 VQA 评测，监控具身微调后通用视觉理解是否退化。 |
+| [`compare.py`](compare.py) | **四维横向对比总表生成器**：聚合多个 Checkpoint 的四维 `summary.json`，计算相对基线 $\Delta$ 并直出 Markdown / 单文件 HTML 总表。 |
+| [`__main__.py`](__main__.py) | **统一命令行入口**：`python -m wmllm.eval <fineart-offline \| state-predict \| sim-closed-loop \| vqa-guard \| compare>`。 |
 
 ## 1. 怎么执行
 
@@ -95,3 +101,30 @@ CUDA_VISIBLE_DEVICES=0 bash scripts/run/run_task.sh \
 ```
 
 产出 `summary.json`（含客观 `success_rate`、平均轮数/步数、运行时异常/拦截率 `turn_error_rate`、反馈闭环适应完成率 `feedback_adaptation_rate`、人工接管占比 `intervention_turn_rate`、单轮延迟分位数及 `per_task` 明细）与完整闭环轨迹 `trajectories.jsonl`。
+
+---
+
+## 4. 世界状态/反事实推演评测、防遗忘抽测与四维对比总表
+
+```bash
+# 1) 单步世界状态 (DESCRIBE / COMPARE / 同图异动 PREDICT 成对区分度) + 4 大双臂基准仅看首帧 I_0 一次规划达成率
+python3 -m wmllm.eval state-predict \
+  --dataset /tmp/compiled_slow_sft/val_sft.jsonl \
+  --bimanual-benchmark --episodes-per-scenario 5 \
+  --base-url http://127.0.0.1:30000/v1 --model Qwen3.5-9B \
+  --think-mode slow_free --out-dir /tmp/eval_state_predict
+
+# 2) 通用多模态与空间理解防遗忘抽测（支持 exact / choice / numeric 三种客观题型）
+python3 -m wmllm.eval vqa-guard \
+  --dataset /path/to/vqa_guard_eval.jsonl \
+  --base-url http://127.0.0.1:30000/v1 --model Qwen3.5-9B \
+  --out-dir /tmp/eval_vqa_guard
+
+# 3) 一键聚合多个 Checkpoint 的四维 summary.json 生成横向对比总表（comparison.json / .md / .html）
+python3 -m wmllm.eval compare \
+  --run "Base-FAST=/tmp/eval_base" \
+  --run "Line1-DirectRL=/tmp/eval_line1" \
+  --run "Line2+3-CausalRL=/tmp/eval_line23" \
+  --baseline "Base-FAST" \
+  --out-dir /tmp/eval_comparison
+```

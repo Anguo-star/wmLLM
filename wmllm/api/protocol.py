@@ -25,6 +25,27 @@ COMMAND_ORDER: tuple[tuple[str, str | None], ...] = (
     ("move", "z"),
     ("grip", None),
 )
+FREE_SLOW_SYSTEM_ADDENDUM = (
+    "\n\nMode SLOW (Natural Embodied World Rollout): Before outputting the JSON action object, "
+    "think naturally inside <think>...</think>:\n"
+    "1. Locate past & current state: verify whether previous expectations matched current observation, "
+    "and anchor dual-arm poses plus key object positions, sizes, parts, and stability constraints;\n"
+    "2. Predict action consequences: reason through what will physically happen under candidate maneuvers "
+    "(reach limits, base slip without stabilization, midline collision, affordance blocking, torque topple) "
+    "to rule out failing branches;\n"
+    "3. Choose execution horizon: trace the multi-stage waypoint chain and decide whether to output the full "
+    "multi-stage action sequence in one shot or pause at an observation/contact checkpoint.\n"
+    'After </think>, output one JSON object {"progress": "...", "steps": [...]} (1..24 steps).'
+)
+CAUSAL_SLOW_SYSTEM_ADDENDUM = (
+    "\n\nMode SLOW (Verifiable Sim-Anchored World Rollout): Before outputting the JSON action object, "
+    "reason naturally inside <think>...</think> (anchoring past/current state, testing what-if physical "
+    "consequences, and choosing the execution horizon). Whenever you evaluate a candidate bimanual skill "
+    "branch or commit a planned stage, embed one inline probe:\n"
+    '<sim>{"skill": {...}, "pred": {"outcome": "...", "failure": null, ...}, "verdict": "reject|commit"}</sim>\n'
+    'After </think>, output one JSON object {"progress": "...", "steps": [...]} (1..24 steps) executing '
+    "the committed multi-stage chain (or up to the chosen observation checkpoint)."
+)
 _NUMBER_RE = r"[+-](?:0|[1-9][0-9]*)(?:\.[0-9]+)?"
 _COMMAND_RE = re.compile(rf"(?:(move|rotate) (x|y|z|roll|pitch|yaw)|(grip)) ({_NUMBER_RE})")
 
@@ -225,7 +246,7 @@ class FineARTEeDeltaProtocol:
         allow_null_progress: bool = True,
         robot_prompt: str | None = None,
         arms: tuple[str, ...] = ("left", "right"),
-        max_steps_per_turn: int = 12,
+        max_steps_per_turn: int = 24,
         max_move_mm: float = 300.0,
         max_rotate_deg: float = 90.0,
         max_grip_delta_mm: float = 80.0,
@@ -276,6 +297,10 @@ class FineARTEeDeltaProtocol:
                 "summarizing target object state, object relations, and verification checks "
                 "before the JSON object."
             )
+        if think_mode == ThinkMode.SLOW_FREE:
+            return base + FREE_SLOW_SYSTEM_ADDENDUM
+        if think_mode == ThinkMode.SLOW:
+            return base + CAUSAL_SLOW_SYSTEM_ADDENDUM
         return base
 
     def render_user(
@@ -382,6 +407,21 @@ class FineARTEeDeltaProtocol:
         reasoning, body = split_think_and_body(raw_text)
         if think_mode == ThinkMode.FAST and reasoning:
             raise ParseError("Non-empty <think> block is not allowed in FAST mode")
+        if think_mode == ThinkMode.SLOW_FREE:
+            if not reasoning.strip():
+                raise ParseError("Expected non-empty natural reasoning inside <think>...</think> in SLOW_FREE mode")
+        if think_mode == ThinkMode.SLOW:
+            if not reasoning.strip():
+                raise ParseError("Expected non-empty causal reasoning inside <think>...</think> in SLOW mode")
+            from .causal import CausalTrace, extract_sim_probes
+
+            cleaned = reasoning.strip()
+            if "<sim>" in cleaned or "</sim>" in cleaned:
+                probes = extract_sim_probes(cleaned, strict=True)
+                if not probes:
+                    raise ParseError("Malformed <sim>...</sim> probe inside <think>")
+            elif cleaned.startswith("{") or cleaned.startswith("```"):
+                CausalTrace.from_json(cleaned)
         payload = _extract_json_object(body)
         progress = payload.get("progress")
         if progress is not None and not isinstance(progress, str):

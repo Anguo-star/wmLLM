@@ -5,7 +5,7 @@ from __future__ import annotations
 import sys
 from collections.abc import Callable
 
-from . import fineart_offline, sim_closed_loop
+from . import compare, fineart_offline, sim_closed_loop, state_predict, vqa_guard
 
 _SUITES: dict[str, tuple[str, Callable[[list[str] | None], int]]] = {
     "fineart-offline": (
@@ -17,12 +17,32 @@ _SUITES: dict[str, tuple[str, Callable[[list[str] | None], int]]] = {
         lambda argv: fineart_offline.main(argv, prog="python -m wmllm.eval fineart-offline"),
     ),
     "sim-closed-loop": (
-        "Closed-loop task execution & evaluation across RoboTwin 2.0 / Mock / Remote envs",
+        "Closed-loop task execution & evaluation across RoboTwin 2.0 / BimanualCode / Remote envs",
         lambda argv: sim_closed_loop.main(argv, prog="python -m wmllm.eval sim-closed-loop"),
     ),
     "sim_closed_loop": (
         "Alias for sim-closed-loop",
         lambda argv: sim_closed_loop.main(argv, prog="python -m wmllm.eval sim-closed-loop"),
+    ),
+    "state-predict": (
+        "World-state DESCRIBE/COMPARE/PREDICT & 4-scenario bimanual causal evaluation",
+        lambda argv: state_predict.main(argv, prog="python -m wmllm.eval state-predict"),
+    ),
+    "state_predict": (
+        "Alias for state-predict",
+        lambda argv: state_predict.main(argv, prog="python -m wmllm.eval state-predict"),
+    ),
+    "vqa-guard": (
+        "General multimodal VQA & spatial reasoning anti-forgetting guard",
+        lambda argv: vqa_guard.main(argv, prog="python -m wmllm.eval vqa-guard"),
+    ),
+    "vqa_guard": (
+        "Alias for vqa-guard",
+        lambda argv: vqa_guard.main(argv, prog="python -m wmllm.eval vqa-guard"),
+    ),
+    "compare": (
+        "Aggregate 4-dimension summaries across checkpoints into Markdown & HTML comparison tables",
+        lambda argv: compare.main(argv, prog="python -m wmllm.eval compare"),
     ),
 }
 

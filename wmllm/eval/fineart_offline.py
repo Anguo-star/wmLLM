@@ -1016,7 +1016,7 @@ def build_arg_parser(prog: str | None = None) -> argparse.ArgumentParser:
         default="openai",
         help="Policy client (`openai` HTTP endpoint, `all_wait` zero-motion baseline, or `oracle` GT self-test).",
     )
-    parser.add_argument("--think-mode", choices=("fast", "slow_short"), default="fast")
+    parser.add_argument("--think-mode", choices=("fast", "slow_short", "slow_free", "slow"), default="fast")
     parser.add_argument("--position-unit", choices=("cm", "mm"), default="cm")
     parser.add_argument(
         "--disallow-null-progress",
@@ -1056,13 +1056,14 @@ def main(argv: list[str] | None = None, *, prog: str | None = None) -> int:
     else:
         if not args.base_url:
             raise SystemExit("--base-url is required when --policy=openai")
+        eff_max_tokens = max(args.max_tokens, 1024) if think_mode != ThinkMode.FAST else args.max_tokens
         client = OpenAICompatiblePolicyClient(
             base_url=args.base_url,
             model_name=args.model,
             api_key=args.api_key,
             think_mode=think_mode,
             temperature=args.temperature,
-            max_tokens=args.max_tokens,
+            max_tokens=eff_max_tokens,
             timeout_s=args.timeout_s,
             max_retries=args.max_retries,
             stream=not args.no_stream,

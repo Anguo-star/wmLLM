@@ -329,7 +329,7 @@ class OpenAICompatiblePolicyClient(_ThreadLocalHistoryMixin):
         active_think: ThinkMode | None = None,
     ) -> str:
         mode = active_think or self.think_mode
-        if mode == ThinkMode.SLOW_SHORT and reasoning.strip():
+        if mode != ThinkMode.FAST and reasoning.strip():
             if "<think>" not in content:
                 return f"<think>{reasoning.strip()}</think>\n{content.lstrip()}"
         return content

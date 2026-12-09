@@ -1,0 +1,66 @@
+{
+  "schema_id": "world_state_v1",
+  "version": "1.1.0",
+  "robot_frame": {
+    "profile_id": "fineart_trossen_v1",
+    "position_unit": "cm",
+    "gripper_unit": "mm",
+    "right_base_cm": [0.0, 0.0, 0.0],
+    "left_base_cm": [0.0, 91.5, 0.0],
+    "workspace_zones_y_cm": {
+      "far_right": [0.0, 26.0],
+      "right": [26.0, 39.0],
+      "center_transfer": [39.0, 52.5],
+      "left": [52.5, 65.5],
+      "far_left": [65.5, 91.5],
+      "in_air_min_z_cm": 11.0
+    }
+  },
+  "object_anchor_fields": {
+    "name": "Concise visual object name (no simulator internal IDs)",
+    "zone": ["far_right", "right", "center_transfer", "left", "far_left", "in_air", null],
+    "pos_cm": "[x, y, z] in Trossen world frame (cm, 0.1-1.0 cm quantized) or null when occluded",
+    "major_axis": ["x", "y", "z", "upright", "tilted", "tipped_over", null],
+    "held_by": ["none", "left", "right", "both"],
+    "grasp_part": ["center", "left_end", "right_end", "top_rim", "handle", "insert_tip", null],
+    "stabilized_by": ["none", "left", "right", "fixture"]
+  },
+  "controlled_predicates": [
+    "approaching",
+    "above",
+    "aligned_with",
+    "offset_from",
+    "touching",
+    "grasping",
+    "carrying",
+    "stabilizing",
+    "blocking",
+    "inside",
+    "outside",
+    "on_top_of",
+    "next_to",
+    "colliding_with",
+    "dropped_from",
+    "knocked_over"
+  ],
+  "outcome_categories": [
+    "progressed",
+    "no_visible_change",
+    "missed_grasp",
+    "slipped_or_dropped",
+    "collision_or_knocked",
+    "misaligned",
+    "wrong_target",
+    "out_of_bounds",
+    "uncertain"
+  ],
+  "bimanual_skills": [
+    "grasp",
+    "place",
+    "hold_stabilize",
+    "handover",
+    "articulate",
+    "push_clear",
+    "simultaneous"
+  ]
+}

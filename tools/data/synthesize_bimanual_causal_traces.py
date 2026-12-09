@@ -1,0 +1,669 @@
+#!/usr/bin/env python3
+"""Synthesize paired `free_cot` & `sim_cot` bimanual causal SFT + RLVR datasets.
+
+Implements the "Code-First, Sparse Render" pipeline on the headless Trossen MuJoCo engine:
+- Renders 4-camera RGB views (`cam_high`, `cam_low`, `cam_left_wrist`, `cam_right_wrist`) ONLY at
+  `t=0` (`I_0`) and at event-triggered mid-episode slip perturbations (`I_t`), with 0 rendering
+  across all intermediate forward & counterfactual branches.
+- Emits strictly paired, anti-leakage-verified files in `--out-dir`:
+  1. `sft_free_cot.jsonl`       : Natural-language reasoning `<think>` (past/now -> what-if consequence -> horizon)
+                                  + long-horizon or checkpointed `ee_delta` action chains (Track Free-CoT).
+  2. `sft_sim_cot.jsonl`        : Same natural-language reasoning `<think>` interwoven with inline
+                                  `<sim>{skill, pred, verdict}</sim>` probes + identical `ee_delta` chains (Track Sim-CoT).
+  3. `sft_chat.jsonl`           : Primary `chat_files` SFT source (`--cot-style sim|free|both`, default `sim`).
+  4. `rlvr_manifest.jsonl`      : `TaskSpec` JSONL shared by Direct Free-CoT RLVR & Sim-Anchored RLVR.
+  5. `world_state_records.jsonl`: `world_state_v1` records with `fork_group_id` for `compile_slow_sft_jsonl.py` & `state_predict`.
+  6. `summary.json`             : Counts, split audit, and anti-leakage verification stats.
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import json
+import sys
+from collections import Counter
+from pathlib import Path
+from typing import Any
+
+_WM_ROOT = Path(__file__).resolve().parents[2]
+if str(_WM_ROOT) not in sys.path:
+    sys.path.insert(0, str(_WM_ROOT))
+
+from wmllm.api import (
+    ArmState,
+    BimanualSkill,
+    CameraFrame,
+    FineARTEeDeltaProtocol,
+    Observation,
+    SimProbe,
+    TaskSpec,
+    ThinkMode,
+    WorldState,
+    compile_skill_chain_to_ee_delta_payload,
+    format_sim_probe,
+    parse_causal_response,
+    render_causal_response,
+)
+from wmllm.env import create_env
+from wmllm.env.bimanual_code import SCENARIO_NAMES
+
+PREDICT_SYSTEM_PROMPT = (
+    "Protocol: world_state_v1 (Action-Conditioned Causal Outcome Prediction)\n"
+    "Robot profile: fineart_trossen_v1 (right base [0, 0, 0] cm, left base [0, 91.5, 0] cm, gripper [0, 44] mm).\n"
+    "Given the current 4-camera observation, proprioceptive arm state, and one candidate bimanual skill sequence, "
+    "predict the resulting physical outcome JSON: "
+    '{"outcome_category": ..., "failure_code": ..., "after_state": ...} without observing future frames.'
+)
+
+
+def _save_frames(frames_raw: list[dict[str, Any]], dest_dir: Path, prefix: str) -> list[str]:
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    paths: list[str] = []
+    for item in frames_raw:
+        cam = str(item["camera"])
+        img_path = (dest_dir / f"{prefix}_{cam}.jpg").resolve()
+        img_path.write_bytes(base64.b64decode(item["data_b64"]))
+        paths.append(str(img_path))
+    return paths
+
+
+def _obs_from_saved(paths: list[str], arms_raw: dict[str, Any], step_index: int = 0) -> Observation:
+    fixed_frames: list[CameraFrame] = []
+    for i, p in enumerate(paths):
+        stem = Path(p).stem
+        raw_cam = stem.split("_cam_", 1)[-1] if "_cam_" in stem else f"cam_{i}"
+        cname = raw_cam if raw_cam.startswith("cam_") else f"cam_{raw_cam}"
+        fixed_frames.append(CameraFrame(camera=cname, path=p))
+    arms = {k: ArmState.from_dict(v) for k, v in arms_raw.items()}
+    return Observation(
+        step_index=step_index,
+        frames=tuple(fixed_frames),
+        arms=arms,
+        control={"source_fps": 30, "step_ticks": [2, 2, 2]},
+    )
+
+
+def _with_image_tags(user_text: str, image_paths: list[str]) -> str:
+    if "<image>" in user_text:
+        if user_text.count("<image>") != len(image_paths):
+            raise ValueError(
+                f"Expected {len(image_paths)} <image> tags in rendered user prompt, got {user_text.count('<image>')}"
+            )
+        return user_text
+    return "\n".join("<image>" for _ in image_paths) + "\n\n" + user_text
+
+
+def _shift_skill_for_perturbation(
+    skill: BimanualSkill,
+    perturbed_obj: str,
+    delta_cm: tuple[float, float, float],
+) -> BimanualSkill:
+    if skill.kind == "simultaneous":
+        return BimanualSkill(
+            kind="simultaneous",
+            left=None if skill.left is None else _shift_skill_for_perturbation(skill.left, perturbed_obj, delta_cm),
+            right=None if skill.right is None else _shift_skill_for_perturbation(skill.right, perturbed_obj, delta_cm),
+        )
+    if skill.target in {perturbed_obj, "drawer_handle"} and skill.pos_cm is not None:
+        nx = round(skill.pos_cm[0] + delta_cm[0], 1)
+        ny = round(skill.pos_cm[1] + delta_cm[1], 1)
+        nz = round(skill.pos_cm[2] + delta_cm[2], 1)
+        return BimanualSkill(
+            kind=skill.kind,
+            arm=skill.arm,
+            target=skill.target,
+            pos_cm=(nx, ny, nz),
+            part=skill.part,
+            axis=skill.axis,
+            delta_cm=skill.delta_cm,
+            to_arm=skill.to_arm,
+        )
+    return skill
+
+
+def _summarize_state_line(ws: WorldState, arms: dict[str, ArmState]) -> str:
+    l_cm = [round(v / 10.0, 1) for v in arms["left"].position_mm]
+    r_cm = [round(v / 10.0, 1) for v in arms["right"].position_mm]
+    obj_bits = []
+    for o in ws.objects:
+        p_str = f"@{list(o.pos_cm)}" if o.pos_cm is not None else ""
+        h_str = f", held={o.held_by}({o.grasp_part})" if o.held_by != "none" else ""
+        s_str = f", stab={o.stabilized_by}" if o.stabilized_by != "none" else ""
+        obj_bits.append(f"{o.name}({o.zone}{p_str}{h_str}{s_str})")
+    return f"Left EE {l_cm} cm, Right EE {r_cm} cm; objects: " + ", ".join(obj_bits)
+
+
+def _describe_skill_natural(sk: BimanualSkill) -> str:
+    if sk.kind == "simultaneous":
+        parts = []
+        if sk.left is not None:
+            parts.append(_describe_skill_natural(sk.left))
+        if sk.right is not None:
+            parts.append(_describe_skill_natural(sk.right))
+        return "simultaneously " + " while ".join(parts)
+    if sk.kind == "handover":
+        return f"handover {sk.target} from {sk.arm}_arm to {sk.to_arm}_arm at {list(sk.pos_cm or ())} ({sk.part})"
+    if sk.kind in {"articulate", "push_clear"}:
+        return f"{sk.arm}_arm {sk.kind} {sk.target} from {list(sk.pos_cm or ())} by delta={list(sk.delta_cm or ())}"
+    part_note = f" ({sk.part})" if sk.part else ""
+    return f"{sk.arm}_arm {sk.kind} {sk.target}{part_note} at {list(sk.pos_cm or ())}"
+
+
+def _build_paired_cot_texts(
+    *,
+    past_note: str,
+    state_now: WorldState,
+    arms_now: dict[str, ArmState],
+    rejected_cf: dict[str, Any] | None,
+    committed_steps: list[tuple[BimanualSkill, WorldState, str]],
+    horizon_note: str,
+) -> tuple[str, str]:
+    """Build strictly paired `(free_cot_think, sim_cot_think)` texts for the exact same reasoning process."""
+    free_lines: list[str] = [
+        f"Past -> Now: {past_note} Current state: {_summarize_state_line(state_now, arms_now)}.",
+    ]
+    sim_lines: list[str] = list(free_lines)
+
+    if rejected_cf is not None:
+        cf_fail = next((s for s in rejected_cf["steps"] if s.get("failure_code")), rejected_cf["steps"][-1])
+        bad_sk = BimanualSkill.from_dict(cf_fail["skill"])
+        fail_code = str(cf_fail.get("failure_code") or rejected_cf["expected_failure_code"])
+        fail_out = str(cf_fail.get("outcome_category") or "misaligned")
+        detail = str(cf_fail.get("failure_detail") or rejected_cf["branch_id"])
+        why_line = (
+            f"What-if check: trying `{_describe_skill_natural(bad_sk)}` directly will fail with "
+            f"{fail_code} ({detail}) -> reject this branch."
+        )
+        free_lines.append(why_line)
+        sim_lines.append(why_line)
+        rej_probe = SimProbe(
+            skill=bad_sk,
+            pred_outcome=fail_out,
+            pred_failure=fail_code,
+            verdict="reject",
+            from_step=0,
+        )
+        sim_lines.append(format_sim_probe(rej_probe))
+
+    free_lines.append("Validated forward rollout:")
+    sim_lines.append("Validated forward rollout:")
+    for idx, (sk, after_ws, out_cat) in enumerate(committed_steps):
+        obj_summary: dict[str, dict[str, Any]] = {}
+        for o in after_ws.objects[:2]:
+            entry: dict[str, Any] = {"zone": o.zone, "held_by": o.held_by}
+            if o.pos_cm is not None:
+                entry["pos_cm"] = list(o.pos_cm)
+            if o.stabilized_by != "none":
+                entry["stabilized_by"] = o.stabilized_by
+            obj_summary[o.name] = entry
+        step_line = (
+            f"{idx + 1}) {_describe_skill_natural(sk)} -> outcome={out_cat}, "
+            f"resulting state: {after_ws.to_prompt_summary()}."
+        )
+        free_lines.append(step_line)
+        sim_lines.append(step_line)
+        com_probe = SimProbe(
+            skill=sk,
+            pred_outcome=out_cat,
+            pred_failure=None,
+            pred_objects=obj_summary,
+            verdict="commit",
+            from_step=idx,
+        )
+        sim_lines.append(format_sim_probe(com_probe))
+
+    free_lines.append(f"Execution horizon: {horizon_note}")
+    sim_lines.append(f"Execution horizon: {horizon_note}")
+    return "\n".join(free_lines), "\n".join(sim_lines)
+
+
+def synthesize_dataset(
+    out_dir: Path,
+    *,
+    episodes_per_scenario: int = 4,
+    scenarios: tuple[str, ...] = SCENARIO_NAMES,
+    seed_offset: int = 100,
+    include_perturbation: bool = True,
+    cot_style: str = "sim",
+    position_unit: str = "cm",
+) -> dict[str, Any]:
+    if cot_style not in {"sim", "free", "both"}:
+        raise ValueError(f"cot_style must be 'sim', 'free', or 'both', got {cot_style!r}")
+
+    out_dir = out_dir.resolve()
+    frames_root = out_dir / "frames"
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    proto = FineARTEeDeltaProtocol(position_unit=position_unit)
+    fast_sys = proto.render_system(think_mode=ThinkMode.FAST)
+    free_sys = proto.render_system(think_mode=ThinkMode.SLOW_FREE)
+    sim_sys = proto.render_system(think_mode=ThinkMode.SLOW)
+
+    free_rows: list[dict[str, Any]] = []
+    sim_rows: list[dict[str, Any]] = []
+    shared_predict_rows: list[dict[str, Any]] = []
+    rlvr_tasks: list[dict[str, Any]] = []
+    ws_records: list[dict[str, Any]] = []
+    counts: Counter[str] = Counter()
+
+    env = create_env("bimanual_code")
+    try:
+        for sc_idx, sc_name in enumerate(scenarios):
+            for ep_i in range(episodes_per_scenario):
+                seed = seed_offset + sc_idx * 1000 + ep_i
+                scene_id = f"{sc_name}_s{seed:04d}"
+                info = env.inspect_scenario(
+                    sc_name,
+                    seed=seed,
+                    render_init=True,
+                    render_perturbation=include_perturbation,
+                )
+
+                ep_frame_dir = frames_root / scene_id
+                i0_paths = _save_frames(info["frames_0"], ep_frame_dir, "t0")
+                obs0 = _obs_from_saved(i0_paths, info["arms_0"], step_index=0)
+                state_0 = WorldState.from_dict(info["state_0"])
+                instruction = str(info["instruction"])
+
+                nom_steps_raw = info["nominal"]["steps"]
+                nom_skills = [BimanualSkill.from_dict(s["skill"]) for s in nom_steps_raw]
+                committed_tuples = [
+                    (
+                        BimanualSkill.from_dict(s["skill"]),
+                        WorldState.from_dict(s["after_state"]),
+                        str(s["outcome_category"]),
+                    )
+                    for s in nom_steps_raw
+                ]
+
+                task_spec = TaskSpec(
+                    task_id=scene_id,
+                    instruction=instruction,
+                    env_name="bimanual_code",
+                    seed=seed,
+                    layout_index=ep_i,
+                    init_kwargs={
+                        "scenario_name": sc_name,
+                        "seed": seed,
+                        "images": i0_paths,
+                        "arms_0": info["arms_0"],
+                        "state_0": info["state_0"],
+                        "nominal_horizon": len(nom_steps_raw),
+                        "causal_trace_eval": True,
+                    },
+                    metadata={
+                        "scene_id": scene_id,
+                        "scenario_name": sc_name,
+                        "visual_domain": "sim_trossen_mujoco",
+                        "max_turns": max(2, len(nom_steps_raw) + 1),
+                    },
+                )
+                rlvr_tasks.append(task_spec.to_dict())
+
+                # 1) One-shot full multi-stage long action chain (`slow_start_plan`: 4..11 steps in one turn!)
+                long_act_payload = compile_skill_chain_to_ee_delta_payload(
+                    nom_skills,
+                    obs0.arms,
+                    position_unit=position_unit,
+                )
+                step0_cf = next(
+                    (c for c in info["counterfactuals"] if c["steps"] and c["steps"][0].get("failure_code")),
+                    info["counterfactuals"][0],
+                )
+                free_think_0, sim_think_0 = _build_paired_cot_texts(
+                    past_note="Episode start, no prior action executed.",
+                    state_now=state_0,
+                    arms_now=obs0.arms,
+                    rejected_cf=step0_cf,
+                    committed_steps=committed_tuples,
+                    horizon_note=(
+                        f"All {len(nom_skills)} stages are fully observable; emit the complete "
+                        f"{len(long_act_payload['steps'])}-step dual-arm action chain in one turn."
+                    ),
+                )
+                ans_free_0 = render_causal_response(free_think_0, long_act_payload)
+                ans_sim_0 = render_causal_response(sim_think_0, long_act_payload)
+                assert len(parse_causal_response(ans_free_0, protocol=proto, require_reasoning=True).action.steps) >= 3
+                parsed_sim_0 = parse_causal_response(ans_sim_0, protocol=proto, require_reasoning=True)
+                assert len(parsed_sim_0.sim_probes) == len(nom_skills) + 1
+
+                user_0 = _with_image_tags(proto.render_user(task_spec, obs0, turn=1), i0_paths)
+                free_rows.append(
+                    {
+                        "sample_id": f"{scene_id}_slow_start_free",
+                        "scene_id": scene_id,
+                        "scenario_name": sc_name,
+                        "cot_style": "free",
+                        "sample_type": "slow_start_plan",
+                        "messages": [
+                            {"role": "system", "content": free_sys},
+                            {"role": "user", "content": user_0},
+                            {"role": "assistant", "content": ans_free_0},
+                        ],
+                        "images": i0_paths,
+                    }
+                )
+                sim_rows.append(
+                    {
+                        "sample_id": f"{scene_id}_slow_start",
+                        "scene_id": scene_id,
+                        "scenario_name": sc_name,
+                        "cot_style": "sim",
+                        "sample_type": "slow_start_plan",
+                        "messages": [
+                            {"role": "system", "content": sim_sys},
+                            {"role": "user", "content": user_0},
+                            {"role": "assistant", "content": ans_sim_0},
+                        ],
+                        "images": i0_paths,
+                    }
+                )
+                counts["slow_start_plan"] += 1
+
+                # 2) Multi-turn checkpointed continuation (`fast_continuation` after completing stages 1..K-1)
+                if len(committed_tuples) >= 2:
+                    last_raw = nom_steps_raw[-1]
+                    prev_state = committed_tuples[-2][1]
+                    arms_chk = {k: ArmState.from_dict(v) for k, v in last_raw["arms_before"].items()}
+                    obs_chk = Observation(
+                        step_index=len(committed_tuples) - 1,
+                        frames=obs0.frames,
+                        arms=arms_chk,
+                        control=obs0.control,
+                    )
+                    fb_ok = f"[CHECKPOINT_VERIFIED] {prev_state.to_prompt_summary()}"
+                    user_fast = _with_image_tags(
+                        proto.render_user(task_spec, obs_chk, turn=2, feedback=fb_ok),
+                        i0_paths,
+                    )
+                    act_rem = compile_skill_chain_to_ee_delta_payload(
+                        [committed_tuples[-1][0]],
+                        arms_chk,
+                        position_unit=position_unit,
+                    )
+                    ans_fast = render_causal_response(None, act_rem)
+                    parse_causal_response(ans_fast, protocol=proto)
+                    fast_record = {
+                        "sample_id": f"{scene_id}_fast_cont",
+                        "scene_id": scene_id,
+                        "scenario_name": sc_name,
+                        "cot_style": "fast",
+                        "sample_type": "fast_continuation",
+                        "messages": [
+                            {"role": "system", "content": fast_sys},
+                            {"role": "user", "content": user_fast},
+                            {"role": "assistant", "content": ans_fast},
+                        ],
+                        "images": i0_paths,
+                    }
+                    free_rows.append(fast_record)
+                    sim_rows.append(fast_record)
+                    counts["fast_continuation"] += 1
+
+                # 3) Closed-loop mid-episode perturbation replan (Event-Triggered Sparse Render I_t!)
+                pert = info.get("perturbation")
+                if include_perturbation and isinstance(pert, dict) and pert.get("frames"):
+                    it_paths = _save_frames(pert["frames"], ep_frame_dir, "t_perturb")
+                    after_idx = int(pert["after_step_idx"])
+                    obs_pert = _obs_from_saved(it_paths, pert["arms"], step_index=after_idx + 1)
+                    actual_st = WorldState.from_dict(pert["actual_state"])
+                    p_obj = str(pert["perturbed_object"])
+                    d_cm = tuple(float(x) for x in pert["delta_cm"])
+                    # Remaining stages start at `after_idx + 1` when multi-stage, or `0` for 1-stage retry
+                    start_rem = after_idx + 1 if (after_idx + 1) < len(committed_tuples) else 0
+                    rem_tuples: list[tuple[BimanualSkill, WorldState, str]] = []
+                    for sk_orig, ws_orig, _ in committed_tuples[start_rem:]:
+                        rem_tuples.append(
+                            (
+                                _shift_skill_for_perturbation(sk_orig, p_obj, d_cm),  # type: ignore[arg-type]
+                                ws_orig,
+                                "progressed",
+                            )
+                        )
+                    replan_act = compile_skill_chain_to_ee_delta_payload(
+                        [t[0] for t in rem_tuples],
+                        obs_pert.arms,
+                        progress=f"realign_{p_obj}_and_complete",
+                        position_unit=position_unit,
+                    )
+                    free_rep, sim_rep = _build_paired_cot_texts(
+                        past_note=(
+                            f"Unexpected drift detected after stage {after_idx + 1}: "
+                            f"{p_obj} shifted by delta_cm={list(d_cm)} from expected pose."
+                        ),
+                        state_now=actual_st,
+                        arms_now=obs_pert.arms,
+                        rejected_cf=None,
+                        committed_steps=rem_tuples,
+                        horizon_note=(
+                            f"Re-anchored remaining {len(rem_tuples)} stage(s) to shifted coordinates; "
+                            f"emit {len(replan_act['steps'])}-step corrective action chain."
+                        ),
+                    )
+                    ans_rep_free = render_causal_response(free_rep, replan_act)
+                    ans_rep_sim = render_causal_response(sim_rep, replan_act)
+                    parse_causal_response(ans_rep_free, protocol=proto, require_reasoning=True)
+                    parse_causal_response(ans_rep_sim, protocol=proto, require_reasoning=True)
+                    fb_slip = f"[UNEXPECTED_STATE_DRIFT] {p_obj} shifted during execution; verify current frames and replan."
+                    user_replan = _with_image_tags(
+                        proto.render_user(task_spec, obs_pert, turn=obs_pert.step_index + 1, feedback=fb_slip),
+                        it_paths,
+                    )
+                    free_rows.append(
+                        {
+                            "sample_id": f"{scene_id}_slow_replan_free",
+                            "scene_id": scene_id,
+                            "scenario_name": sc_name,
+                            "cot_style": "free",
+                            "sample_type": "slow_perturbation_replan",
+                            "messages": [
+                                {"role": "system", "content": free_sys},
+                                {"role": "user", "content": user_replan},
+                                {"role": "assistant", "content": ans_rep_free},
+                            ],
+                            "images": it_paths,
+                        }
+                    )
+                    sim_rows.append(
+                        {
+                            "sample_id": f"{scene_id}_slow_replan",
+                            "scene_id": scene_id,
+                            "scenario_name": sc_name,
+                            "cot_style": "sim",
+                            "sample_type": "slow_perturbation_replan",
+                            "messages": [
+                                {"role": "system", "content": sim_sys},
+                                {"role": "user", "content": user_replan},
+                                {"role": "assistant", "content": ans_rep_sim},
+                            ],
+                            "images": it_paths,
+                        }
+                    )
+                    counts["slow_perturbation_replan"] += 1
+
+                # 4) Same-domain contrastive `PREDICT` pairs sharing `fork_group_id`
+                fork_id = f"{scene_id}_fork0"
+                nom_last = nom_steps_raw[-1]
+                branches_for_predict = [
+                    (
+                        "nominal",
+                        "nominal",
+                        None,
+                        [s["skill"] for s in nom_steps_raw],
+                        "progressed",
+                        None,
+                        nom_last["after_state"],
+                        long_act_payload,
+                    )
+                ]
+                for cf in info["counterfactuals"]:
+                    cf_fail = next((s for s in cf["steps"] if s.get("failure_code")), cf["steps"][-1])
+                    branches_for_predict.append(
+                        (
+                            cf["branch_id"],
+                            "counterfactual",
+                            {"category": cf["category"], "expected_failure_code": cf["expected_failure_code"]},
+                            [s["skill"] for s in cf["steps"]],
+                            cf_fail["outcome_category"],
+                            cf_fail["failure_code"],
+                            cf_fail["after_state"],
+                            None,
+                        )
+                    )
+
+                for b_id, b_type, pert_meta, sk_seq, out_cat, fail_code, after_st, act_for_ws in branches_for_predict:
+                    pred_query = {
+                        "task": instruction,
+                        "arms_cm": {arm: obs0.arms[arm].to_payload_dict("cm") for arm in ("left", "right")},
+                        "candidate_skills": sk_seq,
+                    }
+                    pred_target = {
+                        "outcome_category": out_cat,
+                        "failure_code": fail_code,
+                        "after_state": after_st,
+                    }
+                    shared_predict_rows.append(
+                        {
+                            "sample_id": f"{scene_id}_predict_{b_id}",
+                            "scene_id": scene_id,
+                            "fork_group_id": fork_id,
+                            "branch_type": b_type,
+                            "scenario_name": sc_name,
+                            "sample_type": "counterfactual_predict",
+                            "messages": [
+                                {"role": "system", "content": PREDICT_SYSTEM_PROMPT},
+                                {
+                                    "role": "user",
+                                    "content": _with_image_tags(
+                                        json.dumps(pred_query, ensure_ascii=False),
+                                        i0_paths,
+                                    ),
+                                },
+                                {
+                                    "role": "assistant",
+                                    "content": json.dumps(pred_target, ensure_ascii=False, separators=(",", ":")),
+                                },
+                            ],
+                            "images": i0_paths,
+                        }
+                    )
+                    counts["counterfactual_predict"] += 1
+
+                    ws_records.append(
+                        {
+                            "schema_version": "world_state_v1",
+                            "sample_id": f"{scene_id}_{b_id}",
+                            "scene_id": scene_id,
+                            "visual_domain": "sim",
+                            "fork_group_id": fork_id,
+                            "branch_id": b_id,
+                            "branch_type": b_type,
+                            "perturbation": pert_meta,
+                            "label_source": "sim_privileged",
+                            "scenario_name": sc_name,
+                            "task": instruction,
+                            "images_before": i0_paths,
+                            "arms_before": info["arms_0"],
+                            "candidate_skills": sk_seq,
+                            "action_payload": act_for_ws,
+                            "before_state": info["state_0"],
+                            "after_state": after_st,
+                            "transition": {
+                                "outcome_category": out_cat,
+                                "failure_code": fail_code,
+                                "intent_achieved": b_type == "nominal",
+                                "phase_transition": {
+                                    "is_meaningful_decision_point": True,
+                                    "should_switch_action": b_type != "nominal",
+                                },
+                            },
+                        }
+                    )
+    finally:
+        env.close()
+
+    full_free = free_rows + shared_predict_rows
+    full_sim = sim_rows + shared_predict_rows
+    if cot_style == "free":
+        primary_rows = full_free
+    elif cot_style == "sim":
+        primary_rows = full_sim
+    else:
+        primary_rows = sim_rows + [r for r in free_rows if r["cot_style"] == "free"] + shared_predict_rows
+
+    for collection in (full_free, full_sim, primary_rows):
+        for row in collection:
+            img_tag_count = row["messages"][1]["content"].count("<image>")
+            assert img_tag_count == len(row["images"]), (
+                f"<image> count mismatch in {row['sample_id']}: {img_tag_count} vs {len(row['images'])}"
+            )
+            if row["sample_type"] in {"slow_start_plan", "counterfactual_predict"}:
+                assert all("t_perturb" not in img for img in row["images"]), f"Future frame leaked in {row['sample_id']}"
+            if row.get("branch_type") == "counterfactual":
+                assert row["sample_type"] == "counterfactual_predict", "Counterfactual action leaked into ACT supervision!"
+
+    (out_dir / "sft_free_cot.jsonl").write_text(
+        "\n".join(json.dumps(r, ensure_ascii=False) for r in full_free) + "\n",
+        encoding="utf-8",
+    )
+    (out_dir / "sft_sim_cot.jsonl").write_text(
+        "\n".join(json.dumps(r, ensure_ascii=False) for r in full_sim) + "\n",
+        encoding="utf-8",
+    )
+    (out_dir / "sft_chat.jsonl").write_text(
+        "\n".join(json.dumps(r, ensure_ascii=False) for r in primary_rows) + "\n",
+        encoding="utf-8",
+    )
+    (out_dir / "rlvr_manifest.jsonl").write_text(
+        "\n".join(json.dumps(t, ensure_ascii=False) for t in rlvr_tasks) + "\n",
+        encoding="utf-8",
+    )
+    (out_dir / "world_state_records.jsonl").write_text(
+        "\n".join(json.dumps(w, ensure_ascii=False) for w in ws_records) + "\n",
+        encoding="utf-8",
+    )
+    summary = {
+        "scenarios": list(scenarios),
+        "episodes_per_scenario": episodes_per_scenario,
+        "cot_style": cot_style,
+        "num_scenes": len(rlvr_tasks),
+        "num_sft_free_cot_rows": len(full_free),
+        "num_sft_sim_cot_rows": len(full_sim),
+        "num_sft_primary_rows": len(primary_rows),
+        "num_sft_rows": len(primary_rows),
+        "num_world_state_records": len(ws_records),
+        "sample_type_counts": dict(counts),
+        "anti_leakage_verified": True,
+    }
+    (out_dir / "summary.json").write_text(json.dumps(summary, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    return summary
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--out-dir", type=Path, required=True, help="Output directory for SFT/RLVR JSONL & sparse frames")
+    ap.add_argument("--episodes-per-scenario", type=int, default=4)
+    ap.add_argument("--scenarios", default=",".join(SCENARIO_NAMES))
+    ap.add_argument("--seed-offset", type=int, default=100)
+    ap.add_argument("--no-perturbation", action="store_true")
+    ap.add_argument("--cot-style", choices=("sim", "free", "both"), default="sim")
+    ap.add_argument("--position-unit", choices=("cm", "mm"), default="cm")
+    args = ap.parse_args(argv)
+
+    sc_tuple = tuple(s.strip() for s in args.scenarios.split(",") if s.strip())
+    summary = synthesize_dataset(
+        args.out_dir,
+        episodes_per_scenario=args.episodes_per_scenario,
+        scenarios=sc_tuple,
+        seed_offset=args.seed_offset,
+        include_perturbation=not args.no_perturbation,
+        cot_style=args.cot_style,
+        position_unit=args.position_unit,
+    )
+    print(json.dumps(summary, indent=2, ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

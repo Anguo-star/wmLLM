@@ -14,8 +14,11 @@ from pathlib import Path
 from typing import Any
 
 from wmllm.api.protocol import FineARTEeDeltaProtocol, ParseError, partial_format_score
-from wmllm.api.types import TaskSpec, ThinkMode
+from wmllm.api.types import ArmState, CameraFrame, Observation, TaskSpec, ThinkMode
+from wmllm.dataset.fineart_fast import CAMERAS
+from wmllm.env import create_env_backend
 from wmllm.env.offline_fineart import OfflineFineARTEnvBackend, discover_fineart_robot_prompt
+from wmllm.reward.causal_trace import score_causal_trace
 from wmllm.reward.fineart import score_fineart_response
 
 try:
@@ -135,8 +138,89 @@ class WmActionFormatORM(_SwiftORMBase):  # type: ignore[misc]
         return rewards
 
 
+class WmCausalTraceORM(_SwiftORMBase):  # type: ignore[misc]
+    """Stateless ms-swift ORM delegating to `wmllm.reward.score_causal_trace` (`sim_cot` & `free_cot`)."""
+
+    default_reward_style = "auto"
+
+    def __init__(self, args: Any = None, **kwargs: Any) -> None:
+        if _SwiftORMBase is not object:
+            super().__init__(args, **kwargs)
+        else:
+            self.args = args
+        self.position_unit = str(
+            kwargs.get("position_unit") or os.environ.get("WM_POSITION_UNIT") or "cm"
+        )
+        self.reward_style = str(
+            kwargs.get("reward_style") or os.environ.get("WM_CAUSAL_REWARD_STYLE") or self.default_reward_style
+        )
+        t_mode = str(kwargs.get("think_mode") or os.environ.get("WM_THINK_MODE") or "slow")
+        self.require_reasoning = t_mode in {"slow", "slow_free"}
+
+    def __call__(self, completions: Sequence[Any], **kwargs: Any) -> list[float]:
+        rows: Sequence[Any] | None = (
+            kwargs.get("task_spec")
+            or kwargs.get("raw_row")
+            or kwargs.get("solution")
+        )
+        if rows is None:
+            raise ValueError(
+                "WmCausalTraceORM requires `task_spec` (or `raw_row` / `solution`) column in GRPO dataset"
+            )
+        if len(rows) != len(completions):
+            raise ValueError(
+                f"Length mismatch between completions ({len(completions)}) and task rows ({len(rows)})"
+            )
+
+        rewards: list[float] = []
+        for comp, raw_row in zip(completions, rows):
+            text = _extract_completion_text(comp)
+            task_or_row = _coerce_task_row(raw_row)
+            scored = score_causal_trace(
+                task_or_row,
+                text,
+                position_unit=self.position_unit,
+                reward_style=self.reward_style,
+                require_reasoning=self.require_reasoning,
+            )
+            rewards.append(float(scored["reward"]))
+        return rewards
+
+
+class WmBimanualDirectExecORM(WmCausalTraceORM):
+    """Pure physical outcome ORM (`outcome_only`) for Line 1 / Free-CoT Direct RL without `<sim>` constraints."""
+
+    default_reward_style = "outcome_only"
+
+
 _SWIFT_ORMS["wmllm_fineart"] = WmFineArtORM
 _SWIFT_ORMS["wmllm_format"] = WmActionFormatORM
+_SWIFT_ORMS["wmllm_causal_trace"] = WmCausalTraceORM
+_SWIFT_ORMS["wmllm_bimanual_exec"] = WmBimanualDirectExecORM
+
+
+def _bimanual_obs_from_spec(spec: TaskSpec) -> Observation | None:
+    kw = spec.init_kwargs or {}
+    saved_images = kw.get("images")
+    arms_raw = kw.get("arms_0")
+    if (
+        isinstance(saved_images, list)
+        and len(saved_images) == len(CAMERAS)
+        and isinstance(arms_raw, Mapping)
+        and all(Path(p).is_file() for p in saved_images)
+    ):
+        frames = tuple(
+            CameraFrame(camera=cam_id, path=str(Path(img_path).resolve()))
+            for (cam_id, _), img_path in zip(CAMERAS, saved_images)
+        )
+        arms = {str(k): ArmState.from_dict(v) for k, v in arms_raw.items()}
+        return Observation(
+            step_index=0,
+            frames=frames,
+            arms=arms,
+            control={"source_fps": 30, "step_ticks": [2, 2, 2]},
+        )
+    return None
 
 
 def prepare_swift_grpo_dataset(
@@ -159,22 +243,38 @@ def prepare_swift_grpo_dataset(
     if not specs:
         raise ValueError(f"Task manifest is empty: {src}")
 
-    robot_prompt = discover_fineart_robot_prompt(
-        manifest_path=src,
-        tasks=specs[:4],
-        explicit_prompt_file=robot_prompt_file,
+    has_fineart = any(s.env_name != "bimanual_code" for s in specs)
+    robot_prompt = (
+        discover_fineart_robot_prompt(
+            manifest_path=src,
+            tasks=specs[:4],
+            explicit_prompt_file=robot_prompt_file,
+        )
+        if (has_fineart or robot_prompt_file is not None)
+        else None
     )
     t_mode = ThinkMode(think_mode)
     protocol = FineARTEeDeltaProtocol(position_unit=position_unit, robot_prompt=robot_prompt)
     sys_prompt = protocol.render_system(think_mode=t_mode)
-    env = OfflineFineARTEnvBackend()
+    fineart_env: OfflineFineARTEnvBackend | None = None
+    bimanual_env: Any = None
 
     dst.parent.mkdir(parents=True, exist_ok=True)
     count = 0
     try:
         with dst.open("w", encoding="utf-8") as out:
             for spec in specs:
-                obs = env.reset(spec)
+                if spec.env_name == "bimanual_code":
+                    obs = _bimanual_obs_from_spec(spec)
+                    if obs is None:
+                        if bimanual_env is None:
+                            bimanual_env = create_env_backend("bimanual_code")
+                        obs = bimanual_env.reset(spec)
+                else:
+                    if fineart_env is None:
+                        fineart_env = OfflineFineARTEnvBackend()
+                    obs = fineart_env.reset(spec)
+
                 user_text = protocol.render_user(spec, obs, turn=1)
                 images: list[str] = []
                 for frame in obs.frames:
@@ -195,5 +295,8 @@ def prepare_swift_grpo_dataset(
                 out.write(json.dumps(record, ensure_ascii=False) + "\n")
                 count += 1
     finally:
-        env.close()
+        if fineart_env is not None:
+            fineart_env.close()
+        if bimanual_env is not None:
+            bimanual_env.close()
     return count

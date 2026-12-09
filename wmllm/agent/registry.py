@@ -59,25 +59,28 @@ def _build_vlm_agent(
     if client is None:
         if not base_url:
             raise ValueError("Creating a 'vlm' agent requires either `client` or `base_url`")
+        client_kwargs = {
+            k: v
+            for k, v in kwargs.items()
+            if k
+            in {
+                "temperature",
+                "top_p",
+                "max_tokens",
+                "timeout_s",
+                "max_retries",
+                "stream",
+                "max_image_edge",
+            }
+        }
+        if active_think != ThinkMode.FAST and "max_tokens" not in client_kwargs:
+            client_kwargs["max_tokens"] = 1024
         client = OpenAICompatiblePolicyClient(
             base_url=base_url,
             model_name=model_name,
             api_key=api_key,
             think_mode=active_think,
-            **{
-                k: v
-                for k, v in kwargs.items()
-                if k
-                in {
-                    "temperature",
-                    "top_p",
-                    "max_tokens",
-                    "timeout_s",
-                    "max_retries",
-                    "stream",
-                    "max_image_edge",
-                }
-            },
+            **client_kwargs,
         )
     wm_uri = kwargs.get("wm_uri")
     future_simulator = kwargs.get("future_simulator")

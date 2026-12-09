@@ -396,3 +396,39 @@ python3 tools/data/curate_rollout_trajectories.py \
 ```
 
 输出 `episodes.jsonl`（完整入选回合）、`sft_chat.jsonl`（`messages + images` 训练样本）与分类统计 `summary.json`。
+
+## 路线二：真机状态/原语描述打标与慢思考多任务 SFT 编译
+
+1. **[`annotate_fineart_world_states.py`](annotate_fineart_world_states.py)**：读取 [`export_fineart_annotation_evidence.py`](export_fineart_annotation_evidence.py) 导出的 FineART `before / action / after` 四视角证据，在不篡改任何真实动作数值的前提下生成 `world_state_v1` 状态锚点、接地双臂技能原语与 `transition`，并自动识别静止无变化的伪决策点（支持 `--annotator kinematics` 零 API 纯运动学确定性基线或 `--annotator openai` 强 VLM 打标，支持断点续跑）：
+
+```bash
+python3 tools/data/annotate_fineart_world_states.py \
+  --evidence /path/to/fineart_evidence.jsonl \
+  --out-dir /tmp/fineart_world_states \
+  --annotator kinematics
+```
+
+2. **[`compile_slow_sft_jsonl.py`](compile_slow_sft_jsonl.py)**：将路线二真机 `world_state_records.jsonl` 与路线三无头仿真 `world_state_records.jsonl` 合流编译为 `DESCRIBE`、`COMPARE`、`PREDICT`、`SLOW ACT` 多任务 SFT 数据集（支持 `--cot-style free | sim | both`），内置五条防泄漏红线硬校验与按 `scene_id / episode_index` 原子划分 `train_sft.jsonl` / `val_sft.jsonl`：
+
+```bash
+python3 tools/data/compile_slow_sft_jsonl.py \
+  --inputs /tmp/fineart_world_states/world_state_records.jsonl /tmp/bimanual_causal_data/world_state_records.jsonl \
+  --out-dir /tmp/compiled_slow_sft \
+  --cot-style both
+```
+
+## 路线三：无头双臂刚体因果与反事实轨迹合成
+
+[`synthesize_bimanual_causal_traces.py`](synthesize_bimanual_causal_traces.py) 基于 [`wmllm/env/bimanual_code/`](../../wmllm/env/bimanual_code/README.md) 无头 Trossen 双臂 MuJoCo 引擎（仅在首帧 $I_0$、检查点与中途滑移时刻 $I_t$ 稀疏渲染四相机图像，中间全无头分叉），一键生成严格同源配对的自由自然 CoT 与 `<sim>` 探针 CoT 样本：
+
+```bash
+python3 tools/data/synthesize_bimanual_causal_traces.py \
+  --out-dir /tmp/bimanual_causal_data \
+  --episodes-per-scenario 25 \
+  --cot-style both
+```
+
+输出：
+- `sft_free_cot.jsonl`、`sft_sim_cot.jsonl` 与 `sft_chat.jsonl`：直通 `chat_files` SFT 数据源，覆盖一轮多阶段长动作链（`4..11` 步）与多轮检查点 `slow_start_plan`、符合预期时空 `<think>` 快续接 `fast_continuation`、中途滑移重规划 `slow_perturbation_replan` 及同首帧异动作 `counterfactual_predict`（坏动作绝不混入 ACT 监督）；
+- `rlvr_manifest.jsonl`：供 `bimanual_direct_free_cot_grpo_smoke.yaml`、`bimanual_causal_swift_grpo_smoke.yaml` 与 `bimanual_causal_areal_smoke.yaml` 在线 RLVR 使用的 `TaskSpec` 清单；
+- `world_state_records.jsonl` 与 `summary.json`：带 `fork_group_id` 的世界状态评测记录与防泄漏审计摘要。

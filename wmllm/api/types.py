@@ -13,6 +13,8 @@ class ThinkMode(str, Enum):
 
     FAST = "fast"
     SLOW_SHORT = "slow_short"
+    SLOW_FREE = "slow_free"
+    SLOW = "slow"
 
 
 class ActionSpace(str, Enum):
@@ -107,6 +109,26 @@ class ArmState:
     quaternion_xyzw: tuple[float, float, float, float]
     carriage_mm: float
     qpos: tuple[float, ...] | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "position_mm": [round(v, 2) for v in self.position_mm],
+            "quaternion_xyzw": [round(v, 6) for v in self.quaternion_xyzw],
+            "carriage_mm": round(self.carriage_mm, 2),
+            "qpos": None if self.qpos is None else [round(v, 6) for v in self.qpos],
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> ArmState:
+        p = data["position_mm"]
+        q = data.get("quaternion_xyzw") or [0.0, 0.0, 0.0, 1.0]
+        qp = data.get("qpos")
+        return cls(
+            position_mm=(float(p[0]), float(p[1]), float(p[2])),
+            quaternion_xyzw=(float(q[0]), float(q[1]), float(q[2]), float(q[3])),
+            carriage_mm=float(data.get("carriage_mm", 0.0)),
+            qpos=None if qp is None else tuple(float(x) for x in qp),
+        )
 
     def to_payload_dict(self, position_unit: str = "mm") -> dict[str, Any]:
         if position_unit == "cm":
@@ -242,6 +264,23 @@ class ActionChunk:
             metadata=dict(metadata or {}),
         )
 
+    @classmethod
+    def from_arm_targets(
+        cls,
+        targets: Any,
+        *,
+        space: ActionSpace = ActionSpace.EE_POSE,
+        progress: str | None = None,
+        metadata: dict[str, Any] | None = None,
+    ) -> ActionChunk:
+        rows = tuple({str(k): dict(v) for k, v in step.items()} for step in targets)
+        return cls(
+            space=space,
+            arm_targets=rows,
+            progress=progress,
+            metadata=dict(metadata or {}),
+        )
+
     def to_dict(self) -> dict[str, Any]:
         return {
             "space": self.space.value,
@@ -256,10 +295,85 @@ class ActionChunk:
 
 
 @dataclass(frozen=True)
+class ObjectAnchor:
+    """Quantized 3D geometric & topological anchor for one task-relevant rigid/articulated object.
+
+    Grounded in the Trossen dual-arm base frame (`cm`, right base `[0, 0, 0]`, left base `[0, 91.5, 0]`)
+    with zero simulator-internal object IDs so real-camera VLM labeling and headless physics share one schema.
+    """
+
+    name: str
+    zone: str | None = None
+    pos_cm: tuple[float, float, float] | None = None
+    major_axis: str | None = None
+    held_by: str = "none"
+    grasp_part: str | None = None
+    stabilized_by: str = "none"
+
+    def __post_init__(self) -> None:
+        if self.zone is None and self.pos_cm is not None:
+            object.__setattr__(self, "zone", workspace_zone_from_pos_cm(self.pos_cm))
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "name": self.name,
+            "zone": self.zone,
+            "pos_cm": None if self.pos_cm is None else [round(v, 1) for v in self.pos_cm],
+            "major_axis": self.major_axis,
+            "held_by": self.held_by,
+            "grasp_part": self.grasp_part,
+            "stabilized_by": self.stabilized_by,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> ObjectAnchor:
+        raw_pos = data.get("pos_cm")
+        pos_cm: tuple[float, float, float] | None = None
+        if isinstance(raw_pos, list | tuple) and len(raw_pos) == 3:
+            pos_cm = (round(float(raw_pos[0]), 1), round(float(raw_pos[1]), 1), round(float(raw_pos[2]), 1))
+        zone = data.get("zone")
+        if zone is None and isinstance(data.get("location"), str):
+            zone = data["location"]
+        if zone is None and pos_cm is not None:
+            zone = workspace_zone_from_pos_cm(pos_cm)
+        axis = data.get("major_axis") or data.get("pose_state")
+        held = data.get("held_by")
+        held_str = "none" if held is None else str(held)
+        stab = data.get("stabilized_by")
+        stab_str = "none" if stab is None else str(stab)
+        return cls(
+            name=str(data["name"]),
+            zone=None if zone is None else str(zone),
+            pos_cm=pos_cm,
+            major_axis=None if axis is None else str(axis),
+            held_by=held_str,
+            grasp_part=None if data.get("grasp_part") is None else str(data["grasp_part"]),
+            stabilized_by=stab_str,
+        )
+
+
+def workspace_zone_from_pos_cm(pos_cm: tuple[float, float, float]) -> str:
+    """Partition Trossen dual-arm table workspace (`Y in [0, 91.5] cm`) into kinematic reach zones."""
+    _, y_cm, z_cm = pos_cm
+    if z_cm >= 11.0:
+        return "in_air"
+    if y_cm < 26.0:
+        return "far_right"
+    if y_cm < 39.0:
+        return "right"
+    if y_cm <= 52.5:
+        return "center_transfer"
+    if y_cm <= 65.5:
+        return "left"
+    return "far_left"
+
+
+@dataclass(frozen=True)
 class WorldState:
     """Lightweight structured world-state memory aligned with world_state_v1."""
 
     subtask: str | None = None
+    objects: tuple[ObjectAnchor, ...] = ()
     held_by: dict[str, str | None] = field(default_factory=dict)
     relations: tuple[tuple[str, str, str], ...] = ()
     predicted_outcome: str | None = None
@@ -268,7 +382,7 @@ class WorldState:
     raw_text: str = ""
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        out: dict[str, Any] = {
             "subtask": self.subtask,
             "held_by": dict(self.held_by),
             "relations": [list(rel) for rel in self.relations],
@@ -276,24 +390,59 @@ class WorldState:
             "failure_reason": self.failure_reason,
             "confidence": self.confidence,
         }
+        if self.objects:
+            out["objects"] = [obj.to_dict() for obj in self.objects]
+        return out
 
     @classmethod
     def from_dict(cls, data: dict[str, Any], *, raw_text: str = "") -> WorldState:
+        raw_objs = data.get("objects") or ()
+        objects: list[ObjectAnchor] = []
+        if isinstance(raw_objs, list | tuple):
+            for item in raw_objs:
+                if isinstance(item, dict) and "name" in item:
+                    objects.append(ObjectAnchor.from_dict(item))
+                elif isinstance(item, str) and item.strip():
+                    objects.append(ObjectAnchor(name=item.strip()))
+
         raw_held = data.get("held_by")
-        held_by = (
-            {str(k): (None if v is None else str(v)) for k, v in raw_held.items()}
+        held_by: dict[str, str | None] = (
+            {str(k): (None if v in (None, "none") else str(v)) for k, v in raw_held.items()}
             if isinstance(raw_held, dict)
             else {}
         )
+        if not held_by and isinstance(data.get("grippers"), dict):
+            for arm_k in ("left", "right"):
+                g_info = data["grippers"].get(arm_k)
+                if isinstance(g_info, dict):
+                    h_val = g_info.get("holding")
+                    held_by[arm_k] = None if h_val in (None, "none") else str(h_val)
+        if not held_by and objects:
+            held_by = {"left": None, "right": None}
+            for obj in objects:
+                if obj.held_by == "left":
+                    held_by["left"] = obj.name
+                elif obj.held_by == "right":
+                    held_by["right"] = obj.name
+                elif obj.held_by == "both":
+                    held_by["left"] = obj.name
+                    held_by["right"] = obj.name
+
         raw_rels = data.get("relations") or ()
         relations: list[tuple[str, str, str]] = []
         if isinstance(raw_rels, list | tuple):
             for item in raw_rels:
                 if isinstance(item, list | tuple) and len(item) == 3:
                     relations.append((str(item[0]), str(item[1]), str(item[2])))
+                elif isinstance(item, dict) and {"subject", "predicate", "object"} <= set(item):
+                    relations.append((str(item["subject"]), str(item["predicate"]), str(item["object"])))
         conf = data.get("confidence")
+        subtask = data.get("subtask")
+        if subtask is None and data.get("subtask_progress") is not None:
+            subtask = data.get("subtask_progress")
         return cls(
-            subtask=None if data.get("subtask") is None else str(data["subtask"]),
+            subtask=None if subtask is None else str(subtask),
+            objects=tuple(objects),
             held_by=held_by,
             relations=tuple(relations),
             predicted_outcome=(
@@ -310,7 +459,18 @@ class WorldState:
         parts: list[str] = []
         if self.subtask:
             parts.append(f"subtask={self.subtask}")
-        if self.held_by:
+        if self.objects:
+            obj_strs = []
+            for o in self.objects[:6]:
+                pos_s = f"@{list(o.pos_cm)}" if o.pos_cm is not None else ""
+                part_s = f"({o.grasp_part})" if o.grasp_part else ""
+                stab_s = f",stab={o.stabilized_by}" if o.stabilized_by != "none" else ""
+                obj_strs.append(
+                    f"{o.name}:zone={o.zone or '?'}{pos_s},axis={o.major_axis or '?'},"
+                    f"held={o.held_by}{part_s}{stab_s}"
+                )
+            parts.append(f"objects=[{'; '.join(obj_strs)}]")
+        elif self.held_by:
             held_str = ", ".join(f"{arm}:{obj or 'empty'}" for arm, obj in sorted(self.held_by.items()))
             parts.append(f"held=[{held_str}]")
         if self.relations:

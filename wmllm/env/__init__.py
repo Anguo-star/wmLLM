@@ -2,6 +2,7 @@
 
 from wmllm.api.types import EnvBackend
 
+from .bimanual_code import BimanualCodeEnvBackend
 from .guard import EnvGuard
 from .libero import LiberoEnvBackend
 from .mock import MockEnvBackend
@@ -19,6 +20,7 @@ from .robotwin import RoboTwinEnvBackend
 from .rpc import RpcProtocolError, RpcTimeoutError, StdioJsonRpcServer, SubprocessRpcEnvBackend
 
 __all__ = [
+    "BimanualCodeEnvBackend",
     "EnvBackend",
     "EnvGuard",
     "LiberoEnvBackend",

@@ -27,8 +27,9 @@
 wmLLM/
 ├── wmllm/                        # 唯一核心 Python 包
 │   ├── api/                      # 不可变契约与协议（零外部重依赖）
-│   │   ├── types.py              # TaskSpec / Observation / ActionChunk(ee_delta|ee_pose|joint_pos) / WorldState / AgentPolicy / EnvBackend
-│   │   └── protocol.py           # ee_delta_mm_deg_v3 & 世界状态文本协议单源编解码
+│   │   ├── types.py              # TaskSpec / Observation / ActionChunk / WorldState(ObjectAnchor) / ThinkMode(FAST|SLOW_FREE|SLOW)
+│   │   ├── protocol.py           # ee_delta_mm_deg_v3（弹性 1..24 步长动作链）& 世界状态文本协议单源编解码
+│   │   └── causal.py             # 7 类接地双臂技能原语、多阶段长动作链编译器 & <sim> 探针 / free_cot 双模式编解码
 │   ├── dataset/                  # 跨阶段共享数据集与单源 Prompt 渲染
 │   ├── loss/                     # 自定义数值损失插件（num_loss_*）
 │   ├── agent/                    # 轻量具身智能体编排、显式未来预演与策略后端适配
@@ -54,7 +55,8 @@ wmLLM/
 │   ├── eval/                     # 纯客观评测套件（fineart_offline / sim_closed_loop / state_predict / vqa_guard / compare）
 │   └── trainer/                  # 训练入口与可替换训练框架后端（sft.py / rl.py / backends/{swift, areal, verl}）
 │
-├── tools/data/                   # 离线数据处理、采样与纠错轨迹筛选 CLI（单向调用 wmllm）
+├── tools/data/                   # 离线数据处理、真机状态/原语打标、慢思考多任务编译、无头反事实合成与轨迹筛选 CLI
+├── examples/real_robot/          # 真机边缘端 WebSocket 环境模板（FineART Trossen 堵转检测 & LeRobot HIL 人工接管回流）
 ├── configs/                      # 协议、数据集、SFT/RL 训练、评测与任务执行 YAML 配置
 ├── scripts/                      # 一键环境初始化、训练（train/）、评测（eval/）与任务运行（run/）脚本
 ├── environments/                 # 各后端独立 Python 环境依赖锁与启动说明（零业务代码）
@@ -100,10 +102,10 @@ wmLLM/
 | **真机离线回放** | **`offline_fineart`** | FineART 48 任务真机轨迹回放与精确 SO(3)/前缀插值几何评估（RL 轨道 A 底座） | 进程内纯 Python | `env/offline_fineart.py` | **已完成** |
 | **单元测试环境** | **`mock`** | 纯 CPU 双臂确定性闭环测试与 CI 冒烟 | 进程内纯 Python | `env/mock.py` | **已完成** |
 | **主力双臂物理仿真** | **`RoboTwin 2.0`**（`$WM_RUNTIME/simulators/robotwin`） | SAPIEN 双臂操作主基准 + RL 轨道 B 闭环交互环境（离线包 + 3D 资产统一收拢于 `$WM_RUNTIME`，复用原生 `mplib/curobo` `endpose/qpos` 控制与 PhysX 快照） | `stdio` JSON-RPC 或 `WebSocket` | `env/robotwin/{env.py, worker.py}` | **已完成** |
-| **无头刚体因果先知** | **`bimanual_code`（无头 Trossen MuJoCo）** | **训练/RLVR 期专用因果动力学先知**：加载 FineART 同构 `trossen_dual_arm_SA.urdf`，Code-First 仅渲染首帧 $I_0$ 四视角图，中间步 0 渲染亚毫秒推演双臂刚体/铰接原语、树状反事实分叉与 $R_{\text{world}}+R_{\text{task}}$ 双重奖励（**推理部署期完全卸除**） | `stdio` JSON-RPC（`fineart-mujoco-py310`） | `env/bimanual_code/` | **Phase 5 核心** |
+| **无头刚体因果先知** | **`bimanual_code`（无头 Trossen MuJoCo）** | **训练/RLVR 期专用因果动力学先知**：加载 FineART 同构 `trossen_dual_arm_SA.urdf`，Code-First 仅稀疏渲染首帧/扰动帧（$I_0 / I_t$），同时支撑**零特权纯 `ee_delta` 1..24 步长链路物理执行**与 **`<sim>` 探针树状反事实核验**（**推理部署期完全卸除**） | `stdio` JSON-RPC（`fineart-mujoco-py310`） | `env/bimanual_code/` | **已完成** |
 | **通用操作仿真扩展** | **`LIBERO` / `RoboDojo` / `ManiSkill3`** | 单臂/双臂开源基准泛化评测，直接复用通用 RPC Worker 底座 | `stdio` JSON-RPC 或 `WebSocket` | `env/libero/` + `env/rpc/server.py` | 预留槽位 |
-| **自研双臂真机** | **FineART Trossen 双臂硬件** | 实验室真机任务执行与在线微调；边缘工控机跑硬件驱动（Interbotix / ROS2），`wmLLM` 主控零 ROS 依赖 | 远程 `WebSocket + msgpack_numpy` | `env/remote.py` ↔ 边缘端薄 `EnvServer` | Phase 6 模板 |
-| **开源真机生态** | **`HuggingFace LeRobot` / `Dora-rs`** | 直接复用 `LeRobot` (`Robot` / `HILSerlRobotEnv`) 现成 50~100Hz 伺服、多相机同步与手柄人工接管信号，支撑真机执行与真机 HIL-RL | 远程 `WebSocket + msgpack_numpy` | `env/remote.py` ↔ `LeRobot EnvServer` | Phase 6 模板 |
+| **自研双臂真机** | **FineART Trossen 双臂硬件** | 实验室真机任务执行与在线微调；边缘工控机跑硬件驱动（含主从堵转 `[STALL_DETECTED]` 中途截断唤醒慢思考），`wmLLM` 主控零 ROS 依赖 | 远程 `WebSocket + msgpack_numpy` | `env/remote.py` ↔ `examples/real_robot/trossen_edge_server.py` | **已完成** |
+| **开源真机生态** | **`HuggingFace LeRobot` / `Dora-rs`** | 直接复用 `LeRobot` (`Robot` / `HILSerlRobotEnv`) 现成 50~100Hz 伺服、多相机同步与主臂人工接管 `intervened` 透传，支撑真机执行与 HIL-RL | 远程 `WebSocket + msgpack_numpy` | `env/remote.py` ↔ `examples/real_robot/lerobot_edge_server.py` | **已完成** |
 
 ---
 
@@ -119,9 +121,30 @@ wmLLM/
 
 ---
 
-## 4. 总体执行顺序（融合“无头刚体执行轨迹内化”双层范式）
+## 4. 全景技术路线（一条统一顶层契约 × 三条正交技术路线 × 四维客观评测）
 
-核心闭环逻辑：**在已完成 `wmllm/` 训评执底座（Phase 0–4）之上，新增 Phase 5“具身执行轨迹内化（Embodied Execution-Trace Internalization）”——在训练与 RLVR 期利用同构 Trossen 无头刚体物理引擎（仅渲染首帧 $I_0$，中间 0 渲染）极速合成树状反事实 CoT 并提供双重可验证因果奖励（$R_{\text{world}} + R_{\text{task}}$），将刚体几何与双臂协同动力学蒸馏进 VLM 语言空间 `<think>`；在推理部署期彻底卸除代码解释器与视频生成模型，仅凭视觉观测 + 语言空间前向推演完成 System 2 慢思考规划，并向下无缝驱动 System 1（`ee_delta_mm_deg_v3` 快动作块或外部连续 VLA）**；最后在 Phase 6 统一完成单步/多步因果评测、防遗忘总表与真机边缘接入。
+### 4.1 一条统一顶层协议契约（兼容快慢思考、自然推演/结构探针、单轮长链/多轮交替）
+所有路线均建立在**同一个 VLM 权重**与**同一套输入输出外壳**之上，推理部署期**零外部代码解释器、零视频生成器**：
+- **统一输出外壳**：可选 `<think>...</think>` + 标准动作 JSON `{"progress": "...", "steps": [...]}`（`ee_delta_mm_deg_v3`，单轮弹性允许 **`1..24` 步**）：
+  - **一轮充分思考直出长动作链**：确定性跨阶段任务（如“抓取 → 抬升 → 中央换手 → 插槽”或“推开障碍 → 抓取 → 放入托盘”）可在单轮推演后直出 **`4..11+` 步**完整多阶段 `steps`；
+  - **多轮检查点交替闭环**：接触不确定处主动在检查点截断 `steps` 取下一帧真实观测，符合预期则走 **FAST（空 `<think></think>`）** 极速续接，若发生滑移或边缘端上报 `[STALL_DETECTED]` 则自动唤醒 **SLOW** 重规划。
+- **双模式思考空间（告别生硬的整块 JSON 键值堆砌）**：
+  - **`free_cot`（`ThinkMode.SLOW_FREE`）**：纯自然语言连贯推演（覆盖“过去→现在”状态与接触约束锚定、what-if 反事实后果预判、动作链地平线与坐标差分锚定），零内部标签束缚；
+  - **`sim_cot`（`ThinkMode.SLOW`）**：自然语言推演中按需穿插单行可验证世界模型探针 `<sim>{"skill": ..., "pred": ..., "verdict": "reject|commit"}</sim>`（同时向后兼容纯 JSON `CausalTrace`），既保留自然思考流畅性，又让后台物理引擎可精确提取探针校验每一步因果预判。
+
+### 4.2 三条正交、可独立推进且可任意组合的技术路线
+
+| 技术路线 | 核心思路与监督信号 | 关键代码与配置入口 | 独特价值与组合方式 |
+| --- | --- | --- | --- |
+| **路线一：Prompt 约定直接 RL**<br>（Direct RLVR） | **零慢思考 SFT 造数前置**：直接通过 `SLOW_FREE` System Prompt 约定状态与后果推演要素及 `1..24` 步动作协议约束，由纯结果/几何可验证奖励驱动模型自主涌现长程 CoT 与动作链 | • `ThinkMode.SLOW_FREE`（[`protocol.py`](../wmllm/api/protocol.py)）<br>• 真机离线五档门控：`fineart_swift_grpo_smoke.yaml`<br>• 仿真多轮闭环：`robotwin_smoke.yaml`<br>• 无头纯物理结果 RL：`bimanual_direct_free_cot_grpo_smoke.yaml`（`wmllm_bimanual_exec`） | 启动最快、零标注依赖；既可直接在基座/FAST SFT 上单独跑 RL，也可接在路线二/三冷启动之后做二阶段强化 |
+| **路线二：真机状态/原语描述打标与慢思考 CoT SFT** | 从真实四视角演示证据（`FineART`）提炼 `world_state_v1` 状态锚点、接地技能原语与阶段变化，自动过滤静止伪决策点，确定性编译多任务慢思考 SFT 数据 | • 真机证据导出：[`export_fineart_annotation_evidence.py`](../tools/data/export_fineart_annotation_evidence.py)<br>• 状态与原语打标：[`annotate_fineart_world_states.py`](../tools/data/annotate_fineart_world_states.py)<br>• 防泄漏多任务编译器：[`compile_slow_sft_jsonl.py`](../tools/data/compile_slow_sft_jsonl.py) | 零 Sim2Real 视觉画风鸿沟，赋予模型在真实多相机画面上的状态追踪（`DESCRIBE / COMPARE / PREDICT`）与接地 `SLOW ACT` 冷启动能力 |
+| **路线三：Code / 无头刚体仿真与反事实因果内化** | 用同构 Trossen 无头 MuJoCo 引擎（仅在 $I_0 / I_t$ 稀疏渲染，中间 0 渲染）极速分叉反事实失败分支，合成同源配对的 `free_cot / sim_cot` SFT 数据，并提供过程+终局双重因果奖励 RLVR | • 无头物理内核：[`wmllm/env/bimanual_code/`](../wmllm/env/bimanual_code/README.md)<br>• 成对反事实合成：[`synthesize_bimanual_causal_traces.py`](../tools/data/synthesize_bimanual_causal_traces.py)<br>• 双重因果 RLVR：`bimanual_causal_swift_grpo_smoke.yaml` & `bimanual_causal_areal_smoke.yaml` | 补齐真实离线演示缺失的**同图异动反事实因果边界**与双臂力学约束（防滑移扶稳、跨区换手、可供性遮挡、力矩防倾覆），消灭 CoT 脑补幻觉 |
+
+> **四组核心对照消融矩阵**（统一由 Phase 6 四维评测套件客观裁决；**双终端并行落地的分步操作手册、坑点排查与文件防冲突边界详见 [`reports/parallel_ab_execution_guide.md`](parallel_ab_execution_guide.md)**）：
+> 1. **纯路线一**（FAST 基线 / 基座 + Prompt 约定直接 RL）；
+> 2. **路线二 → 路线一**（真机状态原语 CoT SFT 冷启动 + 直接 RL）；
+> 3. **路线二 + 路线三 SFT（`free_cot` vs `sim_cot` 同源对照）**（检验反事实分叉与结构化 `<sim>` 探针增益）；
+> 4. **路线二 + 路线三 SFT → 混合 RLVR**（`R_task` 纯结果奖励 vs `R_world + R_task + R_bridge` 过程探针+结果双重奖励）。
 
 ```text
 Phase 0 [已完成]  wmllm/ 单根包架构收敛
@@ -139,10 +162,10 @@ Phase 3 [已完成]  极薄环境护栏 (EnvGuard) + 双模 RPC 底座 (stdio/WS
 Phase 4 [已完成]  多后端可切换 RL (ms-swift GRPO + AReaL-v2 仿真闭环 RL) + 闭环轨迹筛选回流飞轮
    │
    ▼
-Phase 5 [下一步]  无头双臂刚体因果引擎 (Code-First 仅首帧 I_0) + 树状反事实 CoT 合成 + (R_world + R_task) 语言轨迹内化 RLVR
+Phase 5 [已完成]  三条技术路线协议合流：弹性长动作链无头引擎 + 真机状态/原语打标与慢思考编译 + 双模式 (free_cot / <sim>) 反事实合成与 RLVR
    │
    ▼
-Phase 6 [收口层]  单步/多步世界状态与因果推演评测 (state_predict) + VQA 防遗忘与对比总表 (compare) + 真机快慢思考边缘接入模板
+Phase 6 [已完成]  单步/多步世界状态与因果推演评测 (state_predict) + VQA 防遗忘与对比总表 (compare) + 真机快慢思考边缘接入模板
 ```
 
 ---
@@ -217,7 +240,7 @@ Phase 6 [收口层]  单步/多步世界状态与因果推演评测 (state_predi
 
 ---
 
-### Phase 5 · 无头双臂刚体因果引擎与“执行轨迹内化” SFT / RLVR（核心创新闭环）
+### Phase 5 · 无头双臂刚体因果引擎与“执行轨迹内化” SFT / RLVR（已完成）
 
 > **对照项目原始终极目标的 5 项一致性硬约束（杜绝偏离主线或沦为孤立合成玩具）**：
 > 1. **坚持“同一个 VLM、统一语言输出空间”（不退化为依赖外部小模型的割裂分层系统）**：快思考（空 `<think></think>` + `ee_delta_mm_deg_v3` `steps`）与慢思考（结构化因果推演 `<think>...</think>` + 当前首段 `ee_delta_mm_deg_v3` `steps`）始终由**同一个 VLM 权重**原生输出并直接控臂；外部连续 VLA（`LaWAM / OpenPI`）仅作同台对比或可选插件，绝非前置依赖。
@@ -228,38 +251,40 @@ Phase 6 [收口层]  单步/多步世界状态与因果推演评测 (state_predi
 > 4. **机器人构型与 `world_state_v1` 100% 同构**：直接加载已锁定的 FineART **`trossen_dual_arm_SA.urdf` + 四视角相机标定**（`$WM_RUNTIME/assets/fineart_geometry_20261130` + `$WM_RUNTIME/envs/fineart-mujoco-py310`），并在现有 `world_state_v1` `objects[]` 上原地向后兼容增补 4 个极简刚体要素（`zone/pos_cm`、`major_axis`、`grasp_part`、`stabilized_by`），不另起第二套状态协议。
 > 5. **三源数据合流防视觉过拟合与遗忘**：无头刚体合成轨迹（负责反事实因果与双臂力学约束）必须与 **FineART 真机数据流**（`fineart_fast` + 伪决策点清洗后的真机状态账本，负责真实四相机视觉锚定）及 **`honey_vqa` 通用多模态流**（防灾难性遗忘）按配比混训，最终不仅在 4 大刚体反事实基准验收，更要在 **FineART 真机留出集与 `RoboTwin 2.0` 真实 3D 物体闭环**上验证跨环境增益。
 
-#### `5.1` 量化几何锚点状态协议与接地双臂技能原语契约（`wmllm/api/` + `configs/protocols/state/`）
-- [ ] 在 `wmllm/api/{types.py, protocol.py}` 与 `configs/protocols/state/world_state_v1/` 中冻结带 4 维刚体几何锚点的 `WorldState` 编解码器及多步因果思维链格式：`<think>{"state_0": ..., "plan": [{"skill": ..., "pred_state": ...}, ...]}</think>{"progress": ..., "steps": [...]}`
-- [ ] 定义 7 类接地双臂参数化技能原语契约：`grasp`、`place`、`hold_stabilize`、`handover`、`articulate`、`push_clear`、`simultaneous`（全部通过工作台 `cm` 坐标/分区与可供性面寻址，零特权 ID 泄露），并提供单源语法解析与校验单测
+#### `5.1` 量化几何锚点状态协议、双模式 CoT（`free_cot` / `sim_cot`）与弹性长动作链契约（`wmllm/api/` + `tools/data/`）
+- [x] 在 `wmllm/api/{types.py, protocol.py, causal.py}` 与 `configs/protocols/state/world_state_v1/schema.json` 中冻结带 4 维刚体几何锚点的 `WorldState`（`ObjectAnchor`）编解码器、弹性 `1..24` 步长动作链协议，以及双模式 `<think>` 契约：`ThinkMode.SLOW_FREE`（自然语言 `past -> now -> future` 推演）与 `ThinkMode.SLOW`（自然推演穿插 `<sim>{"skill": ..., "pred": ..., "verdict": "reject|commit"}</sim>` 探针，向后兼容 `CausalTrace`）
+- [x] 定义 7 类接地双臂参数化技能原语契约：`grasp`、`place`、`hold_stabilize`、`handover`、`articulate`、`push_clear`、`simultaneous`（零特权 ID 泄露），实现跨多阶段长动作链确定性编译器 `compile_skill_chain_to_ee_delta`（`4..11` 步连续控臂），并同步交付**路线二**真机状态/原语自动打标器 `tools/data/annotate_fineart_world_states.py`（`kinematics | openai` 双模式 + 伪决策点清洗）与防泄漏多任务编译器 `tools/data/compile_slow_sft_jsonl.py`（**已验收**）
 
-#### `5.2` 无头 Trossen 双臂 MuJoCo 引擎与“Code-First, Render-Once ($I_0$)”4 大反事实基准（`wmllm/env/bimanual_code/` + `tools/data/`）
-- [ ] 在隔离环境 `fineart-mujoco-py310` 下实现轻量无头双臂刚体/单自由度铰链引擎 `wmllm/env/bimanual_code/`（通过现有 `stdio` JSON-RPC 暴露，主进程零 MuJoCo 依赖），内置 Trossen 双臂 IK 可达域、双臂碰撞、抓取部位遮挡、未扶稳滑移与偏心倾覆物理判定（单原语推演 `< 2 ms`）
-- [ ] 构建 **4 个最小闭环双臂刚体反事实基准场景**：
-  1. `handover_reorient`（跨区换手与朝向重整：测试单臂可达域极限 + 抓取面遮挡跨 3 步前瞻）；
-  2. `hold_and_pull`（单手按压扶稳 + 单手开盖/拉抽屉：测试摩擦滑移双臂力学协同反事实）；
-  3. `obstacle_deconfliction`（障碍物推离腾挪 + 左右臂中线交叉避让排序）；
-  4. `simultaneous_lift`（偏心长杆/宽托盘双臂同步平衡抬升：测试单手倾覆力矩约束）
-- [ ] 实现离线合成工具 `tools/data/synthesize_bimanual_causal_traces.py`：**仅在 $t=0$ 渲染一次四视角静态首帧 $I_0$**（域随机化桌面/物体颜色），后续全无头极速分叉合成“正向成功链 + 4 类反事实失败诊断反思 CoT + 执行期突发滑移重规划样本”，直出 `sft_chat.jsonl`（接入 `chat_files` SFT 混训）与 RLVR `manifest.jsonl`；同步交付直观版 `wmllm/env/bimanual_code/README.md`
+#### `5.2` 无头 Trossen 双臂 MuJoCo 纯 `ee_delta` 刚体物理引擎与 4 大反事实基准（`wmllm/env/bimanual_code/` + `tools/data/`）
+- [x] 在隔离环境 `fineart-mujoco-py310` 下实现无头双臂刚体/单自由度铰链引擎 `wmllm/env/bimanual_code/`（通过 `stdio` JSON-RPC 暴露，主训练/评测环境零 `mujoco` 包依赖），支持**零特权技能输入的纯 `ee_delta` `1..24` 步连续接触物理执行**（含机械臂重力补偿 `qfrc_bias`、法向按压防滑锁、包围闭合抓取、空中换手、抽屉拉动阻尼耦合与单臂偏心力矩倾覆）以及基于快照回滚的 `<sim>` 探针分支核验
+- [x] 构建并通过纯 `ee_delta` 长动作链实测校验 **4 个最小闭环双臂刚体反事实基准场景**（4/4 纯 `ee_delta` 长链物理执行 100% 达成，12/12 反事实干预精确触发预期物理失败码）：
+  1. `handover_reorient`（跨区换手与朝向重整，11 步纯 `ee_delta` 闭环：`IK_UNREACHABLE` + `AFFORDANCE_BLOCKED`）；
+  2. `hold_and_pull`（左臂按压扶稳 + 右臂拉抽屉，4 步纯 `ee_delta` 闭环：`BASE_SLIPPED` + `IK_UNREACHABLE`）；
+  3. `obstacle_deconfliction`（右臂推离清障 + 左臂抓块入盘，11 步纯 `ee_delta` 闭环：`TARGET_ZONE_OCCUPIED` + `ARM_ARM_COLLISION`）；
+  4. `simultaneous_lift`（38 cm 宽横梁双臂同步平衡抬升，4 步纯 `ee_delta` 闭环：`TORQUE_TOPPLED`）
+- [x] 升级离线合成工具 `tools/data/synthesize_bimanual_causal_traces.py`：仅在首帧 $I_0$、检查点与中途滑移时刻 $I_t$ 稀疏渲染，一键输出**严格同源配对**的 `sft_free_cot.jsonl` 与 `sft_sim_cot.jsonl`（覆盖一轮多阶段长链、多轮检查点续接、中途滑移重规划与同图异动 `PREDICT`）、`rlvr_manifest.jsonl` 与 `world_state_records.jsonl`（**已验收**）
 
-#### `5.3` 双重可验证因果奖励（$R_{\text{world}} + R_{\text{task}}$）与零渲染轨迹内化 RLVR（`wmllm/reward/causal_trace.py`）
-- [ ] 实现无状态因果轨迹打分器 `wmllm/reward/causal_trace.py`（`score_causal_trace` / `score_causal_trace_group`）：模型仅看 `(首帧四图 I_0, 任务目标 G)` 在单轮内自回归输出完整多步状态-技能推演链 $\tau = (\hat{s}_0 \to a_1 \to \hat{s}_1 \dots \to a_K \to \hat{s}_K)$，无头引擎后台同步步进 $(a_1 \dots a_K)$ 产出解耦双奖励：
-  - **$R_{\text{world}}$（世界推演保真度奖励）**：逐步比对 $\hat{s}_t$ 与真实物理步进状态 $s_t$（位置分区、朝向、夹持部位、是否滑移/碰撞/倾覆），严惩“动作实际撞了但在 CoT 里脑补成功”的动力学幻觉；
-  - **$R_{\text{task}}$（任务达成与安全效率奖励）**：考核最终物理目标达成度、冗余步数惩罚及碰撞/跌落安全硬门控
-- [ ] 挂载至 `wmllm/trainer/backends/swift/orm_plugin.py`（新增 `WmCausalTraceORM`，零 Ray 依赖即可跑高吞吐单轮 GRPO 内化多步物理法则）与 `AReaL-v2` 配置配方 `configs/training/rl/bimanual_causal_grpo_smoke.yaml`，验证推理期 **0 代码解释器、0 视频生成** 下的内化推演闭环
+#### `5.3` 双风格可验证奖励（纯结果 `outcome_only` + 因果内化 `world_and_outcome`）（`wmllm/reward/causal_trace.py`）
+- [x] 升级无状态打分器 `wmllm/reward/causal_trace.py`（支持 `reward_style="outcome_only" | "world_and_outcome" | "auto"`）：
+  - **路线一直接 RL 模式（`outcome_only` / `WmBimanualDirectExecORM`）**：对 `<think>` 内部零格式束缚，直接在无头物理引擎中闭环执行 `1..24` 步 `ee_delta` 动作链，按真实物理达成、步数效率与碰撞安全给分；
+  - **路线三因果探针 + 结果双奖励模式（`world_and_outcome` / `WmCausalTraceORM` & `BimanualCausalTraceVerifier`）**：同时对 `<sim>` 探针（含 `"reject"` 反事实排雷与 `"commit"` 正向推演，脑补幻觉乘 `0.15x` 重罚）与纯 `ee_delta` 物理执行打分（`0.45·R_world + 0.45·R_task + 0.10·R_bridge`）
+- [x] 配套提供三条即插即用 RL 配方：`bimanual_direct_free_cot_grpo_smoke.yaml`（路线一自由 CoT 直接 RL）、`bimanual_causal_swift_grpo_smoke.yaml` 与 `bimanual_causal_areal_smoke.yaml`（路线三双后端因果内化 RLVR，双后端奖励 `1e-5` 精度对齐）（**已验收**）
 
 ---
 
-### Phase 6 · 单步/多步世界状态评测、VQA 防遗忘总表与真机快慢思考边缘接入
+### Phase 6 · 单步/多步世界状态评测、VQA 防遗忘总表与真机快慢思考边缘接入（已完成）
 
 #### `6.1` 单步与多步世界推演客观评测（`wmllm/eval/state_predict.py`）
-- [ ] 基于升级后的 `world_state_v1` 盲测集，自动化评测单步 `DESCRIBE`（夹持状态、几何锚点、空间关系 F1、遮挡诚实报空率）、`COMPARE`（9 类动作结果宏 F1 与混淆矩阵）与 `PREDICT`（同图异动 `fork_group_id` 因果区分度）
-- [ ] 支持在 4 大双臂刚体反事实基准上评测**仅看首帧 $I_0$ 的多步状态追踪准确率（Step-wise State Fidelity）与一次规划物理执行成功率**，同台横向对比 `direct`（纯快思考）、`predict_replan`（内化语言世界模型，0 外部模拟）与 `lookahead`（显式影子仿真上界）
+- [x] 实现 `wmllm/eval/state_predict.py`（`python -m wmllm.eval state-predict`，零 `torch` / 零 `wmllm.reward` 依赖）：基于 `world_state_v1` 盲测集自动化评测单步 `DESCRIBE`（夹持状态、4 维几何锚点、空间关系宏 F1、遮挡诚实报空率）、`COMPARE`（9 类动作结果准确率与宏 F1）与 `PREDICT`（**同图异动 `pairwise_fork_contrast_accuracy` 成对因果区分度**，专门击穿“盲猜成功”捷径）
+- [x] 实现 4 大双臂刚体反事实基准单轮首帧 $I_0$ 盲测 `evaluate_bimanual_causal_benchmark`：同台评测零外部模拟条件下的**一次规划纯 `ee_delta` 物理达成率（`one_shot_success_rate`）**、**逐步状态追踪保真度（`step_state_fidelity`）**与反事实探针拒绝准确率（**已验收**）
 
 #### `6.2` 通用多模态防遗忘与多 Checkpoint 横向对比（`vqa_guard.py` + `compare.py`）
-- [ ] 实现 `wmllm/eval/vqa_guard.py`（轻量通用 VQA 与空间理解防退化抽测）与 `wmllm/eval/compare.py`（聚合 FineART 离线动作、4 大双臂多步因果推演、RoboTwin 2.0 仿真闭环、通用 VQA 四维 `summary.json`，一键输出 Markdown/HTML 对比总表）
+- [x] 实现 `wmllm/eval/vqa_guard.py`（`python -m wmllm.eval vqa-guard`：支持精确匹配、多选字母提取与带容差数值空间问答的防遗忘抽测）与 `wmllm/eval/compare.py`（`python -m wmllm.eval compare`：自动聚合 **FineART 真机离线动作**、**世界状态与双臂反事实推演**、**RoboTwin 2.0 仿真闭环**、**通用 VQA 防遗忘** 四维 `summary.json`，计算相对基线 $\Delta$ 并一键生成 `comparison.{json,md,html}` 决策总表）（**已验收**）
 
 #### `6.3` 真机边缘端快慢思考极简接入模板（`examples/real_robot/`）
-- [ ] 提供约 100 行开箱即用的边缘端 `WebsocketEnvServer` 参考模板（示范包装 **FineART Trossen 双臂驱动** 与 **`LeRobot` `Robot/HILSerlRobotEnv`**），支持在任务起始、阶段切换或主从跟踪误差突增（Stall）时唤醒内化 System 2 慢思考重规划，日常阶段走高频 System 1 动作块执行。
+- [x] 交付开箱即用的边缘端 `WebsocketEnvServer` 双模板（内置 `--dry-run` 回环驱动，主控侧通过 `EnvGuard(create_env("remote", uri=...))` 零 ROS 依赖直连）：
+  - [`examples/real_robot/trossen_edge_server.py`](../examples/real_robot/trossen_edge_server.py)：流式执行 `1..24` 步 `ee_delta` 长动作链，实时监测主从关节/滑块跟踪误差，一旦发生接触卡阻立即中止剩余步并回传 `[STALL_DETECTED]` 自然语言反馈唤醒慢思考重规划；
+  - [`examples/real_robot/lerobot_edge_server.py`](../examples/real_robot/lerobot_edge_server.py)：对接 `LeRobot` 双臂主从遥操作，自动捕获人类主臂接管 `intervened=True` 与实际示教动作 `executed_action`，无缝回流 [`curate_rollout_trajectories.py`](../tools/data/curate_rollout_trajectories.py) 数据飞轮（**已验收**）
 
 ---
 
@@ -274,3 +299,5 @@ Phase 6 [收口层]  单步/多步世界状态与因果推演评测 (state_predi
 | 2026-12-08 | Phase 3 环境护栏、RPC 底座与 RoboTwin 闭环 | 已完成 | 完成 `EnvGuard`、`StdioJsonRpcServer`、`remote.py`、`robotwin/worker.py`（含 SAPIEN PhysX 快照回滚）、`sim_closed_loop.py` 及 `scripts/run/*`；36/36 单测与真实 `RoboTwin 2.0` 闭环实测全通 |
 | 2026-12-08 | Phase 4 双后端 RL 与闭环轨迹飞轮 | 已完成 | 完成 `ms-swift` GRPO 适配 + `WmFineArtORM` 插件、`AReaL-v2` `RoboTwin` 闭环 RL 连通、`curate_rollout_trajectories.py`（直通 `chat_files` SFT 数据源）及全模块直观版 README 对齐 |
 | 2026-12-08 | 融入“无头刚体执行轨迹内化”新规划 | 已更新 | 将原有 Phase 5 扩展升级为 **Phase 5（无头 Trossen 双臂刚体因果引擎 + 仅首帧 $I_0$ 反事实 CoT + $R_{\text{world}}+R_{\text{task}}$ 轨迹内化 RLVR）** 与 **Phase 6（单步/多步因果评测、防遗忘对比总表与真机快慢思考边缘模板）** |
+| 2026-12-08 | Phase 5 无头双臂因果引擎与轨迹内化 RLVR | 已完成 | 完成 `ObjectAnchor` / 7 类接地双臂原语与 `ee_delta` 编译器、`bimanual_code` 无头 Trossen MuJoCo 引擎（4/4 正向 + 12/12 反事实实测通过，`~11.9 ms/分支`）、稀疏渲染四类防泄漏数据合成器，以及 `ms-swift` GRPO 与 `AReaL` 奖励 `1e-5` 字节级对齐的 `R_world + R_task + R_bridge` 因果 RLVR |
+| 2026-12-09 | 三条正交技术路线合流升级 & Phase 6 全量收口 | 已完成 | 确立“一条统一契约（弹性 `1..24` 步长链 + `free_cot / <sim>` 双模式思考）× 三条正交可组合路线（Prompt 约定直接 RL / 真机状态原语打标 CoT SFT / 无头刚体反事实与因果内化）”架构；升级 `bimanual_code` 纯 `ee_delta` 长动作链接触物理（4/4 场景零特权纯 `ee_delta` 100% 通关），完成路线二 `annotate_fineart_world_states.py` + `compile_slow_sft_jsonl.py`、Phase 6 四维评测（`state_predict` / `vqa_guard` / `compare`）与 `examples/real_robot/` 真机边缘端双模板 |
