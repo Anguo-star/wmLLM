@@ -11,16 +11,17 @@ ENV:
 model: ${WM_AG_DATA}/models/Qwen/Qwen3.8-27B
 output_dir: ${WM_RUNTIME}/outputs/qwen3_8_27b_fp8_fineart
 
+streaming: true  # 训练时按需读取数据
 datasets:
   train:
     - name: fineart_fast
-      path: ${WM_AG_DATA}/../wm_share/data/processed/llm_wm/fineart_file_groups_7
+      path: ${DATA_DIR}/processed/llm_wm/fineart_file_groups_7
       options:
         position_unit: cm
         allow_null_progress: true
   val:
     - name: fineart_fast
-      path: ${WM_AG_DATA}/../wm_share/data/processed/llm_wm/fineart_file_groups_7
+      path: ${DATA_DIR}/processed/llm_wm/fineart_file_groups_7
       samples: 960
       options:
         position_unit: cm
@@ -58,9 +59,10 @@ lr_warmup_fraction: 0.01
 weight_decay: 0.1
 
 # Logging, validation, and checkpointing
-logging_steps: 1
-eval_steps: 100
-save_steps: 2000
+logging_interval: 1
+eval_interval: 100
+eval_iters: 20  # Global batches per evaluation.
+save_interval: 2000
 save_total_limit: 2
 save_safetensors: true
 swanlab_project: wmLLM

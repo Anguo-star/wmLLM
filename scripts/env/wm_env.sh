@@ -1,8 +1,15 @@
 #!/usr/bin/env bash
 # Source this file; paths can be overridden before sourcing.
-export WM_ROOT="${WM_ROOT:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)}"
-export WM_AG_DATA="${WM_AG_DATA:-$(cd -- "$WM_ROOT/../.." && pwd -P)}"
-export WM_RUNTIME="${WM_RUNTIME:-$WM_AG_DATA/wm_runtime}"
+export CODE_DIR="${CODE_DIR:-${WM_ROOT:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)}}"
+CODE_DIR=$(cd -- "$CODE_DIR" && pwd -P) || return 1
+export WM_ROOT="$CODE_DIR"
+# Resolve relative roots against the checkout before any launcher changes directory.
+wm_code_path() {
+    if [[ $1 == /* ]]; then realpath -m -- "$1"; else realpath -m -- "$CODE_DIR/$1"; fi
+}
+export WM_AG_DATA="$(wm_code_path "${WM_AG_DATA:-../..}")"
+export DATA_DIR="$(wm_code_path "${DATA_DIR:-$WM_AG_DATA/data}")"
+export WM_RUNTIME="$(wm_code_path "${WM_RUNTIME:-$WM_AG_DATA/wm_runtime}")"
 
 # An explicit FineART recipe can select the backend before activating its venv.
 wm_apply_recipe_runtime() {

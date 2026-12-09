@@ -5,7 +5,7 @@ ENV:
   NUM_LOSS_WEIGHT: 0.3  # nanoAstra Eq. 3
   MODEL_PARALLEL_ORDER: tp_cp_ep_pp_dp  # Keep each 2-stage pipeline within one node.
   TORCHDYNAMO_DISABLE: 1  # Work around the Qwen GDN + Transformer Engine trace error.
-  prepared_data_dir: ${WM_AG_DATA}/data/processed/llm_wm/sft_arrow
+  prepared_data_dir: ${DATA_DIR}/processed/llm_wm/sft_arrow
   rebuild_dataset: false  # Reuse matching completed datasets; build missing ones.
   HF_DATASETS_CACHE: ${prepared_data_dir}/hf_cache
   LOG_BACKEND: [swanlab]
@@ -14,20 +14,21 @@ ENV:
 model: ${WM_AG_DATA}/models/Qwen/Qwen3.5-9B
 output_dir: ${WM_RUNTIME}/outputs/qwen3_5_9b_fp8_fineart_honey_vqa_num_loss
 
+streaming: true  # 训练时按需读取数据
 datasets:
   train:
     - name: fineart_fast
-      path: ${WM_AG_DATA}/../wm_share/data/processed/llm_wm/fineart_file_groups_7
+      path: ${DATA_DIR}/processed/llm_wm/fineart_file_groups_7
       weight: 0.8
       options:
         position_unit: cm
         allow_null_progress: true
     - name: honey_vqa
-      path: ${WM_AG_DATA}/../wm_share/data/HoneyDataV2/Honey-Data-V2
+      path: ${DATA_DIR}/HoneyDataV2/Honey-Data-V2
       weight: 0.2
   val:
     - name: fineart_fast
-      path: ${WM_AG_DATA}/../wm_share/data/processed/llm_wm/fineart_file_groups_7
+      path: ${DATA_DIR}/processed/llm_wm/fineart_file_groups_7
       samples: 960
       options:
         position_unit: cm
@@ -57,19 +58,21 @@ recompute_num_layers: 1
 
 # Optimizer and batch
 num_train_epochs: 1
+train_iters: 140000
 calculate_per_token_loss: true  # The plugin supplies original-sample counts.
 micro_batch_size: 1
-global_batch_size: 48
+global_batch_size: 192
 optimizer: adam
 lr: 0.00001
 lr_decay_style: cosine
-lr_warmup_fraction: 0.01
+lr_warmup_iters: 100
 weight_decay: 0.1
 
 # Logging, validation, and checkpointing
-logging_steps: 1
-eval_steps: 100
-save_steps: 1000
+logging_interval: 1
+eval_interval: 100
+eval_iters: 5  # Global batches per evaluation.
+save_interval: 1000
 save_total_limit: 2
 save_safetensors: true
 swanlab_project: wmLLM

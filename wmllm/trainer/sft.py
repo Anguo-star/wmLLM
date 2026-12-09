@@ -21,6 +21,7 @@ _WM_ROOT = Path(__file__).resolve().parents[2]
 if str(_WM_ROOT) not in sys.path:
     sys.path.insert(0, str(_WM_ROOT))
 
+from wmllm.trainer.intervals import SWIFT_INTERVALS, translate_intervals
 from wmllm.dataset import (  # noqa: E402
     create_dataset_source,
     parse_datasets_config,
@@ -29,10 +30,8 @@ from wmllm.dataset import (  # noqa: E402
 
 # Override names in Swift SFT and Megatron-SWIFT, in that order.
 OVERRIDES = {
-    "SAVE_INTERVAL": ("save_steps", "save_steps"),
+    **{name.upper(): (flag, flag) for name, flag in SWIFT_INTERVALS.items()},
     "SAVE_TOTAL_LIMIT": ("save_total_limit", "save_total_limit"),
-    "EVAL_INTERVAL": ("eval_steps", "eval_steps"),
-    "LOGGING_STEPS": ("logging_steps", "logging_steps"),
     "SAVE_STRATEGY": ("save_strategy", None),
     "EVAL_STRATEGY": ("eval_strategy", None),
     "LEARNING_RATE": ("learning_rate", "lr"),
@@ -73,6 +72,9 @@ OVERRIDES = {
     "EXPERT_MODEL_PARALLEL_SIZE": (None, "expert_model_parallel_size"),
 }
 SETTINGS = OVERRIDES.keys() | {
+    "CODE_DIR",
+    "DATA_DIR",
+    "WM_RUNTIME",
     "MODEL_DIR",
     "SAVE_DIR",
     "DATASET_PATH",
@@ -151,7 +153,10 @@ def read_options(argv, env, *, show_help=True):
             continue
         option, equals, value = argument.partition("=")
         name = option.removeprefix("--")
-        native_name = NATIVE_INPUTS.get(name.replace("-", "_"))
+        key = name.replace("-", "_")
+        native_name = key.upper() if key in SWIFT_INTERVALS else NATIVE_INPUTS.get(key)
+        if key == "LOGGING_STEPS":
+            native_name = "LOGGING_INTERVAL"
         if option.startswith("--") and native_name:
             name = native_name
         is_ds_override = option.startswith("--") and not native_only and _is_dataset_override_key(name)
@@ -197,11 +202,20 @@ def recipe_value(value):
 
 
 def read_recipe(env, root):
+    root = Path(env.get("CODE_DIR", root)).resolve()
+    env["CODE_DIR"] = str(root)
+    storage = (root / env.get("WM_AG_DATA", "../..")).resolve()
+    env["WM_AG_DATA"] = str(storage)
+    env["DATA_DIR"] = str((root / env.get("DATA_DIR", storage / "data")).resolve())
+    env["WM_RUNTIME"] = str((root / env.get("WM_RUNTIME", storage / "wm_runtime")).resolve())
     recipe_path = env.get("TRAIN_CONFIG")
     if not recipe_path:
         backend, _ = training_mode(env)
         recipe_path = root / "configs/training/sft/defaults" / BACKENDS[backend][1]
-    config = require_file(Path(expand(str(recipe_path), env)), "training config")
+    recipe_path = Path(expand(str(recipe_path), env))
+    if not recipe_path.is_absolute() and not recipe_path.is_file():
+        recipe_path = root / recipe_path
+    config = require_file(recipe_path, "training config")
     contents = config.read_bytes()
     try:
         if config.suffix.lower() == ".json":
@@ -213,6 +227,9 @@ def read_recipe(env, root):
     if not isinstance(recipe, dict) or any(not isinstance(key, str) for key in recipe):
         fail(f"Expected a mapping in training config {config}", 2)
 
+    translate_intervals(recipe)
+    if "LOGGING_STEPS" in env:
+        env.setdefault("LOGGING_INTERVAL", env["LOGGING_STEPS"])
     configured_env = recipe.pop("ENV", {})
     if not isinstance(configured_env, dict) or any(
         not isinstance(key, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key)
@@ -241,6 +258,8 @@ def read_recipe(env, root):
         if not isinstance(value, (str, bool, int, float)):
             fail(f"Use a scalar value for {name} in {config}", 2)
         env.setdefault(name, recipe_value(value))
+    if "LOGGING_STEPS" in configured_env:
+        env.setdefault("LOGGING_INTERVAL", env["LOGGING_STEPS"])
     if any(key.lower() == "swanlab_api_key" for key in recipe):
         fail("Set SWANLAB_API_KEY as a secret environment variable.", 2)
     return config, hashlib.sha256(contents).hexdigest(), recipe, set(configured_env.keys()), datasets_cfg
@@ -348,7 +367,7 @@ def _collect_dataset_overrides(
 
 
 def configure_data_paths(env):
-    prepared_dir = env.get("prepared_data_dir") or "${WM_AG_DATA}/data/processed/llm_wm/sft_arrow"
+    prepared_dir = env.get("prepared_data_dir") or "${DATA_DIR}/processed/llm_wm/sft_arrow"
     env["prepared_data_dir"] = str(Path(expand(prepared_dir, env)).resolve())
     if env.get("rebuild_dataset", "false").lower() not in {"true", "false"}:
         fail("rebuild_dataset must be true or false.", 2)
@@ -496,7 +515,7 @@ def output_directory(env):
 
 
 def build_launch(env, swift_args, recipe_data=None, output=None):
-    root = Path(env["WM_ROOT"]).resolve()
+    root = Path(env.get("CODE_DIR") or env.get("WM_ROOT") or _WM_ROOT).resolve()
     config, digest, recipe, recipe_env, datasets_cfg = recipe_data or read_recipe(env, root)
     output = output if output is not None else output_directory(env)
     backend, precision = training_mode(env)
@@ -758,7 +777,7 @@ def train_with_console(env, swift_args, recipe_data, output):
                     record["console_log"] = file.name
                     env["SWIFT_CONFIG_FILE"] = save_launch_record(record)
                 if backend == "megatron":
-                    check = Path(env["WM_ROOT"]) / "scripts/env/check_swift_fp8.py"
+                    check = Path(env.get("CODE_DIR") or env.get("WM_ROOT") or _WM_ROOT) / "scripts/env/check_swift_fp8.py"
                     status = console.run([sys.executable, str(check)], Path.cwd(), env)
                     if status:
                         return status
@@ -775,7 +794,7 @@ def main():
     argv = sys.argv[1:]
     if argv[:1] == ["--recipe-runtime"]:
         read_options(argv[1:], env, show_help=False)
-        read_recipe(env, Path(env["WM_ROOT"]))
+        read_recipe(env, Path(env.get("CODE_DIR") or env.get("WM_ROOT") or _WM_ROOT))
         backend, _ = training_mode(env)
         settings = [
             "fp8" if backend == "megatron" else "bf16",
@@ -787,7 +806,7 @@ def main():
         return
 
     dry_run, swift_args = read_options(argv, env)
-    recipe_data = read_recipe(env, Path(env["WM_ROOT"]))
+    recipe_data = read_recipe(env, Path(env.get("CODE_DIR") or env.get("WM_ROOT") or _WM_ROOT))
     output = output_directory(env)
     if dry_run:
         _, _, command, record = build_launch(env, swift_args, recipe_data, output)

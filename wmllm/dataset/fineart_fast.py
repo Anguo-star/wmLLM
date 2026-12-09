@@ -364,9 +364,7 @@ def resolve_fineart_local_path(recorded: str | Path, anchor_dir: Path) -> Path:
     if not p.is_absolute():
         candidate = anchor_dir / p
         return candidate.resolve() if candidate.exists() else p
-    if p.exists():
-        return p
-
+    # Prefer the configured copy even when the original mount is still online.
     parts = p.parts
     current = anchor_dir.resolve()
     for _ in range(5):

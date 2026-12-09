@@ -132,13 +132,13 @@ areal:
     top_p: 1.0
   saver:
     freq_epochs: null
-    freq_steps: null
+    save_interval: null
     freq_secs: null
   recover:
     mode: disabled
   evaluator:
     freq_epochs: null
-    freq_steps: null
+    eval_interval: null
     freq_secs: null
   stats_logger:
     wandb:

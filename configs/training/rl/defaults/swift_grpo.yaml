@@ -33,6 +33,6 @@ swift:
   max_completion_length: 384
   temperature: 1.0
   beta: 0.01
-  logging_steps: 5
-  save_steps: 100
+  logging_interval: 5
+  save_interval: 100
   use_vllm: false

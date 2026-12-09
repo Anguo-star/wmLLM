@@ -13,6 +13,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from ...intervals import translate_intervals
 from ..base import BaseRLBackend, LaunchPlan, RLJobSpec, register_rl_backend
 from .orm_plugin import prepare_swift_grpo_dataset
 
@@ -78,6 +79,7 @@ class SwiftRLBackend(BaseRLBackend):
         proto_cfg = spec.recipe.get("protocol") or {}
         ctx_cfg = spec.recipe.get("context") or {}
         swift_cfg = dict(spec.recipe.get("swift") or {})
+        translate_intervals(swift_cfg)
 
         pos_unit = str(proto_cfg.get("position_unit", "cm"))
         think_mode = str(ctx_cfg.get("think_mode", "fast"))

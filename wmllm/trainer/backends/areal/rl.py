@@ -12,6 +12,7 @@ from typing import Any
 
 import yaml
 
+from ...intervals import translate_intervals
 from ..base import BaseRLBackend, LaunchPlan, RLJobSpec, flatten_overrides, register_rl_backend
 
 
@@ -71,6 +72,8 @@ class ArealRLBackend(BaseRLBackend):
     def _build_areal_config(self, spec: RLJobSpec, wm_root: Path) -> dict[str, Any]:
         areal_cfg = copy.deepcopy(spec.recipe.get("areal") or {})
         areal_cfg.pop("base_config", None)
+        for section, interval in (("saver", "save_interval"), ("evaluator", "eval_interval")):
+            translate_intervals(areal_cfg.get(section) or {}, {interval: "freq_steps"})
 
         env_cfg = spec.recipe.get("env") or {}
         proto_cfg = spec.recipe.get("protocol") or {}

@@ -4,16 +4,17 @@ ENV:
 
 model: ${WM_AG_DATA}/models/Qwen3-VL-2B-Instruct
 
+streaming: true  # 训练时按需读取数据
 datasets:
   train:
     - name: fineart_fast
-      path: ${WM_AG_DATA}/../wm_share/data/processed/llm_wm/fineart_file_groups_7
+      path: ${DATA_DIR}/processed/llm_wm/fineart_file_groups_7
       options:
         position_unit: cm
         allow_null_progress: true
   val:
     - name: fineart_fast
-      path: ${WM_AG_DATA}/../wm_share/data/processed/llm_wm/fineart_file_groups_7
+      path: ${DATA_DIR}/processed/llm_wm/fineart_file_groups_7
       samples: 128
       options:
         position_unit: cm
@@ -43,9 +44,10 @@ micro_batch_size: 1
 global_batch_size: 16
 
 # Logging, validation, and checkpointing
-logging_steps: 10
-eval_steps: 100
-save_steps: 100
+logging_interval: 10
+eval_interval: 100
+eval_iters: 8  # Global batches per evaluation.
+save_interval: 100
 save_total_limit: 2
 save_safetensors: true
 dataloader_num_workers: 4

@@ -20,6 +20,15 @@ main() {
 
     while (( $# )); do
         case "$1" in
+            --CODE_DIR=*|--DATA_DIR=*|--WM_RUNTIME=*|--WM_VENV=*|--SWIFT_DIR=*)
+                [[ -n ${1#*=} ]] || fail "Missing path for ${1%%=*}"
+                export "${1#--}"
+                ;;
+            --CODE_DIR|--DATA_DIR|--WM_RUNTIME|--WM_VENV|--SWIFT_DIR)
+                (( $# > 1 )) && [[ -n $2 && $2 != --* ]] || fail "Missing path for $1"
+                export "${1#--}=$2"
+                shift
+                ;;
             --TRAINER=*|--trainer=*) trainer=${1#*=} ;;
             --TRAINER|--trainer)
                 (( $# > 1 )) && [[ $2 != --* ]] || fail 'Missing value for --TRAINER'
@@ -47,6 +56,9 @@ main() {
     configure_platform
     [[ -d $job_dir ]] || fail "Working directory not found: $job_dir"
     cd -- "$job_dir"
+    if [[ -n ${work_dir:-} && -z ${CODE_DIR:-} && -z ${WM_ROOT:-} ]]; then
+        export CODE_DIR="$PWD"
+    fi
     prepare_runtime "$mode" "$trainer" "${training_args[@]}"
     configure_network
     configure_torchrun
@@ -79,15 +91,15 @@ prepare_runtime() {
     if [[ $mode == train && $trainer == sft && -z ${WM_RUN_SHELL_SCRIPT:-} ]]; then
         wm_load_train_recipe=1
     fi
-    export WM_ROOT="${WM_ROOT:-$(cd -- "$scripts_dir/../.." && pwd -P)}"
-    [[ -r "$WM_ROOT/scripts/env/wm_env.sh" ]] || fail "WM environment script not found: $WM_ROOT/scripts/env/wm_env.sh"
-    source "$WM_ROOT/scripts/env/wm_env.sh" "$@"
+    export CODE_DIR="${CODE_DIR:-${WM_ROOT:-$(cd -- "$scripts_dir/../.." && pwd -P)}}"
+    [[ -r "$CODE_DIR/scripts/env/wm_env.sh" ]] || fail "WM environment script not found: $CODE_DIR/scripts/env/wm_env.sh"
+    source "$CODE_DIR/scripts/env/wm_env.sh" "$@"
 
     if [[ ! -x "$WM_VENV/bin/python" && -f "$WM_VENV/.wm-ready" ]]; then
         relocate_runtime
     fi
     [[ -x "$WM_VENV/bin/python" && -f "$WM_VENV/.wm-ready" ]] ||
-        fail "Environment is not ready: $WM_VENV. Run $WM_ROOT/scripts/env/setup_swift_env.sh first."
+        fail "Environment is not ready: $WM_VENV. Run $CODE_DIR/scripts/env/setup_swift_env.sh first."
     wm_set_cuda_library_path
     export PYTHONUNBUFFERED=1
 }
@@ -189,14 +201,14 @@ launch_task() {
         [[ -d "$SWIFT_DIR/swift" ]] || fail "Swift source checkout not found: $SWIFT_DIR"
         local check=check_swift_env.py
         if [[ $WM_SWIFT_PROFILE == fp8 ]]; then check=check_swift_fp8.py; fi
-        task="$WM_ROOT/scripts/env/$check"
+        task="$CODE_DIR/scripts/env/$check"
         interpreter="$WM_VENV/bin/python"
         set -- --gpu
     elif [[ -n ${WM_RUN_SHELL_SCRIPT:-} ]]; then
         task=$WM_RUN_SHELL_SCRIPT
         interpreter=bash
     else
-        task="$WM_ROOT/wmllm/trainer/$trainer.py"
+        task="$CODE_DIR/wmllm/trainer/$trainer.py"
         [[ -f $task ]] || fail "Unknown trainer '$trainer': $task"
         interpreter="$WM_VENV/bin/python"
     fi
@@ -232,7 +244,7 @@ TRAINER selects wmllm/trainer/<name>.py (default: sft; trainer_sft is accepted a
 WM_RUN_SHELL_SCRIPT selects an explicit shell task.
 work_dir defaults to the caller's working directory.
 
-WM_AG_DATA / WM_ROOT / WM_RUNTIME / WM_VENV / SWIFT_DIR may override paths.
+CODE_DIR / DATA_DIR / WM_RUNTIME / WM_VENV / SWIFT_DIR may override paths.
 WM_NETWORK_PROFILE selects auto, cloud, or default. WM_SOCKET_IFNAME selects an interface.
 Distributed settings use CCE topology or explicit NNODES, NODE_RANK, MASTER_ADDR,
 MASTER_PORT and NPROC_PER_NODE. NPROC_PER_NODE defaults to 1 locally.

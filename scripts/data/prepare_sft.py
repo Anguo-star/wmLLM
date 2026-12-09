@@ -13,19 +13,35 @@ from wmllm.trainer.sft import configure_data_paths, dataset_arguments, read_opti
 
 
 def main(argv):
+    if argv[:1] == ["resume"]:
+        from argparse import ArgumentParser
+        from wmllm.dataset.resume_arrow import resume_arrow
+
+        parser = ArgumentParser(description="Finish publishing a stopped SFT Arrow build.")
+        parser.add_argument("staging", type=Path, help="HF version directory ending in .incomplete")
+        parser.add_argument("--workers", type=int, default=4, help="Concurrent shard copies or comparisons")
+        args = parser.parse_args(argv[1:])
+        resume_arrow(args.staging, args.workers)
+        return
     if "--help" in argv or "-h" in argv:
-        print("Usage: python scripts/data/prepare_data.py --TRAIN_CONFIG=recipe.yaml [--DATASET_NUM_PROC=N]")
+        print("""Usage: python scripts/data/prepare_sft.py --TRAIN_CONFIG=recipe.yaml [options]
+  --CODE_DIR=PATH           wmLLM checkout (default: this repository).
+  --DATA_DIR=PATH           Dataset root containing processed/ and HoneyDataV2/.
+  --TRAIN_CONFIG=PATH       SFT YAML defining train and validation sources.
+  --DATASET_NUM_PROC=N      Workers for building an unlimited split (YAML: dataset_num_proc).
+  --prepared_data_dir=PATH  Shared parent for prepared Arrow datasets.
+  --rebuild_dataset=true    Rebuild a matching dataset (default: reuse).
+  resume --help             Recover a stopped build with complete staged Arrow shards.""")
         return
     env = os.environ
-    env.setdefault("WM_AG_DATA", str(ROOT.parent.parent))
-    env.setdefault("WM_RUNTIME", str(Path(env["WM_AG_DATA"]) / "wm_runtime"))
     dry_run, extra = read_options(argv, env)
     if dry_run or extra or not env.get("TRAIN_CONFIG"):
         raise SystemExit("Pass --TRAIN_CONFIG=<training YAML> and supported dataset overrides.")
-    _, _, recipe, _, sources = read_recipe(env, ROOT)
+    root = Path(env.get("CODE_DIR") or env.get("WM_ROOT") or ROOT)
+    _, _, recipe, _, sources = read_recipe(env, root)
     configure_data_paths(env)
     env.pop("WM_DATASET_SPECS", None)
-    dataset_arguments(sources, recipe, env, ROOT, set())
+    dataset_arguments(sources, recipe, env, root, set())
     if "WM_DATASET_SPECS" not in env:
         raise SystemExit("Expected registered sources in datasets.train or datasets.val.")
     workers = int(env.get("DATASET_NUM_PROC") or recipe.get("dataset_num_proc", 1))
