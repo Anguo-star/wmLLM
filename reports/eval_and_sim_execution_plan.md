@@ -31,7 +31,7 @@ wmLLM/
 │   │   └── protocol.py           # ee_delta_mm_deg_v3 & 世界状态文本协议单源编解码
 │   ├── dataset/                  # 跨阶段共享数据集与单源 Prompt 渲染
 │   ├── loss/                     # 自定义数值损失插件（num_loss_*）
-│   ├── agent/                    # 【新增】轻量具身智能体编排、显式未来预演与策略后端适配
+│   ├── agent/                    # 轻量具身智能体编排、显式未来预演与策略后端适配
 │   │   ├── agent.py              # 任务理解、WorldState 记忆、三种模式（direct | predict_replan | lookahead）
 │   │   ├── world_model.py        # 显式未来预演器（VLM 语言推演 / 外部视觉 WM 未来帧生成 / 影子物理仿真试演）
 │   │   ├── registry.py           # create_agent() 统一工厂
@@ -41,10 +41,10 @@ wmLLM/
 │   │       └── ws_policy.py      # OpenPI / LaWAM / starVLA / XPolicyLab（WebSocket + msgpack_numpy）
 │   ├── env/                      # 仿真与真机环境适配层
 │   │   ├── registry.py           # register_env / create_env
-│   │   ├── guard.py              # 【新增】薄安全护栏（越界拦截、异常转自然语言 feedback、人工接管 intervened 透传）
+│   │   ├── guard.py              # 薄安全护栏（越界拦截、异常转自然语言 feedback、人工接管 intervened 透传）
 │   │   ├── mock.py               # 纯 CPU 确定性双臂回归环境
 │   │   ├── offline_fineart.py    # 真机离线回放与纯几何轨迹误差引擎（零仿真依赖）
-│   │   ├── remote.py             # 【新增】跨机器/跨容器通用远程环境客户端（对接真机边缘端或远程仿真服）
+│   │   ├── remote.py             # 跨机器/跨容器通用远程环境客户端（对接真机边缘端或远程仿真服）
 │   │   ├── rpc/                  # 轻量通信底座：stdio JSON-RPC（client.py / server.py）+ WebSocket（ws.py / msgpack_numpy.py）
 │   │   ├── robotwin/             # RoboTwin 2.0 薄封装：env.py + worker.py（直接调原生 endpose/qpos 控制）
 │   │   └── libero/               # LIBERO / 通用操作仿真扩展槽位
@@ -78,7 +78,7 @@ wmLLM/
 
 | 类别 | 目标后端 | 用途与定位 | 通信协议 | `wmLLM` 适配模块 | 状态 |
 | --- | --- | --- | --- | --- | --- |
-| **本地/集群 VLM 推理** | **`SGLang`** | 主力高吞吐多模态推理服务（支持前缀缓存，已在 `areal-py312` 验证 `Qwen3.5-9B`） | OpenAI Multimodal HTTP / SSE | `agent/backends/openai_api.py` | 已验证（迁入 `agent/`） |
+| **本地/集群 VLM 推理** | **`SGLang`** | 主力高吞吐多模态推理服务（支持前缀缓存，已在 `areal-py312` 验证 `Qwen3.5-9B`） | OpenAI Multimodal HTTP / SSE | `agent/backends/openai_api.py` | **已完成** |
 | **本地/集群 VLM 推理** | **`vLLM` / `ms-swift deploy`** | SFT / LoRA Checkpoint 本地一键拉起与推理对比 | OpenAI Multimodal HTTP / SSE | `agent/backends/openai_api.py` | 已支持 |
 | **云端/自建大模型** | **OpenAI / Gemini / Claude / MaaS** | 零样本能力上界基线、高层复杂任务拆解、世界状态自动标注 | OpenAI Multimodal HTTP / SSE | `agent/backends/openai_api.py` | 已支持 |
 | **外部 WAM / VLA** | **`LaWAM` / `starVLA`**（`../LaWAM`） | 潜空间视觉子目标 + 动作块世界动作模型，同台闭环对照或作子策略执行器 | `WebSocket + msgpack_numpy` | `agent/backends/ws_policy.py` | Phase 2 接入 |
@@ -204,10 +204,10 @@ Phase 5 [下一步]  世界状态推演评测 (DESCRIBE/COMPARE/PREDICT) + VQA �
 - [x] 实现 `SwiftRLBackend` 及薄 ORM 奖励插件桥接（`orm_plugin.py`：`WmFineArtORM` 与 `WmActionFormatORM`）：直接复用无状态 `wmllm.reward`（`score_fineart_response`）与单源 Prompt 编译 `prepare_swift_grpo_dataset`，支持通过 `scripts/train/run_rl.sh` 一键切换 `backend: swift`（适合单机/多机轻量单轮 GRPO，零 Ray 依赖）与 `backend: areal`（适合异步多轮闭环 RL）
 - **验收标准**：`SwiftRLBackend` 命令构建、`--dry-run` 与 ORM 奖励桥接单测 100% 通过。（**已验收**）
 
-#### `4.2` `AReaL-v2` 轨道 B 仿真闭环 RL 连通 + 失败/接管纠错轨迹飞轮
+#### `4.2` `AReaL-v2` 轨道 B 仿真闭环 RL 连通 + 闭环轨迹筛选飞轮
 - [x] 对接 `configs/training/rl/robotwin_smoke.yaml`、`default_smoke_tasks("robotwin")`、`WmVlmRolloutWorkflow`（内建 `EnvGuard` 护栏）与 `wmllm/env/robotwin/worker.py`
-- [x] 增强 `wmllm.workflow.TrajectorySink`（支持按需落盘多视角图像帧 `save_frames=True`），实现 `tools/data/extract_recovery_trajectories.py` 自动筛选“越界/报错/人工干预/预演重采 → 修正成功”高价值片段，并导出可直接被 `wmllm.dataset.chat_files` 加载混训的多模态样本 `recovery_sft_chat.jsonl`；同步升级直观版 `wmllm/{trainer,reward,eval}/README.md`
-- **验收标准**：单测与闭环 rollout → 纠错样本提取 → `chat_files` 直读验证全通。（**已验收**：39/39 核心单测全通）
+- [x] 增强 `wmllm.workflow.TrajectorySink`（支持按需落盘多视角图像帧 `save_frames=True`），实现 `tools/data/curate_rollout_trajectories.py` 自动筛选闭环反馈适应与人工示教高价值片段，并导出可直接被 `wmllm.dataset.chat_files` 加载混训的多模态样本 `sft_chat.jsonl`；同步升级直观版 `wmllm/{trainer,reward,eval}/README.md`
+- **验收标准**：单测与闭环 rollout → 轨迹筛选导出 → `chat_files` 直读验证全通。（**已验收**：39/39 核心单测全通）
 
 ---
 
@@ -233,4 +233,4 @@ Phase 5 [下一步]  世界状态推演评测 (DESCRIBE/COMPARE/PREDICT) + VQA �
 | 2026-12-08 | 训评执一体化架构与后端清单升级 | 已完成 | 明确极简轻耦合定位，增补 `wmllm/agent/`、三维度可插拔后端全景清单与 `Phase 2 → Phase 5` 新执行顺序 |
 | 2026-12-08 | Phase 2 轻量具身 Agent 与双向策略适配 | 已完成 | 完成 `ActionChunk/WorldState`、`msgpack_numpy` + 纯标准库 RFC 6455 WS、`EmbodiedAgent`（`direct`/`predict_replan`/`lookahead`）及兼容 `OpenPI/LaWAM/XPolicyLab` 的 `WebsocketAgentServer` |
 | 2026-12-08 | Phase 3 环境护栏、RPC 底座与 RoboTwin 闭环 | 已完成 | 完成 `EnvGuard`、`StdioJsonRpcServer`、`remote.py`、`robotwin/worker.py`（含 SAPIEN PhysX 快照回滚）、`sim_closed_loop.py` 及 `scripts/run/*`；36/36 单测与真实 `RoboTwin 2.0` 闭环实测全通 |
-| 2026-12-08 | Phase 4 双后端 RL 与纠错数据飞轮 | 已完成 | 完成 `ms-swift` GRPO 适配 + `WmFineArtORM` 插件、`AReaL-v2` `RoboTwin` 闭环 RL 连通、`extract_recovery_trajectories.py`（直通 `chat_files` SFT 数据源）及全模块直观版 README 对齐 |
+| 2026-12-08 | Phase 4 双后端 RL 与闭环轨迹飞轮 | 已完成 | 完成 `ms-swift` GRPO 适配 + `WmFineArtORM` 插件、`AReaL-v2` `RoboTwin` 闭环 RL 连通、`curate_rollout_trajectories.py`（直通 `chat_files` SFT 数据源）及全模块直观版 README 对齐 |

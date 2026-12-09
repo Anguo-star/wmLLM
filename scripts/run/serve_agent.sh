@@ -10,6 +10,8 @@ BASE_URL="${BASE_URL:-http://127.0.0.1:30000/v1}"
 MODEL_NAME="${MODEL_NAME:-Qwen3.5-9B}"
 MODE="${MODE:-direct}"
 THINK_MODE="${THINK_MODE:-fast}"
+POSITION_UNIT="${POSITION_UNIT:-${WM_POSITION_UNIT:-cm}}"
+ROBOT_PROMPT_FILE="${ROBOT_PROMPT_FILE:-${WM_ROBOT_PROMPT_FILE:-}}"
 WM_URI="${WM_URI:-}"
 WS_URI="${WS_URI:-ws://127.0.0.1:10094}"
 HOST="${HOST:-0.0.0.0}"
@@ -23,6 +25,8 @@ for arg in "$@"; do
         --MODEL_NAME=*) MODEL_NAME="${arg#*=}" ;;
         --MODE=*) MODE="${arg#*=}" ;;
         --THINK_MODE=*) THINK_MODE="${arg#*=}" ;;
+        --POSITION_UNIT=*) POSITION_UNIT="${arg#*=}" ;;
+        --ROBOT_PROMPT_FILE=*) ROBOT_PROMPT_FILE="${arg#*=}" ;;
         --WM_URI=*) WM_URI="${arg#*=}" ;;
         --WS_URI=*) WS_URI="${arg#*=}" ;;
         --HOST=*) HOST="${arg#*=}" ;;
@@ -43,10 +47,12 @@ CMD=(
     --model-name "$MODEL_NAME"
     --mode "$MODE"
     --think-mode "$THINK_MODE"
+    --position-unit "$POSITION_UNIT"
     --ws-uri "$WS_URI"
     --host "$HOST"
     --port "$PORT"
 )
+[[ -n "$ROBOT_PROMPT_FILE" ]] && CMD+=(--robot-prompt-file "$ROBOT_PROMPT_FILE")
 [[ -n "$WM_URI" ]] && CMD+=(--wm-uri "$WM_URI")
 CMD+=("${EXTRA_ARGS[@]}")
 

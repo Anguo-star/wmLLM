@@ -1,5 +1,5 @@
-"""Unit tests for Phase 3: EnvGuard, StdioJsonRpcServer (with noisy stdout isolation),
-WebsocketEnvServer / RemoteWebsocketEnvBackend, and closed-loop sim evaluation.
+"""Unit tests for EnvGuard, StdioJsonRpcServer (with stdout isolation),
+WebsocketEnvServer / RemoteWebsocketEnvBackend, and closed-loop simulation evaluation.
 """
 
 from __future__ import annotations
@@ -163,7 +163,15 @@ if __name__ == "__main__":
 
 
 def test_remote_websocket_env_and_closed_loop_evaluator(tmp_path: Path) -> None:
-    env_server = WebsocketEnvServer(MockEnvBackend, host="127.0.0.1", port=0)
+    class _SnapMockEnv(MockEnvBackend):
+        def snapshot(self) -> tuple[list[float], int]:
+            return (list(self._right), self._step_index)
+
+        def restore(self, snap: tuple[list[float], int]) -> None:
+            self._right = list(snap[0])
+            self._step_index = snap[1]
+
+    env_server = WebsocketEnvServer(_SnapMockEnv, host="127.0.0.1", port=0)
     env_uri = env_server.start_background()
 
     try:
@@ -171,9 +179,9 @@ def test_remote_websocket_env_and_closed_loop_evaluator(tmp_path: Path) -> None:
         try:
             mock_client = MockPolicyClient(
                 [
-                    # 1st turn triggers guard OOB -> tests error_recovery_rate!
+                    # 1st turn triggers guard OOB -> tests feedback_adaptation_rate
                     '{"progress":"oob","steps":[{"left":["wait"],"right":["grip +20.0"]}]}',
-                    # 2nd-4th turns recover and complete pick-and-place
+                    # 2nd-4th turns adapt to feedback and complete pick-and-place
                     '{"progress":"grasp","steps":['
                     '{"left":["wait"],"right":["move x +10.0","move z -8.0"]},'
                     '{"left":["wait"],"right":["grip -30.0"]}'
@@ -198,11 +206,20 @@ def test_remote_websocket_env_and_closed_loop_evaluator(tmp_path: Path) -> None:
             )
             assert summary["num_episodes"] == 1
             assert summary["success_rate"] == 1.0
-            assert summary["episodes_with_error"] == 1
-            assert summary["error_recovery_rate"] == 1.0
+            assert summary["episodes_with_feedback"] == 1
+            assert summary["feedback_adaptation_rate"] == 1.0
             assert len(records) == 1 and records[0].success is True
             assert (tmp_path / "sim_eval_out" / "summary.json").is_file()
             assert (tmp_path / "sim_eval_out" / "trajectories.jsonl").is_file()
+
+            # Verify remote snapshot/restore works symmetrically over WebSocket
+            remote_env.reset(task)
+            sim_lookahead = ShadowSimFutureSimulator(EnvGuard(remote_env))
+            cand = agent.protocol.parse_response(
+                '{"progress":"trial","steps":[{"left":["wait"],"right":["move x +2.0"]}]}'
+            )
+            pred = sim_lookahead.simulate(task, records[0].turns[0].action and env_server and remote_env.reset(task), ActionChunk.from_batch(cand))
+            assert pred.acceptable is True
         finally:
             remote_env.close()
     finally:
@@ -230,16 +247,16 @@ def test_remote_websocket_env_and_closed_loop_evaluator(tmp_path: Path) -> None:
     assert cli_summary["num_episodes"] == 1
 
 
-def test_agent_recovers_after_double_parse_failure_and_run_task_dry_run() -> None:
-    """Ensure ContextWindow never locks up on Turn t+1 if Turn t fails even after repair."""
+def test_context_window_unpaired_turn_cleanup_and_run_task_dry_run() -> None:
+    """Ensure ContextWindow discards pending turn if generation fails on both attempts."""
     env = MockEnvBackend()
-    task = TaskSpec(task_id="recover_parse", instruction="Move right arm")
+    task = TaskSpec(task_id="parse_retry_check", instruction="Move right arm")
     obs = env.reset(task)
 
     mock_client = MockPolicyClient(
         [
-            "broken_turn_1_initial",
-            "broken_turn_1_repair",
+            "invalid_turn_1_first",
+            "invalid_turn_1_second",
             '{"progress":"turn2_ok","steps":[{"left":["wait"],"right":["move x +2.0"]}]}',
         ]
     )
@@ -249,7 +266,7 @@ def test_agent_recovers_after_double_parse_failure_and_run_task_dry_run() -> Non
         mode=AgentMode.DIRECT,
         think_mode=ThinkMode.FAST,
         budget=custom_budget,
-        repair_on_parse_error=True,
+        retry_on_parse_error=True,
     )
     with pytest.raises(ParseError):
         agent.act(task, obs)

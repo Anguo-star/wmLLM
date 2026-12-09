@@ -1,7 +1,7 @@
-"""Lightweight embodied agent orchestrator (`direct` fast act + `predict_replan` lookahead).
+"""Lightweight embodied agent orchestrator (`direct` fast act, `predict_replan`, and `lookahead`).
 
 Owns task understanding, structured `WorldState` memory, bounded multimodal context,
-and single-shot parse repair, while delegating inference to swappable backends.
+and single-shot format retry, while delegating inference to swappable backends.
 """
 
 from __future__ import annotations
@@ -119,7 +119,7 @@ class EmbodiedAgent:
         max_lookahead_trials: int = 2,
         predict_every_n_turns: int = 1,
         predict_on_feedback: bool = True,
-        repair_on_parse_error: bool = True,
+        retry_on_parse_error: bool = True,
     ) -> None:
         self.client = client
         self.mode = AgentMode(mode)
@@ -145,7 +145,7 @@ class EmbodiedAgent:
         self.max_lookahead_trials = max(1, int(max_lookahead_trials))
         self.predict_every_n_turns = max(1, int(predict_every_n_turns))
         self.predict_on_feedback = bool(predict_on_feedback)
-        self.repair_on_parse_error = bool(repair_on_parse_error)
+        self.retry_on_parse_error = bool(retry_on_parse_error)
 
         self.turn_index: int = 0
         self.world_state: WorldState = WorldState()
@@ -198,20 +198,20 @@ class EmbodiedAgent:
                 False,
             )
         except ParseError as first_err:
-            if not self.repair_on_parse_error:
+            if not self.retry_on_parse_error:
                 raise
-            repair_prompt = (
+            retry_prompt = (
                 f"Invalid action output ({first_err}). "
                 "Return ONLY one valid JSON action object matching the required schema."
             )
-            repair_messages = list(messages) + [
+            retry_messages = list(messages) + [
                 {"role": "assistant", "content": raw_text},
-                {"role": "user", "content": repair_prompt},
+                {"role": "user", "content": retry_prompt},
             ]
-            repair_resp = self.client.generate(
-                repair_messages, frames, turn_index=self.turn_index
+            retry_resp = self.client.generate(
+                retry_messages, frames, turn_index=self.turn_index
             )
-            raw_text = repair_resp.text
+            raw_text = retry_resp.text
             batch = self.protocol.parse_response(raw_text, think_mode=self.think_mode)
             return batch, raw_text, True
 
@@ -240,7 +240,7 @@ class EmbodiedAgent:
 
         working_messages = list(base_messages)
         try:
-            batch, raw_text, repaired = self._generate_and_parse(working_messages, frames)
+            batch, raw_text, format_retried = self._generate_and_parse(working_messages, frames)
         except Exception:
             self._window.discard_pending()
             raise
@@ -270,11 +270,11 @@ class EmbodiedAgent:
                     },
                 ]
                 try:
-                    batch, raw_text, step_repaired = self._generate_and_parse(working_messages, frames)
+                    batch, raw_text, step_retried = self._generate_and_parse(working_messages, frames)
                 except Exception:
                     self._window.discard_pending()
                     raise
-                repaired = repaired or step_repaired
+                format_retried = format_retried or step_retried
 
         self._window.record_assistant(raw_text)
         self.last_future_prediction = future_pred
@@ -295,7 +295,7 @@ class EmbodiedAgent:
         meta: dict[str, Any] = {
             "turn_index": self.turn_index,
             "agent_mode": self.mode.value,
-            "repaired": repaired,
+            "format_retried": format_retried,
             "world_state": self.world_state.to_dict(),
             "user_text": user_text,
             "system_prompt": self._window.system_prompt,

@@ -12,6 +12,7 @@ from __future__ import annotations
 import base64
 import io
 import json
+import threading
 import uuid
 from collections.abc import Callable, Mapping
 from typing import Any
@@ -164,6 +165,7 @@ class WsWorldModelSimulator:
         self.recv_timeout_s = recv_timeout_s
         self._packer = msgpack_numpy.Packer()
         self._conn: WsConnection | None = None
+        self._io_lock = threading.Lock()
         self.server_metadata: dict[str, Any] = {}
 
     def _ensure_conn(self) -> WsConnection:
@@ -187,7 +189,6 @@ class WsWorldModelSimulator:
         observation: Observation,
         candidate: ActionChunk,
     ) -> FuturePrediction:
-        conn = self._ensure_conn()
         query = default_build_ws_query(task, observation)
         query["type"] = "rollout"
         query["request_id"] = uuid.uuid4().hex[:12]
@@ -198,8 +199,10 @@ class WsWorldModelSimulator:
         elif candidate.vectors:
             query["candidate_actions"] = np.asarray(candidate.vectors, dtype=np.float32)
 
-        conn.send(self._packer.pack(query))
-        raw = conn.recv()
+        with self._io_lock:
+            conn = self._ensure_conn()
+            conn.send(self._packer.pack(query))
+            raw = conn.recv()
         if isinstance(raw, str):
             raise RuntimeError(f"External visual world model error:\n{raw}")
         reply = msgpack_numpy.unpackb(raw)
@@ -266,11 +269,12 @@ class WsWorldModelSimulator:
         )
 
     def close(self) -> None:
-        if self._conn is not None:
-            try:
-                self._conn.close()
-            finally:
-                self._conn = None
+        with self._io_lock:
+            if self._conn is not None:
+                try:
+                    self._conn.close()
+                finally:
+                    self._conn = None
 
 
 class ShadowSimFutureSimulator:

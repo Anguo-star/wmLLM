@@ -11,6 +11,7 @@ import argparse
 import base64
 import io
 import logging
+import os
 import threading
 import traceback
 from collections.abc import Mapping
@@ -509,6 +510,18 @@ def build_argparser() -> argparse.ArgumentParser:
         help="Optional external visual World Model WebSocket URI (e.g. ContextWorld) for --mode=lookahead",
     )
     parser.add_argument("--think-mode", type=str, default="fast", choices=["fast", "slow_short"])
+    parser.add_argument(
+        "--position-unit",
+        type=str,
+        default=os.environ.get("WM_POSITION_UNIT", "cm"),
+        choices=["cm", "mm"],
+    )
+    parser.add_argument(
+        "--robot-prompt-file",
+        type=str,
+        default=os.environ.get("WM_ROBOT_PROMPT_FILE") or None,
+        help="Optional robot system_prompt.txt path for SFT/RL prompt parity",
+    )
     parser.add_argument("--ws-uri", type=str, default="ws://127.0.0.1:10094", help="Upstream WS URI when --backend=ws")
     parser.add_argument("--host", type=str, default="0.0.0.0")
     parser.add_argument("--port", type=int, default=10093)
@@ -530,6 +543,8 @@ def main(argv: list[str] | None = None) -> None:
             api_key=args.api_key,
             mode=args.mode,
             think_mode=args.think_mode,
+            position_unit=args.position_unit,
+            robot_prompt_file=args.robot_prompt_file,
             wm_uri=args.wm_uri,
         )
     server = WebsocketAgentServer(agent, host=args.host, port=args.port)

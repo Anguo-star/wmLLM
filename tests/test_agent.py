@@ -1,5 +1,5 @@
-"""Unit tests for Phase 2: ActionChunk/WorldState contracts, msgpack_numpy + RFC 6455 WS,
-EmbodiedAgent (direct + predict_replan + parse repair), and bidirectional WS policy serving.
+"""Unit tests for wmllm.agent, ActionChunk/WorldState contracts, msgpack_numpy + RFC 6455 WS,
+EmbodiedAgent (direct, predict_replan, lookahead), and bidirectional WS policy serving.
 """
 
 from __future__ import annotations
@@ -148,12 +148,12 @@ def test_non_4_camera_observation_renders_matching_placeholders() -> None:
     assert len(img_blocks) == 3
 
 
-def test_embodied_agent_direct_closed_loop_and_parse_repair() -> None:
+def test_embodied_agent_direct_closed_loop_and_format_retry() -> None:
     env = MockEnvBackend()
     task = TaskSpec(task_id="pick_place", instruction="Place object into target bin")
     obs = env.reset(task)
 
-    # First output is malformed JSON -> agent auto-repairs -> completes pick-and-place
+    # Malformed initial JSON triggers single-shot format retry before completing pick-and-place
     mock_client = MockPolicyClient(
         [
             "not valid json at all",
@@ -168,11 +168,11 @@ def test_embodied_agent_direct_closed_loop_and_parse_repair() -> None:
             '{"progress":"release","steps":[{"left":["wait"],"right":["grip +25.0"]}]}',
         ]
     )
-    agent = EmbodiedAgent(mock_client, mode=AgentMode.DIRECT, repair_on_parse_error=True)
+    agent = EmbodiedAgent(mock_client, mode=AgentMode.DIRECT, retry_on_parse_error=True)
     chunk1 = agent.act(task, obs)
     assert chunk1.space == ActionSpace.EE_DELTA
     assert chunk1.horizon == 2
-    assert chunk1.metadata["repaired"] is True
+    assert chunk1.metadata["format_retried"] is True
     out1 = env.step(chunk1)
     assert env.privileged_state()["grasped"] is True
 
@@ -197,7 +197,7 @@ def test_embodied_agent_predict_replan_mode() -> None:
             # Turn 1 ACT response
             '{"progress":"approach cube","steps":[{"left":["wait"],"right":["move x +10.0"]}]}',
             # Turn 2 world-model DESCRIBE/PREDICT triggered by execution feedback
-            '{"subtask":"recover z offset","held_by":{"left":null,"right":null},'
+            '{"subtask":"adjust z height","held_by":{"left":null,"right":null},'
             '"relations":[["gripper","above","cube"]],"predicted_outcome":"descend and close",'
             '"failure_reason":"too high to grasp"}',
             # Turn 2 ACT response

@@ -8,6 +8,7 @@ without requiring ROS, hardware drivers, or rendering libraries on the agent/RL 
 
 from __future__ import annotations
 
+import threading
 import traceback
 from collections.abc import Callable, Mapping
 from typing import Any
@@ -106,6 +107,18 @@ class WebsocketEnvServer:
                         )
                     elif method == "privileged_state":
                         res = {"privileged_state": backend.privileged_state()}
+                    elif method == "snapshot":
+                        snap_fn = getattr(backend, "snapshot", None) or getattr(backend, "rpc_snapshot", None)
+                        if not callable(snap_fn):
+                            raise NotImplementedError(f"Backend {backend.name!r} does not support snapshot")
+                        out_snap = snap_fn()
+                        res = out_snap if isinstance(out_snap, dict) else {"snapshot_id": out_snap}
+                    elif method == "restore":
+                        rest_fn = getattr(backend, "restore", None) or getattr(backend, "rpc_restore", None)
+                        if not callable(rest_fn):
+                            raise NotImplementedError(f"Backend {backend.name!r} does not support restore")
+                        rest_fn(params["snapshot_id"])
+                        res = {"restored": True}
                     elif method == "close":
                         if owns_backend:
                             backend.close()
@@ -160,6 +173,7 @@ class RemoteWebsocketEnvBackend:
         self.recv_timeout_s = recv_timeout_s
         self._packer = msgpack_numpy.Packer()
         self._conn: WsConnection | None = None
+        self._io_lock = threading.Lock()
         self.server_metadata: dict[str, Any] = {}
         self._last_privileged: dict[str, Any] = {}
 
@@ -181,9 +195,10 @@ class RemoteWebsocketEnvBackend:
         return self._conn
 
     def _call(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
-        conn = self._ensure_conn()
-        conn.send(self._packer.pack({"method": method, "params": params}))
-        raw = conn.recv()
+        with self._io_lock:
+            conn = self._ensure_conn()
+            conn.send(self._packer.pack({"method": method, "params": params}))
+            raw = conn.recv()
         if isinstance(raw, str):
             raise RuntimeError(f"Remote env server fatal error:\n{raw}")
         reply = msgpack_numpy.unpackb(raw)
@@ -206,17 +221,25 @@ class RemoteWebsocketEnvBackend:
     def privileged_state(self) -> dict[str, Any]:
         return dict(self._last_privileged)
 
+    def snapshot(self) -> Any:
+        res = self._call("snapshot", {})
+        return res["snapshot_id"]
+
+    def restore(self, snapshot_id: Any) -> None:
+        self._call("restore", {"snapshot_id": snapshot_id})
+
     def close(self) -> None:
-        if self._conn is not None:
-            try:
-                self._conn.send(self._packer.pack({"method": "close", "params": {}}))
-                _ = self._conn.recv()
-            except Exception:
-                pass
-            try:
-                self._conn.close()
-            finally:
-                self._conn = None
+        with self._io_lock:
+            if self._conn is not None:
+                try:
+                    self._conn.send(self._packer.pack({"method": "close", "params": {}}))
+                    _ = self._conn.recv()
+                except Exception:
+                    pass
+                try:
+                    self._conn.close()
+                finally:
+                    self._conn = None
 
 
 register_env_backend("remote", RemoteWebsocketEnvBackend)

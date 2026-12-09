@@ -20,8 +20,8 @@
                          └─► workflow_vlm.py ──► AsyncEpisodeDriver + EnvGuard + RoboTwin / OfflineFineART
                                                        │
                                                        ▼  TrajectorySink 落盘闭环轨迹
-                                         tools/data/extract_recovery_trajectories.py
-                                         (自动筛出“报错/越界/人工接管 → 修正成功”样本，直灌 SFT chat_files)
+                                         tools/data/curate_rollout_trajectories.py
+                                         (筛选多轮反馈闭环与人工示教轨迹，导出 sft_chat.jsonl 直通 SFT chat_files)
 ```
 
 ---
@@ -66,11 +66,11 @@ bash scripts/train/run_rl.sh \
 # 注：以上任一命令加 --dry-run 均可免 GPU 检查完整展开后的底层命令与配置
 ```
 
-### 场景 C：从闭环轨迹中提取“失败 → 恢复”纠错数据反哺 SFT
+### 场景 C：从闭环交互轨迹中筛选多轮反馈适应数据回流 SFT
 
 ```bash
-python3 tools/data/extract_recovery_trajectories.py \
+python3 tools/data/curate_rollout_trajectories.py \
   --inputs /path/to/save_dir/trajectories/rollouts.jsonl \
-  --out-dir /tmp/recovery_flywheel
+  --out-dir /tmp/curated_rollouts
 ```
-产出 `recovery_sft_chat.jsonl`（可直接作为 `name: chat_files` 配进 SFT YAML 混训）与分类统计 `recovery_stats.json`。
+产出 `sft_chat.jsonl`（可直接作为 `name: chat_files` 配进 SFT YAML 混训）、`episodes.jsonl` 与分类统计 `summary.json`。

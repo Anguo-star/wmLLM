@@ -1,8 +1,4 @@
-"""Backward-compatible re-export of OpenAI-compatible VLM policy clients.
-
-Canonical implementation now lives in `wmllm.agent.backends.openai_api` so both
-evaluation suites and embodied agent execution share one single implementation.
-"""
+"""Multimodal policy client interfaces shared across evaluation suites."""
 
 from __future__ import annotations
 

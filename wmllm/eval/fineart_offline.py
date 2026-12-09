@@ -1,4 +1,4 @@
-"""Step 2.1: Pure objective offline quantitative action evaluation for FineART FAST.
+"""Pure objective offline quantitative action evaluation for FineART FAST.
 
 Reports strictly parameter-free, industry-standard physical & protocol metrics
 (Parse Rate, Kinematic Violation Rate, 1-Step Pos L2 / Chunk ADE / Chunk FDE in mm,
@@ -995,7 +995,7 @@ def evaluate_fineart_offline(
 def build_arg_parser(prog: str | None = None) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog=prog,
-        description="Run pure objective FineART offline quantitative action evaluation (Step 2.1).",
+        description="Run pure objective FineART offline quantitative action evaluation.",
     )
     parser.add_argument("--manifest", required=True, help="Path to FineART TaskSpec JSONL manifest.")
     parser.add_argument(

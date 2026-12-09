@@ -34,7 +34,7 @@
 
 | 文件 | 一句话职责 |
 | --- | --- |
-| `agent.py` | **具身主脑 (`EmbodiedAgent`)**：管理多轮窗口、`WorldState` 记忆、三种模式切换，以及模型偶发 JSON 格式错误时的单次自修复。 |
+| `agent.py` | **具身主脑 (`EmbodiedAgent`)**：管理多轮窗口、`WorldState` 记忆、三种模式切换与单次格式重试。 |
 | `world_model.py` | **显式未来预演器 (`FutureSimulator`)**：把“候选动作”送进 VLM、外部视觉世界模型（如 `ContextWorld` 生成未来帧）或影子仿真器试跑并评判好坏。 |
 | `backends/openai_api.py` | **大模型连接器**：连接 `SGLang / vLLM / 云端 API`，负责多视角图编码、流式首字延迟（TTFT）统计与重试。 |
 | `backends/ws_policy.py` | **外部 VLA/WAM 连接器**：通过 `WebSocket + msgpack_numpy` 直连外部部署好的 `LaWAM / OpenPI` 策略服务。 |

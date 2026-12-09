@@ -385,14 +385,14 @@ export WM_RUNTIME=/opt/huawei/explorer-env/dataset/ag_data/wm_runtime
 
 此窗口原始 `FineART.action[t] == observation.state[t+1]`，两列都是 14 维位置坐标；action 不是增量。生成方向与独立传感器来源尚未确认，不能用相等证明实机零误差。画面可标注示教场景变化，但不同的新动作没有这条示教的反事实 GT。
 
-## 闭环失败/接管纠错轨迹回收
+## 闭环交互轨迹筛选导出
 
-[`extract_recovery_trajectories.py`](extract_recovery_trajectories.py) 从闭环评测（`sim_closed_loop.py --save-frames`）、`AReaL-v2` 在线 RL rollout 或真机人工接管日志（`TrajectorySink` JSONL）中，自动筛出**“发生越界/报错/人工接管/未来预演重规划 → 后续成功恢复完成任务”**的回合，并导出可直接挂入 SFT `datasets: [{name: chat_files, ...}]` 混训的多模态样本：
+[`curate_rollout_trajectories.py`](curate_rollout_trajectories.py) 从闭环评测（`sim_closed_loop.py --save-frames`）、`AReaL-v2` 在线 RL rollout 或真机遥操作日志（`TrajectorySink` JSONL）中筛选包含环境反馈适应、人工接管或前瞻重规划的成功多轮轨迹，并导出可直接挂入 SFT `datasets: [{name: chat_files, ...}]` 混训的多模态样本：
 
 ```bash
-python3 tools/data/extract_recovery_trajectories.py \
+python3 tools/data/curate_rollout_trajectories.py \
   --inputs /path/to/trajectories.jsonl \
-  --out-dir /tmp/recovery_flywheel
+  --out-dir /tmp/curated_rollouts
 ```
 
-输出 `recovery_episodes.jsonl`（完整恢复回合）、`recovery_sft_chat.jsonl`（`messages + images` 训练样本）与分类统计 `recovery_stats.json`。
+输出 `episodes.jsonl`（完整入选回合）、`sft_chat.jsonl`（`messages + images` 训练样本）与分类统计 `summary.json`。

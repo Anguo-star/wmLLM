@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import statistics
 import time
 import uuid
@@ -116,7 +117,7 @@ def run_agent_episode(
             turn_meta["horizon"] = chunk.horizon
             if isinstance(chunk.metadata.get("user_text"), str):
                 rendered_user_text = chunk.metadata["user_text"]
-            for k in ("agent_mode", "repaired", "lookahead_trials", "future_prediction", "world_state"):
+            for k in ("agent_mode", "format_retried", "lookahead_trials", "future_prediction", "world_state"):
                 if k in chunk.metadata:
                     turn_meta[k] = chunk.metadata[k]
 
@@ -205,25 +206,25 @@ def _summarize_group(records: Sequence[EpisodeRecord]) -> dict[str, Any]:
     total_turns = 0
     error_turns = 0
     intervened_turns = 0
-    episodes_with_error = 0
-    episodes_recovered = 0
+    episodes_with_feedback = 0
+    episodes_adapted = 0
     latencies: list[float] = []
 
     for rec in records:
-        had_error = False
+        had_feedback_event = False
         for t in rec.turns:
             total_turns += 1
             if t.parse_error is not None or t.execution_error is not None:
                 error_turns += 1
-                had_error = True
+                had_feedback_event = True
             if t.metadata.get("intervened"):
                 intervened_turns += 1
             if t.metadata.get("latency_ms") is not None:
                 latencies.append(float(t.metadata["latency_ms"]))
-        if had_error:
-            episodes_with_error += 1
+        if had_feedback_event:
+            episodes_with_feedback += 1
             if rec.success:
-                episodes_recovered += 1
+                episodes_adapted += 1
 
     lat_sorted = sorted(latencies)
     return {
@@ -235,10 +236,10 @@ def _summarize_group(records: Sequence[EpisodeRecord]) -> dict[str, Any]:
         "median_turns": round(float(statistics.median(turn_counts)), 2),
         "mean_executed_steps": round(statistics.fmean(exec_step_counts), 2),
         "turn_error_rate": round(error_turns / max(1, total_turns), 4),
-        "episodes_with_error": episodes_with_error,
-        "error_recovery_rate": (
-            round(episodes_recovered / episodes_with_error, 4)
-            if episodes_with_error > 0
+        "episodes_with_feedback": episodes_with_feedback,
+        "feedback_adaptation_rate": (
+            round(episodes_adapted / episodes_with_feedback, 4)
+            if episodes_with_feedback > 0
             else None
         ),
         "intervention_turn_rate": round(intervened_turns / max(1, total_turns), 4),
@@ -375,7 +376,7 @@ def build_argparser(prog: str | None = None) -> argparse.ArgumentParser:
     p.add_argument("--seed-start", type=int, default=100000)
     p.add_argument("--max-turns", type=int, default=15)
     p.add_argument("--no-guard", action="store_true", help="Disable EnvGuard wrapper")
-    p.add_argument("--save-frames", action="store_true", help="Save per-turn camera frames for SFT recovery mining")
+    p.add_argument("--save-frames", action="store_true", help="Save per-turn camera frames alongside trajectories.jsonl")
 
     p.add_argument("--agent", type=str, default="vlm", help="Agent backend: vlm, sglang, lawam, openpi, all_wait")
     p.add_argument("--base-url", type=str, default="http://127.0.0.1:30000/v1")
@@ -383,6 +384,18 @@ def build_argparser(prog: str | None = None) -> argparse.ArgumentParser:
     p.add_argument("--api-key", type=str, default="EMPTY")
     p.add_argument("--mode", type=str, default="direct", choices=["direct", "predict_replan", "lookahead"])
     p.add_argument("--think-mode", type=str, default="fast", choices=["fast", "slow_short"])
+    p.add_argument(
+        "--position-unit",
+        type=str,
+        default=os.environ.get("WM_POSITION_UNIT", "cm"),
+        choices=["cm", "mm"],
+    )
+    p.add_argument(
+        "--robot-prompt-file",
+        type=str,
+        default=os.environ.get("WM_ROBOT_PROMPT_FILE") or None,
+        help="Optional robot system_prompt.txt path for SFT/RL prompt parity",
+    )
     p.add_argument("--wm-uri", type=str, default=None, help="External visual WM WebSocket URI for lookahead")
     p.add_argument("--ws-uri", type=str, default="ws://127.0.0.1:10093", help="External VLA/WAM WebSocket URI")
     p.add_argument("--action-space", type=str, default="joint_pos", choices=["ee_delta", "ee_pose", "joint_pos"])
@@ -410,6 +423,8 @@ def main(argv: list[str] | None = None, *, prog: str | None = None) -> int:
             api_key=args.api_key,
             mode=args.mode,
             think_mode=args.think_mode,
+            position_unit=args.position_unit,
+            robot_prompt_file=args.robot_prompt_file,
             wm_uri=args.wm_uri,
         )
 

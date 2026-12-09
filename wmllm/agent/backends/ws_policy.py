@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import base64
 import io
+import threading
 import time
 import uuid
 from collections.abc import Callable, Mapping, Sequence
@@ -203,6 +204,7 @@ class WebsocketPolicyBackend:
         self.protocol = protocol
         self._packer = msgpack_numpy.Packer()
         self._conn: WsConnection | None = None
+        self._io_lock = threading.Lock()
         self.server_metadata: dict[str, Any] = {}
 
     def connect(self) -> dict[str, Any]:
@@ -236,19 +238,19 @@ class WebsocketPolicyBackend:
                 time.sleep(0.2)
 
     def _send_and_recv(self, message: dict[str, Any]) -> Any:
-        self.connect()
-        assert self._conn is not None
-        payload = self._packer.pack(message)
-        try:
-            self._conn.send(payload)
-            raw_reply = self._conn.recv()
-        except (WebSocketClosed, OSError):
-            # Transparent single reconnect if an idle socket dropped between episodes
-            self.close()
+        with self._io_lock:
             self.connect()
             assert self._conn is not None
-            self._conn.send(payload)
-            raw_reply = self._conn.recv()
+            payload = self._packer.pack(message)
+            try:
+                self._conn.send(payload)
+                raw_reply = self._conn.recv()
+            except (WebSocketClosed, OSError):
+                self._close_unlocked()
+                self.connect()
+                assert self._conn is not None
+                self._conn.send(payload)
+                raw_reply = self._conn.recv()
 
         if isinstance(raw_reply, str):
             raise RuntimeError(f"Remote WebSocket policy server raised exception:\n{raw_reply}")
@@ -291,9 +293,13 @@ class WebsocketPolicyBackend:
             protocol=self.protocol,
         )
 
-    def close(self) -> None:
+    def _close_unlocked(self) -> None:
         if self._conn is not None:
             try:
                 self._conn.close()
             finally:
                 self._conn = None
+
+    def close(self) -> None:
+        with self._io_lock:
+            self._close_unlocked()

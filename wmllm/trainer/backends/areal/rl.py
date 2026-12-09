@@ -129,6 +129,7 @@ class ArealRLBackend(BaseRLBackend):
             "wm_keep_images_turns": int(ctx_cfg.get("keep_images_for_last_k_turns", 1)),
             "wm_reward_mode": str(reward_cfg.get("mode", "terminal_binary")),
             "wm_trajectory_sink": str(spec.save_dir / "trajectories" / "rollouts.jsonl"),
+            "wm_save_rollout_frames": bool(env_cfg.get("save_rollout_frames", False)),
         }
         if task_manifest := env_cfg.get("task_manifest"):
             manifest_path = Path(task_manifest)

@@ -84,6 +84,7 @@ class WmVlmRolloutWorkflow(_RolloutWorkflowBase):
         keep_images_turns: int = 1,
         reward_mode: str = "terminal_binary",
         trajectory_sink: str | None = None,
+        save_rollout_frames: bool = False,
         robot_prompt_file: str | None = None,
         robot_prompt_text: str | None = None,
         max_pixels: int = 784000,
@@ -110,7 +111,11 @@ class WmVlmRolloutWorkflow(_RolloutWorkflowBase):
             think_mode=ThinkMode(think_mode),
         )
         self.reward_composer = RewardComposer(RewardConfig(mode=reward_mode))
-        self.sink = TrajectorySink(trajectory_sink) if trajectory_sink else None
+        self.sink = (
+            TrajectorySink(trajectory_sink, save_frames=save_rollout_frames)
+            if trajectory_sink
+            else None
+        )
         self.max_pixels = max_pixels
 
     def _prepare_sglang_inputs(

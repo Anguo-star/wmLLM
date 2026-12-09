@@ -54,6 +54,7 @@ SETTINGS: set[str] = {
     "WM_TASK_MANIFEST",
     "WM_VALID_TASK_MANIFEST",
     "WM_ROBOT_PROMPT_FILE",
+    "WM_SAVE_ROLLOUT_FRAMES",
     "ROBOTWIN_PY_EXECUTABLE",
     "ROBOTWIN_ROOT",
     "LIBERO_PY_EXECUTABLE",
@@ -112,6 +113,8 @@ def apply_env_overrides_to_recipe(recipe: dict[str, Any], env: dict[str, str]) -
         env_sec["task_manifest"] = val
     if val := env.get("WM_VALID_TASK_MANIFEST"):
         env_sec["valid_task_manifest"] = val
+    if val := env.get("WM_SAVE_ROLLOUT_FRAMES"):
+        env_sec["save_rollout_frames"] = val.strip().lower() in {"1", "true", "yes"}
     if val := env.get("WM_ROBOT_PROMPT_FILE"):
         proto_sec["robot_prompt_file"] = val
     if val := env.get("WM_POSITION_UNIT"):

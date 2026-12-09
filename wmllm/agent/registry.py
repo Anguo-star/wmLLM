@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 from wmllm.agent.agent import EmbodiedAgent
@@ -12,7 +13,7 @@ from wmllm.agent.backends.openai_api import (
     StaticWaitPolicyClient,
 )
 from wmllm.agent.backends.ws_policy import WebsocketPolicyBackend
-from wmllm.api.protocol import ActionProtocol
+from wmllm.api.protocol import ActionProtocol, FineARTEeDeltaProtocol
 from wmllm.api.types import ActionSpace, AgentMode, AgentPolicy, ThinkMode
 
 AgentFactory = Callable[..., AgentPolicy]
@@ -39,10 +40,22 @@ def _build_vlm_agent(
     mode: AgentMode | str = AgentMode.DIRECT,
     think_mode: ThinkMode | str = ThinkMode.FAST,
     protocol: ActionProtocol | None = None,
+    position_unit: str = "cm",
+    robot_prompt_file: str | Path | None = None,
     name: str | None = None,
     **kwargs: Any,
 ) -> EmbodiedAgent:
     active_think = ThinkMode(think_mode)
+    if protocol is None:
+        robot_prompt = (
+            Path(robot_prompt_file).read_text(encoding="utf-8")
+            if robot_prompt_file
+            else None
+        )
+        protocol = FineARTEeDeltaProtocol(
+            position_unit=position_unit,
+            robot_prompt=robot_prompt,
+        )
     if client is None:
         if not base_url:
             raise ValueError("Creating a 'vlm' agent requires either `client` or `base_url`")
@@ -86,7 +99,7 @@ def _build_vlm_agent(
             "max_lookahead_trials",
             "predict_every_n_turns",
             "predict_on_feedback",
-            "repair_on_parse_error",
+            "retry_on_parse_error",
         }
     }
     if future_simulator is not None:
@@ -112,7 +125,7 @@ def _build_wait_agent(
         name=name,
         protocol=protocol,
         mode=AgentMode.DIRECT,
-        repair_on_parse_error=False,
+        retry_on_parse_error=False,
     )
 
 

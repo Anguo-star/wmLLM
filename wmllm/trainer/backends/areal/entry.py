@@ -31,6 +31,7 @@ class WmArealGRPOConfig(_BaseGRPOConfig):
     wm_valid_task_manifest: str = ""
     wm_robot_prompt_file: str = ""
     wm_trajectory_sink: str = ""
+    wm_save_rollout_frames: bool = False
     wm_max_pixels: int = 784000
 
 
@@ -85,6 +86,7 @@ def main(argv: list[str] | None = None) -> int:
         "keep_images_turns": config.wm_keep_images_turns,
         "reward_mode": config.wm_reward_mode,
         "trajectory_sink": config.wm_trajectory_sink or None,
+        "save_rollout_frames": bool(config.wm_save_rollout_frames),
         "robot_prompt_file": config.wm_robot_prompt_file or None,
         "robot_prompt_text": resolved_robot_prompt,
         "max_pixels": config.wm_max_pixels,

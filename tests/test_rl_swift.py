@@ -1,5 +1,5 @@
-"""Unit tests for Phase 4: ms-swift GRPO RL backend + WmFineArtORM bridge,
-AReaL-v2 RoboTwin Track B task defaults, and failure->recovery trajectory extraction.
+"""Unit tests for SwiftRLBackend, WmFineArtORM, AReaL RoboTwin task defaults,
+and closed-loop rollout trajectory curation into `chat_files` SFT datasets.
 """
 
 from __future__ import annotations
@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from tools.data.extract_recovery_trajectories import main as extract_recovery_main
+from tools.data.curate_rollout_trajectories import main as curate_rollouts_main
 from wmllm.agent import EmbodiedAgent, MockPolicyClient
 from wmllm.api import AgentMode, TaskSpec
 from wmllm.dataset import create_dataset_source, parse_datasets_config
@@ -38,7 +38,6 @@ def _sample_fineart_task(wm_root: Path) -> tuple[TaskSpec, str]:
 def test_swift_orm_plugin_scores_oracle_wait_oob_and_syntax() -> None:
     wm_root = Path(__file__).resolve().parents[1]
     spec, _ = _sample_fineart_task(wm_root)
-    # Convert GT move commands from mm -> cm to match default position_unit="cm"
     from wmllm.eval.fineart_offline import OracleFineARTPolicyClient
 
     oracle_cm = OracleFineARTPolicyClient([spec], position_unit="cm").generate([], (), 1).text
@@ -50,7 +49,7 @@ def test_swift_orm_plugin_scores_oracle_wait_oob_and_syntax() -> None:
     scores = orm(
         completions=[
             oracle_cm,
-            [{"role": "assistant", "content": wait_json}],  # chat completion format
+            [{"role": "assistant", "content": wait_json}],
             oob_json,
             bad_syntax,
         ],
@@ -70,7 +69,6 @@ def test_swift_orm_plugin_scores_oracle_wait_oob_and_syntax() -> None:
 def test_swift_rl_backend_dataset_compile_launch_and_run_rl_sh(tmp_path: Path, capsys) -> None:
     wm_root = Path(__file__).resolve().parents[1]
     spec, _ = _sample_fineart_task(wm_root)
-    # Create synthetic local dummy images so OfflineFineARTEnvBackend resolves paths cleanly
     dummy_imgs = []
     for i in range(4):
         img_p = tmp_path / f"cam_{i}.jpg"
@@ -99,7 +97,6 @@ def test_swift_rl_backend_dataset_compile_launch_and_run_rl_sh(tmp_path: Path, c
     fake_model = tmp_path / "Qwen3.5-9B"
     fake_save = tmp_path / "swift_rl_out"
 
-    # 1) Multi-GPU torchrun build_launch via rl_trainer.main --dry-run
     rc = rl_trainer.main(
         [
             "--dry-run",
@@ -122,9 +119,9 @@ def test_swift_rl_backend_dataset_compile_launch_and_run_rl_sh(tmp_path: Path, c
     assert "--rlhf_type grpo" in out
     assert "orm_plugin.py" in out
     assert "wmllm_fineart" in out
+    assert "--tuner_type lora" in out
     assert "--learning_rate 3e-6" in out
 
-    # 2) Shell launcher `scripts/train/run_rl.sh --dry-run` with Swift GRPO recipe
     clean_env = {
         k: v
         for k, v in os.environ.items()
@@ -150,31 +147,27 @@ def test_swift_rl_backend_dataset_compile_launch_and_run_rl_sh(tmp_path: Path, c
     assert "swift.cli.rlhf" in res.stdout
 
 
-def test_areal_robotwin_default_tasks_and_recovery_flywheel_to_sft(tmp_path: Path) -> None:
+def test_areal_robotwin_tasks_and_rollout_curation_to_sft(tmp_path: Path) -> None:
     rt_tasks = default_smoke_tasks("robotwin")
     assert len(rt_tasks) >= 1
     assert rt_tasks[0]["task_id"] == "click_bell"
     assert rt_tasks[0]["init_kwargs"]["task_name"] == "click_bell"
 
-    # Generate 3 closed-loop episodes with `--save-frames`:
-    #   Ep 1: clean 1-shot success (no error -> NOT a recovery episode)
-    #   Ep 2: fails (truncated -> NOT a recovery episode)
-    #   Ep 3: guard OOB rejection on Turn 1 -> recovers from feedback and succeeds!
     env = MockEnvBackend()
     client = MockPolicyClient(
         [
-            # Ep 1 (clean success in 3 turns)
+            # Ep 1: single-pass success without runtime guard feedback
             '{"progress":"grasp","steps":[{"left":["wait"],"right":["move x +10.0","move z -8.0"]},{"left":["wait"],"right":["grip -30.0"]}]}',
             '{"progress":"carry","steps":[{"left":["wait"],"right":["move z +8.0"]},{"left":["wait"],"right":["move y +10.0","move z -8.0"]}]}',
             '{"progress":"release","steps":[{"left":["wait"],"right":["grip +25.0"]}]}',
-            # Ep 2 (2 turns of wait -> fails)
+            # Ep 2: unsuccessful episode
             '{"progress":"idle1","steps":[{"left":["wait"],"right":["wait"]}]}',
             '{"progress":"idle2","steps":[{"left":["wait"],"right":["wait"]}]}',
-            # Ep 3 (Turn 1 OOB grip -> Turn 2-4 recovery to success!)
-            '{"progress":"bad_grip","steps":[{"left":["wait"],"right":["grip +20.0"]}]}',
-            '{"progress":"recover_grasp","steps":[{"left":["wait"],"right":["move x +10.0","move z -8.0"]},{"left":["wait"],"right":["grip -30.0"]}]}',
-            '{"progress":"recover_carry","steps":[{"left":["wait"],"right":["move z +8.0"]},{"left":["wait"],"right":["move y +10.0","move z -8.0"]}]}',
-            '{"progress":"recover_release","steps":[{"left":["wait"],"right":["grip +25.0"]}]}',
+            # Ep 3: Turn 1 guard feedback -> Turn 2-4 closed-loop adaptation to completion
+            '{"progress":"oob_grip","steps":[{"left":["wait"],"right":["grip +20.0"]}]}',
+            '{"progress":"grasp_adapted","steps":[{"left":["wait"],"right":["move x +10.0","move z -8.0"]},{"left":["wait"],"right":["grip -30.0"]}]}',
+            '{"progress":"carry_adapted","steps":[{"left":["wait"],"right":["move z +8.0"]},{"left":["wait"],"right":["move y +10.0","move z -8.0"]}]}',
+            '{"progress":"release_adapted","steps":[{"left":["wait"],"right":["grip +25.0"]}]}',
         ]
     )
     agent = EmbodiedAgent(client, mode=AgentMode.DIRECT)
@@ -199,33 +192,32 @@ def test_areal_robotwin_default_tasks_and_recovery_flywheel_to_sft(tmp_path: Pat
     evaluate_sim_closed_loop(
         env=env,
         agent=agent,
-        tasks=[TaskSpec(task_id="ep_recover", instruction="Place block")],
+        tasks=[TaskSpec(task_id="ep_adapted", instruction="Place block")],
         max_turns=5,
         save_frames=True,
         out_dir=rollout_dir / "batch3",
     )
 
-    flywheel_dir = tmp_path / "flywheel_out"
-    rc = extract_recovery_main(
+    curated_dir = tmp_path / "curated_out"
+    rc = curate_rollouts_main(
         [
             "--inputs",
             str(rollout_dir),
             "--out-dir",
-            str(flywheel_dir),
+            str(curated_dir),
             "--require-saved-images",
         ]
     )
     assert rc == 0
 
-    stats = json.loads((flywheel_dir / "recovery_stats.json").read_text(encoding="utf-8"))
-    assert stats["total_episodes"] == 3
-    assert stats["successful_episodes"] == 2
-    assert stats["recovery_episodes"] == 1
-    assert stats["episodes_by_trigger"] == {"guard_rejected": 1}
-    assert stats["exported_sft_turns"] == 3  # Turns 2, 3, 4 after Turn 1 guard rejection
+    summary = json.loads((curated_dir / "summary.json").read_text(encoding="utf-8"))
+    assert summary["total_episodes"] == 3
+    assert summary["successful_episodes"] == 2
+    assert summary["curated_episodes"] == 1
+    assert summary["episodes_by_event"] == {"guard_clamp": 1}
+    assert summary["exported_sft_turns"] == 3
 
-    # Verify exported `recovery_sft_chat.jsonl` loads directly via `wmllm.dataset.chat_files`!
-    sft_file = flywheel_dir / "recovery_sft_chat.jsonl"
+    sft_file = curated_dir / "sft_chat.jsonl"
     train_specs, _, _ = parse_datasets_config(
         {"train": [{"name": "chat_files", "path": str(sft_file)}]}, {}
     )
@@ -233,7 +225,6 @@ def test_areal_robotwin_default_tasks_and_recovery_flywheel_to_sft(tmp_path: Pat
     gen_fn, gen_kw = ds_source.generator_and_kwargs()
     rows = list(gen_fn(**gen_kw))
     assert len(rows) == 3
-    # First recovery turn prompt MUST contain the safety guard feedback from Turn 1!
     assert "PREVIOUS TURN FEEDBACK" in rows[0]["messages"][1]["content"]
     assert "Safety guard intercepted action" in rows[0]["messages"][1]["content"]
     assert len(rows[0]["images"]) == 4

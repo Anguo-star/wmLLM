@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Extract high-value failure/intervention -> recovery episodes from closed-loop rollouts.
+"""Curate closed-loop rollout trajectories into multimodal SFT datasets.
 
-Reads `EpisodeRecord` JSONL logs written by `wmllm.workflow.TrajectorySink` (from
-`sim_closed_loop`, `AReaL-v2` rollouts, or real-robot teleop sessions) and exports:
-  1. `recovery_episodes.jsonl`: full successful EpisodeRecords containing >=1 recovery event
-  2. `recovery_sft_chat.jsonl`: `chat_files`-compatible multimodal SFT samples teaching the
-     model how to recover after receiving error/guard/intervention feedback
-  3. `recovery_stats.json`: summary counts by trigger type
+Reads `EpisodeRecord` JSONL logs produced by `wmllm.workflow.TrajectorySink` (from
+`sim_closed_loop`, `AReaL-v2` rollouts, or teleoperation sessions), selects successful
+multi-turn episodes featuring closed-loop feedback adaptation or teleop guidance, and
+writes:
+  1. `episodes.jsonl`: selected full `EpisodeRecord` entries
+  2. `sft_chat.jsonl`: `chat_files`-compatible multimodal SFT training samples
+  3. `summary.json`: breakdown by feedback/adaptation event category
 """
 
 from __future__ import annotations
@@ -26,45 +27,45 @@ if str(_WM_ROOT) not in sys.path:
 from wmllm.api.protocol import FineARTEeDeltaProtocol
 
 
-def classify_turn_triggers(turn: dict[str, Any]) -> list[str]:
-    """Identify all failure / guard / intervention / lookahead-replan triggers on one turn."""
-    triggers: list[str] = []
+def classify_turn_events(turn: dict[str, Any]) -> list[str]:
+    """Identify closed-loop feedback, guard, teleop, or lookahead events on one turn."""
+    events: list[str] = []
     meta = turn.get("metadata") or {}
     info = meta.get("info") if isinstance(meta.get("info"), dict) else {}
 
-    if turn.get("parse_error") or meta.get("repaired"):
-        triggers.append("parse_error")
+    if turn.get("parse_error") or meta.get("format_retried"):
+        events.append("format_retry")
 
     exec_err = str(turn.get("execution_error") or "")
     if info.get("guard_rejected") or "SafetyGuardViolation" in exec_err:
-        triggers.append("guard_rejected")
+        events.append("guard_clamp")
     elif exec_err and not turn.get("parse_error"):
-        triggers.append("execution_error")
+        events.append("controller_feedback")
 
     if meta.get("intervened"):
-        triggers.append("human_intervened")
+        events.append("teleop_intervened")
 
     if int(meta.get("lookahead_trials") or 1) > 1:
-        triggers.append("lookahead_replan")
+        events.append("lookahead_replan")
 
-    return triggers
+    return events
 
 
-def extract_recovery_from_records(
+def curate_rollout_records(
     records: Iterable[dict[str, Any]],
     *,
     default_position_unit: str = "cm",
     require_saved_images: bool = False,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, Any]]:
-    """Filter recovery episodes and compile clean post-trigger SFT turns."""
+    """Filter successful feedback-adapted episodes and compile clean multi-turn SFT rows."""
     default_sys_prompt = FineARTEeDeltaProtocol(position_unit=default_position_unit).render_system()
 
     total_episodes = 0
     successful_episodes = 0
-    recovery_episodes: list[dict[str, Any]] = []
+    curated_episodes: list[dict[str, Any]] = []
     sft_rows: list[dict[str, Any]] = []
-    trigger_counter: Counter[str] = Counter()
-    episode_trigger_counter: Counter[str] = Counter()
+    turn_event_counter: Counter[str] = Counter()
+    episode_event_counter: Counter[str] = Counter()
 
     for rec in records:
         total_episodes += 1
@@ -76,33 +77,31 @@ def extract_recovery_from_records(
         if not turns:
             continue
 
-        ep_triggers: set[str] = set()
-        first_fault_idx: int | None = None
+        ep_events: set[str] = set()
+        first_adapted_idx: int | None = None
         for idx, turn in enumerate(turns):
-            t_list = classify_turn_triggers(turn)
-            if t_list:
-                trigger_counter.update(t_list)
-                ep_triggers.update(t_list)
-                # Faults that fail turn `idx` require corrective action on turn `> idx`;
-                # in-turn recoveries (repaired / lookahead_replan / human_intervened) make turn `idx` itself valid!
-                has_unexecuted_fault = bool(turn.get("parse_error") or turn.get("execution_error"))
-                candidate_start = idx + 1 if has_unexecuted_fault else idx
-                if first_fault_idx is None or candidate_start < first_fault_idx:
-                    first_fault_idx = candidate_start
+            ev_list = classify_turn_events(turn)
+            if ev_list:
+                turn_event_counter.update(ev_list)
+                ep_events.update(ev_list)
+                unexecuted = bool(turn.get("parse_error") or turn.get("execution_error"))
+                candidate_start = idx + 1 if unexecuted else idx
+                if first_adapted_idx is None or candidate_start < first_adapted_idx:
+                    first_adapted_idx = candidate_start
 
-        if not ep_triggers or first_fault_idx is None:
+        if not ep_events or first_adapted_idx is None:
             continue
 
-        episode_trigger_counter.update(ep_triggers)
+        episode_event_counter.update(ep_events)
         rec_copy = dict(rec)
         rec_meta = dict(rec_copy.get("metadata") or {})
-        rec_meta["recovery_triggers"] = sorted(ep_triggers)
+        rec_meta["curation_events"] = sorted(ep_events)
         rec_copy["metadata"] = rec_meta
-        recovery_episodes.append(rec_copy)
+        curated_episodes.append(rec_copy)
 
         sys_prompt = str(rec_meta.get("system_prompt") or default_sys_prompt)
 
-        for idx in range(first_fault_idx, len(turns)):
+        for idx in range(first_adapted_idx, len(turns)):
             turn = turns[idx]
             if turn.get("parse_error") or turn.get("execution_error"):
                 continue
@@ -118,7 +117,6 @@ def extract_recovery_from_records(
             if n_placeholders > 0 and len(img_paths) != n_placeholders:
                 if require_saved_images:
                     continue
-                # Strip `<image>` lines when rollouts were logged without `--save-frames`
                 user_text = "\n".join(
                     line for line in user_text.splitlines() if line.strip() != "<image>"
                 ).strip()
@@ -132,26 +130,26 @@ def extract_recovery_from_records(
                 ],
                 "episode_id": rec.get("episode_id"),
                 "turn_index": turn.get("turn_index"),
-                "recovery_triggers": sorted(ep_triggers),
+                "curation_events": sorted(ep_events),
             }
             if img_paths:
                 row["images"] = img_paths
             sft_rows.append(row)
 
-    stats: dict[str, Any] = {
+    summary: dict[str, Any] = {
         "total_episodes": total_episodes,
         "successful_episodes": successful_episodes,
-        "recovery_episodes": len(recovery_episodes),
-        "recovery_share_of_successful": (
-            round(len(recovery_episodes) / successful_episodes, 4)
+        "curated_episodes": len(curated_episodes),
+        "curated_share_of_successful": (
+            round(len(curated_episodes) / successful_episodes, 4)
             if successful_episodes > 0
             else 0.0
         ),
         "exported_sft_turns": len(sft_rows),
-        "episodes_by_trigger": dict(sorted(episode_trigger_counter.items())),
-        "turn_events_by_trigger": dict(sorted(trigger_counter.items())),
+        "episodes_by_event": dict(sorted(episode_event_counter.items())),
+        "turn_events": dict(sorted(turn_event_counter.items())),
     }
-    return recovery_episodes, sft_rows, stats
+    return curated_episodes, sft_rows, summary
 
 
 def iter_jsonl_files(paths: Sequence[str | Path]) -> Iterable[dict[str, Any]]:
@@ -168,7 +166,7 @@ def iter_jsonl_files(paths: Sequence[str | Path]) -> Iterable[dict[str, Any]]:
 
 def build_argparser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
-        description="Extract failure/intervention -> recovery episodes & SFT samples from rollout JSONL logs."
+        description="Curate feedback-adapted closed-loop rollout episodes into SFT chat datasets."
     )
     p.add_argument(
         "--inputs",
@@ -180,7 +178,7 @@ def build_argparser() -> argparse.ArgumentParser:
         "--out-dir",
         type=Path,
         required=True,
-        help="Output directory for recovery_episodes.jsonl, recovery_sft_chat.jsonl, and recovery_stats.json",
+        help="Output directory for episodes.jsonl, sft_chat.jsonl, and summary.json",
     )
     p.add_argument("--position-unit", type=str, default="cm", choices=["cm", "mm"])
     p.add_argument(
@@ -193,7 +191,7 @@ def build_argparser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_argparser().parse_args(argv)
-    recovery_eps, sft_rows, stats = extract_recovery_from_records(
+    curated_eps, sft_rows, summary = curate_rollout_records(
         iter_jsonl_files(args.inputs),
         default_position_unit=args.position_unit,
         require_saved_images=args.require_saved_images,
@@ -202,19 +200,19 @@ def main(argv: list[str] | None = None) -> int:
     out_dir: Path = args.out_dir
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    with (out_dir / "recovery_episodes.jsonl").open("w", encoding="utf-8") as f:
-        for ep in recovery_eps:
+    with (out_dir / "episodes.jsonl").open("w", encoding="utf-8") as f:
+        for ep in curated_eps:
             f.write(json.dumps(ep, ensure_ascii=False) + "\n")
 
-    with (out_dir / "recovery_sft_chat.jsonl").open("w", encoding="utf-8") as f:
+    with (out_dir / "sft_chat.jsonl").open("w", encoding="utf-8") as f:
         for row in sft_rows:
             f.write(json.dumps(row, ensure_ascii=False) + "\n")
 
-    (out_dir / "recovery_stats.json").write_text(
-        json.dumps(stats, indent=2, ensure_ascii=False) + "\n",
+    (out_dir / "summary.json").write_text(
+        json.dumps(summary, indent=2, ensure_ascii=False) + "\n",
         encoding="utf-8",
     )
-    print(json.dumps(stats, indent=2, ensure_ascii=False))
+    print(json.dumps(summary, indent=2, ensure_ascii=False))
     return 0
 
 

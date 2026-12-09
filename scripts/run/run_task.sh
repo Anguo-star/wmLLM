@@ -59,6 +59,8 @@ STEP_LIM="${STEP_LIM:-}"
 AGENT="${AGENT:-vlm}"
 MODE="${MODE:-direct}"
 THINK_MODE="${THINK_MODE:-fast}"
+POSITION_UNIT="${POSITION_UNIT:-${WM_POSITION_UNIT:-cm}}"
+ROBOT_PROMPT_FILE="${ROBOT_PROMPT_FILE:-${WM_ROBOT_PROMPT_FILE:-}}"
 MODEL_DIR="${MODEL_DIR:-}"
 BASE_URL="${BASE_URL:-}"
 MODEL_NAME="${MODEL_NAME:-}"
@@ -88,6 +90,8 @@ for arg in "$@"; do
         --AGENT=*) AGENT="${arg#*=}" ;;
         --MODE=*) MODE="${arg#*=}" ;;
         --THINK_MODE=*) THINK_MODE="${arg#*=}" ;;
+        --POSITION_UNIT=*) POSITION_UNIT="${arg#*=}" ;;
+        --ROBOT_PROMPT_FILE=*) ROBOT_PROMPT_FILE="${arg#*=}" ;;
         --MODEL_DIR=*) MODEL_DIR="${arg#*=}" ;;
         --BASE_URL=*) BASE_URL="${arg#*=}" ;;
         --MODEL_NAME=*|--MODEL=*) MODEL_NAME="${arg#*=}" ;;
@@ -127,6 +131,7 @@ EVAL_ARGS=(
     --agent "$AGENT"
     --mode "$MODE"
     --think-mode "$THINK_MODE"
+    --position-unit "$POSITION_UNIT"
     --base-url "${BASE_URL:-http://127.0.0.1:30000/v1}"
     --model-name "$MODEL_NAME"
     --ws-uri "$WS_URI"
@@ -134,6 +139,7 @@ EVAL_ARGS=(
     --action-space "$ACTION_SPACE"
 )
 [[ -n "$STEP_LIM" ]] && EVAL_ARGS+=(--step-lim "$STEP_LIM")
+[[ -n "$ROBOT_PROMPT_FILE" ]] && EVAL_ARGS+=(--robot-prompt-file "$ROBOT_PROMPT_FILE")
 [[ -n "$WM_URI" ]] && EVAL_ARGS+=(--wm-uri "$WM_URI")
 [[ -n "$OUT_DIR" ]] && EVAL_ARGS+=(--out-dir "$OUT_DIR")
 EVAL_ARGS+=("${EXTRA_ARGS[@]}")

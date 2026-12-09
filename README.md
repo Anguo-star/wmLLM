@@ -17,13 +17,13 @@
 
 | 目录 | 定位与职责 | 文档 |
 | --- | --- | --- |
-| `wmllm/` | 核心 Python 包：`api/`（契约与协议）、`dataset/`（统一 `datasets` 数据源注册表与 FineART 渲染）、`loss/`（数值损失）、`agent/`（具身主脑、显式未来预演与标准策略服务）、`env/`（交互与仿真/真机环境）、`reward/`（校验与奖励）、`workflow/`（多轮闭环流）、`trainer/`（`sft.py` / `rl.py` + `backends/{swift,areal,verl}`）、`eval/`（解耦式评测） | [wmllm/README.md](wmllm/README.md) · [wmllm/agent/README.md](wmllm/agent/README.md) · [wmllm/trainer/README.md](wmllm/trainer/README.md) · [wmllm/reward/README.md](wmllm/reward/README.md) · [wmllm/eval/README.md](wmllm/eval/README.md) |
-| `tools/` | 离线 CLI 工具集（只单向依赖 `wmllm`）：`data/`（FineART 事件采样、FK/URDF 转换、证据与 RLVR manifest 导出） | [tools/data/README.md](tools/data/README.md) |
+| `wmllm/` | 核心 Python 包：`api/`（契约与协议）、`dataset/`（统一 `datasets` 数据源注册表与 FineART 渲染）、`loss/`（数值损失）、`agent/`（具身主脑、显式未来预演与标准策略服务）、`env/`（安全护栏与仿真/真机环境）、`reward/`（校验与奖励）、`workflow/`（多轮闭环流）、`trainer/`（`sft.py` / `rl.py` + `backends/{swift,areal,verl}`）、`eval/`（解耦式客观评测） | [wmllm/README.md](wmllm/README.md) · [wmllm/agent/README.md](wmllm/agent/README.md) · [wmllm/env/README.md](wmllm/env/README.md) · [wmllm/trainer/README.md](wmllm/trainer/README.md) · [wmllm/reward/README.md](wmllm/reward/README.md) · [wmllm/eval/README.md](wmllm/eval/README.md) |
+| `tools/` | 离线 CLI 工具集（只单向依赖 `wmllm`）：`data/`（FineART 事件采样、FK/URDF 转换、RLVR manifest 与闭环轨迹筛选导出） | [tools/data/README.md](tools/data/README.md) |
 | `configs/` | 动作协议（`protocols/`）、数据准备（`data_preparation/`）与按阶段划分的训练配方（`training/{cpt,sft,rl}/`） | [configs/README.md](configs/README.md) |
-| `scripts/` | 运维与启动脚本：`train/`（`run_sft.sh`, `run_rl.sh`）、`eval/`（`run_eval.sh`）、`env/`（`wm_env.sh`, `setup_*`, `check_*`）、`data/`、`reports/` | [scripts/README.md](scripts/README.md) |
+| `scripts/` | 运维与启动脚本：`train/`（`run_sft.sh`, `run_rl.sh`）、`eval/`（`run_eval.sh`）、`run/`（`run_task.sh`, `serve_agent.sh`）、`env/`（`wm_env.sh`, `setup_*`, `check_*`）、`data/`、`reports/` | [scripts/README.md](scripts/README.md) |
 | `environments/` | 按技术栈隔离的持久化环境锁与核验记录（`swift/`, `areal/`, `geometry/`, `sim/`；零业务代码） | [environments/README.md](environments/README.md) |
 | `reports/` & `examples/` | 方案/研判/调研 HTML、执行计划与单条真实数据样例 | — |
-| `tests/` | 按域命名的单元测试（`test_sft_*`, `test_rl_*`, `test_env_runtime`, `test_fineart_*`） | — |
+| `tests/` | 按域命名的单元测试（`test_agent`, `test_sim_closed_loop`, `test_eval_*`, `test_sft_*`, `test_rl_*`, `test_env_runtime`, `test_fineart_*`） | — |
 
 ## 常用入口
 
@@ -37,20 +37,20 @@ bash scripts/train/run_sft.sh --startup-check
 bash scripts/train/run_sft.sh \
   --TRAIN_CONFIG=configs/training/sft/defaults/swift_sft.yaml --LEARNING_RATE=0.00002
 
-# 3. RL 训练（单机 local / 多机 CCE Ray 集群，外接 AReaL-v2 + SGLang）
-bash scripts/env/setup_areal_env.sh
-bash scripts/train/run_rl.sh --startup-check
+# 3. RL 训练（同一入口支持 ms-swift 轻量单轮 GRPO 与 AReaL-v2 + SGLang 异步多轮闭环 RL）
 bash scripts/train/run_rl.sh --dry-run \
-  --RL_CONFIG=configs/training/rl/fineart_rlvr_smoke.yaml --MODEL_DIR=/path/to/Qwen3.5-9B
+  --RL_CONFIG=configs/training/rl/fineart_swift_grpo_smoke.yaml --MODEL_DIR=/path/to/Qwen3.5-9B
+bash scripts/train/run_rl.sh --dry-run \
+  --RL_CONFIG=configs/training/rl/robotwin_smoke.yaml --MODEL_DIR=/path/to/Qwen3.5-9B
 
 # 4. 离线定量动作评测（支持自动拉起本地 SGLang 测 checkpoint、连接已有服务或纯 CPU Oracle 自检）
 bash scripts/eval/run_eval.sh \
   --MODEL_DIR=/path/to/Qwen3.5-9B \
   --MANIFEST=/path/to/val.jsonl --OUT_DIR=/tmp/eval_out
 
-# 5. 启动具身 Agent 标准 WebSocket 策略服务（支持 direct / predict_replan / lookahead，直连 RoboTwin 2.0 或真机）
-python3 -m wmllm.agent.serve \
-  --backend vlm --base-url http://127.0.0.1:30000/v1 --model-name Qwen3.5-9B --mode lookahead --port 10093
+# 5. 仿真/远程闭环任务执行与标准 WebSocket 策略服务（支持 direct / predict_replan / lookahead，直连 RoboTwin 2.0 或真机）
+bash scripts/run/run_task.sh --ENV=robotwin --TASKS=click_bell --MODEL_DIR=/path/to/Qwen3.5-9B --MODE=lookahead
+bash scripts/run/serve_agent.sh --BACKEND=vlm --BASE_URL=http://127.0.0.1:30000/v1 --MODEL_NAME=Qwen3.5-9B --MODE=lookahead --PORT=10093
 ```
 
 ### 统一数据源与 FineART FAST Dataset

@@ -9,7 +9,7 @@
 
 | 文件 | 一句话职责 |
 | --- | --- |
-| [`client.py`](client.py) | **推理客户端兼容导出**：底层统一复用 [`wmllm/agent/backends/openai_api.py`](../agent/backends/openai_api.py)。 |
+| [`client.py`](client.py) | **多模态推理客户端接口**：统一导出 [`wmllm/agent/backends/openai_api.py`](../agent/backends/openai_api.py) 客户端能力。 |
 | [`fineart_offline.py`](fineart_offline.py) | **真机离线动作评测**：并发测量双臂三维位移、`SO(3)` 旋转、夹爪轨迹误差并生成可视化 `badcases.html`。 |
 | [`sim_closed_loop.py`](sim_closed_loop.py) | **仿真与远程闭环评测**：驱动任意 Agent（含外部 `LaWAM/OpenPI`）在 `RoboTwin 2.0` 等环境测真实闭环成功率。 |
 | [`__main__.py`](__main__.py) | **统一命令行入口**：`python -m wmllm.eval <fineart-offline \| sim-closed-loop>`。 |
@@ -94,4 +94,4 @@ CUDA_VISIBLE_DEVICES=0 bash scripts/run/run_task.sh \
   --OUT_DIR=/tmp/eval_lawam
 ```
 
-产出 `summary.json`（含客观 `success_rate`、平均轮数/步数、安全护栏/报错率 `turn_error_rate`、报错后自纠恢复率 `error_recovery_rate`、人工接管占比 `intervention_turn_rate`、单轮延迟分位数及 `per_task` 明细）与完整闭环轨迹 `trajectories.jsonl`。
+产出 `summary.json`（含客观 `success_rate`、平均轮数/步数、运行时异常/拦截率 `turn_error_rate`、反馈闭环适应完成率 `feedback_adaptation_rate`、人工接管占比 `intervention_turn_rate`、单轮延迟分位数及 `per_task` 明细）与完整闭环轨迹 `trajectories.jsonl`。

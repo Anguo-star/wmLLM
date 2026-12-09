@@ -1,4 +1,4 @@
-"""Thread-safe JSONL trajectory sink feeding SFT distillation and recovery mining."""
+"""Thread-safe JSONL trajectory sink for closed-loop evaluation, RL rollouts, and SFT curation."""
 
 from __future__ import annotations
 
