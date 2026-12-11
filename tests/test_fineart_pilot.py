@@ -44,3 +44,12 @@ def test_decode_uses_video_timestamp_and_rejects_missing_tail(tmp_path):
         assert frame.time == pytest.approx(.8)
         with pytest.raises(ValueError, match='No frame'):
             nearest_frame(reader, 3.0, .51 / 30)
+
+
+def test_long_recording_accepts_float32_frame_grid_and_rejects_a_shift():
+    from build_fineart_event_manifest import regular_frame_times
+
+    times = (np.arange(10_000) / 30).astype(np.float32).astype(np.float64)
+    assert regular_frame_times(times, 30, np.float32)
+    times[8_000:] += 1 / 30
+    assert not regular_frame_times(times, 30, np.float32)

@@ -68,8 +68,11 @@ def snapshot_key(name, split, gen_fn, kwargs, mount, *, reader_mount=None, sourc
     module = Path(inspect.getfile(gen_fn))
     shards = [(str(Path(path).relative_to(mount) if Path(path).is_relative_to(mount) else path), *versions)
               for path, *versions in kwargs["shards"]]
+    code = hashlib.sha256(module.read_bytes())
+    if name == "fineart_fast" and kwargs.get("task_split"):
+        code.update(module.with_name("fineart_sampling.py").read_bytes())
     payload = [name, split, str(reader_mount or mount), gen_fn.__name__,
-               hashlib.sha256(module.read_bytes()).hexdigest(),
+               code.hexdigest(),
                {**kwargs, "shards": shards}]
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
 

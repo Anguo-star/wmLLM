@@ -354,10 +354,9 @@ def evaluate_sim_closed_loop(
         env_name=active_env.name,
     )
     if out_path is not None:
-        (out_path / "summary.json").write_text(
-            json.dumps(summary, indent=2, ensure_ascii=False) + "\n",
-            encoding="utf-8",
-        )
+        summary_txt = json.dumps(summary, indent=2, ensure_ascii=False) + "\n"
+        (out_path / "summary.json").write_text(summary_txt, encoding="utf-8")
+        (out_path / "sim_closed_loop_summary.json").write_text(summary_txt, encoding="utf-8")
     return summary, records
 
 
@@ -380,7 +379,7 @@ def build_argparser(prog: str | None = None) -> argparse.ArgumentParser:
 
     p.add_argument("--agent", type=str, default="vlm", help="Agent backend: vlm, sglang, lawam, openpi, all_wait")
     p.add_argument("--base-url", type=str, default="http://127.0.0.1:30000/v1")
-    p.add_argument("--model-name", type=str, default="Qwen3.5-9B")
+    p.add_argument("--model-name", "--model", dest="model_name", type=str, default="Qwen3.5-9B")
     p.add_argument("--api-key", type=str, default="EMPTY")
     p.add_argument("--mode", type=str, default="direct", choices=["direct", "predict_replan", "lookahead"])
     p.add_argument("--think-mode", type=str, default="fast", choices=["fast", "slow_short", "slow_free", "slow"])

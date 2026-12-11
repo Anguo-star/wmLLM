@@ -278,6 +278,14 @@ def decode_images(jobs):
     return result
 
 
+def regular_frame_times(times, fps, dtype):
+    if np.allclose(np.diff(times), 1 / fps, atol=2e-5, rtol=0):
+        return True
+    # Long float32 recordings can alternate between two rounded frame intervals.
+    grid = (np.arange(len(times)) / fps).astype(dtype)
+    return np.all(np.diff(times) > 0) and np.array_equal(times, grid)
+
+
 def prepare_episode(example, table, out, fk, mapping, profile, video_python):
     from convert_fineart_actions import sha
 
@@ -290,6 +298,7 @@ def prepare_episode(example, table, out, fk, mapping, profile, video_python):
             file_record(root, Path(camera["video_path"]), source["revision"])
     rows = table.sort_by("frame_index").to_pylist()
     times = np.asarray([r["timestamp"] for r in rows])
+    timestamp_dtype = table.schema.field("timestamp").type.to_pandas_dtype()
     if (
         len(rows) < 2
         or len(rows) != example.get("expected_frames", len(rows))
@@ -297,7 +306,7 @@ def prepare_episode(example, table, out, fk, mapping, profile, video_python):
         or fps <= 0
         or [r["frame_index"] for r in rows] != list(range(len(rows)))
         or not np.isfinite(times).all()
-        or not np.allclose(np.diff(times), 1 / fps, atol=2e-5, rtol=0)
+        or not regular_frame_times(times, fps, timestamp_dtype)
     ):
         raise ValueError(
             "Incomplete episode or timestamps inconsistent with metadata fps"

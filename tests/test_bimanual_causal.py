@@ -382,7 +382,7 @@ def test_paired_cot_synthesis_direct_free_rl_and_dual_backend_causal_parity(tmp_
         skill=bad_skill,
         pred_outcome=cf_step_raw["outcome_category"],
         pred_failure=cf_step_raw["failure_code"],
-        verdict="commit",
+        verdict="reject",
     )
     honest_fail_resp = render_causal_response(
         f"Testing single-arm drawer pull:\n{format_sim_probe(honest_probe)}\nCabinet slips as predicted.",

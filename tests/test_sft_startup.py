@@ -253,6 +253,17 @@ def test_training_preset_and_explicit_overrides(tmp_path):
         assert configured['output_dir'] == f'${{RUNTIME_DIR}}/outputs/{recipe_path.stem}'
         assert 'datasets' in configured and 'train' in configured['datasets']
     production = argv(f'--TRAIN_CONFIG={production_recipe}', expected_order='tp_cp_ep_pp_dp')
+    fsdp_recipe = production_recipe.with_name('qwen4_35b_a3b_fsdp2_bf16_fineart_honey_vqa_num_loss.yaml')
+    fsdp_options = yaml.safe_load(fsdp_recipe.read_text())['fsdp']
+    assert fsdp_options['fsdp_version'] == 2
+    for nodes, expected in [(1, 24), (2, 12), (4, 6)]:
+        fsdp = argv(f'--TRAIN_CONFIG={fsdp_recipe}', MA_NUM_GPUS='8', MA_NUM_HOSTS=str(nodes),
+                    VC_TASK_INDEX='0', MASTER_ADDR='worker0')
+        assert fsdp[fsdp.index('--gradient_accumulation_steps') + 1] == str(expected)
+        assert '--global_batch_size' not in fsdp
+        assert json.loads(fsdp[fsdp.index('--fsdp') + 1]) == {'fsdp_config': fsdp_options}
+    overridden_batch = argv('--global_batch_size=96', '--per_device_train_batch_size', '2', MA_NUM_GPUS='8')
+    assert overridden_batch[overridden_batch.index('--gradient_accumulation_steps') + 1] == '6'
     explicit_default = tmp_path / 'default_loss.yaml'
     baseline = yaml.safe_load(production_recipe.read_text())
     explicit_default.write_text(yaml.safe_dump({**baseline, 'loss': 'default'}, sort_keys=False))

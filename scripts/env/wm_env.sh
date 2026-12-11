@@ -100,7 +100,6 @@ export WM_RUNTIME_PROFILE="${WM_RUNTIME_PROFILE:-swift}"
 _WM_EXPLICIT_VENV=${WM_VENV:+1}
 if [[ $WM_RUNTIME_PROFILE == areal ]]; then
     export WM_VENV="${WM_VENV:-$WM_RUNTIME/envs/areal-py312}"
-    export AREAL_DIR="${AREAL_DIR:-$WM_AG_DATA/code/AReaL-v2}"
     # Older cloud images select stdlib distutils, which Python 3.12 removed.
     if [[ ${SETUPTOOLS_USE_DISTUTILS:-} == stdlib ]]; then unset SETUPTOOLS_USE_DISTUTILS; fi
 else
@@ -117,7 +116,9 @@ else
         *) echo "Unknown WM_SWIFT_PROFILE: $WM_SWIFT_PROFILE" >&2; return 2 ;;
     esac
     export WM_VENV="${WM_VENV:-$WM_RUNTIME/envs/$wm_venv_name}"
-    export SWIFT_DIR="${SWIFT_DIR:-$WM_AG_DATA/code/$wm_swift_repo}"
+    if [[ -z ${SWIFT_DIR:-} && -d "$WM_AG_DATA/code/$wm_swift_repo/swift" ]]; then
+        export SWIFT_DIR="$WM_AG_DATA/code/$wm_swift_repo"
+    fi
 fi
 # This shared filesystem does not support hard links, including uv cache locks.
 export UV_CACHE_DIR="${UV_CACHE_DIR:-/tmp/wm-uv-cache-${UID}}"
@@ -266,9 +267,9 @@ wm_set_cuda_library_path() {
 }
 
 if [[ $WM_RUNTIME_PROFILE == areal ]]; then
-    export PYTHONPATH="$WM_ROOT:$AREAL_DIR${PYTHONPATH:+:$PYTHONPATH}"
+    export PYTHONPATH="$WM_ROOT${AREAL_DIR:+:$AREAL_DIR}${PYTHONPATH:+:$PYTHONPATH}"
 else
-    export PYTHONPATH="$WM_ROOT:$SWIFT_DIR${WM_SWIFT_OVERLAY:+:$WM_SWIFT_OVERLAY}${PYTHONPATH:+:$PYTHONPATH}"
+    export PYTHONPATH="$WM_ROOT${SWIFT_DIR:+:$SWIFT_DIR}${WM_SWIFT_OVERLAY:+:$WM_SWIFT_OVERLAY}${PYTHONPATH:+:$PYTHONPATH}"
 fi
 export PATH="$WM_RUNTIME/bin:$PATH"
 if [[ -x "$WM_VENV/bin/python" ]]; then

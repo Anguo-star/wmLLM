@@ -12,6 +12,7 @@ import os
 import select
 import signal
 import subprocess
+import threading
 import time
 from typing import Any
 
@@ -225,6 +226,7 @@ class SubprocessRpcEnvBackend:
         cwd: str | None = None,
         env: dict[str, str] | None = None,
         timeout_s: float = 30.0,
+        max_frame_bytes: int = 32 * 1024 * 1024,
     ) -> None:
         if not command:
             raise ValueError("SubprocessRpcEnvBackend requires a nonempty command")
@@ -232,14 +234,20 @@ class SubprocessRpcEnvBackend:
         self.cwd = cwd
         self.env = env
         self.timeout_s = timeout_s
-        self._proc: subprocess.Popen[str] | None = None
+        self.max_frame_bytes = max_frame_bytes
+        self._proc: subprocess.Popen[bytes] | None = None
+        self._stdout_buf = bytearray()
+        self._stderr_buf = bytearray()
+        self._io_lock = threading.RLock()
         self._req_id = 0
         self._last_privileged: dict[str, Any] = {}
 
-    def _ensure_started(self) -> subprocess.Popen[str]:
+    def _ensure_started(self) -> subprocess.Popen[bytes]:
         if self._proc is not None and self._proc.poll() is None:
             return self._proc
         self.close()
+        self._stdout_buf.clear()
+        self._stderr_buf.clear()
         self._proc = subprocess.Popen(
             self.command,
             cwd=self.cwd,
@@ -247,72 +255,158 @@ class SubprocessRpcEnvBackend:
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            text=True,
-            bufsize=1,
+            text=False,
+            bufsize=0,
             start_new_session=True,
         )
+        for pipe in (self._proc.stdin, self._proc.stdout, self._proc.stderr):
+            if pipe is not None:
+                os.set_blocking(pipe.fileno(), False)
         return self._proc
 
+    def _close_pipes(self, proc: subprocess.Popen[bytes]) -> None:
+        for pipe in (proc.stdin, proc.stdout, proc.stderr):
+            if pipe is not None:
+                try:
+                    pipe.close()
+                except Exception:
+                    pass
+
+    def _drain_stderr_nonblocking(self, proc: subprocess.Popen[bytes]) -> None:
+        if proc.stderr is None:
+            return
+        fd = proc.stderr.fileno()
+        while True:
+            try:
+                chunk = os.read(fd, 65536)
+            except BlockingIOError:
+                break
+            except OSError:
+                break
+            if not chunk:
+                break
+            self._stderr_buf.extend(chunk)
+            if len(self._stderr_buf) > 131072:
+                del self._stderr_buf[:-65536]
+
     def _kill_process(self) -> None:
-        if self._proc is None:
+        proc = self._proc
+        self._proc = None
+        self._stdout_buf.clear()
+        if proc is None:
             return
         try:
-            os.killpg(self._proc.pid, signal.SIGKILL)
-        except ProcessLookupError:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
             pass
+        self._close_pipes(proc)
         try:
-            self._proc.wait(timeout=3.0)
+            proc.wait(timeout=3.0)
         except subprocess.TimeoutExpired:
             pass
-        self._proc = None
 
     def _call(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
-        proc = self._ensure_started()
-        assert proc.stdin is not None and proc.stdout is not None
-        self._req_id += 1
-        req_id = self._req_id
-        payload = json.dumps({"id": req_id, "method": method, "params": params}, ensure_ascii=False)
-        try:
-            proc.stdin.write(payload + "\n")
-            proc.stdin.flush()
-        except BrokenPipeError as exc:
-            self._kill_process()
-            raise RpcProtocolError(f"Simulator worker pipe broke on {method!r}") from exc
+        with self._io_lock:
+            deadline = time.monotonic() + self.timeout_s
+            proc = self._ensure_started()
+            assert proc.stdin is not None and proc.stdout is not None
+            self._req_id += 1
+            req_id = self._req_id
+            payload_bytes = (
+                json.dumps({"id": req_id, "method": method, "params": params}, ensure_ascii=False) + "\n"
+            ).encode("utf-8")
 
-        deadline = time.monotonic() + self.timeout_s
-        while True:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                self._kill_process()
-                raise RpcTimeoutError(
-                    f"Simulator worker timed out after {self.timeout_s:.1f}s during {method!r}"
-                )
-            ready, _, _ = select.select([proc.stdout], [], [], remaining)
-            if not ready:
-                self._kill_process()
-                raise RpcTimeoutError(
-                    f"Simulator worker timed out after {self.timeout_s:.1f}s during {method!r}"
-                )
-            line = proc.stdout.readline()
-            if not line:
-                stderr = proc.stderr.read() if proc.stderr else ""
-                code = proc.poll()
-                self._kill_process()
-                raise RpcProtocolError(
-                    f"Simulator worker exited (code={code}) during {method!r}: {stderr.strip()}"
-                )
-            try:
-                response = json.loads(line)
-            except json.JSONDecodeError as exc:
-                self._kill_process()
-                raise RpcProtocolError(
-                    f"Malformed JSON from simulator worker during {method!r}: {line[:200]!r}"
-                ) from exc
-            if response.get("id") != req_id:
-                continue
-            if "error" in response and response["error"] is not None:
-                raise RpcProtocolError(f"Simulator worker error in {method!r}: {response['error']}")
-            return dict(response.get("result") or {})
+            in_fd = proc.stdin.fileno()
+            out_fd = proc.stdout.fileno()
+            err_fd = proc.stderr.fileno() if proc.stderr is not None else -1
+
+            view = memoryview(payload_bytes)
+            written = 0
+            while written < len(view):
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    self._kill_process()
+                    raise RpcTimeoutError(
+                        f"Simulator worker timed out after {self.timeout_s:.1f}s writing {method!r}"
+                    )
+                rlist = [err_fd] if err_fd >= 0 else []
+                ready_r, ready_w, _ = select.select(rlist, [in_fd], [], remaining)
+                if ready_r:
+                    self._drain_stderr_nonblocking(proc)
+                if not ready_w:
+                    continue
+                try:
+                    n = os.write(in_fd, view[written:])
+                except BlockingIOError:
+                    continue
+                except BrokenPipeError as exc:
+                    self._drain_stderr_nonblocking(proc)
+                    self._kill_process()
+                    raise RpcProtocolError(f"Simulator worker pipe broke on {method!r}") from exc
+                except OSError as exc:
+                    self._kill_process()
+                    raise RpcProtocolError(f"Simulator worker write error on {method!r}: {exc}") from exc
+                if n == 0:
+                    self._kill_process()
+                    raise RpcProtocolError(f"Simulator worker stdin closed on {method!r}")
+                written += n
+
+            while True:
+                nl_pos = self._stdout_buf.find(b"\n")
+                if nl_pos >= 0:
+                    raw_line = bytes(self._stdout_buf[:nl_pos])
+                    del self._stdout_buf[: nl_pos + 1]
+                    line = raw_line.decode("utf-8", errors="replace")
+                    try:
+                        response = json.loads(line)
+                    except json.JSONDecodeError as exc:
+                        self._kill_process()
+                        raise RpcProtocolError(
+                            f"Malformed JSON from simulator worker during {method!r}: {line[:200]!r}"
+                        ) from exc
+                    if response.get("id") != req_id:
+                        continue
+                    if "error" in response and response["error"] is not None:
+                        raise RpcProtocolError(f"Simulator worker error in {method!r}: {response['error']}")
+                    return dict(response.get("result") or {})
+
+                if len(self._stdout_buf) > self.max_frame_bytes:
+                    self._kill_process()
+                    raise RpcProtocolError(
+                        f"Simulator worker response exceeded {self.max_frame_bytes} bytes during {method!r}"
+                    )
+
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    self._kill_process()
+                    raise RpcTimeoutError(
+                        f"Simulator worker timed out after {self.timeout_s:.1f}s during {method!r}"
+                    )
+                watch_fds = [out_fd] + ([err_fd] if err_fd >= 0 else [])
+                ready_r, _, _ = select.select(watch_fds, [], [], remaining)
+                if not ready_r:
+                    self._kill_process()
+                    raise RpcTimeoutError(
+                        f"Simulator worker timed out after {self.timeout_s:.1f}s during {method!r}"
+                    )
+                if err_fd in ready_r:
+                    self._drain_stderr_nonblocking(proc)
+                if out_fd in ready_r:
+                    try:
+                        chunk = os.read(out_fd, 65536)
+                    except BlockingIOError:
+                        continue
+                    except OSError:
+                        chunk = b""
+                    if not chunk:
+                        self._drain_stderr_nonblocking(proc)
+                        stderr_txt = self._stderr_buf.decode("utf-8", errors="replace").strip()
+                        code = proc.poll()
+                        self._kill_process()
+                        raise RpcProtocolError(
+                            f"Simulator worker exited (code={code}) during {method!r}: {stderr_txt}"
+                        )
+                    self._stdout_buf.extend(chunk)
 
     def reset(self, task: TaskSpec) -> Observation:
         result = self._call("reset", {"task": task.to_dict()})
@@ -340,15 +434,35 @@ class SubprocessRpcEnvBackend:
             self._last_privileged = dict(res["privileged_state"])
 
     def close(self) -> None:
-        if self._proc is None:
-            return
-        if self._proc.poll() is None:
-            try:
-                if self._proc.stdin is not None:
-                    self._proc.stdin.write(json.dumps({"id": 0, "method": "close", "params": {}}) + "\n")
-                    self._proc.stdin.flush()
-                self._proc.wait(timeout=2.0)
-            except Exception:
-                self._kill_process()
+        with self._io_lock:
+            if self._proc is None:
                 return
-        self._proc = None
+            proc = self._proc
+            if proc.poll() is None:
+                try:
+                    if proc.stdin is not None:
+                        in_fd = proc.stdin.fileno()
+                        close_bytes = (json.dumps({"id": 0, "method": "close", "params": {}}) + "\n").encode("utf-8")
+                        close_deadline = time.monotonic() + 0.5
+                        written = 0
+                        while written < len(close_bytes):
+                            rem = close_deadline - time.monotonic()
+                            if rem <= 0:
+                                raise TimeoutError("Timed out sending close frame to worker")
+                            _, ready_w, _ = select.select([], [in_fd], [], rem)
+                            if not ready_w:
+                                raise TimeoutError("Worker stdin not writable during close")
+                            try:
+                                n = os.write(in_fd, close_bytes[written:])
+                            except BlockingIOError:
+                                continue
+                            if n <= 0:
+                                break
+                            written += n
+                    proc.wait(timeout=1.5)
+                except Exception:
+                    self._kill_process()
+                    return
+            self._close_pipes(proc)
+            self._proc = None
+            self._stdout_buf.clear()

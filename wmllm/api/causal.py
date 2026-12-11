@@ -469,12 +469,14 @@ def _format_move_cmds(
     max_step_cm: float = 28.0,
 ) -> list[str]:
     scale = 1.0 if position_unit == "cm" else 10.0
+    decimals = 2 if position_unit == "cm" else 1
+    min_q = 0.01 if position_unit == "cm" else 0.1
     cmds: list[str] = []
     for axis, val_cm in (("x", dx_cm), ("y", dy_cm), ("z", dz_cm)):
         clamped_cm = max(-max_step_cm, min(max_step_cm, val_cm))
-        q = round(clamped_cm * scale, 1)
-        if abs(q) >= 0.1:
-            cmds.append(f"move {axis} {q:+.1f}")
+        q = round(clamped_cm * scale, decimals)
+        if abs(q) >= min_q:
+            cmds.append(f"move {axis} {q:+.{decimals}f}")
     g_q = round(grip_delta_mm, 2)
     if abs(g_q) >= 0.05:
         cmds.append(f"grip {g_q:+.2f}")
@@ -496,7 +498,16 @@ def build_arm_delta_anchors(
 
     if skill.kind == "handover" and skill.arm in arms and skill.to_arm in arms and skill.pos_cm is not None:
         tx, ty, tz = skill.pos_cm
-        for side, y_off, tgt_grip in ((skill.arm, 2.5 if skill.arm == "left" else -2.5, 10.0), (skill.to_arm, -2.5 if skill.arm == "left" else 2.5, 10.0)):
+        src_off_y = 3.2 if skill.arm == "left" else -3.2
+        if skill.part == "insert_tip":
+            dst_off_y = -9.0 if skill.arm == "left" else 9.0
+        elif skill.part == "left_end":
+            dst_off_y = -8.2 if skill.arm == "left" else 8.2
+        elif skill.part == "right_end":
+            dst_off_y = 3.2 if skill.arm == "left" else -3.2
+        else:
+            dst_off_y = -3.2 if skill.arm == "left" else 3.2
+        for side, y_off, tgt_grip in ((skill.arm, src_off_y, 10.0), (skill.to_arm, dst_off_y, 10.0)):
             cur = tuple(round(v / 10.0, 1) for v in arms[side].position_mm)
             tgt = (round(tx, 1), round(ty + y_off, 1), round(tz, 1))
             anchors[side] = ArmDeltaAnchor(
@@ -534,84 +545,99 @@ def build_arm_delta_anchors(
     return anchors
 
 
+def _split_3d_segments(
+    dx: float,
+    dy: float,
+    dz: float,
+    *,
+    seg_limit_cm: float = 9.8,
+    max_segs: int = 3,
+) -> list[tuple[float, float, float]]:
+    """Segment a 3D translation into `1..max_segs` smooth substeps aligned with FineART `< 9.8 cm` step lengths."""
+    dist_cm = math.sqrt(dx * dx + dy * dy + dz * dz)
+    n_seg = min(max_segs, max(1, int(math.ceil(dist_cm / seg_limit_cm))))
+    return [(dx / n_seg, dy / n_seg, dz / n_seg) for _ in range(n_seg)]
+
+
 def _compile_single_arm_substeps(
     skill: BimanualSkill,
     arm_state: ArmState,
     *,
     position_unit: str = "cm",
 ) -> list[list[str]]:
-    """Compile one arm's grounded skill into a 3-step or 4-step command list arriving accurately at `skill.pos_cm`."""
+    """Compile one arm's grounded skill into FineART-calibrated `< 98 mm` substeps arriving accurately at `skill.pos_cm`."""
     assert skill.pos_cm is not None
     cx, cy, cz = (v / 10.0 for v in arm_state.position_mm)
     tx, ty, tz = skill.pos_cm
     cur_grip = arm_state.carriage_mm
 
-    def _split_3d(dx: float, dy: float, dz: float) -> tuple[tuple[float, float, float], tuple[float, float, float]]:
-        if abs(dx) > 26.0 or abs(dy) > 26.0 or abs(dz) > 26.0:
-            return (dx * 0.5, dy * 0.5, dz * 0.5), (dx * 0.5, dy * 0.5, dz * 0.5)
-        return (dx, dy, dz), (0.0, 0.0, 0.0)
-
     if skill.kind == "grasp":
         hover_z = max(tz + 8.0, 12.0)
-        (dx1, dy1, dz1), (dx2, dy2, dz2) = _split_3d(tx - cx, ty - cy, hover_z - cz)
+        app_segs = _split_3d_segments(tx - cx, ty - cy, hover_z - cz, seg_limit_cm=9.8, max_segs=3)
         open_delta = max(0.0, min(24.0, 36.0 - cur_grip))
         g_after_1 = cur_grip + open_delta
         close_delta = max(-28.0, 10.0 - g_after_1)
-        if abs(dx2) >= 0.05 or abs(dy2) >= 0.05 or abs(dz2) >= 0.05:
-            s1 = _format_move_cmds(dx1, dy1, dz1, grip_delta_mm=open_delta, position_unit=position_unit)
-            s2 = _format_move_cmds(dx2, dy2, dz2, position_unit=position_unit)
-            s3 = _format_move_cmds(0.0, 0.0, tz - hover_z, grip_delta_mm=close_delta, position_unit=position_unit)
-            s4 = _format_move_cmds(0.0, 0.0, 13.0, position_unit=position_unit)
-            return [s1, s2, s3, s4]
-        s1 = _format_move_cmds(dx1, dy1, dz1, grip_delta_mm=open_delta, position_unit=position_unit)
-        s2 = _format_move_cmds(0.0, 0.0, tz - hover_z, grip_delta_mm=close_delta, position_unit=position_unit)
-        s3 = _format_move_cmds(0.0, 0.0, 13.0, position_unit=position_unit)
-        return [s1, s2, s3]
+        out: list[list[str]] = []
+        for idx, (sx, sy, sz) in enumerate(app_segs):
+            out.append(
+                _format_move_cmds(
+                    sx,
+                    sy,
+                    sz,
+                    grip_delta_mm=open_delta if idx == 0 else 0.0,
+                    position_unit=position_unit,
+                )
+            )
+        out.append(_format_move_cmds(0.0, 0.0, tz - hover_z, grip_delta_mm=close_delta, position_unit=position_unit))
+        for lx, ly, lz in _split_3d_segments(0.0, 0.0, 15.5, seg_limit_cm=8.0, max_segs=2):
+            out.append(_format_move_cmds(lx, ly, lz, position_unit=position_unit))
+        return out
 
     if skill.kind == "place":
         hover_z = max(tz + 8.0, 12.0)
-        (dx1, dy1, dz1), (dx2, dy2, dz2) = _split_3d(tx - cx, ty - cy, hover_z - cz)
+        app_segs = _split_3d_segments(tx - cx, ty - cy, hover_z - cz, seg_limit_cm=12.0, max_segs=2)
         open_delta = min(28.0, max(0.0, 36.0 - cur_grip))
-        if abs(dx2) >= 0.05 or abs(dy2) >= 0.05 or abs(dz2) >= 0.05:
-            s1 = _format_move_cmds(dx1, dy1, dz1, position_unit=position_unit)
-            s2 = _format_move_cmds(dx2, dy2, dz2, position_unit=position_unit)
-            s3 = _format_move_cmds(0.0, 0.0, tz - hover_z, grip_delta_mm=open_delta, position_unit=position_unit)
-            s4 = _format_move_cmds(0.0, 0.0, 9.0, position_unit=position_unit)
-            return [s1, s2, s3, s4]
-        s1 = _format_move_cmds(dx1, dy1, dz1, position_unit=position_unit)
-        s2 = _format_move_cmds(0.0, 0.0, tz - hover_z, grip_delta_mm=open_delta, position_unit=position_unit)
-        s3 = _format_move_cmds(0.0, 0.0, 9.0, position_unit=position_unit)
-        return [s1, s2, s3]
+        out = [_format_move_cmds(sx, sy, sz, position_unit=position_unit) for sx, sy, sz in app_segs]
+        out.append(_format_move_cmds(0.0, 0.0, tz - hover_z, grip_delta_mm=open_delta, position_unit=position_unit))
+        out.append(_format_move_cmds(0.0, 0.0, 9.0, position_unit=position_unit))
+        return out
 
     if skill.kind == "hold_stabilize":
         hover_z = tz + 4.0
-        (dx1, dy1, dz1), (dx2, dy2, dz2) = _split_3d(tx - cx, ty - cy, hover_z - cz)
+        app_segs = _split_3d_segments(tx - cx, ty - cy, hover_z - cz, seg_limit_cm=9.8, max_segs=3)
         close_pad = max(-32.0, min(0.0, 4.0 - cur_grip))
-        if abs(dx2) >= 0.05 or abs(dy2) >= 0.05 or abs(dz2) >= 0.05:
-            s1 = _format_move_cmds(dx1, dy1, dz1, grip_delta_mm=close_pad, position_unit=position_unit)
-            s2 = _format_move_cmds(dx2, dy2, dz2, position_unit=position_unit)
-            s3 = _format_move_cmds(0.0, 0.0, (tz - 0.5) - hover_z, position_unit=position_unit)
-            return [s1, s2, s3, ["wait"]]
-        s1 = _format_move_cmds(dx1, dy1, dz1, grip_delta_mm=close_pad, position_unit=position_unit)
-        s2 = _format_move_cmds(0.0, 0.0, (tz - 0.5) - hover_z, position_unit=position_unit)
-        return [s1, s2, ["wait"]]
+        out = []
+        for idx, (sx, sy, sz) in enumerate(app_segs):
+            out.append(
+                _format_move_cmds(
+                    sx,
+                    sy,
+                    sz,
+                    grip_delta_mm=close_pad if idx == 0 else 0.0,
+                    position_unit=position_unit,
+                )
+            )
+        out.append(_format_move_cmds(0.0, 0.0, (tz - 0.5) - hover_z, position_unit=position_unit))
+        out.append(["wait"])
+        return out
 
     if skill.kind in {"articulate", "push_clear"}:
         assert skill.delta_cm is not None
         hover_z = tz + 4.0
-        (dx1, dy1, dz1), (dx2, dy2, dz2) = _split_3d(tx - cx, ty - cy, hover_z - cz)
+        app_segs = _split_3d_segments(tx - cx, ty - cy, hover_z - cz, seg_limit_cm=9.8, max_segs=3)
         target_g = 10.0 if skill.kind == "articulate" else 4.0
         g_delta = max(-32.0, min(28.0, target_g - cur_grip))
-        if abs(dx2) >= 0.05 or abs(dy2) >= 0.05 or abs(dz2) >= 0.05:
-            s1 = _format_move_cmds(dx1, dy1, dz1, position_unit=position_unit)
-            s2 = _format_move_cmds(dx2, dy2, dz2, position_unit=position_unit)
-            s3 = _format_move_cmds(0.0, 0.0, tz - hover_z, grip_delta_mm=g_delta, position_unit=position_unit)
-            s4 = _format_move_cmds(skill.delta_cm[0], skill.delta_cm[1], skill.delta_cm[2], position_unit=position_unit)
-            return [s1, s2, s3, s4]
-        s1 = _format_move_cmds(dx1, dy1, dz1, position_unit=position_unit)
-        s2 = _format_move_cmds(0.0, 0.0, tz - hover_z, grip_delta_mm=g_delta, position_unit=position_unit)
-        s3 = _format_move_cmds(skill.delta_cm[0], skill.delta_cm[1], skill.delta_cm[2], position_unit=position_unit)
-        return [s1, s2, s3]
+        out = [_format_move_cmds(sx, sy, sz, position_unit=position_unit) for sx, sy, sz in app_segs]
+        out.append(_format_move_cmds(0.0, 0.0, tz - hover_z, grip_delta_mm=g_delta, position_unit=position_unit))
+        for ax, ay, az in _split_3d_segments(
+            skill.delta_cm[0],
+            skill.delta_cm[1],
+            skill.delta_cm[2],
+            seg_limit_cm=8.5,
+            max_segs=2,
+        ):
+            out.append(_format_move_cmds(ax, ay, az, position_unit=position_unit))
+        return out
 
     return [["wait"], ["wait"], ["wait"]]
 
@@ -651,43 +677,53 @@ def compile_skill_to_ee_delta_payload(
         dst_st = arms[dst_arm]
         scx, scy, scz = (v / 10.0 for v in src_st.position_mm)
         dcx, dcy, dcz = (v / 10.0 for v in dst_st.position_mm)
-        # Keep 5 cm Y separation between left (+Y) and right (-Y) grippers at transfer point to avoid collision.
-        src_y = ty + (2.5 if src_arm == "left" else -2.5)
-        dst_y = ty + (-2.5 if src_arm == "left" else 2.5)
+        # Keep >= 6.4 cm Y separation between left (+Y) and right (-Y) grippers while honoring requested `skill.part`!
+        src_y = ty + (3.2 if src_arm == "left" else -3.2)
+        if skill.part == "insert_tip":
+            dst_y = ty + (-9.0 if src_arm == "left" else 9.0)
+        elif skill.part == "left_end":
+            dst_y = ty + (-8.2 if src_arm == "left" else 8.2)
+        elif skill.part == "right_end":
+            dst_y = ty + (3.2 if src_arm == "left" else -3.2)
+        else:
+            dst_y = ty + (-3.2 if src_arm == "left" else 3.2)
         open_dst = max(0.0, min(24.0, 36.0 - dst_st.carriage_mm))
         close_dst = max(-28.0, 10.0 - (dst_st.carriage_mm + open_dst))
         release_src = min(28.0, max(6.0, 36.0 - src_st.carriage_mm))
 
-        def _split_dst(dx: float, dy: float, dz: float):
-            if abs(dx) > 26.0 or abs(dy) > 26.0 or abs(dz) > 26.0:
-                return (dx * 0.5, dy * 0.5, dz * 0.5), (dx * 0.5, dy * 0.5, dz * 0.5)
-            return (dx, dy, dz), (0.0, 0.0, 0.0)
+        src_app = _split_3d_segments(tx - scx, src_y - scy, tz - scz, seg_limit_cm=9.8, max_segs=3)
+        dst_app = _split_3d_segments(tx - dcx, dst_y - dcy, (tz + 4.0) - dcz, seg_limit_cm=9.8, max_segs=3)
+        n_app = max(len(src_app), len(dst_app))
+        src_seq = [_format_move_cmds(sx, sy, sz, position_unit=position_unit) for sx, sy, sz in src_app]
+        while len(src_seq) < n_app:
+            src_seq.append(["wait"])
+        dst_seq: list[list[str]] = []
+        for idx, (dx_s, dy_s, dz_s) in enumerate(dst_app):
+            dst_seq.append(
+                _format_move_cmds(
+                    dx_s,
+                    dy_s,
+                    dz_s,
+                    grip_delta_mm=open_dst if idx == 0 else 0.0,
+                    position_unit=position_unit,
+                )
+            )
+        while len(dst_seq) < n_app:
+            dst_seq.append(["wait"])
 
-        (ddx1, ddy1, ddz1), (ddx2, ddy2, ddz2) = _split_dst(tx - dcx, dst_y - dcy, (tz + 4.0) - dcz)
-        if abs(ddx2) >= 0.05 or abs(ddy2) >= 0.05 or abs(ddz2) >= 0.05:
-            src_seq = [
-                _format_move_cmds(tx - scx, src_y - scy, tz - scz, position_unit=position_unit),
-                ["wait"],
-                ["wait"],
-                _format_move_cmds(0.0, 12.0 if src_arm == "left" else -12.0, 4.0, grip_delta_mm=release_src, position_unit=position_unit),
-            ]
-            dst_seq = [
-                _format_move_cmds(ddx1, ddy1, ddz1, grip_delta_mm=open_dst, position_unit=position_unit),
-                _format_move_cmds(ddx2, ddy2, ddz2, position_unit=position_unit),
-                _format_move_cmds(0.0, 0.0, -4.0, grip_delta_mm=close_dst, position_unit=position_unit),
-                _format_move_cmds(0.0, 0.0, 2.0, position_unit=position_unit),
-            ]
-        else:
-            src_seq = [
-                _format_move_cmds(tx - scx, src_y - scy, tz - scz, position_unit=position_unit),
-                ["wait"],
-                _format_move_cmds(0.0, 12.0 if src_arm == "left" else -12.0, 4.0, grip_delta_mm=release_src, position_unit=position_unit),
-            ]
-            dst_seq = [
-                _format_move_cmds(ddx1, ddy1, ddz1, grip_delta_mm=open_dst, position_unit=position_unit),
-                _format_move_cmds(0.0, 0.0, -4.0, grip_delta_mm=close_dst, position_unit=position_unit),
-                _format_move_cmds(0.0, 0.0, 2.0, position_unit=position_unit),
-            ]
+        src_seq.append(["wait"])
+        dst_seq.append(_format_move_cmds(0.0, 0.0, -4.0, grip_delta_mm=close_dst, position_unit=position_unit))
+
+        src_seq.append(
+            _format_move_cmds(
+                0.0,
+                9.0 if src_arm == "left" else -9.0,
+                3.0,
+                grip_delta_mm=release_src,
+                position_unit=position_unit,
+            )
+        )
+        dst_seq.append(_format_move_cmds(0.0, 0.0, 2.0, position_unit=position_unit))
         if src_arm == "left":
             left_seq, right_seq = src_seq, dst_seq
         else:
@@ -736,14 +772,14 @@ def compile_skill_chain_to_ee_delta_payload(
     """Roll `ArmState` forward across a multi-stage `skills` sequence to emit one long `ee_delta` chain."""
     if not skills:
         raise ValueError("compile_skill_chain_to_ee_delta_payload requires at least one BimanualSkill")
-    proto = FineARTEeDeltaProtocol(position_unit=position_unit, max_steps_per_turn=max_steps)
+    stage_proto = FineARTEeDeltaProtocol(position_unit=position_unit, max_steps_per_turn=max(24, max_steps))
     curr_arms = dict(initial_arms)
     all_steps: list[dict[str, list[str]]] = []
     stage_labels: list[str] = []
 
-    for sk in skills:
+    for sk_idx, sk in enumerate(skills):
         sub_payload = compile_skill_to_ee_delta_payload(sk, curr_arms, position_unit=position_unit)
-        sub_batch = proto.parse_response(json.dumps(sub_payload, ensure_ascii=False))
+        sub_batch = stage_proto.parse_response(json.dumps(sub_payload, ensure_ascii=False))
         for step_dict, parsed_step in zip(sub_payload["steps"], sub_batch.steps):
             if len(all_steps) >= max_steps:
                 break
@@ -751,6 +787,20 @@ def compile_skill_chain_to_ee_delta_payload(
             for side in ("left", "right"):
                 if side in curr_arms:
                     curr_arms[side] = compose_arm_step(curr_arms[side], parsed_step[side])
+        # When `hold_stabilize` is executed sequentially (not inside `simultaneous`) before another stage,
+        # the holding arm releases stabilization before transitioning to the next sequential stage!
+        if sk.kind == "hold_stabilize" and sk.arm in VALID_ARMS and (sk_idx + 1) < len(skills) and len(all_steps) < max_steps:
+            rel_arm = sk.arm
+            assert rel_arm is not None
+            other_arm = "right" if rel_arm == "left" else "left"
+            open_pad = min(32.0, max(0.0, 36.0 - curr_arms[rel_arm].carriage_mm))
+            rel_cmds = _format_move_cmds(0.0, 0.0, 6.0, grip_delta_mm=open_pad, position_unit=position_unit)
+            rel_dict = {rel_arm: rel_cmds, other_arm: ["wait"]}
+            rel_batch = stage_proto.parse_response(json.dumps({"progress": "release_hold", "steps": [rel_dict]}, ensure_ascii=False))
+            all_steps.append(rel_dict)
+            for side in ("left", "right"):
+                if side in curr_arms:
+                    curr_arms[side] = compose_arm_step(curr_arms[side], rel_batch.steps[0][side])
         stage_labels.append(f"{sk.kind}({sk.target or 'bimanual'})")
 
     prog = progress or " -> ".join(stage_labels)

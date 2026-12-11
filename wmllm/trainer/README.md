@@ -13,8 +13,8 @@
          │
          └──► scripts/train/run_rl.sh  ──► trainer/rl.py
                    │
-                   ├── [backend: swift] 轻量单轮 GRPO (零 Ray 依赖，单机/多卡 torchrun 快速迭代)
-                   │     └─► orm_plugin.py 直调 wmllm.reward (FineART 五档动作奖励 | 双臂无头因果轨迹内化奖励 | 格式奖励)
+                   ├── [backend: swift] 轻量单轮仿真 GRPO (零 Ray 依赖，单机/多卡 torchrun 快速迭代)
+                   │     └─► orm_plugin.py 直调 wmllm.reward + bimanual_code 物理引擎 (纯物理任务达成奖励 | <sim> 因果轨迹内化双奖励 | 格式奖励)
                    │
                    └── [backend: areal] 异步在线 RL (SGLang 异步推理 + FSDP/Megatron + Ray)
                          └─► workflow_vlm.py ──► AsyncEpisodeDriver + EnvGuard + RoboTwin / BimanualCode / OfflineFineART
@@ -49,28 +49,22 @@ bash scripts/train/run_sft.sh \
   --MODEL_DIR=/path/to/Qwen3.5-9B --LEARNING_RATE=2e-5
 ```
 
-### 场景 B：切换不同后端跑 RL 训练（同一入口 `run_rl.sh`）
+### 场景 B：切换不同后端跑物理仿真 RL 训练（同一入口 `run_rl.sh`）
 
 ```bash
-# 1) 轻量单轮 GRPO（用 ms-swift 后端，零 Ray 依赖，直接复用五档离线动作奖励）
-bash scripts/train/run_rl.sh \
-  --RL_CONFIG=configs/training/rl/fineart_swift_grpo_smoke.yaml \
-  --MODEL_DIR=/path/to/Qwen3.5-9B \
-  --WM_TASK_MANIFEST=/path/to/fineart_train.jsonl
-
-# 2) 路线一：自由自然 <think> + 弹性 1..24 步长动作链直接 RL（无头纯物理结果奖励 wmllm_bimanual_exec）
+# 1) 路线一：自由自然 <think> + 弹性 1..24 步长动作链直接 RL（无头同构双臂物理引擎纯任务结果奖励 wmllm_bimanual_exec）
 bash scripts/train/run_rl.sh \
   --RL_CONFIG=configs/training/rl/bimanual_direct_free_cot_grpo_smoke.yaml \
   --MODEL_DIR=/path/to/Qwen3.5-9B \
   --WM_TASK_MANIFEST=/path/to/rlvr_manifest.jsonl
 
-# 3) 路线三：零渲染“执行轨迹内化”因果 RLVR（支持 ms-swift GRPO 或 AReaL 双后端，同步校验 <sim> 探针与 ee_delta 物理达成）
+# 2) 路线三：零渲染“执行轨迹内化”因果 RLVR（支持 ms-swift GRPO 或 AReaL 双后端，同步校验 <sim> 探针与 ee_delta 物理达成）
 bash scripts/train/run_rl.sh \
   --RL_CONFIG=configs/training/rl/bimanual_causal_swift_grpo_smoke.yaml \
   --MODEL_DIR=/path/to/Qwen3.5-9B \
   --WM_TASK_MANIFEST=/path/to/rlvr_manifest.jsonl
 
-# 4) 多轮物理仿真闭环 RL（用 AReaL-v2 + SGLang 后端，在隔离 RoboTwin 2.0 环境中在线交互）
+# 3) 多轮 3D 视觉物理仿真闭环 RL（用 AReaL-v2 + SGLang 后端，在隔离 RoboTwin 2.0 环境中多轮交互，0/1 任务完成奖励）
 bash scripts/train/run_rl.sh \
   --RL_CONFIG=configs/training/rl/robotwin_smoke.yaml \
   --MODEL_DIR=/path/to/Qwen3.5-9B
@@ -86,3 +80,39 @@ python3 tools/data/curate_rollout_trajectories.py \
   --out-dir /tmp/curated_rollouts
 ```
 产出 `sft_chat.jsonl`（可直接作为 `name: chat_files` 配进 SFT YAML 混训）、`episodes.jsonl` 与分类统计 `summary.json`。
+
+### SFT 同卡 VQA 评测
+
+在 Qwen3.5-9B FineART + Honey 配方末尾，将 `evaluation.enabled` 改为 `true` 即可启用。
+也可以单次传入 `--BENCHMARK_ENABLED=true`。命令行的 `--BENCHMARK_INTERVAL`、
+`--VAL_BEFORE_TRAIN` 分别覆盖 `evaluation.interval`、`evaluation.before_train`。
+已有命令传入评测间隔或 `--VAL_BEFORE_TRAIN=true` 时仍会启用评测，显式传入 `--BENCHMARK_ENABLED=false` 可关闭。
+验证 loss 的样本来自 `datasets.validation`，间隔由 `eval_interval` 控制。Megatron 用 `eval_iters` 设置每轮验证的全局批次数，FSDP2 遍历配方指定的验证样本。
+
+`before_train` 在首次更新前评测当前权重。`interval` 按训练步数计，大于 0 时也评最后一步。
+间隔为 0 时只执行启用的训练前评测。每到评测步，训练器同步保存检查点。分片模式的 FSDP2 同时在 `checkpoint-N/hf/` 导出当前权重和处理器，可直接供推理服务使用；断点续训使用其上层 `checkpoint-N/`。训练组等待评分，
+所有 rank 将训练状态移至 CPU。每个节点启动一个推理服务，rank 0 分发题目。默认 `evaluation.reuse_service: true`，各节点在评分结束后休眠并释放显存，再恢复训练。下轮等待所有副本加载本步 checkpoint 后才发题。`false` 使服务在每轮结束时退出。多节点需要共享 checkpoint 和题集目录，节点间推理端口须可互通。
+`evaluation.backend` 默认 `sglang`，也支持 `vllm` 或命令行 `--eval_backend=vllm`。
+`backend_args.<后端名>` 接受原生参数映射或 CLI token 列表，原生开关可写成 `true`。
+配方用 `${max_length}` 引用 Swift 最终采用的训练长度；可直接改为整数单独设置推理长度。训练期间省略该项也继承训练长度；独立运行评测使用后端默认长度。
+训练内评测默认按实际卡数计算 DP。每个模型副本在一个节点内运行。普通数据并行下，节点内副本数为每节点卡数除以 TP × PP（vLLM 启用 prefill context parallel 时再乘以其并行度），各节点副本共同处理一份题集。6 个八卡节点在 TP1、PP1 下共 48 个副本，TP2、PP1 下共 24 个。任一配方都可以显式覆盖后端原生 DP 参数。
+`evaluation.concurrency` 省略或设为 `auto` 时，总请求并发为全局 DP 的两倍，至少 8 个；填整数即可固定。CV-Bench 分别报告 2D、3D 准确率。
+
+vLLM 使用共享的 `$WM_RUNTIME/envs/vllm-py312`。两份 9B 配方显式选择 Triton GDN，适配节点的 CUDA 12.3 工具链。
+需要重建该推理环境时运行 `bash scripts/env/setup_vqa_eval_env.sh vllm`。正常启动直接使用已准备好的解释器。
+
+评分端默认使用 `$WM_RUNTIME/envs/vqa-eval-py312/bin/python`，可用 `WM_BENCHMARK_PYTHON` 覆盖。
+需要重建时运行 `bash scripts/env/setup_vqa_eval_env.sh`，它从共享 wheel 仓库离线还原
+[固定提交的 lmms-eval](https://github.com/EvolvingLMMs-Lab/lmms-eval/tree/abf4805859a7382588be1b3e22f7546d1bfd71c0)。
+题集位于 `$DATA_DIR/vqa_benchmarks/{mmmu,erqa,cv_bench}/`，可通过 `evaluation.data_dir` 设置根目录，环境变量 `WM_VQA_DATA_DIR` 优先。
+同目录的 `sources.json` 记录原始版本及各 Parquet 文件的 SHA-256，RL 可直接读取这些文件。
+单独评测一个 checkpoint 的命令如下。
+
+```bash
+bash scripts/eval/run_eval.sh --SUITE=vqa-benchmarks --MODEL_DIR=/path/to/checkpoint --OUT_DIR=/path/to/results
+```
+
+训练期间的逐题结果和汇总写入当前 run 的 `benchmarks/step-N/`。准确率由训练器按同一步数记录，
+达到生成上限时，评分器照常从已生成文本提取答案。若服务端明确因上下文超限拒绝请求，该题计零并保留在分母中；逐题记录包含错误原因，汇总文件的 `context_overflows` 给出各任务的超限题数。
+
+SwanLab 指标为 `eval/vqa_mmmu`、`eval/vqa_erqa`、`eval/vqa_cv_bench_2d`、`eval/vqa_cv_bench_3d`。

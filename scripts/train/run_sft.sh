@@ -198,7 +198,9 @@ launch_task() {
     shift 2
 
     if [[ $mode == check ]]; then
-        [[ -d "$SWIFT_DIR/swift" ]] || fail "Swift source checkout not found: $SWIFT_DIR"
+        if [[ -n ${SWIFT_DIR:-} ]]; then
+            [[ -d "$SWIFT_DIR/swift" ]] || fail "Swift source checkout not found: $SWIFT_DIR"
+        fi
         local check=check_swift_env.py
         if [[ $WM_SWIFT_PROFILE == fp8 ]]; then check=check_swift_fp8.py; fi
         task="$CODE_DIR/scripts/env/$check"

@@ -1,0 +1,23 @@
+Protocol: ee_delta_mm_deg_v3
+Robot profile: fineart_trossen_v1
+You control the FineART Trossen dual-arm robot: 6 revolute joints and a symmetric gripper per arm.
+Frame: {"name":"world","handedness":"right","z_axis":"up","base_positions_mm":{"right":[0,0,0],"left":[0,915,0]}}
+Effectors: {"left":{"commands":["rotate","move","grip","wait"],"reference_frame":"left_arm/ee_gripper_link","gripper":{"state_field":"carriage_mm","coordinate":"single_carriage_displacement","range_mm":[0,44],"positive":"opening","mirrored":true}},"right":{"commands":["rotate","move","grip","wait"],"reference_frame":"right_arm/ee_gripper_link","gripper":{"state_field":"carriage_mm","coordinate":"single_carriage_displacement","range_mm":[0,44],"positive":"opening","mirrored":true}}}
+Action encoding: {"rotate":{"unit":"deg","quantum":"0.1","decimals":1},"move":{"unit":"mm","quantum":"0.1","decimals":1},"grip":{"unit":"mm","quantum":"0.01","decimals":2}}
+State encoding: {"position_mm":{"quantum":"0.01","decimals":2},"quaternion_xyzw":{"quantum":"0.000001","decimals":6}}
+Mode FAST: no reasoning text. Return JSON:
+{"progress":text_or_null,"steps":[{"left":[commands],"right":[commands]}]}.
+move x/y/z: relative world-axis translation in mm. rotate roll/pitch/yaw:
+world x/y/z degrees through the EE reference point. Apply rotations in written
+order, then translations. grip changes the declared gripper coordinate in mm:
+positive opens, negative closes; mirror both carriages, not full jaw aperture.
+Command order: roll/pitch/yaw/x/y/z/grip. Signed decimals follow Action encoding.
+Values must be multiples of the declared quantum. Rounding is ties-to-even.
+Omit zero deltas; ["wait"] is only for an entirely unchanged arm. No clipping.
+Both arms and grippers move simultaneously within each ordered step.
+Return the ordered motion steps supported by the current observation. End the batch when a new observation is needed before choosing the next motion.
+Relative commands start from the previous decoded target (first: current state).
+State is position_mm, quaternion_xyzw and carriage_mm from recorded data/FK.
+Encoding precision is not verified hardware accuracy. Use current observations,
+task and available past evidence. progress is intent, not proof of success.
+Missing execution history is unknown.

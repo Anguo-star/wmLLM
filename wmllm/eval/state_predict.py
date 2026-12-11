@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import random
 import statistics
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -34,6 +35,7 @@ from wmllm.api import (
 )
 from wmllm.env import create_env
 from wmllm.env.bimanual_code import SCENARIO_NAMES
+from wmllm.env.offline_fineart import discover_fineart_robot_prompt
 
 from .client import OpenAICompatiblePolicyClient, PolicyClient
 
@@ -112,14 +114,153 @@ def _eval_state_snapshot_metrics(pred_ws: WorldState, gt_ws: WorldState) -> dict
     }
 
 
+def _strip_skill_coords(sk: Any) -> Any:
+    if not isinstance(sk, dict):
+        return sk
+    out: dict[str, Any] = {}
+    for k in sorted(sk.keys()):
+        if k in {"pos_cm", "delta_cm"}:
+            continue
+        if k in {"left", "right"} and isinstance(sk[k], dict):
+            out[k] = _strip_skill_coords(sk[k])
+        else:
+            out[k] = sk[k]
+    return out
+
+
+def _extract_predict_template_key(user_content: str) -> str | None:
+    txt = user_content
+    while txt.startswith("<image>"):
+        txt = txt.removeprefix("<image>").lstrip("\n")
+    try:
+        q = json.loads(txt)
+    except Exception:
+        return None
+    cands = q.get("candidate_skills")
+    if not isinstance(cands, list):
+        return None
+    stripped = [_strip_skill_coords(c) for c in cands]
+    return json.dumps({"task": q.get("task"), "skills": stripped}, sort_keys=True, ensure_ascii=False)
+
+
+def _build_blind_template_lookup(train_jsonl: Path) -> dict[str, str]:
+    buckets: dict[str, Counter[str]] = defaultdict(Counter)
+    exemplar_reply: dict[tuple[str, str], str] = {}
+    for line in train_jsonl.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        row = json.loads(line)
+        if (row.get("task_type") or row.get("sample_type")) not in {"predict", "counterfactual_predict"}:
+            continue
+        msgs = row.get("messages") or []
+        if len(msgs) < 3:
+            continue
+        t_key = _extract_predict_template_key(str(msgs[1]["content"]))
+        if t_key is None:
+            continue
+        gt_raw = str(msgs[-1]["content"])
+        try:
+            gt_obj = _extract_json_dict(gt_raw)
+        except Exception:
+            continue
+        lbl = f"{gt_obj.get('outcome_category')}|{gt_obj.get('failure_code')}"
+        buckets[t_key][lbl] += 1
+        if (t_key, lbl) not in exemplar_reply:
+            exemplar_reply[(t_key, lbl)] = gt_raw
+    lookup: dict[str, str] = {}
+    for t_key, cnt in buckets.items():
+        best_lbl, _ = cnt.most_common(1)[0]
+        lookup[t_key] = exemplar_reply[(t_key, best_lbl)]
+    return lookup
+
+
+def _build_blind_first_action_lookup(train_jsonl: Path) -> dict[str, dict[str, Any]]:
+    first_actions: dict[str, dict[str, Any]] = {}
+    for line in train_jsonl.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        row = json.loads(line)
+        sc = row.get("scenario_name")
+        if row.get("sample_type") != "slow_start_plan" or not sc or sc in first_actions:
+            continue
+        msgs = row.get("messages") or []
+        if len(msgs) < 3:
+            continue
+        try:
+            first_actions[str(sc)] = _extract_json_dict(str(msgs[-1]["content"]))
+        except Exception:
+            continue
+    return first_actions
+
+
+def _extract_predict_task_text(user_content: str) -> str:
+    raw = user_content
+    while raw.startswith("<image>"):
+        raw = raw.removeprefix("<image>").lstrip("\n")
+    try:
+        obj = json.loads(raw)
+        return str(obj.get("task", ""))
+    except Exception:
+        return ""
+
+
+def _build_stateful_mod4_lookup(train_jsonl: Path) -> dict[tuple[str, int], str]:
+    buckets: dict[tuple[str, int], Counter[str]] = defaultdict(Counter)
+    exemplar_reply: dict[tuple[str, int, str], str] = {}
+    req_idx = 0
+    for line in train_jsonl.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        row = json.loads(line)
+        if (row.get("task_type") or row.get("sample_type")) not in {"predict", "counterfactual_predict"}:
+            continue
+        msgs = row.get("messages") or []
+        if len(msgs) < 3:
+            continue
+        task_txt = _extract_predict_task_text(str(msgs[1]["content"]))
+        slot = req_idx % 4
+        req_idx += 1
+        gt_raw = str(msgs[-1]["content"])
+        try:
+            gt_obj = _extract_json_dict(gt_raw)
+        except Exception:
+            continue
+        lbl = f"{gt_obj.get('outcome_category')}|{gt_obj.get('failure_code')}"
+        buckets[(task_txt, slot)][lbl] += 1
+        if (task_txt, slot, lbl) not in exemplar_reply:
+            exemplar_reply[(task_txt, slot, lbl)] = gt_raw
+    out: dict[tuple[str, int], str] = {}
+    for key, cnt in buckets.items():
+        best_lbl, _ = cnt.most_common(1)[0]
+        out[key] = exemplar_reply[(key[0], key[1], best_lbl)]
+    return out
+
+
 def evaluate_world_state_tasks(
     dataset_path: str | Path,
     policy: PolicyClient | str = "oracle",
     *,
+    train_reference_path: str | Path | None = None,
     out_dir: str | Path | None = None,
 ) -> dict[str, Any]:
     """Evaluate compiled `DESCRIBE`, `COMPARE`, and `PREDICT` rows from `sft_chat.jsonl` / `val_sft.jsonl`."""
     src = Path(dataset_path).resolve()
+    blind_lookup: dict[str, str] = {}
+    mod4_lookup: dict[tuple[str, int], str] = {}
+    if isinstance(policy, str) and policy in {"blind_template", "stateful_mod4"}:
+        ref_p = (
+            Path(train_reference_path).resolve()
+            if train_reference_path is not None
+            else (src.parent.parent / "train" / src.name)
+        )
+        if not ref_p.is_file():
+            raise FileNotFoundError(
+                f"--policy {policy} requires --train-reference <train/sft_chat.jsonl> (checked {ref_p})"
+            )
+        if policy == "blind_template":
+            blind_lookup = _build_blind_template_lookup(ref_p)
+        else:
+            mod4_lookup = _build_stateful_mod4_lookup(ref_p)
     rows = [json.loads(line) for line in src.read_text(encoding="utf-8").splitlines() if line.strip()]
     eval_rows = [
         r
@@ -146,18 +287,37 @@ def evaluate_world_state_tasks(
 
     predictions_log: list[dict[str, Any]] = []
 
-    for row in eval_rows:
+    # Query `policy` in a fresh cryptographically unpredictable (`os.urandom`) cross-scene, cross-branch
+    # scrambled order on every evaluation call so even white-box stateful request-counter policies cannot
+    # invert file row position or synthesis fork-branch ordering!
+    query_order = list(range(len(eval_rows)))
+    random.SystemRandom().shuffle(query_order)
+    raw_replies_by_idx: dict[int, str] = {}
+
+    for req_counter, orig_idx in enumerate(query_order):
+        row = eval_rows[orig_idx]
         kind = str(row.get("task_type") or row.get("sample_type"))
         if kind == "counterfactual_predict":
             kind = "predict"
         msgs = row["messages"]
         gt_raw = str(msgs[-1]["content"])
-        gt_obj = _extract_json_dict(gt_raw)
         frames = tuple(CameraFrame(camera=f"cam_{i}", path=str(p)) for i, p in enumerate(row.get("images") or ()))
 
-        if policy == "oracle":
+        if isinstance(policy, str) and policy == "oracle":
             raw_reply = gt_raw
-        elif policy == "majority_progressed":
+        elif isinstance(policy, str) and policy == "blind_template":
+            t_key = _extract_predict_template_key(str(msgs[1]["content"])) if len(msgs) >= 2 else None
+            raw_reply = blind_lookup.get(
+                t_key or "",
+                json.dumps({"outcome_category": "progressed", "failure_code": None, "after_state": {"objects": [], "relations": []}}),
+            )
+        elif isinstance(policy, str) and policy == "stateful_mod4":
+            task_txt = _extract_predict_task_text(str(msgs[1]["content"])) if len(msgs) >= 2 else ""
+            raw_reply = mod4_lookup.get(
+                (task_txt, req_counter % 4),
+                json.dumps({"outcome_category": "progressed", "failure_code": None, "after_state": {"objects": [], "relations": []}}),
+            )
+        elif isinstance(policy, str) and policy == "majority_progressed":
             if kind == "describe":
                 raw_reply = json.dumps({"subtask": None, "objects": [], "relations": [], "held_by": {"left": None, "right": None}})
             else:
@@ -173,6 +333,16 @@ def evaluate_world_state_tasks(
         else:
             assert not isinstance(policy, str)
             raw_reply = policy.generate(msgs[:-1], frames, 1).text
+        raw_replies_by_idx[orig_idx] = raw_reply
+
+    for orig_idx, row in enumerate(eval_rows):
+        kind = str(row.get("task_type") or row.get("sample_type"))
+        if kind == "counterfactual_predict":
+            kind = "predict"
+        msgs = row["messages"]
+        gt_raw = str(msgs[-1]["content"])
+        gt_obj = _extract_json_dict(gt_raw)
+        raw_reply = raw_replies_by_idx[orig_idx]
 
         parse_ok = True
         pred_obj: dict[str, Any] = {}
@@ -307,11 +477,12 @@ def evaluate_world_state_tasks(
     if out_dir is not None:
         dst = Path(out_dir).resolve()
         dst.mkdir(parents=True, exist_ok=True)
-        (dst / "summary.json").write_text(json.dumps(summary, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-        (dst / "predictions.jsonl").write_text(
-            "\n".join(json.dumps(p, ensure_ascii=False) for p in predictions_log) + "\n",
-            encoding="utf-8",
-        )
+        summary_txt = json.dumps(summary, indent=2, ensure_ascii=False) + "\n"
+        preds_txt = "\n".join(json.dumps(p, ensure_ascii=False) for p in predictions_log) + "\n"
+        (dst / "summary.json").write_text(summary_txt, encoding="utf-8")
+        (dst / "state_predict_summary.json").write_text(summary_txt, encoding="utf-8")
+        (dst / "predictions.jsonl").write_text(preds_txt, encoding="utf-8")
+        (dst / "state_predict_predictions.jsonl").write_text(preds_txt, encoding="utf-8")
     return summary
 
 
@@ -322,12 +493,24 @@ def evaluate_bimanual_causal_benchmark(
     scenarios: tuple[str, ...] = SCENARIO_NAMES,
     think_mode: str = "slow",
     seed_offset: int = 500,
+    robot_prompt_file: str | Path | None = None,
+    train_reference_path: str | Path | None = None,
     out_dir: str | Path | None = None,
 ) -> dict[str, Any]:
     """Evaluate single-turn `I_0`-only long-chain execution & world-model probe fidelity on the 4 bimanual scenarios."""
-    proto = FineARTEeDeltaProtocol(position_unit="cm")
+    robot_prompt = discover_fineart_robot_prompt(
+        explicit_prompt_file=robot_prompt_file,
+        fallback_canonical=True,
+    )
+    proto = FineARTEeDeltaProtocol(position_unit="cm", robot_prompt=robot_prompt)
     t_mode = ThinkMode(think_mode)
     sys_prompt = proto.render_system(think_mode=t_mode)
+
+    blind_actions: dict[str, dict[str, Any]] = {}
+    if isinstance(policy, str) and policy == "blind_first_action":
+        if train_reference_path is None:
+            raise ValueError("--policy blind_first_action requires --train-reference <train/sft_chat.jsonl>")
+        blind_actions = _build_blind_first_action_lookup(Path(train_reference_path).resolve())
 
     env = create_env("bimanual_code")
     records: list[dict[str, Any]] = []
@@ -344,6 +527,8 @@ def evaluate_bimanual_causal_benchmark(
                         camera=str(f["camera"]),
                         image_base64=str(f["data_b64"]),
                         mime_type=str(f.get("mime_type", "image/jpeg")),
+                        width=int(f.get("width", 640)),
+                        height=int(f.get("height", 360)),
                     )
                     for f in info.get("frames_0", ())
                     if f.get("data_b64")
@@ -352,11 +537,11 @@ def evaluate_bimanual_causal_benchmark(
                     step_index=0,
                     frames=frames,
                     arms=arms_0,
-                    control={"source_fps": 30, "step_ticks": [2, 2, 2]},
+                    control=None,
                 )
                 spec = TaskSpec(task_id=f"{sc_name}_s{seed}", instruction=str(info["instruction"]), env_name="bimanual_code", seed=seed)
 
-                if policy in {"oracle_sim", "oracle_free"}:
+                if isinstance(policy, str) and policy in {"oracle_sim", "oracle_free", "oracle_fast"}:
                     nom_skills = [BimanualSkill.from_dict(s["skill"]) for s in info["nominal"]["steps"]]
                     act_payload = compile_skill_chain_to_ee_delta_payload(nom_skills, arms_0, position_unit="cm")
                     if policy == "oracle_sim":
@@ -383,16 +568,33 @@ def evaluate_bimanual_causal_benchmark(
                                 )
                             )
                         raw_resp = render_causal_response("Reasoning rollout:\n" + "\n".join(probes_txt), act_payload)
+                    elif policy == "oracle_fast":
+                        raw_resp = render_causal_response(None, act_payload)
                     else:
                         raw_resp = render_causal_response("Natural causal rollout verified across all stages.", act_payload)
-                elif policy == "all_wait":
+                elif isinstance(policy, str) and policy == "blind_first_action":
+                    mem_payload = blind_actions.get(
+                        sc_name,
+                        {"progress": "missing", "steps": [{"left": ["wait"], "right": ["wait"]}]},
+                    )
+                    raw_resp = render_causal_response(
+                        "Replaying memorized training action." if t_mode != ThinkMode.FAST else None,
+                        mem_payload,
+                    )
+                elif isinstance(policy, str) and policy == "all_wait":
                     raw_resp = render_causal_response(
                         "Wait in place." if t_mode != ThinkMode.FAST else None,
                         {"progress": "wait", "steps": [{"left": ["wait"], "right": ["wait"]}]},
                     )
+                elif isinstance(policy, str):
+                    raise ValueError(
+                        f"Unsupported string policy {policy!r}; expected 'oracle_sim', 'oracle_free', 'oracle_fast', 'blind_first_action', 'all_wait', or --base-url"
+                    )
                 else:
-                    assert not isinstance(policy, str)
                     user_txt = proto.render_user(spec, obs0, turn=1)
+                    if not obs0.frames:
+                        while user_txt.startswith("<image>"):
+                            user_txt = user_txt.removeprefix("<image>").lstrip("\n")
                     msgs = [{"role": "system", "content": sys_prompt}, {"role": "user", "content": user_txt}]
                     raw_resp = policy.generate(msgs, obs0.frames, 1).text
 
@@ -404,8 +606,14 @@ def evaluate_bimanual_causal_benchmark(
                 emitted_steps = 0
 
                 try:
-                    parsed = parse_causal_response(raw_resp, protocol=proto)
-                    emitted_steps = len(parsed.action.steps)
+                    # Enforce exact `think_mode` contract (`fast` rejects `<think>`, `slow*` requires `<think>`).
+                    strict_action = proto.parse_response(raw_resp, think_mode=t_mode)
+                    parsed = parse_causal_response(
+                        raw_resp,
+                        protocol=proto,
+                        require_reasoning=(t_mode in {ThinkMode.SLOW_FREE, ThinkMode.SLOW}),
+                    )
+                    emitted_steps = len(strict_action.steps)
                     act_dict = parsed.action.to_dict()
                     act_dict["__kind__"] = "ActionBatch"
                     act_dict["raw_text"] = parsed.action.raw_text
@@ -473,11 +681,12 @@ def evaluate_bimanual_causal_benchmark(
     if out_dir is not None:
         dst = Path(out_dir).resolve()
         dst.mkdir(parents=True, exist_ok=True)
-        (dst / "summary.json").write_text(json.dumps(summary, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-        (dst / "predictions.jsonl").write_text(
-            "\n".join(json.dumps(r, ensure_ascii=False) for r in records) + "\n",
-            encoding="utf-8",
-        )
+        summary_txt = json.dumps(summary, indent=2, ensure_ascii=False) + "\n"
+        preds_txt = "\n".join(json.dumps(r, ensure_ascii=False) for r in records) + "\n"
+        (dst / "summary.json").write_text(summary_txt, encoding="utf-8")
+        (dst / "bimanual_benchmark_summary.json").write_text(summary_txt, encoding="utf-8")
+        (dst / "predictions.jsonl").write_text(preds_txt, encoding="utf-8")
+        (dst / "bimanual_benchmark_predictions.jsonl").write_text(preds_txt, encoding="utf-8")
     return summary
 
 
@@ -486,17 +695,31 @@ def main(argv: list[str] | None = None, *, prog: str | None = None) -> int:
     ap.add_argument("--dataset", type=Path, default=None, help="Compiled DESCRIBE/COMPARE/PREDICT JSONL")
     ap.add_argument("--bimanual-benchmark", action="store_true", help="Run 4-scenario headless bimanual one-shot benchmark")
     ap.add_argument("--episodes-per-scenario", type=int, default=2)
+    ap.add_argument("--seed-offset", type=int, default=500)
     ap.add_argument("--think-mode", default="slow", choices=("fast", "slow_short", "slow_free", "slow"))
-    ap.add_argument("--policy", default="oracle", help="oracle | oracle_sim | oracle_free | majority_progressed | all_wait | openai")
+    ap.add_argument(
+        "--policy",
+        default="oracle",
+        help="oracle | oracle_sim | oracle_free | oracle_fast | majority_progressed | blind_template | blind_first_action | all_wait | openai",
+    )
+    ap.add_argument("--train-reference", type=Path, default=None, help="Optional training sft_chat.jsonl for blind shortcut controls")
     ap.add_argument("--base-url", default=None)
-    ap.add_argument("--model", default="Qwen3.5-9B")
+    ap.add_argument("--model", "--model-name", dest="model", default="Qwen3.5-9B")
     ap.add_argument("--api-key", default="EMPTY")
+    ap.add_argument("--max-tokens", type=int, default=2048)
+    ap.add_argument("--robot-prompt-file", type=Path, default=None)
     ap.add_argument("--out-dir", type=Path, default=None)
     args = ap.parse_args(argv)
 
     client: PolicyClient | str = args.policy
     if args.base_url:
-        client = OpenAICompatiblePolicyClient(base_url=args.base_url, model_name=args.model, api_key=args.api_key)
+        client = OpenAICompatiblePolicyClient(
+            base_url=args.base_url,
+            model_name=args.model,
+            api_key=args.api_key,
+            think_mode=ThinkMode(args.think_mode),
+            max_tokens=args.max_tokens,
+        )
 
     if args.dataset is None and not args.bimanual_benchmark:
         ap.error("Specify --dataset <jsonl>, --bimanual-benchmark, or both")
@@ -505,32 +728,74 @@ def main(argv: list[str] | None = None, *, prog: str | None = None) -> int:
     if args.dataset is not None and args.bimanual_benchmark:
         st_dir = (args.out_dir / "state_predict") if args.out_dir is not None else None
         bm_dir = (args.out_dir / "bimanual_benchmark") if args.out_dir is not None else None
-        st_res = evaluate_world_state_tasks(args.dataset, client, out_dir=st_dir)
-        b_pol = "oracle_sim" if client == "oracle" else client
+        s_pol: PolicyClient | str = client
+        if isinstance(client, str):
+            if client == "blind_first_action":
+                s_pol = "blind_template"
+            elif client == "all_wait":
+                s_pol = "majority_progressed"
+        st_res = evaluate_world_state_tasks(
+            args.dataset,
+            s_pol,
+            train_reference_path=args.train_reference,
+            out_dir=st_dir,
+        )
+        b_pol: PolicyClient | str = client
+        if isinstance(client, str):
+            if client == "oracle":
+                b_pol = "oracle_fast" if args.think_mode == "fast" else "oracle_sim"
+            elif client == "blind_template":
+                b_pol = "blind_first_action"
+            elif client == "majority_progressed":
+                b_pol = "all_wait"
         bm_res = evaluate_bimanual_causal_benchmark(
             b_pol,
             episodes_per_scenario=args.episodes_per_scenario,
             think_mode=args.think_mode,
+            seed_offset=args.seed_offset,
+            robot_prompt_file=args.robot_prompt_file,
+            train_reference_path=args.train_reference,
             out_dir=bm_dir,
         )
         res: dict[str, Any] = {"state_predict": st_res, "bimanual_causal_benchmark": bm_res}
         if args.out_dir is not None:
-            args.out_dir.resolve().mkdir(parents=True, exist_ok=True)
-            (args.out_dir.resolve() / "combined_summary.json").write_text(
+            root_dst = args.out_dir.resolve()
+            root_dst.mkdir(parents=True, exist_ok=True)
+            (root_dst / "state_predict_summary.json").write_text(
+                json.dumps(st_res, indent=2, ensure_ascii=False) + "\n",
+                encoding="utf-8",
+            )
+            (root_dst / "bimanual_benchmark_summary.json").write_text(
+                json.dumps(bm_res, indent=2, ensure_ascii=False) + "\n",
+                encoding="utf-8",
+            )
+            (root_dst / "combined_summary.json").write_text(
                 json.dumps(res, indent=2, ensure_ascii=False) + "\n",
                 encoding="utf-8",
             )
     elif args.bimanual_benchmark:
-        b_pol = "oracle_sim" if client == "oracle" else client
+        b_pol = (
+            ("oracle_fast" if args.think_mode == "fast" else "oracle_sim")
+            if (isinstance(client, str) and client == "oracle")
+            else client
+        )
         res = evaluate_bimanual_causal_benchmark(
             b_pol,
             episodes_per_scenario=args.episodes_per_scenario,
             think_mode=args.think_mode,
+            seed_offset=args.seed_offset,
+            robot_prompt_file=args.robot_prompt_file,
+            train_reference_path=args.train_reference,
             out_dir=args.out_dir,
         )
     else:
         assert args.dataset is not None
-        res = evaluate_world_state_tasks(args.dataset, client, out_dir=args.out_dir)
+        res = evaluate_world_state_tasks(
+            args.dataset,
+            client,
+            train_reference_path=args.train_reference,
+            out_dir=args.out_dir,
+        )
 
     print(json.dumps(res, indent=2, ensure_ascii=False))
     return 0

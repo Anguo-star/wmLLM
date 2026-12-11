@@ -1,0 +1,206 @@
+{
+  "passed": true,
+  "negative_controls": {
+    "blind_template_800val_predict": {
+      "count": 800,
+      "parse_success_rate": 1.0,
+      "outcome_accuracy": 0.75,
+      "outcome_macro_f1": 0.7653,
+      "failure_code_accuracy": 0.75,
+      "after_state_fidelity": 0.837,
+      "num_contrastive_fork_groups": 200,
+      "pairwise_fork_contrast_accuracy": 0.0
+    },
+    "stateful_mod4_800val_predict": {
+      "count": 800,
+      "parse_success_rate": 1.0,
+      "outcome_accuracy": 0.5,
+      "outcome_macro_f1": 0.3896,
+      "failure_code_accuracy": 0.3825,
+      "after_state_fidelity": 0.7588,
+      "num_contrastive_fork_groups": 200,
+      "pairwise_fork_contrast_accuracy": 0.0
+    },
+    "blind_first_action_200val_bimanual": {
+      "overall": {
+        "parse_success_rate": 1.0,
+        "one_shot_success_rate": 0.18,
+        "mean_stage_progress": 0.2162,
+        "collision_rate": 0.0,
+        "probe_outcome_accuracy": null,
+        "mean_emitted_steps": 10.75
+      },
+      "per_scenario": {
+        "handover_reorient": {
+          "episodes": 50,
+          "one_shot_success_rate": 0.24,
+          "mean_stage_progress": 0.24
+        },
+        "hold_and_pull": {
+          "episodes": 50,
+          "one_shot_success_rate": 0.14,
+          "mean_stage_progress": 0.1407
+        },
+        "obstacle_deconfliction": {
+          "episodes": 50,
+          "one_shot_success_rate": 0.02,
+          "mean_stage_progress": 0.164
+        },
+        "simultaneous_lift": {
+          "episodes": 50,
+          "one_shot_success_rate": 0.32,
+          "mean_stage_progress": 0.32
+        }
+      }
+    },
+    "majority_progressed_800val_predict": {
+      "count": 800,
+      "parse_success_rate": 1.0,
+      "outcome_accuracy": 0.25,
+      "outcome_macro_f1": 0.0571,
+      "failure_code_accuracy": 0.25,
+      "after_state_fidelity": 0.0,
+      "num_contrastive_fork_groups": 200,
+      "pairwise_fork_contrast_accuracy": 0.0
+    },
+    "oracle_free_under_fast_mode": {
+      "parse_success_rate": 0.0,
+      "one_shot_success_rate": 0.0,
+      "mean_stage_progress": 0.0,
+      "collision_rate": 0.0,
+      "probe_outcome_accuracy": null,
+      "mean_emitted_steps": 0.0
+    }
+  },
+  "oracle_200val_results": {
+    "predict_800": {
+      "count": 800,
+      "parse_success_rate": 1.0,
+      "outcome_accuracy": 1.0,
+      "outcome_macro_f1": 1.0,
+      "failure_code_accuracy": 1.0,
+      "after_state_fidelity": 1.0,
+      "num_contrastive_fork_groups": 200,
+      "pairwise_fork_contrast_accuracy": 1.0
+    },
+    "bimanual_200": {
+      "overall": {
+        "parse_success_rate": 1.0,
+        "one_shot_success_rate": 1.0,
+        "mean_stage_progress": 1.0,
+        "collision_rate": 0.0,
+        "probe_outcome_accuracy": 1.0,
+        "mean_emitted_steps": 10.74
+      },
+      "per_scenario": {
+        "handover_reorient": {
+          "episodes": 50,
+          "one_shot_success_rate": 1.0,
+          "mean_stage_progress": 1.0
+        },
+        "hold_and_pull": {
+          "episodes": 50,
+          "one_shot_success_rate": 1.0,
+          "mean_stage_progress": 1.0
+        },
+        "obstacle_deconfliction": {
+          "episodes": 50,
+          "one_shot_success_rate": 1.0,
+          "mean_stage_progress": 1.0
+        },
+        "simultaneous_lift": {
+          "episodes": 50,
+          "one_shot_success_rate": 1.0,
+          "mean_stage_progress": 1.0
+        }
+      }
+    }
+  },
+  "four_ruler_single_dir_comparison": {
+    "runs": [
+      {
+        "label": "Blind-Baseline",
+        "summary_files": [
+          "/root/.gemini/antigravity-cli/brain/c9035c9e-d6dc-45cf-b00f-7a4f7e6dabd3/scratch/b2_eval_verification/eval_all_wait_4rulers/bimanual_benchmark/bimanual_benchmark_summary.json",
+          "/root/.gemini/antigravity-cli/brain/c9035c9e-d6dc-45cf-b00f-7a4f7e6dabd3/scratch/b2_eval_verification/eval_all_wait_4rulers/bimanual_benchmark_summary.json",
+          "/root/.gemini/antigravity-cli/brain/c9035c9e-d6dc-45cf-b00f-7a4f7e6dabd3/scratch/b2_eval_verification/eval_all_wait_4rulers/fineart_offline_summary.json",
+          "/root/.gemini/antigravity-cli/brain/c9035c9e-d6dc-45cf-b00f-7a4f7e6dabd3/scratch/b2_eval_verification/eval_all_wait_4rulers/sim_closed_loop_summary.json",
+          "/root/.gemini/antigravity-cli/brain/c9035c9e-d6dc-45cf-b00f-7a4f7e6dabd3/scratch/b2_eval_verification/eval_all_wait_4rulers/state_predict/state_predict_summary.json",
+          "/root/.gemini/antigravity-cli/brain/c9035c9e-d6dc-45cf-b00f-7a4f7e6dabd3/scratch/b2_eval_verification/eval_all_wait_4rulers/state_predict_summary.json",
+          "/root/.gemini/antigravity-cli/brain/c9035c9e-d6dc-45cf-b00f-7a4f7e6dabd3/scratch/b2_eval_verification/eval_all_wait_4rulers/vqa_guard_summary.json",
+          "/root/.gemini/antigravity-cli/brain/c9035c9e-d6dc-45cf-b00f-7a4f7e6dabd3/scratch/b2_eval_verification/eval_all_wait_4rulers/bimanual_benchmark/summary.json",
+          "/root/.gemini/antigravity-cli/brain/c9035c9e-d6dc-45cf-b00f-7a4f7e6dabd3/scratch/b2_eval_verification/eval_all_wait_4rulers/state_predict/summary.json",
+          "/root/.gemini/antigravity-cli/brain/c9035c9e-d6dc-45cf-b00f-7a4f7e6dabd3/scratch/b2_eval_verification/eval_all_wait_4rulers/summary.json"
+        ],
+        "metrics": {
+          "fineart_ade_mm": 1.942,
+          "fineart_rot_deg": 1.1387,
+          "fineart_grip_f1": 0.311111,
+          "predict_contrast_acc": 0.0,
+          "bimanual_oneshot_sr": 0.18,
+          "sim_closed_loop_sr": 0.0,
+          "vqa_guard_acc": 0.0
+        },
+        "deltas_vs_baseline": {
+          "fineart_ade_mm": null,
+          "fineart_rot_deg": null,
+          "fineart_grip_f1": null,
+          "predict_contrast_acc": null,
+          "bimanual_oneshot_sr": null,
+          "sim_closed_loop_sr": null,
+          "vqa_guard_acc": null
+        }
+      },
+      {
+        "label": "Oracle-Sim",
+        "summary_files": [
+          "/root/.gemini/antigravity-cli/brain/c9035c9e-d6dc-45cf-b00f-7a4f7e6dabd3/scratch/b2_eval_verification/eval_oracle_4rulers/bimanual_benchmark/bimanual_benchmark_summary.json",
+          "/root/.gemini/antigravity-cli/brain/c9035c9e-d6dc-45cf-b00f-7a4f7e6dabd3/scratch/b2_eval_verification/eval_oracle_4rulers/bimanual_benchmark_summary.json",
+          "/root/.gemini/antigravity-cli/brain/c9035c9e-d6dc-45cf-b00f-7a4f7e6dabd3/scratch/b2_eval_verification/eval_oracle_4rulers/fineart_offline_summary.json",
+          "/root/.gemini/antigravity-cli/brain/c9035c9e-d6dc-45cf-b00f-7a4f7e6dabd3/scratch/b2_eval_verification/eval_oracle_4rulers/sim_closed_loop_summary.json",
+          "/root/.gemini/antigravity-cli/brain/c9035c9e-d6dc-45cf-b00f-7a4f7e6dabd3/scratch/b2_eval_verification/eval_oracle_4rulers/state_predict/state_predict_summary.json",
+          "/root/.gemini/antigravity-cli/brain/c9035c9e-d6dc-45cf-b00f-7a4f7e6dabd3/scratch/b2_eval_verification/eval_oracle_4rulers/state_predict_summary.json",
+          "/root/.gemini/antigravity-cli/brain/c9035c9e-d6dc-45cf-b00f-7a4f7e6dabd3/scratch/b2_eval_verification/eval_oracle_4rulers/vqa_guard_summary.json",
+          "/root/.gemini/antigravity-cli/brain/c9035c9e-d6dc-45cf-b00f-7a4f7e6dabd3/scratch/b2_eval_verification/eval_oracle_4rulers/bimanual_benchmark/summary.json",
+          "/root/.gemini/antigravity-cli/brain/c9035c9e-d6dc-45cf-b00f-7a4f7e6dabd3/scratch/b2_eval_verification/eval_oracle_4rulers/state_predict/summary.json",
+          "/root/.gemini/antigravity-cli/brain/c9035c9e-d6dc-45cf-b00f-7a4f7e6dabd3/scratch/b2_eval_verification/eval_oracle_4rulers/summary.json"
+        ],
+        "metrics": {
+          "fineart_ade_mm": 0.0,
+          "fineart_rot_deg": 0.0,
+          "fineart_grip_f1": 1.0,
+          "predict_contrast_acc": 1.0,
+          "bimanual_oneshot_sr": 1.0,
+          "sim_closed_loop_sr": 0.0,
+          "vqa_guard_acc": 1.0
+        },
+        "deltas_vs_baseline": {
+          "fineart_ade_mm": -1.942,
+          "fineart_rot_deg": -1.1387,
+          "fineart_grip_f1": 0.6889,
+          "predict_contrast_acc": 1.0,
+          "bimanual_oneshot_sr": 0.82,
+          "sim_closed_loop_sr": 0.0,
+          "vqa_guard_acc": 1.0
+        }
+      }
+    ],
+    "markdown": "# wmLLM Four-Dimension Checkpoint Comparison\n\n| Run / Route | FineART ADE (mm) ↓ | FineART Rot (deg) ↓ | FineART Grip F1 ↑ | Contrastive Fork Acc ↑ | Bimanual 1-Shot SR ↑ | RoboTwin Closed-Loop SR ↑ | VQA Guard Acc ↑ |\n| --- | --- | --- | --- | --- | --- | --- | --- |\n| **Blind-Baseline** | 1.94 | 1.14 | 0.3111 | 0.0000 | 0.1800 | 0.0000 | 0.0000 |\n| **Oracle-Sim** | 0.0000 (-1.9420) | 0.0000 (-1.1387) | 1.0000 (+0.6889) | 1.0000 (+1.0000) | 1.0000 (+0.8200) | 0.0000 | 1.0000 (+1.0000) |\n\n"
+  },
+  "live_http_openai_client_verification": {
+    "requests_captured": 8,
+    "sample_request_meta": {
+      "path": "/v1/chat/completions",
+      "model": "Qwen3.5-9B",
+      "max_tokens": 2048,
+      "chat_template_kwargs": {
+        "enable_thinking": true
+      },
+      "stream": true,
+      "num_image_blocks": 4,
+      "system_len": 2872
+    },
+    "benchmark_parse_success_rate": 1.0,
+    "predict_parse_success_rate": 1.0
+  }
+}

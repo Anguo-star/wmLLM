@@ -33,6 +33,19 @@ class NumberTargets:
             raise ValueError(f"FineART number loss expects a single token for {text!r}")
         return ids[0]
 
+    def token_offsets(self, text, ids):
+        # Qwen4 exposes its tiktoken encoding directly and omits HF's offset_mapping.
+        decode_offsets = getattr(getattr(self.tokenizer, "model", None), "decode_with_offsets", None)
+        if decode_offsets is not None:
+            decoded, starts = decode_offsets(ids)
+            if decoded != text:
+                raise ValueError("Cannot align FineART numeric targets with the supervised tokens")
+            return list(zip(starts, [*starts[1:], len(text)], strict=True))
+        encoded = self.tokenizer(text, add_special_tokens=False, return_offsets_mapping=True)
+        if encoded.input_ids != ids:
+            raise ValueError("Cannot align FineART numeric targets with the supervised tokens")
+        return encoded.offset_mapping
+
     def terms(self, labels):
         """Return target indices and weights for one response, averaged over its numbers."""
         positions = [position for position, token in enumerate(labels) if token != -100]
@@ -41,10 +54,7 @@ class NumberTargets:
         numbers = action_numbers(text)
         if not numbers:
             return [], []
-        encoded = self.tokenizer(text, add_special_tokens=False, return_offsets_mapping=True)
-        if encoded.input_ids != ids:
-            raise ValueError("Cannot align FineART numeric targets with the supervised tokens")
-        offsets = encoded.offset_mapping
+        offsets = self.token_offsets(text, ids)
         starts = [start for start, _ in offsets]
 
         digits, signs = [], []

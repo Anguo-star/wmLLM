@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import atexit
 import math
+import os
 import statistics
 import threading
 from collections.abc import Mapping, Sequence
@@ -24,32 +25,54 @@ from wmllm.api.causal import (
     ParsedCausalResponse,
     SimProbe,
     build_arm_delta_anchors,
+    compile_skill_chain_to_ee_delta_payload,
+    compile_skill_to_ee_delta_payload,
     parse_causal_response,
 )
 from wmllm.api.protocol import FineARTEeDeltaProtocol, ParseError, compose_arm_step, partial_format_score
-from wmllm.api.types import ActionBatch, ArmState, ObjectAnchor, TaskSpec, WorldState
+from wmllm.api.types import ActionBatch, ArmState, ObjectAnchor, TaskSpec, ThinkMode, WorldState
 from wmllm.env.bimanual_code.env import BimanualCodeEnvBackend
 
 _WORKER_LOCK = threading.Lock()
 _SHARED_WORKER: BimanualCodeEnvBackend | None = None
+_SHARED_WORKER_PID: int | None = None
+
+
+def _reset_shared_worker_after_fork() -> None:
+    """Reinitialize module lock and drop inherited worker reference in forked child processes."""
+    global _WORKER_LOCK, _SHARED_WORKER, _SHARED_WORKER_PID
+    _WORKER_LOCK = threading.Lock()
+    _SHARED_WORKER = None
+    _SHARED_WORKER_PID = None
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_reset_shared_worker_after_fork)
 
 
 def _get_shared_worker() -> BimanualCodeEnvBackend:
-    global _SHARED_WORKER
+    global _SHARED_WORKER, _SHARED_WORKER_PID
+    cur_pid = os.getpid()
+    if _SHARED_WORKER is not None and _SHARED_WORKER_PID != cur_pid:
+        # Never share inherited pipe FDs across forked child processes!
+        _SHARED_WORKER = None
     if _SHARED_WORKER is None:
         _SHARED_WORKER = BimanualCodeEnvBackend()
+        _SHARED_WORKER_PID = cur_pid
         atexit.register(_close_shared_worker)
     return _SHARED_WORKER
 
 
 def _close_shared_worker() -> None:
-    global _SHARED_WORKER
+    global _SHARED_WORKER, _SHARED_WORKER_PID
     if _SHARED_WORKER is not None:
-        try:
-            _SHARED_WORKER.close()
-        except Exception:
-            pass
+        if _SHARED_WORKER_PID == os.getpid():
+            try:
+                _SHARED_WORKER.close()
+            except Exception:
+                pass
         _SHARED_WORKER = None
+        _SHARED_WORKER_PID = None
 
 
 def _eval_trace_threadsafe(scenario_name: str, trace_dict: dict[str, Any], seed: int) -> dict[str, Any]:
@@ -69,6 +92,11 @@ def _eval_response_threadsafe(
     seed: int,
     probes: list[dict[str, Any]],
     trace_dict: dict[str, Any] | None,
+    *,
+    arms_0: dict[str, Any] | None = None,
+    observation_state_14d: list[float] | None = None,
+    track_orientation: bool = False,
+    table_z_m: float = 0.0,
 ) -> dict[str, Any]:
     with _WORKER_LOCK:
         worker = _get_shared_worker()
@@ -79,6 +107,10 @@ def _eval_response_threadsafe(
                 seed=seed,
                 probes=probes,
                 trace=trace_dict,
+                arms_0=arms_0,
+                observation_state_14d=observation_state_14d,
+                track_orientation=track_orientation,
+                table_z_m=table_z_m,
             )
         except Exception:
             _close_shared_worker()
@@ -89,6 +121,10 @@ def _eval_response_threadsafe(
                 seed=seed,
                 probes=probes,
                 trace=trace_dict,
+                arms_0=arms_0,
+                observation_state_14d=observation_state_14d,
+                track_orientation=track_orientation,
+                table_z_m=table_z_m,
             )
 
 
@@ -155,10 +191,13 @@ def _check_carriage_bounds(batch: ActionBatch, initial_arms: dict[str, ArmState]
         for side in ("left", "right"):
             if side not in arms:
                 continue
-            nxt = compose_arm_step(arms[side], step_cmds.get(side, ()))
-            if nxt.carriage_mm < -1e-4 or nxt.carriage_mm > 44.0 + 1e-4:
+            cmds = step_cmds.get(side, ())
+            dgrip = sum(c.value for c in cmds if c.kind == "grip")
+            raw_next_carr = arms[side].carriage_mm + dgrip
+            # Check raw pre-floor carriage [0, 44] mm BEFORE `compose_arm_step` floors < 0 to 0.0 (1e-6 parity with EnvGuard!).
+            if raw_next_carr < -1e-6 or raw_next_carr > 44.0 + 1e-6:
                 return False
-            arms[side] = nxt
+            arms[side] = compose_arm_step(arms[side], cmds)
     return True
 
 
@@ -167,26 +206,38 @@ def _score_skill_action_bridge(
     batch: ActionBatch,
     initial_arms: dict[str, ArmState],
 ) -> float:
-    """Verify that the System-1 `ee_delta` chunk actually moves the active arm(s) toward `first_skill`."""
+    """Verify that the System-1 `ee_delta` prefix executing `first_skill` moves the active arm(s) toward `first_skill`."""
     expected_anchors = build_arm_delta_anchors(first_skill, initial_arms)
     if not expected_anchors:
         return 1.0
 
-    # Roll forward the ActionBatch to get net end-effector displacement per arm.
+    try:
+        ref_first_steps = len(
+            compile_skill_to_ee_delta_payload(
+                first_skill,
+                initial_arms,
+                position_unit=batch.position_unit,
+            )["steps"]
+        )
+    except Exception:
+        ref_first_steps = len(batch.steps)
+    prefix_steps = batch.steps[: max(1, min(len(batch.steps), ref_first_steps))]
+
+    # Roll forward the first-stage prefix of ActionBatch to avoid penalizing subsequent stages on the other arm!
     end_arms = dict(initial_arms)
-    active_in_batch: set[str] = set()
-    for step_cmds in batch.steps:
+    active_in_prefix: set[str] = set()
+    for step_cmds in prefix_steps:
         for side in ("left", "right"):
             cmds = step_cmds.get(side, ())
             if any(c.kind != "wait" for c in cmds):
-                active_in_batch.add(side)
+                active_in_prefix.add(side)
             if side in end_arms:
                 end_arms[side] = compose_arm_step(end_arms[side], cmds)
 
     expected_active = set(expected_anchors.keys())
-    if active_in_batch != expected_active:
+    if active_in_prefix != expected_active:
         # Wrong arm moved or lazy all-wait!
-        if not (active_in_batch & expected_active):
+        if not (active_in_prefix & expected_active):
             return 0.0
         arm_match_factor = 0.5
     else:
@@ -216,19 +267,42 @@ def _score_skill_action_bridge(
     return round(arm_match_factor * mean_dir, 4)
 
 
-def _extract_scenario_and_seed(task_or_row: TaskSpec | Mapping[str, Any]) -> tuple[str, int]:
+def _extract_task_eval_params(task_or_row: TaskSpec | Mapping[str, Any]) -> tuple[str, int, dict[str, Any]]:
+    kw: Mapping[str, Any] = {}
     if isinstance(task_or_row, TaskSpec):
         kw = task_or_row.init_kwargs or {}
         sc = str(kw.get("scenario_name") or task_or_row.metadata.get("scenario_name") or "handover_reorient")
         seed = int(kw.get("seed", task_or_row.seed))
-        return sc, seed
-    d = dict(task_or_row)
-    if "init_kwargs" in d and isinstance(d["init_kwargs"], Mapping):
-        kw = d["init_kwargs"]
-        sc = str(kw.get("scenario_name") or d.get("scenario_name") or "handover_reorient")
-        seed = int(kw.get("seed", d.get("seed", 0)))
-        return sc, seed
-    return str(d.get("scenario_name") or "handover_reorient"), int(d.get("seed", 0))
+    else:
+        d = dict(task_or_row)
+        if "init_kwargs" in d and isinstance(d["init_kwargs"], Mapping):
+            kw = d["init_kwargs"]
+            sc = str(kw.get("scenario_name") or d.get("scenario_name") or "handover_reorient")
+            seed = int(kw.get("seed", d.get("seed", 0)))
+        else:
+            sc = str(d.get("scenario_name") or "handover_reorient")
+            seed = int(d.get("seed", 0))
+
+    raw_q14 = kw.get("observation_state_14d")
+    q14 = [float(v) for v in raw_q14] if isinstance(raw_q14, list | tuple) and len(raw_q14) == 14 else None
+    raw_arms = kw.get("arms_0") or kw.get("initial_arms")
+    use_arms_override = bool(
+        isinstance(raw_arms, Mapping)
+        and {"left", "right"} <= set(raw_arms)
+        and (kw.get("sync_arms_0") or kw.get("track_orientation") or kw.get("visual_domain") == "real")
+    )
+    overrides = {
+        "arms_0": dict(raw_arms) if use_arms_override else None,
+        "observation_state_14d": q14,
+        "track_orientation": bool(kw.get("track_orientation", True)) if (q14 is not None or use_arms_override) else False,
+        "table_z_m": float(kw.get("table_z_m", 0.0)),
+    }
+    return sc, seed, overrides
+
+
+def _extract_scenario_and_seed(task_or_row: TaskSpec | Mapping[str, Any]) -> tuple[str, int]:
+    sc, seed, _ = _extract_task_eval_params(task_or_row)
+    return sc, seed
 
 
 def compute_causal_scores(
@@ -236,11 +310,12 @@ def compute_causal_scores(
     action: ActionBatch,
     sim_out: Mapping[str, Any],
     *,
+    exec_info: Mapping[str, Any] | None = None,
     world_weight: float = 0.45,
     task_weight: float = 0.45,
     bridge_weight: float = 0.10,
 ) -> dict[str, Any]:
-    """Pure-Python dual causal reward (`R_world` + `R_task` + `R_bridge`) from `eval_trace` output."""
+    """Pure-Python dual causal reward (`R_world` + `R_task` + `R_bridge`) grounded on actual `ActionBatch` execution."""
     init_arms = {k: ArmState.from_dict(v) for k, v in sim_out["initial_arms"].items()}
     if not _check_carriage_bounds(action, init_arms):
         return {
@@ -253,6 +328,21 @@ def compute_causal_scores(
             "r_bridge": 0.0,
             "task_success": False,
             "final_progress": 0.0,
+        }
+
+    if exec_info is not None and exec_info.get("execution_error") is not None:
+        return {
+            "reward": -0.20,
+            "tier": "controller_execution_error",
+            "parse_error": None,
+            "carriage_in_bounds": True,
+            "execution_error": str(exec_info["execution_error"]),
+            "r_world": 0.0,
+            "r_task": 0.0,
+            "r_bridge": 0.0,
+            "task_success": False,
+            "final_progress": 0.0,
+            "any_collision": bool(exec_info.get("any_collision")),
         }
 
     # 1) R_world: initial state perception + step-wise transition fidelity with anti-hallucination gate!
@@ -276,20 +366,68 @@ def compute_causal_scores(
     mean_step_fid = sum(step_fidelities) / len(step_fidelities) if step_fidelities else 0.0
     r_world = round(0.20 * s0_match + 0.80 * mean_step_fid, 4)
 
-    # 2) R_task: physical goal completion + collision safety + step efficiency!
-    task_ok = bool(sim_out["task_success"])
-    final_prog = float(sim_out["final_progress"])
-    nom_h = max(1, int(sim_out["nominal_horizon"]))
-    extra_steps = max(0, len(trace.plan) - nom_h)
-    efficiency = max(0.60, 1.0 - 0.08 * extra_steps)
+    # 2) R_bridge: alignment between planned skill chain and output `ee_delta` chunk!
+    base_bridge = _score_skill_action_bridge(trace.plan[0].skill, action, init_arms)
+    try:
+        planned_chain_len = len(
+            compile_skill_chain_to_ee_delta_payload(
+                [n.skill for n in trace.plan],
+                init_arms,
+                position_unit=action.position_unit,
+            )["steps"]
+        )
+    except Exception:
+        planned_chain_len = len(action.steps)
 
-    base_task = (1.0 * efficiency) if task_ok else (0.35 * final_prog)
-    if sim_out.get("any_collision"):
+    # 3) R_task: ALWAYS derived from actual `ActionBatch` physical execution (`exec_info`), NEVER from imagined skills!
+    plan_goal_ok = bool(sim_out.get("task_success", False))
+    plan_prog = float(sim_out.get("final_progress", 0.0))
+    if exec_info is not None:
+        task_ok = bool(exec_info["task_success"])
+        final_prog = float(exec_info["final_progress"])
+        nom_ee = max(1, int(exec_info.get("nominal_ee_steps", 4)))
+        extra_ee = max(0, len(action.steps) - nom_ee)
+        efficiency = max(0.65, 1.0 - 0.04 * extra_ee)
+        approach_prog = float((exec_info.get("extra") or {}).get("approach_progress", 0.0))
+        base_task = (1.0 * efficiency) if task_ok else (0.45 * final_prog + 0.08 * approach_prog * (1.0 - final_prog))
+        any_col = bool(exec_info.get("any_collision"))
+
+        has_prog_plan = any(n.expected_outcome == "progressed" for n in trace.plan)
+        if not has_prog_plan or (not task_ok and final_prog <= 0.0):
+            r_world = round(min(r_world, 0.12), 4)
+            r_bridge = 0.0
+        elif not plan_goal_ok:
+            # Incomplete 1-stage `CausalTrace` on a multi-stage task cannot claim full world or bridge credit!
+            r_world = round(min(r_world, 0.15 * max(0.0, min(1.0, plan_prog))), 4)
+            r_bridge = 0.0 if (task_ok or len(action.steps) > planned_chain_len + 2) else round(base_bridge * 0.25, 4)
+        else:
+            horizon_match = (
+                max(0.25, planned_chain_len / float(len(action.steps)))
+                if (len(action.steps) > planned_chain_len + 2 and planned_chain_len > 0)
+                else 1.0
+            )
+            r_bridge = round(base_bridge * horizon_match, 4)
+    else:
+        # Fallback for isolated unit callers passing only `eval_trace` dict: block all-wait free-riding (`r_bridge == 0`).
+        r_bridge = base_bridge
+        has_motion = any(c.kind != "wait" for st in action.steps for cmds in st.values() for c in cmds)
+        task_ok = bool(sim_out["task_success"]) and has_motion and (r_bridge > 0.0)
+        final_prog = float(sim_out["final_progress"]) if has_motion else 0.0
+        if not has_motion:
+            r_world = round(min(r_world, 0.12), 4)
+            r_bridge = 0.0
+        elif not plan_goal_ok and len(action.steps) > planned_chain_len + 2:
+            r_world = round(min(r_world, 0.15 * max(0.0, min(1.0, plan_prog))), 4)
+            r_bridge = 0.0
+        nom_h = max(1, int(sim_out["nominal_horizon"]))
+        extra_steps = max(0, len(trace.plan) - nom_h)
+        efficiency = max(0.60, 1.0 - 0.08 * extra_steps)
+        base_task = (1.0 * efficiency) if task_ok else (0.35 * final_prog)
+        any_col = bool(sim_out.get("any_collision"))
+
+    if any_col:
         base_task = max(0.0, base_task - 0.25)
     r_task = round(min(1.0, max(0.0, base_task)), 4)
-
-    # 3) R_bridge: alignment between first planned skill and output `ee_delta` chunk!
-    r_bridge = _score_skill_action_bridge(trace.plan[0].skill, action, init_arms)
 
     total = world_weight * r_world + task_weight * r_task + bridge_weight * r_bridge
     reward = round(min(1.0, max(0.0, total)), 6)
@@ -305,7 +443,7 @@ def compute_causal_scores(
         "hallucinated_steps": hallucinated_steps,
         "task_success": task_ok,
         "final_progress": final_prog,
-        "any_collision": bool(sim_out.get("any_collision")),
+        "any_collision": any_col,
     }
 
 
@@ -350,12 +488,18 @@ def _score_single_sim_probe(probe: SimProbe, true_res: Mapping[str, Any]) -> tup
             sub_scores.append(1.0 if dist <= 3.5 else max(0.0, 1.0 - (dist - 3.5) / 10.0))
 
     raw = sum(sub_scores) / len(sub_scores)
+    if probe.verdict == "commit":
+        # Committing a skill predicted to fail (or that physically fails) is an invalid causal commitment!
+        if probe.pred_outcome != "progressed" or probe.pred_failure is not None or true_outcome != "progressed":
+            return 0.0, True
+        # Full credit for committed forward probes requires explicit state/arm grounding (`pred.obj` and `pred.arm_cm`).
+        grounding = 0.72 + (0.16 if probe.pred_objects else 0.0) + (0.12 if probe.pred_arms_cm else 0.0)
+        raw *= grounding
+        return raw, False
+
     hallucinated = False
-    if probe.pred_outcome == "progressed" and true_outcome != "progressed":
+    if probe.pred_outcome == "progressed" or true_outcome == "progressed":
         raw *= 0.15
-        hallucinated = True
-    elif probe.verdict == "reject" and true_outcome == "progressed":
-        raw *= 0.20
         hallucinated = True
     return raw, hallucinated
 
@@ -389,31 +533,55 @@ def compute_response_scores(
             "final_progress": 0.0,
         }
 
-    # Structured JSON `CausalTrace` evaluation path
+    # Structured JSON `CausalTrace` evaluation path (always using real `sim_out["exec"]` for `R_task`!)
     if trace is not None and sim_out.get("trace_out") is not None and reward_style != "outcome_only":
-        return compute_causal_scores(trace, batch, sim_out["trace_out"])
+        return compute_causal_scores(
+            trace,
+            batch,
+            sim_out["trace_out"],
+            exec_info=sim_out.get("exec"),
+            world_weight=world_weight,
+            task_weight=task_weight,
+            bridge_weight=bridge_weight,
+        )
 
     exec_info = sim_out["exec"]
+    if exec_info.get("execution_error") is not None:
+        return {
+            "reward": -0.20,
+            "tier": "controller_execution_error",
+            "parse_error": None,
+            "carriage_in_bounds": True,
+            "execution_error": str(exec_info["execution_error"]),
+            "r_world": 0.0,
+            "r_task": 0.0,
+            "r_bridge": 0.0,
+            "hallucinated_steps": 0,
+            "task_success": False,
+            "final_progress": 0.0,
+            "any_collision": bool(exec_info.get("any_collision")),
+            "reward_style": reward_style,
+        }
+
     exec_ok = bool(exec_info["task_success"])
     exec_prog = float(exec_info["final_progress"])
-    nom_ee = max(1, int(exec_info.get("nominal_ee_steps", 4)))
-    extra_ee = max(0, len(batch.steps) - nom_ee)
-    efficiency = max(0.65, 1.0 - 0.04 * extra_ee)
+    approach_prog = float((exec_info.get("extra") or {}).get("approach_progress", 0.0))
 
-    base_task = (1.0 * efficiency) if exec_ok else (0.45 * exec_prog)
-    if exec_info.get("any_collision"):
-        base_task = max(0.0, base_task - 0.25)
-    r_task = round(min(1.0, max(0.0, base_task)), 4)
-
-    # Pure outcome RLVR (`free_cot` / Direct RL, or `auto` when no `<sim>` probes were emitted)
+    # Pure outcome RLVR (`free_cot` / Direct RL, or `auto` when no `<sim>` probes were emitted):
+    # strictly task-agnostic step budget (`<= 16` steps -> 1.0) with ZERO privileged `nominal_ee_steps` dependency!
     if reward_style == "outcome_only" or (reward_style == "auto" and not probes):
+        direct_eff = 1.0 if len(batch.steps) <= 16 else max(0.72, 1.0 - 0.04 * (len(batch.steps) - 16))
+        direct_base = (1.0 * direct_eff) if exec_ok else (0.45 * exec_prog + 0.08 * approach_prog * (1.0 - exec_prog))
+        if exec_info.get("any_collision"):
+            direct_base = max(0.0, direct_base - 0.25)
+        r_task_direct = round(min(1.0, max(0.0, direct_base)), 4)
         return {
-            "reward": round(r_task, 6),
+            "reward": round(r_task_direct, 6),
             "tier": "task_succeeded" if exec_ok else "partial_execution",
             "parse_error": None,
             "carriage_in_bounds": True,
             "r_world": 0.0,
-            "r_task": r_task,
+            "r_task": r_task_direct,
             "r_bridge": 1.0 if exec_ok else 0.0,
             "hallucinated_steps": 0,
             "task_success": exec_ok,
@@ -421,6 +589,16 @@ def compute_response_scores(
             "any_collision": bool(exec_info.get("any_collision")),
             "reward_style": "outcome_only",
         }
+
+    nom_ee_raw = exec_info.get("nominal_ee_steps")
+    nom_ee = max(1, int(nom_ee_raw)) if nom_ee_raw is not None else 16
+    extra_ee = max(0, len(batch.steps) - nom_ee)
+    efficiency = max(0.65, 1.0 - 0.04 * extra_ee)
+
+    base_task = (1.0 * efficiency) if exec_ok else (0.45 * exec_prog + 0.08 * approach_prog * (1.0 - exec_prog))
+    if exec_info.get("any_collision"):
+        base_task = max(0.0, base_task - 0.25)
+    r_task = round(min(1.0, max(0.0, base_task)), 4)
 
     # `world_and_outcome` with `<sim>` probes (or smooth 0-world fallback if probes missing)
     probe_results = sim_out.get("probe_results") or []
@@ -448,11 +626,49 @@ def compute_response_scores(
         p_scores.append(sc)
         if hal:
             hallucinated += 1
-    r_world = round(sum(p_scores) / len(p_scores), 4)
+    mean_probe_score = sum(p_scores) / len(p_scores)
 
-    committed = [sp for sp in probes if sp.verdict == "commit"]
-    first_sk = committed[0].skill if committed else probes[0].skill
-    r_bridge = _score_skill_action_bridge(first_sk, batch, init_arms)
+    valid_commits = [
+        sp
+        for sp, t_res in zip(probes, probe_results)
+        if sp.verdict == "commit"
+        and sp.pred_outcome == "progressed"
+        and sp.pred_failure is None
+        and str(t_res.get("true_outcome")) == "progressed"
+    ]
+    has_motion = any(c.kind != "wait" for st in batch.steps for cmds in st.values() for c in cmds)
+
+    if not valid_commits or not has_motion or (not exec_ok and exec_prog <= 0.0):
+        # Reject-only probes, invalid failure-commits, or zero-progress micro-motions cannot harvest process reward!
+        r_world = round(min(0.12, 0.12 * mean_probe_score), 4)
+        r_bridge = 0.0
+    else:
+        probe_chain_ok = bool(sim_out.get("probe_chain_goal_ok", True))
+        probe_chain_prog = float(sim_out.get("probe_chain_progress", 1.0))
+        first_sk = valid_commits[0].skill
+        base_bridge = _score_skill_action_bridge(first_sk, batch, init_arms)
+        try:
+            committed_chain_len = len(
+                compile_skill_chain_to_ee_delta_payload(
+                    [sp.skill for sp in valid_commits],
+                    init_arms,
+                    position_unit=batch.position_unit,
+                )["steps"]
+            )
+        except Exception:
+            committed_chain_len = len(batch.steps)
+
+        if not probe_chain_ok:
+            # Incomplete 1-stage `<sim>` probe chain on a multi-stage task cannot claim full world or bridge credit!
+            r_world = round(min(mean_probe_score, 0.15 * max(0.0, min(1.0, probe_chain_prog))), 4)
+            r_bridge = 0.0 if (exec_ok or len(batch.steps) > committed_chain_len + 2) else round(base_bridge * 0.25, 4)
+        else:
+            r_world = round(mean_probe_score, 4)
+            if len(batch.steps) > committed_chain_len + 2 and committed_chain_len > 0:
+                horizon_match = max(0.25, committed_chain_len / float(len(batch.steps)))
+            else:
+                horizon_match = 1.0
+            r_bridge = round(base_bridge * horizon_match, 4)
 
     total = world_weight * r_world + task_weight * r_task + bridge_weight * r_bridge
     reward = round(min(1.0, max(0.0, total)), 6)
@@ -479,19 +695,52 @@ def score_causal_trace(
     position_unit: str = "cm",
     reward_style: str = "auto",
     require_reasoning: bool = True,
+    think_mode: str | ThinkMode | None = None,
     world_weight: float = 0.45,
     task_weight: float = 0.45,
     bridge_weight: float = 0.10,
 ) -> dict[str, Any]:
     """Score FAST, Free-CoT (`outcome_only`), inline `<sim>` CoT, or JSON `CausalTrace` responses in `[-0.50, +1.00]`."""
     proto = FineARTEeDeltaProtocol(position_unit=position_unit)
+    resolved_mode: ThinkMode | None = None
+    if think_mode is not None:
+        resolved_mode = think_mode if isinstance(think_mode, ThinkMode) else ThinkMode(str(think_mode))
+    elif not require_reasoning and reward_style == "outcome_only":
+        resolved_mode = None
+
     try:
-        parsed: ParsedCausalResponse = parse_causal_response(
-            raw_response,
-            protocol=proto,
-            require_trace=False,
-            require_reasoning=require_reasoning,
-        )
+        if resolved_mode is not None:
+            action = proto.parse_response(raw_response, think_mode=resolved_mode)
+            if resolved_mode in {ThinkMode.FAST, ThinkMode.SLOW_FREE} or reward_style == "outcome_only":
+                parsed = ParsedCausalResponse(
+                    trace=None,
+                    action=action,
+                    sim_probes=(),
+                    reasoning=action.reasoning.strip(),
+                )
+            else:
+                parsed = parse_causal_response(
+                    raw_response,
+                    protocol=proto,
+                    require_trace=False,
+                    require_reasoning=require_reasoning,
+                )
+        elif reward_style == "outcome_only":
+            p_mode = ThinkMode.SLOW_FREE if require_reasoning else ThinkMode.SLOW_SHORT
+            action = proto.parse_response(raw_response, think_mode=p_mode)
+            parsed = ParsedCausalResponse(
+                trace=None,
+                action=action,
+                sim_probes=(),
+                reasoning=action.reasoning.strip(),
+            )
+        else:
+            parsed = parse_causal_response(
+                raw_response,
+                protocol=proto,
+                require_trace=False,
+                require_reasoning=require_reasoning,
+            )
     except ParseError as exc:
         p_fmt = partial_format_score(raw_response)
         partial_ratio = max(0.0, min(1.0, float(p_fmt) / 0.85))
@@ -507,33 +756,25 @@ def score_causal_trace(
             "final_progress": 0.0,
         }
 
-    scenario_name, seed = _extract_scenario_and_seed(task_or_row)
-    if parsed.trace is not None and reward_style != "outcome_only":
-        trace_sim_out = _eval_trace_threadsafe(scenario_name, parsed.trace.to_dict(), seed)
-        return compute_causal_scores(
-            parsed.trace,
-            parsed.action,
-            trace_sim_out,
-            world_weight=world_weight,
-            task_weight=task_weight,
-            bridge_weight=bridge_weight,
-        )
-
+    scenario_name, seed, overrides = _extract_task_eval_params(task_or_row)
     act_dict = parsed.action.to_dict()
     act_dict["__kind__"] = "ActionBatch"
     act_dict["raw_text"] = parsed.action.raw_text
+    probes_payload = [] if reward_style == "outcome_only" else [p.to_dict() for p in parsed.sim_probes]
+    trace_payload = None if (parsed.trace is None or reward_style == "outcome_only") else parsed.trace.to_dict()
     sim_out = _eval_response_threadsafe(
         scenario_name,
         act_dict,
         seed,
-        [p.to_dict() for p in parsed.sim_probes],
-        None,
+        probes_payload,
+        trace_payload,
+        **overrides,
     )
     return compute_response_scores(
         batch=parsed.action,
         sim_out=sim_out,
-        probes=parsed.sim_probes,
-        trace=None,
+        probes=() if reward_style == "outcome_only" else parsed.sim_probes,
+        trace=None if reward_style == "outcome_only" else parsed.trace,
         reward_style=reward_style,
         world_weight=world_weight,
         task_weight=task_weight,
@@ -548,6 +789,7 @@ def score_causal_trace_group(
     position_unit: str = "cm",
     reward_style: str = "auto",
     require_reasoning: bool = True,
+    think_mode: str | ThinkMode | None = None,
     eps: float = 1e-6,
 ) -> dict[str, Any]:
     """Score a GRPO completion group on `(I_0, G)` and compute normalized intra-group advantages."""
@@ -558,6 +800,7 @@ def score_causal_trace_group(
             position_unit=position_unit,
             reward_style=reward_style,
             require_reasoning=require_reasoning,
+            think_mode=think_mode,
         )
         for r in responses
     ]

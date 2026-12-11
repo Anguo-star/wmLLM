@@ -35,7 +35,7 @@ swift:
   per_device_train_batch_size: 1
   gradient_accumulation_steps: 4
   num_generations: 4
-  max_completion_length: 1024
+  max_completion_length: 2048
   temperature: 1.0
   beta: 0.01
   logging_interval: 1

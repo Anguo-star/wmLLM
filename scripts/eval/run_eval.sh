@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Unified standalone evaluation launcher for wmLLM.
 # Supports three execution modes:
-#   1. Auto-serve local checkpoint via temporary SGLang (--MODEL_DIR=/path/to/model)
+#   1. Auto-serve local checkpoint via temporary SGLang or vLLM (--MODEL_DIR=/path/to/model)
 #   2. Connect to an existing vLLM/SGLang/OpenAI endpoint (--BASE_URL=http://.../v1)
 #   3. Pure-CPU deterministic baseline / self-test (--POLICY=oracle|all_wait)
 set -euo pipefail
@@ -24,7 +24,7 @@ fail() {
 usage() {
     cat <<'HELP'
 Usage:
-  # 1. One-command local model/checkpoint evaluation (auto-starts & cleans up SGLang):
+  # 1. One-command local model/checkpoint evaluation (starts and stops the selected backend):
   bash scripts/eval/run_eval.sh \
     --MODEL_DIR=/path/to/Qwen3.5-9B \
     --MANIFEST=/path/to/val.jsonl \
@@ -41,16 +41,20 @@ Usage:
 
 Options:
   --SUITE=fineart-offline   Evaluation suite name (default: fineart-offline).
-  --MANIFEST=PATH           TaskSpec JSONL manifest path (required).
+  --MANIFEST=PATH           TaskSpec JSONL for action evaluation.
+  --SUITE=vqa-benchmarks    Run VQA tasks via the selected backend or an existing endpoint. Requires --OUT_DIR.
+                            WM_BENCHMARK_PYTHON selects the lmms-eval interpreter.
   --OUT_DIR=PATH            Directory for predictions.jsonl / summary.json / badcases.html.
-  --MODEL_DIR=PATH          Local HuggingFace model or SFT/RL checkpoint to auto-serve with SGLang.
-  --BASE_URL=URL            Existing OpenAI-compatible /v1 endpoint (skips local SGLang startup).
+  --MODEL_DIR=PATH          Local HuggingFace model or SFT/RL checkpoint to auto-serve.
+  --BASE_URL=URL            Existing OpenAI-compatible /v1 endpoint (skips local server startup).
   --MODEL=NAME              Model identifier sent in API requests (default: basename of MODEL_DIR).
   --POLICY=openai|all_wait|oracle
-  --GPU=auto|ID[,ID...]     GPU selection for auto-served SGLang (default: auto picks idle GPU).
+  --GPU=auto|ID[,ID...]     GPU selection for a local server (default: auto picks idle GPU).
   --TP=N                    Tensor parallel size when auto-serving (default: 1).
-  --PORT=PORT               Local port for temporary SGLang server (default: 30189).
-  --MEM_FRACTION=FLOAT      SGLang --mem-fraction-static (default: 0.50).
+  --PORT=PORT               Local port for temporary inference server (default: 30189).
+  --MEM_FRACTION=FLOAT      Set the selected engine memory fraction (default: engine default).
+  --BACKEND=sglang|vllm     Inference server for local checkpoints (default: sglang).
+  --SERVER_ARG=VALUE        Append one backend CLI argument; repeat for each token.
   --CONCURRENCY=N           Parallel evaluation worker threads (default: 8).
   --THINK_MODE=fast|slow_short|slow_free|slow
   --POSITION_UNIT=cm|mm
@@ -62,12 +66,13 @@ cleanup() {
     local rc=$?
     trap - EXIT INT TERM HUP
     set +e
-    if [[ -n "$SERVER_PID" ]] && kill -0 "$SERVER_PID" 2>/dev/null; then
-        log "Shutting down temporary SGLang server (PID=$SERVER_PID)..."
-        kill -TERM -"$SERVER_PID" 2>/dev/null || kill -TERM "$SERVER_PID" 2>/dev/null || true
+    if [[ -n "$SERVER_PID" ]] && kill -0 -- "-$SERVER_PID" 2>/dev/null; then
+        log "Shutting down temporary inference server (PID=$SERVER_PID)..."
+        kill -TERM -- "-$SERVER_PID" 2>/dev/null
         sleep 2
-        kill -KILL -"$SERVER_PID" 2>/dev/null || kill -KILL "$SERVER_PID" 2>/dev/null || true
+        kill -KILL -- "-$SERVER_PID" 2>/dev/null
     fi
+    if [[ -n "$SERVER_PID" ]]; then wait "$SERVER_PID" 2>/dev/null; fi
     exit "$rc"
 }
 
@@ -76,7 +81,7 @@ select_idle_gpus() {
     command -v nvidia-smi >/dev/null 2>&1 || fail "nvidia-smi not found; specify --GPU explicitly or use --BASE_URL"
     python3 - "$count" <<'PY'
 import subprocess, sys
-need = int(sys.argv[1])
+count = sys.argv[1]
 out = subprocess.check_output(
     ["nvidia-smi", "--query-gpu=index,memory.free,utilization.gpu", "--format=csv,noheader,nounits"],
     text=True,
@@ -86,7 +91,8 @@ for line in out.strip().splitlines():
     idx_s, free_s, util_s = [p.strip() for p in line.split(",")]
     rows.append((int(free_s), -int(util_s), int(idx_s)))
 rows.sort(reverse=True)
-if len(rows) < need:
+need = len(rows) if count == "all" else int(count)
+if not rows or len(rows) < need:
     raise SystemExit(f"Requested {need} GPUs, only {len(rows)} visible")
 picked = [str(r[2]) for r in rows[:need]]
 print(",".join(picked))
@@ -94,17 +100,22 @@ PY
 }
 
 main() {
-    local suite="fineart-offline"
+    local suite="fineart-offline" backend="sglang" listen_host=127.0.0.1 ready_file="" router_config=""
     local manifest="" out_dir="" model_dir="" base_url="" model_name=""
-    local policy="openai" gpu="auto" tp=1 port=30189 mem_fraction="0.50"
+    local policy="openai" gpu="auto" tp="" port=30189 mem_fraction=""
     local concurrency=8 think_mode="fast" position_unit="cm" dry_run=0
     local startup_timeout="${WM_SGLANG_START_TIMEOUT:-600}"
-    local -a extra_args=()
+    local -a extra_args=() server_options=()
 
     while (( $# )); do
         case "$1" in
             -h|--help) usage; return 0 ;;
             --dry-run) dry_run=1 ;;
+            --LISTEN_HOST=*) listen_host="${1#*=}" ;;
+            --READY_FILE=*) ready_file="${1#*=}" ;;
+            --ROUTER_CONFIG=*) router_config="${1#*=}" ;;
+            --BACKEND=*|--backend=*) backend="${1#*=}" ;;
+            --SERVER_ARG=*) server_options+=("${1#*=}") ;;
             --SUITE=*|--suite=*) suite="${1#*=}" ;;
             --MANIFEST=*|--manifest=*) manifest="${1#*=}" ;;
             --OUT_DIR=*|--out_dir=*|--out-dir=*) out_dir="${1#*=}" ;;
@@ -125,28 +136,48 @@ main() {
         shift
     done
 
-    [[ -n "$manifest" ]] || fail "--MANIFEST is required (see --help)"
+    # Health checks and the scorer must follow explicit native endpoint settings.
+    local option key value i typed_bool=0
+    for ((i=0; i<${#server_options[@]}; i++)); do
+        option=${server_options[i]}
+        if [[ "$option" == --*=true || "$option" == --*=false ]]; then typed_bool=1; fi
+        key=${option%%=*}
+        if [[ $option == *=* ]]; then value=${option#*=}; else value=${server_options[i+1]:-}; fi
+        case "$key" in
+            --host) listen_host=$value ;;
+            --port) port=$value ;;
+            --served-model-name) model_name=$value ;;
+        esac
+    done
+    local connect_host=$listen_host
+    if [[ $connect_host == 0.0.0.0 ]]; then connect_host=127.0.0.1; fi
+    if [[ "$suite" != vqa-benchmarks && -z "$manifest" ]]; then fail "--MANIFEST is required (see --help)"; fi
 
     local auto_serve=0
     if [[ "$policy" == "openai" && -z "$base_url" ]]; then
         [[ -n "$model_dir" ]] || fail "Specify either --MODEL_DIR (auto-serve), --BASE_URL (existing server), or --POLICY=oracle|all_wait"
         auto_serve=1
-        base_url="http://127.0.0.1:${port}/v1"
+        base_url="http://${connect_host}:${port}/v1"
         if [[ -z "$model_name" ]]; then
             model_name=$(basename -- "$model_dir")
         fi
     fi
     model_name="${model_name:-Qwen3.5-9B}"
 
-    local -a eval_args=(
-        -m wmllm.eval "$suite"
-        --manifest "$manifest"
-        --policy "$policy"
-        --model "$model_name"
-        --think-mode "$think_mode"
-        --position-unit "$position_unit"
-        --concurrency "$concurrency"
-    )
+    local -a eval_args=(-m wmllm.eval "$suite" --model "$model_name" --concurrency "$concurrency")
+    local vqa_python=""
+    local -a score_env=()
+    if [[ "$suite" == vqa-benchmarks ]]; then
+        [[ "$policy" == openai && -n "$out_dir" ]] || fail "vqa-benchmarks requires an endpoint or model and --OUT_DIR"
+        local shared_root="${WM_AG_DATA:-$WM_ROOT/../..}"
+        local runtime="${RUNTIME_DIR:-${WM_RUNTIME:-$shared_root/wm_runtime}}"
+        vqa_python="${WM_BENCHMARK_PYTHON:-$runtime/envs/vqa-eval-py312/bin/python}"
+        # The CPU scorer ships its own torch libraries. The serving process uses CUDA.
+        score_env=(env -u LD_LIBRARY_PATH -u PYTHONHOME "PYTHONPATH=$WM_ROOT" PYTHONNOUSERSITE=1 SETUPTOOLS_USE_DISTUTILS=local)
+        eval_args+=(--data-dir "${WM_VQA_DATA_DIR:-${DATA_DIR:-$shared_root/data}/vqa_benchmarks}")
+    else
+        eval_args+=(--manifest "$manifest" --policy "$policy" --think-mode "$think_mode" --position-unit "$position_unit")
+    fi
     if [[ -n "$out_dir" ]]; then
         eval_args+=(--out-dir "$out_dir")
     fi
@@ -161,42 +192,70 @@ main() {
         if [[ -n "${WM_VENV:-}" && -x "${WM_VENV}/bin/python" ]]; then
             py_bin="${WM_VENV}/bin/python"
         fi
+        if [[ -n "$vqa_python" ]]; then py_bin="$vqa_python"; fi
         if (( dry_run == 1 )); then
             log "Dry-run eval command: $py_bin ${eval_args[*]}"
             return 0
         fi
-        exec "$py_bin" "${eval_args[@]}"
+        exec "${score_env[@]}" "$py_bin" "${eval_args[@]}"
     fi
 
     local resolved_gpus="$gpu"
     if [[ "$resolved_gpus" == "auto" ]]; then
-        if (( dry_run == 1 )); then
+        if [[ -n ${CUDA_VISIBLE_DEVICES:-} ]]; then
+            resolved_gpus=$CUDA_VISIBLE_DEVICES
+        elif (( dry_run == 1 )); then
             resolved_gpus="0"
         else
-            resolved_gpus=$(select_idle_gpus "$tp")
+            local gpu_count=${tp:-1}
+            # A native backend can combine TP, PP and DP. Let it choose the
+            # count from devices ordered by available memory when no mask is set.
+            if (( ${#server_options[@]} )); then gpu_count=all; fi
+            resolved_gpus=$(select_idle_gpus "$gpu_count")
         fi
     fi
 
-    local -a sglang_args=(
-        -u -m sglang.launch_server
-        --model-path "$model_dir"
-        --served-model-name "$model_name"
-        --host 127.0.0.1
-        --port "$port"
-        --tp-size "$tp"
-        --mem-fraction-static "$mem_fraction"
-        --disable-cuda-graph
-        --trust-remote-code
-    )
+    local -a server_args
+    case "$backend" in
+        sglang)
+            server_args=(-u -m sglang.launch_server --model-path "$model_dir")
+            if [[ -n "$tp" ]]; then server_args+=(--tp-size "$tp"); fi
+            if [[ -n "$mem_fraction" ]]; then server_args+=(--mem-fraction-static "$mem_fraction"); fi ;;
+        vllm)
+            server_args=(-u -m vllm.entrypoints.openai.api_server --model "$model_dir")
+            if [[ -n "$tp" ]]; then server_args+=(--tensor-parallel-size "$tp"); fi
+            if [[ -n "$mem_fraction" ]]; then server_args+=(--gpu-memory-utilization "$mem_fraction"); fi ;;
+        *) fail "Unknown evaluation backend: $backend" ;;
+    esac
+    server_args+=(--served-model-name "$model_name" --host "$listen_host" --port "$port" "${server_options[@]}")
 
+    if (( typed_bool )) || [[ -n ${WM_EVAL_CONTROL_TOKEN:-} ]]; then
+        server_args=(-u -m wmllm.eval.serving "${server_args[@]:2}")
+    fi
+    local health_path=/health
+    if [[ -n "$router_config" ]]; then
+        server_args=(-u -c 'from litellm import run_server; run_server()' --config "$router_config" --host 127.0.0.1 --port "$port")
+        health_path=/v1/models
+        backend=router
+        export LITELLM_LOCAL_MODEL_COST_MAP=True LITELLM_TELEMETRY=False
+        unset ALL_PROXY all_proxy HTTPS_PROXY https_proxy HTTP_PROXY http_proxy
+    fi
     if (( dry_run == 1 )); then
-        log "Dry-run SGLang server (CUDA_VISIBLE_DEVICES=$resolved_gpus): python ${sglang_args[*]}"
+        log "Dry-run $backend server (CUDA_VISIBLE_DEVICES=$resolved_gpus): python ${server_args[*]}"
         log "Dry-run eval command: python ${eval_args[*]}"
         return 0
     fi
 
     [[ -d "$model_dir" ]] || fail "MODEL_DIR does not exist: $model_dir"
     export WM_RUNTIME_PROFILE="${WM_RUNTIME_PROFILE:-areal}"
+    if [[ $backend == vllm ]]; then
+        local shared_runtime=${RUNTIME_DIR:-${WM_RUNTIME:-${WM_AG_DATA:-$WM_ROOT/../..}/wm_runtime}}
+        local server_python=${WM_EVAL_SERVER_PYTHON:-$shared_runtime/envs/vllm-py312/bin/python}
+        [[ -x "$server_python" ]] || fail "Missing vLLM interpreter: $server_python"
+        export WM_VENV="$(cd -- "$(dirname -- "$server_python")/.." && pwd -P)"
+    elif [[ $backend == sglang && -n ${WM_EVAL_SERVER_PYTHON:-} ]]; then
+        export WM_VENV="$(cd -- "$(dirname -- "$WM_EVAL_SERVER_PYTHON")/.." && pwd -P)"
+    fi
     source "$WM_ROOT/scripts/env/wm_env.sh"
     wm_stage_areal_local
     wm_set_cuda_library_path
@@ -205,26 +264,34 @@ main() {
     export TRANSFORMERS_OFFLINE="${TRANSFORMERS_OFFLINE:-1}"
     export PYTHONPATH="$WM_ROOT${PYTHONPATH:+:$PYTHONPATH}"
 
-    local server_log="${TMPDIR:-/tmp}/wmllm_eval_sglang_${port}.log"
+    local eval_python="$WM_VENV/bin/python"
+    if [[ "$suite" == vqa-benchmarks ]]; then
+        eval_python="$vqa_python"
+        [[ -x "$eval_python" ]] || fail "Missing VQA interpreter: $eval_python (see scripts/env/setup_vqa_eval_env.sh)"
+    fi
+    local server_log="${TMPDIR:-/tmp}/wmllm_eval_${backend}_${port}.log"
     rm -f -- "$server_log"
-    trap cleanup EXIT INT TERM HUP
+    trap cleanup EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    trap 'exit 129' HUP
 
-    log "Starting temporary SGLang on GPU(s)=$resolved_gpus port=$port model=$model_dir (log: $server_log)"
-    setsid env CUDA_VISIBLE_DEVICES="$resolved_gpus" no_proxy=127.0.0.1,localhost \
-        "$WM_VENV/bin/python" "${sglang_args[@]}" >"$server_log" 2>&1 &
+    log "Starting temporary $backend on GPU(s)=$resolved_gpus port=$port model=$model_dir (log: $server_log)"
+    (umask 077; exec setsid env CUDA_VISIBLE_DEVICES="$resolved_gpus" no_proxy=127.0.0.1,localhost \
+        "$WM_VENV/bin/python" "${server_args[@]}" >"$server_log" 2>&1) &
     SERVER_PID=$!
 
     local elapsed=0
     local ready=0
     while (( elapsed < startup_timeout )); do
         if ! kill -0 "$SERVER_PID" 2>/dev/null; then
-            log "SGLang exited prematurely. Last 50 log lines:"
+            log "$backend exited prematurely. Last 50 log lines:"
             tail -n 50 "$server_log" >&2 || true
-            fail "SGLang server startup failed"
+            fail "$backend server startup failed"
         fi
-        if curl -sf --noproxy "*" "http://127.0.0.1:${port}/health" >/dev/null 2>&1; then
+        if curl -sf --noproxy "*" "http://${connect_host}:${port}${health_path}" >/dev/null 2>&1; then
             ready=1
-            log "SGLang ready after ${elapsed}s."
+            log "$backend ready after ${elapsed}s."
             break
         fi
         sleep 2
@@ -232,12 +299,18 @@ main() {
     done
 
     if (( ready == 0 )); then
-        log "Timed out after ${startup_timeout}s waiting for SGLang. Last 50 log lines:"
+        log "Timed out after ${startup_timeout}s waiting for $backend. Last 50 log lines:"
         tail -n 50 "$server_log" >&2 || true
-        fail "SGLang health check timed out"
+        fail "$backend health check timed out"
     fi
 
-    "$WM_VENV/bin/python" "${eval_args[@]}"
+    if [[ -n "$ready_file" ]]; then
+        printf '%s\n' "$base_url" "$model_name" > "$ready_file.tmp"
+        mv -- "$ready_file.tmp" "$ready_file"
+        wait "$SERVER_PID"
+        return
+    fi
+    "${score_env[@]}" "$eval_python" "${eval_args[@]}"
 }
 
 main "$@"

@@ -146,11 +146,12 @@ def evaluate_vqa_guard(
     if out_dir is not None:
         dst = Path(out_dir).resolve()
         dst.mkdir(parents=True, exist_ok=True)
-        (dst / "summary.json").write_text(json.dumps(summary, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-        (dst / "predictions.jsonl").write_text(
-            "\n".join(json.dumps(r, ensure_ascii=False) for r in records) + "\n",
-            encoding="utf-8",
-        )
+        summary_txt = json.dumps(summary, indent=2, ensure_ascii=False) + "\n"
+        preds_txt = "\n".join(json.dumps(r, ensure_ascii=False) for r in records) + "\n"
+        (dst / "summary.json").write_text(summary_txt, encoding="utf-8")
+        (dst / "vqa_guard_summary.json").write_text(summary_txt, encoding="utf-8")
+        (dst / "predictions.jsonl").write_text(preds_txt, encoding="utf-8")
+        (dst / "vqa_guard_predictions.jsonl").write_text(preds_txt, encoding="utf-8")
     return summary
 
 
@@ -159,7 +160,7 @@ def main(argv: list[str] | None = None, *, prog: str | None = None) -> int:
     ap.add_argument("--dataset", type=Path, required=True, help="Multimodal VQA JSONL file")
     ap.add_argument("--policy", default="oracle", help="oracle | empty | openai")
     ap.add_argument("--base-url", default=None)
-    ap.add_argument("--model", default="Qwen3.5-9B")
+    ap.add_argument("--model", "--model-name", dest="model", default="Qwen3.5-9B")
     ap.add_argument("--api-key", default="EMPTY")
     ap.add_argument("--limit", type=int, default=None)
     ap.add_argument("--out-dir", type=Path, default=None)

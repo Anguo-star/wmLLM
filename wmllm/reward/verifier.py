@@ -334,15 +334,20 @@ class BimanualCausalTraceVerifier:
                 reason="task_completed" if succeeded else f"progress={prog:.3f}",
             )
 
-        if not bool(causal_eval.get("carriage_in_bounds", True)):
+        if not bool(causal_eval.get("carriage_in_bounds", True)) or causal_eval.get("execution_error") is not None:
             delta = 0.0 - self._last_progress
             self._last_progress = 0.0
+            reason = (
+                "carriage_out_of_bounds"
+                if not bool(causal_eval.get("carriage_in_bounds", True))
+                else "controller_execution_error"
+            )
             return VerifyResult(
                 progress=0.0,
                 progress_delta=round(delta, 6),
                 terminal_success=False,
                 stage_scores={"safety": 0.0},
-                reason="carriage_out_of_bounds",
+                reason=reason,
             )
 
         reward = _clamp01(float(causal_eval.get("reward", 0.0)))

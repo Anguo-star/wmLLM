@@ -966,15 +966,15 @@ def evaluate_fineart_offline(
     if out_dir is not None:
         out_root = Path(out_dir)
         out_root.mkdir(parents=True, exist_ok=True)
-        predictions_path = out_root / "predictions.jsonl"
-        with predictions_path.open("w", encoding="utf-8") as writer:
-            for rec in records:
-                writer.write(json.dumps(rec, ensure_ascii=False) + "\n")
+        for pred_fname in ("predictions.jsonl", "fineart_offline_predictions.jsonl"):
+            predictions_path = out_root / pred_fname
+            with predictions_path.open("w", encoding="utf-8") as writer:
+                for rec in records:
+                    writer.write(json.dumps(rec, ensure_ascii=False) + "\n")
 
-        summary_path = out_root / "summary.json"
-        summary_path.write_text(
-            json.dumps(summary, indent=2, ensure_ascii=False), encoding="utf-8"
-        )
+        summary_txt = json.dumps(summary, indent=2, ensure_ascii=False) + "\n"
+        (out_root / "summary.json").write_text(summary_txt, encoding="utf-8")
+        (out_root / "fineart_offline_summary.json").write_text(summary_txt, encoding="utf-8")
 
         html_path = out_root / "badcases.html"
         html_path.write_text(
@@ -1008,7 +1008,7 @@ def build_arg_parser(prog: str | None = None) -> argparse.ArgumentParser:
         default=None,
         help="OpenAI-compatible server base URL (e.g. http://127.0.0.1:30000/v1). Omit when --policy=all_wait|oracle.",
     )
-    parser.add_argument("--model", default="Qwen3.5-9B", help="Served model identifier.")
+    parser.add_argument("--model", "--model-name", dest="model", default="Qwen3.5-9B", help="Served model identifier.")
     parser.add_argument("--api-key", default="EMPTY")
     parser.add_argument(
         "--policy",

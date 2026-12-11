@@ -1,0 +1,115 @@
+# Qwen3.5-9B 全参 SFT，Swift / PyTorch FSDP2。
+ENV:
+  TRAIN_BACKEND: swift
+  WM_SWIFT_PROFILE: fp8  # 使用带 Hopper 算子的离线环境。训练精度由下一行指定。
+  TRAIN_PRECISION: bf16
+  HF_DATASETS_CACHE: ${DATA_DIR}/processed/llm_wm/sft_arrow/hf_cache
+
+loss:
+  - type: num_loss
+    weight: 0.3
+
+model: ${MODELS_DIR}/Qwen/Qwen3.5-9B
+output_dir: ${RUNTIME_DIR}/outputs/qwen3_5_9b_fsdp2_bf16_fineart_honey_vqa_num_loss
+
+dataset_shuffle: false  # FineART 按任务分层、Honey 全局打乱，再按权重混合
+streaming: true  # 训练时按需读取数据
+strict: true  # FineART 编码错误直接报告；Honey 超长对话按原策略跳过
+datasets:
+  train:
+    - name: fineart_fast
+      split: train
+      path: ${DATA_DIR}/processed/llm_wm/fineart_fast
+      weight: 0.8
+      options:
+        position_unit: cm
+        allow_null_progress: true
+        task_stratified: true
+        external_view_dropout: 0.5  # 高、低视角独立丢弃，保留双腕
+    - name: honey_vqa
+      split: train
+      path: ${DATA_DIR}/HoneyDataV2/Honey-Data-V2
+      weight: 0.2
+      options:
+        global_shuffle: true
+  validation:
+    - name: fineart_fast
+      split: validation
+      path: ${DATA_DIR}/processed/llm_wm/fineart_fast/test/validation.jsonl
+      samples: 1920
+      options:
+        position_unit: cm
+        allow_null_progress: true
+
+stopping_strategy: first_exhausted
+
+# FSDP2 原生配置
+fsdp:
+  fsdp_version: 2
+  # 默认按 Transformer 层分片。按参数量分片可选 SIZE_BASED_WRAP，并设置 min_num_params 为正整数。
+  auto_wrap_policy: TRANSFORMER_BASED_WRAP
+  reshard_after_forward: true  # 前向后重新分片以节省显存。false 保留完整参数至反向，减少通信。
+  activation_checkpointing: true  # 反向时重算激活以节省显存。显存充足时可关闭。
+  cpu_offload: false  # 开启可将参数、梯度和优化器状态卸载到 CPU，节省显存并增加主机传输开销。
+  cpu_ram_efficient_loading: true  # true 仅 rank 0 加载完整权重。false 各 rank 分别加载，需更多主机内存。
+  state_dict_type: SHARDED_STATE_DICT  # 各卡保存分片。FULL_STATE_DICT 汇总完整权重，需更多主机内存。
+  
+gradient_checkpointing: false  # 激活重算统一由上面的 activation_checkpointing 控制。
+tuner_type: full
+freeze_vit: false
+freeze_aligner: false
+torch_dtype: bfloat16
+bf16: true
+attn_impl: flash_attn
+enable_thinking: false
+add_non_thinking_prefix: true
+max_length: 8192
+packing: false
+padding_free: false
+sequence_parallel_size: 1  # 每组共同处理一条序列的卡数。1 表示关闭序列并行。
+
+# 启动器按作业分配的卡数和单卡 batch 自动计算梯度累积。
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+global_batch_size: 192
+max_steps: 140000
+learning_rate: 1.0e-5
+lr_scheduler_type: cosine
+warmup_steps: 100
+weight_decay: 0.1
+optim: adamw_torch_fused
+
+logging_interval: 1
+eval_strategy: steps
+eval_interval: 100
+save_strategy: steps
+save_interval: 500
+save_total_limit: 2
+dataloader_num_workers: 4
+dataset_num_proc: 4
+seed: 42
+report_to: [swanlab]
+swanlab_project: wmLLM
+swanlab_exp_name: qwen3_5_9b_fsdp2_bf16_fineart_honey_vqa_num_loss
+run_name: qwen3_5_9b_fsdp2_bf16_fineart_honey_vqa_num_loss
+
+# 生成式 VQA 评测
+evaluation:
+  enabled: true
+  before_train: true
+  reuse_service: true  # 评测后释放显存，下轮复用进程并加载当前 checkpoint。
+  interval: ${eval_interval}  # 训练步数；设为 0 时只按 before_train 控制训练前评测
+  tasks: [mmmu, erqa, cv_bench]  # CV-Bench 分别报告 2D 和 3D
+  data_dir: ${DATA_DIR}/vqa_benchmarks
+  backend: sglang
+  # ERQA 原图的视觉 token 可超过训练长度 8192，评测使用 16384。
+  backend_args:
+    sglang:
+      dtype: bfloat16  # FSDP 优化器保留 FP32 主权重，推理使用训练前向精度。
+      context_length: 16384
+    vllm:
+      gpu_memory_utilization: 0.75  # 为同卡训练状态和换权预留显存。
+      dtype: bfloat16
+      max_model_len: 16384
+      additional_config: {gdn_prefill_backend: triton}  # 当前 H800 离线环境的 GDN 内核
+  concurrency: auto  # 按推理 DP 副本总数计算；可填整数覆盖

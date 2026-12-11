@@ -9,7 +9,7 @@
 | [train/](train/) | 各阶段训练启动入口（SFT/CPT 走 `torchrun`，RL 走 CCE Ray 集群，详见 [`wmllm/trainer/README.md`](../wmllm/trainer/README.md)） | `bash scripts/train/run_sft.sh`、`bash scripts/train/run_rl.sh`（预留 `run_cpt.sh`） |
 | [eval/](eval/) | 离线定量评测启动入口（支持自动拉起并清理临时 SGLang、连接已有服务或纯 CPU Oracle 自检，详见 [`wmllm/eval/README.md`](../wmllm/eval/README.md)） | `bash scripts/eval/run_eval.sh` |
 | [run/](run/) | 具身任务闭环执行与标准 WebSocket 策略服务启动入口（详见 [`wmllm/agent/README.md`](../wmllm/agent/README.md) 与 [`wmllm/env/README.md`](../wmllm/env/README.md)） | `bash scripts/run/run_task.sh`、`bash scripts/run/serve_agent.sh` |
-| [env/](env/) | 共享环境激活、各技术栈持久化安装与 GPU/FP8 自检 | `source scripts/env/wm_env.sh`、`setup_swift_env.sh`、`setup_areal_env.sh`、`check_*.py` |
+| [env/](env/) | 共享环境激活、各技术栈版本锁定/离线持久化安装与 GPU/FP8 自检（统一安装至 `$WM_RUNTIME`） | `source scripts/env/wm_env.sh`、`setup_swift_env.sh`、`setup_areal_env.sh`、`setup_mujoco_env.sh`、`setup_robotwin_env.sh`、`check_*.py` |
 | [data/](data/) | 按 SFT 配方预处理数据、运行 FineART 批处理、下载数据与模型 | `python scripts/data/prepare_sft.py --TRAIN_CONFIG=<yaml>`、`bash scripts/data/build_fineart_fast_batch.sh`、`bash scripts/data/hf_download.sh` |
 | [reports/](reports/) | 旧版技术调研 HTML（`reports/world_model_predictor_survey.html`）的资源与容量同步脚本 | `python scripts/reports/update_capacity_assets.py`、`update_predictor_plan.py` |
 
@@ -47,7 +47,7 @@ python scripts/data/prepare_sft.py --TRAIN_CONFIG=configs/training/sft/qwen3_5_9
 | `ENV.prepared_data_dir` | 共享产物父目录，默认 `${DATA_DIR}/processed/llm_wm/sft_arrow`。训练和预处理使用同一路径。 |
 | `ENV.rebuild_dataset` | 默认 `false`，复用匹配且已完成的快照，缺失时构建。`true` 要求重建。 |
 
-条目省略 `split` 时默认读 `train`，包括 validation 段中的条目。数据集父目录按 train、validation 或 test 子目录或标准分片文件名读取。直接指定某个 split 目录、单文件或未切分目录时，读取其中全部匹配的数据文件。FineART 配方的 validation 段指定 `split: test`，从 `fineart_fast/test/` 读取留出数据。
+条目省略 `split` 时默认读 `train`，包括 validation 段中的条目。数据集父目录按 train、validation 或 test 子目录或标准分片文件名读取。直接指定某个 split 目录、单文件或未切分目录时，读取其中全部匹配的数据文件。两份 Qwen3.5-9B FineART/Honey 配方从 `fineart_fast/test/validation.jsonl` 读取固定的 1,920 条验证样本。使用 `split: test` 的配方通过 `test/index.json` 读取原有独立测试分片。
 
 每个数据源完成后打印 `Ready: train/<数据集标识>, <行数> rows`。新建快照可以在 `<prepared_data_dir>/<数据源>/<split>/<指纹>/` 下打开，目录包含 Arrow 分片和 `dataset_info.json`。随后用同一配方运行 `bash scripts/train/run_sft.sh --TRAIN_CONFIG=<配方路径>`。
 

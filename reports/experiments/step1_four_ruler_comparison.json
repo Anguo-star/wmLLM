@@ -1,0 +1,72 @@
+{
+  "suite": "compare",
+  "baseline": "Blind-Baseline",
+  "runs": [
+    {
+      "label": "Blind-Baseline",
+      "summary_files": [
+        "/root/.gemini/antigravity-cli/brain/c9035c9e-d6dc-45cf-b00f-7a4f7e6dabd3/scratch/b2_eval_verification/eval_all_wait_4rulers/bimanual_benchmark/bimanual_benchmark_summary.json",
+        "/root/.gemini/antigravity-cli/brain/c9035c9e-d6dc-45cf-b00f-7a4f7e6dabd3/scratch/b2_eval_verification/eval_all_wait_4rulers/bimanual_benchmark_summary.json",
+        "/root/.gemini/antigravity-cli/brain/c9035c9e-d6dc-45cf-b00f-7a4f7e6dabd3/scratch/b2_eval_verification/eval_all_wait_4rulers/fineart_offline_summary.json",
+        "/root/.gemini/antigravity-cli/brain/c9035c9e-d6dc-45cf-b00f-7a4f7e6dabd3/scratch/b2_eval_verification/eval_all_wait_4rulers/sim_closed_loop_summary.json",
+        "/root/.gemini/antigravity-cli/brain/c9035c9e-d6dc-45cf-b00f-7a4f7e6dabd3/scratch/b2_eval_verification/eval_all_wait_4rulers/state_predict/state_predict_summary.json",
+        "/root/.gemini/antigravity-cli/brain/c9035c9e-d6dc-45cf-b00f-7a4f7e6dabd3/scratch/b2_eval_verification/eval_all_wait_4rulers/state_predict_summary.json",
+        "/root/.gemini/antigravity-cli/brain/c9035c9e-d6dc-45cf-b00f-7a4f7e6dabd3/scratch/b2_eval_verification/eval_all_wait_4rulers/vqa_guard_summary.json",
+        "/root/.gemini/antigravity-cli/brain/c9035c9e-d6dc-45cf-b00f-7a4f7e6dabd3/scratch/b2_eval_verification/eval_all_wait_4rulers/bimanual_benchmark/summary.json",
+        "/root/.gemini/antigravity-cli/brain/c9035c9e-d6dc-45cf-b00f-7a4f7e6dabd3/scratch/b2_eval_verification/eval_all_wait_4rulers/state_predict/summary.json",
+        "/root/.gemini/antigravity-cli/brain/c9035c9e-d6dc-45cf-b00f-7a4f7e6dabd3/scratch/b2_eval_verification/eval_all_wait_4rulers/summary.json"
+      ],
+      "metrics": {
+        "fineart_ade_mm": 1.942,
+        "fineart_rot_deg": 1.1387,
+        "fineart_grip_f1": 0.311111,
+        "predict_contrast_acc": 0.0,
+        "bimanual_oneshot_sr": 0.18,
+        "sim_closed_loop_sr": 0.0,
+        "vqa_guard_acc": 0.0
+      },
+      "deltas_vs_baseline": {
+        "fineart_ade_mm": null,
+        "fineart_rot_deg": null,
+        "fineart_grip_f1": null,
+        "predict_contrast_acc": null,
+        "bimanual_oneshot_sr": null,
+        "sim_closed_loop_sr": null,
+        "vqa_guard_acc": null
+      }
+    },
+    {
+      "label": "Oracle-Sim",
+      "summary_files": [
+        "/root/.gemini/antigravity-cli/brain/c9035c9e-d6dc-45cf-b00f-7a4f7e6dabd3/scratch/b2_eval_verification/eval_oracle_4rulers/bimanual_benchmark/bimanual_benchmark_summary.json",
+        "/root/.gemini/antigravity-cli/brain/c9035c9e-d6dc-45cf-b00f-7a4f7e6dabd3/scratch/b2_eval_verification/eval_oracle_4rulers/bimanual_benchmark_summary.json",
+        "/root/.gemini/antigravity-cli/brain/c9035c9e-d6dc-45cf-b00f-7a4f7e6dabd3/scratch/b2_eval_verification/eval_oracle_4rulers/fineart_offline_summary.json",
+        "/root/.gemini/antigravity-cli/brain/c9035c9e-d6dc-45cf-b00f-7a4f7e6dabd3/scratch/b2_eval_verification/eval_oracle_4rulers/sim_closed_loop_summary.json",
+        "/root/.gemini/antigravity-cli/brain/c9035c9e-d6dc-45cf-b00f-7a4f7e6dabd3/scratch/b2_eval_verification/eval_oracle_4rulers/state_predict/state_predict_summary.json",
+        "/root/.gemini/antigravity-cli/brain/c9035c9e-d6dc-45cf-b00f-7a4f7e6dabd3/scratch/b2_eval_verification/eval_oracle_4rulers/state_predict_summary.json",
+        "/root/.gemini/antigravity-cli/brain/c9035c9e-d6dc-45cf-b00f-7a4f7e6dabd3/scratch/b2_eval_verification/eval_oracle_4rulers/vqa_guard_summary.json",
+        "/root/.gemini/antigravity-cli/brain/c9035c9e-d6dc-45cf-b00f-7a4f7e6dabd3/scratch/b2_eval_verification/eval_oracle_4rulers/bimanual_benchmark/summary.json",
+        "/root/.gemini/antigravity-cli/brain/c9035c9e-d6dc-45cf-b00f-7a4f7e6dabd3/scratch/b2_eval_verification/eval_oracle_4rulers/state_predict/summary.json",
+        "/root/.gemini/antigravity-cli/brain/c9035c9e-d6dc-45cf-b00f-7a4f7e6dabd3/scratch/b2_eval_verification/eval_oracle_4rulers/summary.json"
+      ],
+      "metrics": {
+        "fineart_ade_mm": 0.0,
+        "fineart_rot_deg": 0.0,
+        "fineart_grip_f1": 1.0,
+        "predict_contrast_acc": 1.0,
+        "bimanual_oneshot_sr": 1.0,
+        "sim_closed_loop_sr": 0.0,
+        "vqa_guard_acc": 1.0
+      },
+      "deltas_vs_baseline": {
+        "fineart_ade_mm": -1.942,
+        "fineart_rot_deg": -1.1387,
+        "fineart_grip_f1": 0.6889,
+        "predict_contrast_acc": 1.0,
+        "bimanual_oneshot_sr": 0.82,
+        "sim_closed_loop_sr": 0.0,
+        "vqa_guard_acc": 1.0
+      }
+    }
+  ]
+}

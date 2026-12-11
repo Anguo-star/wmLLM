@@ -48,11 +48,16 @@ def _load_pil_image(frame: CameraFrame, *, max_pixels: int):
     return image
 
 
-def _to_multimodal_messages(messages: list[dict[str, str]]) -> list[dict[str, Any]]:
+def _to_multimodal_messages(messages: list[dict[str, str]], *, has_images: bool = True) -> list[dict[str, Any]]:
     converted: list[dict[str, Any]] = []
     for message in messages:
         role = message["role"]
         text = message["content"]
+        if not has_images and role == "user":
+            while text.startswith("<image>"):
+                text = text.removeprefix("<image>").lstrip("\n")
+            converted.append({"role": role, "content": text})
+            continue
         if role != "user" or "<image>" not in text:
             converted.append({"role": role, "content": text})
             continue
@@ -126,7 +131,7 @@ class WmVlmRolloutWorkflow(_RolloutWorkflowBase):
         from areal.utils.image import image2base64
 
         pil_images = [_load_pil_image(frame, max_pixels=self.max_pixels) for frame in frames]
-        mm_messages = _to_multimodal_messages(messages)
+        mm_messages = _to_multimodal_messages(messages, has_images=bool(pil_images))
         template_kwargs = (
             {"enable_thinking": False}
             if self.budget.think_mode == ThinkMode.FAST
@@ -164,9 +169,24 @@ class WmVlmRolloutWorkflow(_RolloutWorkflowBase):
         from areal.utils.sglang_image import image_prompt_metadata
 
         task = TaskSpec.from_dict(data)
+        if (
+            self.budget.think_mode in {ThinkMode.FAST, ThinkMode.SLOW_FREE}
+            and isinstance(task.init_kwargs, dict)
+            and task.init_kwargs.get("causal_trace_eval")
+            and "reward_style" not in task.init_kwargs
+        ):
+            task = TaskSpec.from_dict(
+                {
+                    **task.to_dict(),
+                    "init_kwargs": {**task.init_kwargs, "reward_style": "outcome_only"},
+                }
+            )
         protocol = self.protocol
-        if protocol.robot_prompt is None and self.env_backend_name == "offline_fineart":
-            auto_prompt = discover_fineart_robot_prompt(tasks=(task,))
+        if protocol.robot_prompt is None and self.env_backend_name in {"offline_fineart", "bimanual_code"}:
+            auto_prompt = discover_fineart_robot_prompt(
+                tasks=(task,),
+                fallback_canonical=(self.env_backend_name == "bimanual_code"),
+            )
             if auto_prompt is not None:
                 self.protocol = FineARTEeDeltaProtocol(
                     position_unit=self.position_unit,

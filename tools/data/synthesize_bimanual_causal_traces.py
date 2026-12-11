@@ -20,7 +20,11 @@ from __future__ import annotations
 
 import argparse
 import base64
+import concurrent.futures
+import hashlib
 import json
+import random
+import queue
 import sys
 from collections import Counter
 from pathlib import Path
@@ -47,6 +51,7 @@ from wmllm.api import (
 )
 from wmllm.env import create_env
 from wmllm.env.bimanual_code import SCENARIO_NAMES
+from wmllm.env.offline_fineart import discover_fineart_robot_prompt
 
 PREDICT_SYSTEM_PROMPT = (
     "Protocol: world_state_v1 (Action-Conditioned Causal Outcome Prediction)\n"
@@ -80,11 +85,15 @@ def _obs_from_saved(paths: list[str], arms_raw: dict[str, Any], step_index: int 
         step_index=step_index,
         frames=tuple(fixed_frames),
         arms=arms,
-        control={"source_fps": 30, "step_ticks": [2, 2, 2]},
+        control=None,
     )
 
 
 def _with_image_tags(user_text: str, image_paths: list[str]) -> str:
+    if not image_paths:
+        while user_text.startswith("<image>"):
+            user_text = user_text.removeprefix("<image>").lstrip("\n")
+        return user_text
     if "<image>" in user_text:
         if user_text.count("<image>") != len(image_paths):
             raise ValueError(
@@ -190,6 +199,7 @@ def _build_paired_cot_texts(
     sim_lines.append("Validated forward rollout:")
     for idx, (sk, after_ws, out_cat) in enumerate(committed_steps):
         obj_summary: dict[str, dict[str, Any]] = {}
+        compact_bits: list[str] = []
         for o in after_ws.objects[:2]:
             entry: dict[str, Any] = {"zone": o.zone, "held_by": o.held_by}
             if o.pos_cm is not None:
@@ -197,9 +207,12 @@ def _build_paired_cot_texts(
             if o.stabilized_by != "none":
                 entry["stabilized_by"] = o.stabilized_by
             obj_summary[o.name] = entry
+            p_bit = f"@{list(o.pos_cm)}" if o.pos_cm is not None else ""
+            h_bit = f",held={o.held_by}" if o.held_by != "none" else ""
+            compact_bits.append(f"{o.name}({o.zone}{p_bit}{h_bit})")
         step_line = (
-            f"{idx + 1}) {_describe_skill_natural(sk)} -> outcome={out_cat}, "
-            f"resulting state: {after_ws.to_prompt_summary()}."
+            f"{idx + 1}) {_describe_skill_natural(sk)} -> outcome={out_cat} "
+            f"[{'; '.join(compact_bits)}]."
         )
         free_lines.append(step_line)
         sim_lines.append(step_line)
@@ -227,6 +240,11 @@ def synthesize_dataset(
     include_perturbation: bool = True,
     cot_style: str = "sim",
     position_unit: str = "cm",
+    robot_prompt_file: Path | None = None,
+    render_frames: bool = True,
+    render_width: int = 640,
+    render_height: int = 360,
+    workers: int = 1,
 ) -> dict[str, Any]:
     if cot_style not in {"sim", "free", "both"}:
         raise ValueError(f"cot_style must be 'sim', 'free', or 'both', got {cot_style!r}")
@@ -235,7 +253,17 @@ def synthesize_dataset(
     frames_root = out_dir / "frames"
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    proto = FineARTEeDeltaProtocol(position_unit=position_unit)
+    resolved_prompt_path: Path | None = None
+    if robot_prompt_file is not None:
+        resolved_prompt_path = Path(robot_prompt_file).expanduser().resolve()
+        robot_prompt: str | None = resolved_prompt_path.read_text(encoding="utf-8")
+    else:
+        canonical_cand = (_WM_ROOT / "configs" / "protocols" / "action" / "ee_delta_mm_deg_v3" / "fineart_trossen" / "system_prompt.txt").resolve()
+        if canonical_cand.is_file():
+            resolved_prompt_path = canonical_cand
+        robot_prompt = discover_fineart_robot_prompt(fallback_canonical=True)
+    prompt_sha256 = hashlib.sha256((robot_prompt or "").encode("utf-8")).hexdigest() if robot_prompt else None
+    proto = FineARTEeDeltaProtocol(position_unit=position_unit, robot_prompt=robot_prompt)
     fast_sys = proto.render_system(think_mode=ThinkMode.FAST)
     free_sys = proto.render_system(think_mode=ThinkMode.SLOW_FREE)
     sim_sys = proto.render_system(think_mode=ThinkMode.SLOW)
@@ -246,22 +274,80 @@ def synthesize_dataset(
     rlvr_tasks: list[dict[str, Any]] = []
     ws_records: list[dict[str, Any]] = []
     counts: Counter[str] = Counter()
+    replay_verified_counts: Counter[str] = Counter()
 
-    env = create_env("bimanual_code")
+    n_jobs = len(scenarios) * episodes_per_scenario
+    n_workers = max(1, min(32, int(workers), max(1, n_jobs)))
+    env_pool = [create_env("bimanual_code") for _ in range(n_workers)]
     try:
+        job_specs = [
+            (sc_idx, sc_name, ep_i, seed_offset + sc_idx * 1000 + ep_i)
+            for sc_idx, sc_name in enumerate(scenarios)
+            for ep_i in range(episodes_per_scenario)
+        ]
+        inspected_by_key: dict[tuple[int, int], dict[str, Any]] = {}
+        if n_workers == 1:
+            for sc_idx, sc_name, ep_i, seed in job_specs:
+                inspected_by_key[(sc_idx, ep_i)] = env_pool[0].inspect_scenario(
+                    sc_name,
+                    seed=seed,
+                    render_init=render_frames,
+                    render_perturbation=bool(include_perturbation and render_frames),
+                    render_checkpoint=render_frames,
+                    render_width=render_width,
+                    render_height=render_height,
+                )
+        else:
+            avail_q: queue.Queue[Any] = queue.Queue()
+            for e_inst in env_pool:
+                avail_q.put(e_inst)
+
+            def _run_inspect(job: tuple[int, str, int, int]) -> tuple[tuple[int, int], dict[str, Any]]:
+                s_idx, s_name, e_idx, sd_val = job
+                worker_env = avail_q.get()
+                try:
+                    res_info = worker_env.inspect_scenario(
+                        s_name,
+                        seed=sd_val,
+                        render_init=render_frames,
+                        render_perturbation=bool(include_perturbation and render_frames),
+                        render_checkpoint=render_frames,
+                        render_width=render_width,
+                        render_height=render_height,
+                    )
+                    return (s_idx, e_idx), res_info
+                finally:
+                    avail_q.put(worker_env)
+
+            with concurrent.futures.ThreadPoolExecutor(max_workers=n_workers) as pool:
+                for key_pair, res_info in pool.map(_run_inspect, job_specs):
+                    inspected_by_key[key_pair] = res_info
+
         for sc_idx, sc_name in enumerate(scenarios):
             for ep_i in range(episodes_per_scenario):
                 seed = seed_offset + sc_idx * 1000 + ep_i
                 scene_id = f"{sc_name}_s{seed:04d}"
-                info = env.inspect_scenario(
-                    sc_name,
-                    seed=seed,
-                    render_init=True,
-                    render_perturbation=include_perturbation,
-                )
+                info = inspected_by_key[(sc_idx, ep_i)]
+
+                # Hard physical replay gate #1: nominal pure `ee_delta` must succeed with 0 controller errors!
+                if not bool(info["nominal"].get("ee_delta_verified")):
+                    raise RuntimeError(
+                        f"Physical replay gate failed for nominal {scene_id}: "
+                        f"err={info['nominal'].get('ee_delta_error')}, prog={info['nominal'].get('ee_delta_progress')}"
+                    )
+                replay_verified_counts["slow_start_plan"] += 1
+
+                # Hard physical replay gate #2: every counterfactual branch must fail in BOTH skill & pure `ee_delta`!
+                for cf_chk in info["counterfactuals"]:
+                    if bool(cf_chk.get("task_success")) or bool(cf_chk.get("ee_delta_task_success")):
+                        raise RuntimeError(
+                            f"Counterfactual physical gate failed on {scene_id}/{cf_chk['branch_id']}: "
+                            f"skill_ok={cf_chk.get('task_success')}, ee_delta_ok={cf_chk.get('ee_delta_task_success')}"
+                        )
+                    replay_verified_counts["counterfactual_rejected"] += 1
 
                 ep_frame_dir = frames_root / scene_id
-                i0_paths = _save_frames(info["frames_0"], ep_frame_dir, "t0")
+                i0_paths = _save_frames(info["frames_0"], ep_frame_dir, "t0") if render_frames else []
                 obs0 = _obs_from_saved(i0_paths, info["arms_0"], step_index=0)
                 state_0 = WorldState.from_dict(info["state_0"])
                 instruction = str(info["instruction"])
@@ -277,6 +363,14 @@ def synthesize_dataset(
                     for s in nom_steps_raw
                 ]
 
+                task_meta: dict[str, Any] = {
+                    "scene_id": scene_id,
+                    "scenario_name": sc_name,
+                    "visual_domain": "sim_trossen_mujoco",
+                    "max_turns": max(2, len(nom_steps_raw) + 1),
+                }
+                if resolved_prompt_path is not None:
+                    task_meta["robot_prompt_file"] = str(resolved_prompt_path)
                 task_spec = TaskSpec(
                     task_id=scene_id,
                     instruction=instruction,
@@ -287,26 +381,29 @@ def synthesize_dataset(
                         "scenario_name": sc_name,
                         "seed": seed,
                         "images": i0_paths,
+                        "render_init": render_frames,
+                        "render_steps": False,
                         "arms_0": info["arms_0"],
                         "state_0": info["state_0"],
                         "nominal_horizon": len(nom_steps_raw),
                         "causal_trace_eval": True,
                     },
-                    metadata={
-                        "scene_id": scene_id,
-                        "scenario_name": sc_name,
-                        "visual_domain": "sim_trossen_mujoco",
-                        "max_turns": max(2, len(nom_steps_raw) + 1),
-                    },
+                    metadata=task_meta,
                 )
                 rlvr_tasks.append(task_spec.to_dict())
 
-                # 1) One-shot full multi-stage long action chain (`slow_start_plan`: 4..11 steps in one turn!)
-                long_act_payload = compile_skill_chain_to_ee_delta_payload(
+                # 1) One-shot full multi-stage long action chain (`slow_start_plan`: 5..16 steps in one turn!)
+                long_act_payload = info["nominal"].get("ee_delta_payload") or compile_skill_chain_to_ee_delta_payload(
                     nom_skills,
                     obs0.arms,
                     position_unit=position_unit,
                 )
+                if position_unit != "cm":
+                    long_act_payload = compile_skill_chain_to_ee_delta_payload(
+                        nom_skills,
+                        obs0.arms,
+                        position_unit=position_unit,
+                    )
                 step0_cf = next(
                     (c for c in info["counterfactuals"] if c["steps"] and c["steps"][0].get("failure_code")),
                     info["counterfactuals"][0],
@@ -362,25 +459,34 @@ def synthesize_dataset(
                 counts["slow_start_plan"] += 1
 
                 # 2) Multi-turn checkpointed continuation (`fast_continuation` after completing stages 1..K-1)
-                if len(committed_tuples) >= 2:
-                    last_raw = nom_steps_raw[-1]
-                    prev_state = committed_tuples[-2][1]
-                    arms_chk = {k: ArmState.from_dict(v) for k, v in last_raw["arms_before"].items()}
-                    obs_chk = Observation(
-                        step_index=len(committed_tuples) - 1,
-                        frames=obs0.frames,
-                        arms=arms_chk,
-                        control=obs0.control,
+                chk = info.get("checkpoint")
+                if len(committed_tuples) >= 2 and isinstance(chk, dict):
+                    if not bool(chk.get("ee_delta_verified")):
+                        raise RuntimeError(
+                            f"Physical replay gate failed for checkpoint {scene_id}: "
+                            f"err={chk.get('ee_delta_error')}, prog={chk.get('ee_delta_progress')}"
+                        )
+                    replay_verified_counts["fast_continuation"] += 1
+                    chk_paths = (
+                        _save_frames(chk["frames"], ep_frame_dir, "t_chk")
+                        if (render_frames and chk.get("frames"))
+                        else []
                     )
+                    prev_state = WorldState.from_dict(chk["state"])
+                    obs_chk = _obs_from_saved(chk_paths, chk["arms"], step_index=int(chk["step_idx"]))
                     fb_ok = f"[CHECKPOINT_VERIFIED] {prev_state.to_prompt_summary()}"
                     user_fast = _with_image_tags(
                         proto.render_user(task_spec, obs_chk, turn=2, feedback=fb_ok),
-                        i0_paths,
+                        chk_paths,
                     )
-                    act_rem = compile_skill_chain_to_ee_delta_payload(
-                        [committed_tuples[-1][0]],
-                        arms_chk,
-                        position_unit=position_unit,
+                    act_rem = (
+                        chk["ee_delta_payload"]
+                        if (position_unit == "cm" and isinstance(chk.get("ee_delta_payload"), dict))
+                        else compile_skill_chain_to_ee_delta_payload(
+                            [committed_tuples[-1][0]],
+                            obs_chk.arms,
+                            position_unit=position_unit,
+                        )
                     )
                     ans_fast = render_causal_response(None, act_rem)
                     parse_causal_response(ans_fast, protocol=proto)
@@ -395,49 +501,60 @@ def synthesize_dataset(
                             {"role": "user", "content": user_fast},
                             {"role": "assistant", "content": ans_fast},
                         ],
-                        "images": i0_paths,
+                        "images": chk_paths,
                     }
                     free_rows.append(fast_record)
                     sim_rows.append(fast_record)
                     counts["fast_continuation"] += 1
 
-                # 3) Closed-loop mid-episode perturbation replan (Event-Triggered Sparse Render I_t!)
+                # 3) Closed-loop mid-episode perturbation replan (Event-Triggered Sparse Render I_t + Settled Physics Gate!)
                 pert = info.get("perturbation")
-                if include_perturbation and isinstance(pert, dict) and pert.get("frames"):
-                    it_paths = _save_frames(pert["frames"], ep_frame_dir, "t_perturb")
+                if include_perturbation and isinstance(pert, dict) and (pert.get("frames") or not render_frames):
+                    if not bool(pert.get("recovery_ee_delta_verified")):
+                        raise RuntimeError(
+                            f"Physical replay gate failed for perturbation replan {scene_id}: "
+                            f"err={pert.get('recovery_ee_delta_error')}, prog={pert.get('recovery_ee_delta_progress')}"
+                        )
+                    replay_verified_counts["slow_perturbation_replan"] += 1
+                    it_paths = (
+                        _save_frames(pert["frames"], ep_frame_dir, "t_perturb")
+                        if (render_frames and pert.get("frames"))
+                        else []
+                    )
                     after_idx = int(pert["after_step_idx"])
                     obs_pert = _obs_from_saved(it_paths, pert["arms"], step_index=after_idx + 1)
                     actual_st = WorldState.from_dict(pert["actual_state"])
                     p_obj = str(pert["perturbed_object"])
                     d_cm = tuple(float(x) for x in pert["delta_cm"])
-                    # Remaining stages start at `after_idx + 1` when multi-stage, or `0` for 1-stage retry
-                    start_rem = after_idx + 1 if (after_idx + 1) < len(committed_tuples) else 0
-                    rem_tuples: list[tuple[BimanualSkill, WorldState, str]] = []
-                    for sk_orig, ws_orig, _ in committed_tuples[start_rem:]:
-                        rem_tuples.append(
-                            (
-                                _shift_skill_for_perturbation(sk_orig, p_obj, d_cm),  # type: ignore[arg-type]
-                                ws_orig,
-                                "progressed",
-                            )
+                    rem_tuples = [
+                        (
+                            BimanualSkill.from_dict(rs["skill"]),
+                            WorldState.from_dict(rs["after_state"]),
+                            str(rs["outcome_category"]),
                         )
-                    replan_act = compile_skill_chain_to_ee_delta_payload(
-                        [t[0] for t in rem_tuples],
-                        obs_pert.arms,
-                        progress=f"realign_{p_obj}_and_complete",
-                        position_unit=position_unit,
-                    )
+                        for rs in pert["recovery_steps"]
+                    ]
+                    if position_unit == "cm" and isinstance(pert.get("recovery_ee_delta_payload"), dict):
+                        replan_act = dict(pert["recovery_ee_delta_payload"])
+                        replan_act["progress"] = f"realign_{p_obj}_and_complete"
+                    else:
+                        replan_act = compile_skill_chain_to_ee_delta_payload(
+                            [t[0] for t in rem_tuples],
+                            obs_pert.arms,
+                            progress=f"realign_{p_obj}_and_complete",
+                            position_unit=position_unit,
+                        )
                     free_rep, sim_rep = _build_paired_cot_texts(
                         past_note=(
-                            f"Unexpected drift detected after stage {after_idx + 1}: "
-                            f"{p_obj} shifted by delta_cm={list(d_cm)} from expected pose."
+                            f"Unexpected slip/nudge after stage {after_idx + 1}: "
+                            f"{p_obj} settled on table at shifted delta_cm={list(d_cm)}."
                         ),
                         state_now=actual_st,
                         arms_now=obs_pert.arms,
                         rejected_cf=None,
                         committed_steps=rem_tuples,
                         horizon_note=(
-                            f"Re-anchored remaining {len(rem_tuples)} stage(s) to shifted coordinates; "
+                            f"Re-anchored full {len(rem_tuples)}-stage recovery plan from settled pose; "
                             f"emit {len(replan_act['steps'])}-step corrective action chain."
                         ),
                     )
@@ -495,6 +612,13 @@ def synthesize_dataset(
                         None,
                         nom_last["after_state"],
                         long_act_payload,
+                        {
+                            "task_success": bool(info["nominal"].get("ee_delta_verified")),
+                            "progress": float(info["nominal"].get("ee_delta_progress", 0.0)),
+                            "error": info["nominal"].get("ee_delta_error"),
+                            "executed_steps": int(info["nominal"].get("ee_delta_executed_steps", 0)),
+                            "after_state": info["nominal"].get("ee_delta_after_state"),
+                        },
                     )
                 ]
                 for cf in info["counterfactuals"]:
@@ -509,10 +633,27 @@ def synthesize_dataset(
                             cf_fail["failure_code"],
                             cf_fail["after_state"],
                             None,
+                            {
+                                "task_success": bool(cf.get("ee_delta_task_success", False)),
+                                "progress": float(cf.get("ee_delta_progress", 0.0)),
+                                "error": cf.get("ee_delta_error"),
+                                "after_state": cf.get("ee_delta_after_state"),
+                            },
                         )
                     )
 
-                for b_id, b_type, pert_meta, sk_seq, out_cat, fail_code, after_st, act_for_ws in branches_for_predict:
+                random.Random(seed * 104729 + 37).shuffle(branches_for_predict)
+                for (
+                    b_id,
+                    b_type,
+                    pert_meta,
+                    sk_seq,
+                    out_cat,
+                    fail_code,
+                    after_st,
+                    act_for_ws,
+                    ee_outcome_meta,
+                ) in branches_for_predict:
                     pred_query = {
                         "task": instruction,
                         "arms_cm": {arm: obs0.arms[arm].to_payload_dict("cm") for arm in ("left", "right")},
@@ -569,6 +710,9 @@ def synthesize_dataset(
                             "action_payload": act_for_ws,
                             "before_state": info["state_0"],
                             "after_state": after_st,
+                            "skill_after_state": after_st,
+                            "ee_delta_after_state": ee_outcome_meta.get("after_state"),
+                            "ee_delta_execution": ee_outcome_meta,
                             "transition": {
                                 "outcome_category": out_cat,
                                 "failure_code": fail_code,
@@ -581,7 +725,11 @@ def synthesize_dataset(
                         }
                     )
     finally:
-        env.close()
+        for e_inst in env_pool:
+            try:
+                e_inst.close()
+            except Exception:
+                pass
 
     full_free = free_rows + shared_predict_rows
     full_sim = sim_rows + shared_predict_rows
@@ -599,7 +747,11 @@ def synthesize_dataset(
                 f"<image> count mismatch in {row['sample_id']}: {img_tag_count} vs {len(row['images'])}"
             )
             if row["sample_type"] in {"slow_start_plan", "counterfactual_predict"}:
-                assert all("t_perturb" not in img for img in row["images"]), f"Future frame leaked in {row['sample_id']}"
+                assert all(
+                    ("t_perturb" not in img and "t_chk" not in img) for img in row["images"]
+                ), f"Future frame leaked in {row['sample_id']}"
+            if row["sample_type"] == "fast_continuation":
+                assert all("t_perturb" not in img for img in row["images"]), f"Perturb frame leaked in {row['sample_id']}"
             if row.get("branch_type") == "counterfactual":
                 assert row["sample_type"] == "counterfactual_predict", "Counterfactual action leaked into ACT supervision!"
 
@@ -626,7 +778,11 @@ def synthesize_dataset(
     summary = {
         "scenarios": list(scenarios),
         "episodes_per_scenario": episodes_per_scenario,
+        "seed_offset": seed_offset,
+        "position_unit": position_unit,
         "cot_style": cot_style,
+        "system_prompt_path": None if resolved_prompt_path is None else str(resolved_prompt_path),
+        "system_prompt_sha256": prompt_sha256,
         "num_scenes": len(rlvr_tasks),
         "num_sft_free_cot_rows": len(full_free),
         "num_sft_sim_cot_rows": len(full_sim),
@@ -634,6 +790,8 @@ def synthesize_dataset(
         "num_sft_rows": len(primary_rows),
         "num_world_state_records": len(ws_records),
         "sample_type_counts": dict(counts),
+        "physical_replay_verified_counts": dict(replay_verified_counts),
+        "physical_replay_gate_passed": True,
         "anti_leakage_verified": True,
     }
     (out_dir / "summary.json").write_text(json.dumps(summary, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
@@ -645,10 +803,15 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--out-dir", type=Path, required=True, help="Output directory for SFT/RLVR JSONL & sparse frames")
     ap.add_argument("--episodes-per-scenario", type=int, default=4)
     ap.add_argument("--scenarios", default=",".join(SCENARIO_NAMES))
-    ap.add_argument("--seed-offset", type=int, default=100)
+    ap.add_argument("--seed-offset", "--seed", dest="seed_offset", type=int, default=100)
     ap.add_argument("--no-perturbation", action="store_true")
+    ap.add_argument("--no-render", action="store_true", help="Pure headless synthesis without camera rendering")
+    ap.add_argument("--render-width", type=int, default=640)
+    ap.add_argument("--render-height", type=int, default=360)
+    ap.add_argument("--robot-prompt-file", type=Path, default=None, help="Optional FineART system_prompt.txt path")
     ap.add_argument("--cot-style", choices=("sim", "free", "both"), default="sim")
     ap.add_argument("--position-unit", choices=("cm", "mm"), default="cm")
+    ap.add_argument("--workers", type=int, default=1, help="Number of single-thread RPC workers for parallel synthesis (1..32)")
     args = ap.parse_args(argv)
 
     sc_tuple = tuple(s.strip() for s in args.scenarios.split(",") if s.strip())
@@ -660,6 +823,11 @@ def main(argv: list[str] | None = None) -> int:
         include_perturbation=not args.no_perturbation,
         cot_style=args.cot_style,
         position_unit=args.position_unit,
+        robot_prompt_file=args.robot_prompt_file,
+        render_frames=not args.no_render,
+        render_width=args.render_width,
+        render_height=args.render_height,
+        workers=args.workers,
     )
     print(json.dumps(summary, indent=2, ensure_ascii=False))
     return 0

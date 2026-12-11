@@ -141,7 +141,7 @@ class WmActionFormatORM(_SwiftORMBase):  # type: ignore[misc]
 class WmCausalTraceORM(_SwiftORMBase):  # type: ignore[misc]
     """Stateless ms-swift ORM delegating to `wmllm.reward.score_causal_trace` (`sim_cot` & `free_cot`)."""
 
-    default_reward_style = "auto"
+    default_reward_style = "world_and_outcome"
 
     def __init__(self, args: Any = None, **kwargs: Any) -> None:
         if _SwiftORMBase is not object:
@@ -155,6 +155,7 @@ class WmCausalTraceORM(_SwiftORMBase):  # type: ignore[misc]
             kwargs.get("reward_style") or os.environ.get("WM_CAUSAL_REWARD_STYLE") or self.default_reward_style
         )
         t_mode = str(kwargs.get("think_mode") or os.environ.get("WM_THINK_MODE") or "slow")
+        self.think_mode = ThinkMode(t_mode)
         self.require_reasoning = t_mode in {"slow", "slow_free"}
 
     def __call__(self, completions: Sequence[Any], **kwargs: Any) -> list[float]:
@@ -182,6 +183,7 @@ class WmCausalTraceORM(_SwiftORMBase):  # type: ignore[misc]
                 position_unit=self.position_unit,
                 reward_style=self.reward_style,
                 require_reasoning=self.require_reasoning,
+                think_mode=self.think_mode,
             )
             rewards.append(float(scored["reward"]))
         return rewards
@@ -218,7 +220,7 @@ def _bimanual_obs_from_spec(spec: TaskSpec) -> Observation | None:
             step_index=0,
             frames=frames,
             arms=arms,
-            control={"source_fps": 30, "step_ticks": [2, 2, 2]},
+            control=None,
         )
     return None
 
@@ -243,14 +245,16 @@ def prepare_swift_grpo_dataset(
     if not specs:
         raise ValueError(f"Task manifest is empty: {src}")
 
-    has_fineart = any(s.env_name != "bimanual_code" for s in specs)
+    has_trossen = any(s.env_name in {"offline_fineart", "bimanual_code"} for s in specs)
+    has_bimanual = any(s.env_name == "bimanual_code" for s in specs)
     robot_prompt = (
         discover_fineart_robot_prompt(
             manifest_path=src,
             tasks=specs[:4],
             explicit_prompt_file=robot_prompt_file,
+            fallback_canonical=has_bimanual,
         )
-        if (has_fineart or robot_prompt_file is not None)
+        if (has_trossen or robot_prompt_file is not None)
         else None
     )
     t_mode = ThinkMode(think_mode)
@@ -284,6 +288,9 @@ def prepare_swift_grpo_dataset(
                         mime = frame.mime_type or "image/jpeg"
                         b64 = frame.image_base64
                         images.append(b64 if b64.startswith("data:") else f"data:{mime};base64,{b64}")
+                if not images:
+                    while user_text.startswith("<image>"):
+                        user_text = user_text.removeprefix("<image>").lstrip("\n")
                 record = {
                     "messages": [
                         {"role": "system", "content": sys_prompt},

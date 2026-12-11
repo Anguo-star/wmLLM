@@ -1,6 +1,7 @@
 """Load and render prepared FineART records for FAST ACT."""
 
 import json
+import random
 from collections.abc import Callable, Iterator, Sequence
 from decimal import Decimal
 from functools import lru_cache, partial
@@ -8,7 +9,7 @@ from itertools import islice
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from .split_files import split_files, stream_rows
+from .split_files import split_files, stream_rows, shuffled_locations
 from .registry import BaseDatasetSource, register_dataset_class
 
 CAMERAS = (
@@ -39,10 +40,12 @@ def _validate_position_unit(position_unit: str | None) -> None:
 def _render_fineart_system(
     fields: dict[str, str],
     rules: str,
-    views: str,
+    cameras: tuple,
     allow_null_progress: bool,
     position_unit: str | None,
 ) -> tuple[str, _PositionEncoding]:
+    views = "\n".join(f"{i}. {name}" for i, (_, name) in enumerate(cameras, 1))
+    count = {2: "Two", 3: "Three", 4: "Four"}[len(cameras)]
     frame = json.loads(fields["Frame"])
     effectors = json.loads(fields["Effectors"])
     actions = json.loads(fields["Action encoding"])
@@ -89,7 +92,7 @@ def _render_fineart_system(
         "ROBOT\nA dual-arm robot with an end effector and a symmetric gripper on each arm.",
         f"COORDINATE FRAME\nUse the shared {frame['handedness']}-handed {frame['name']} frame. "
         f"The positive Z axis points {frame['z_axis']}. Arm bases in {position_unit}: {bases}.",
-        f"IMAGES\nFour current camera views appear in this order:\n{views}",
+        f"IMAGES\n{count} current camera views appear in this order:\n{views}",
         "GRIPPER\nThe state is the displacement of one mirrored carriage. "
         f"Allowed ranges: {', '.join(ranges)}.",
         f"ACTIONS\n{rules}",
@@ -102,11 +105,11 @@ def _render_fineart_system(
 
 @lru_cache(maxsize=64)
 def _prepare_fast_system(
-    robot_prompt: str, allow_null_progress: bool, position_unit: str | None
+    robot_prompt: str, allow_null_progress: bool, position_unit: str | None, cameras=CAMERAS
 ) -> tuple[str, _PositionEncoding | None]:
     _validate_position_unit(position_unit)
     robot, separator, response = robot_prompt.strip().partition("\nMode FAST:")
-    views = "\n".join(f"{index}. {name}" for index, (_, name) in enumerate(CAMERAS, 1))
+    views = "\n".join(f"{index}. {name}" for index, (_, name) in enumerate(cameras, 1))
     fields = dict(line.split(": ", 1) for line in robot.splitlines() if ": " in line)
     _, _, body = response.partition("\n")
     schema, _, rules = body.partition("\n")
@@ -115,7 +118,7 @@ def _prepare_fast_system(
         and fields.get("Protocol") == "ee_delta_mm_deg_v3"
         and {"Frame", "Effectors", "Action encoding"} <= fields.keys()
     ):
-        return _render_fineart_system(fields, rules, views, allow_null_progress, position_unit)
+        return _render_fineart_system(fields, rules, cameras, allow_null_progress, position_unit)
 
     if position_unit is not None:
         raise ValueError("A structured FineART action encoding is required to set position_unit")
@@ -167,11 +170,11 @@ def _convert_position_unit(
 
 
 def render_fast_user(
-    payload: dict, *, turn: int = 1, feedback: str | None = None
+    payload: dict, *, turn: int = 1, feedback: str | None = None, cameras=CAMERAS
 ) -> str:
     """Format one observation for training or inference, with optional past feedback."""
     sections = [
-        "\n".join("<image>" for _ in CAMERAS),
+        "\n".join("<image>" for _ in cameras),
         f"TASK\n{payload['task']}",
         f"TURN {turn}",
     ]
@@ -192,7 +195,7 @@ def render_fast_user(
         sections.append(
             "CONTROL\n" + json.dumps(payload["control"], ensure_ascii=False)
         )
-    sections.append("CAMERA ORDER\n" + ", ".join(name for _, name in CAMERAS))
+    sections.append("CAMERA ORDER\n" + ", ".join(name for _, name in cameras))
     sections.append(
         "Return one JSON object with the current progress and the next action steps."
     )
@@ -229,6 +232,7 @@ class FineARTFastDataset(Sequence[dict]):
         self.records = records
         self.allow_null_progress = allow_null_progress
         self.position_unit = position_unit
+        self.robot_prompt = robot_prompt
         self.system_prompt, self._position_encoding = (
             _prepare_fast_system(robot_prompt, allow_null_progress, position_unit)
             if robot_prompt else (None, None)
@@ -313,16 +317,16 @@ class FineARTFastDataset(Sequence[dict]):
 
         return self.render(self.records[index], index)
 
-    def render(self, row: dict, index: int | None = None) -> dict:
+    def render(self, row: dict, index: int | None = None, *, cameras=CAMERAS) -> dict:
         """Render a prepared record without materializing the source shard."""
         messages = row["messages"]
         roles = [message["role"] for message in messages]
         if roles == ["system", "user", "assistant"]:
             system, encoding = _prepare_fast_system(
-                messages[0]["content"], self.allow_null_progress, self.position_unit
+                messages[0]["content"], self.allow_null_progress, self.position_unit, cameras
             )
         elif roles == ["user", "assistant"] and self.system_prompt is not None:
-            system, encoding = self.system_prompt, self._position_encoding
+            system, encoding = _prepare_fast_system(self.robot_prompt, self.allow_null_progress, self.position_unit, cameras)
         else:
             raise ValueError(
                 f"Sample {index} requires a FineART system prompt and a user/assistant pair"
@@ -333,7 +337,7 @@ class FineARTFastDataset(Sequence[dict]):
         expected = [f"{key}: <image>" for key, _ in CAMERAS]
         if camera_lines != expected or len(row["images"]) != len(CAMERAS):
             raise ValueError(f"Unexpected camera inputs in FineART sample {index}")
-        images = list(row["images"])
+        images = [image for camera, image in zip(CAMERAS, row["images"]) if camera in cameras]
         if self.map_path is not None:
             images = [str(self.map_path(Path(path))) for path in images]
         payload = json.loads(payload)
@@ -343,7 +347,7 @@ class FineARTFastDataset(Sequence[dict]):
         return {
             "messages": [
                 {"role": "system", "content": system},
-                {"role": "user", "content": self.user_renderer(payload)},
+                {"role": "user", "content": (self.user_renderer(payload) if cameras == CAMERAS else render_fast_user(payload, cameras=cameras))},
                 {"role": "assistant", "content": answer},
             ],
             "images": images,
@@ -424,6 +428,8 @@ def read_fineart_shards(
         shards = _read_fineart_index_shards(root / "fast/index.json")
     elif (root / "index.json").is_file():
         shards = _read_fineart_index_shards(root / "index.json")
+    elif (root / split / "index.json").is_file():
+        shards = _read_fineart_index_shards(root / split / "index.json")
     else:
         shards = []
         for path in split_files(root, split, (".jsonl",)):
@@ -440,39 +446,76 @@ def read_fineart_shards(
     return shards
 
 
-def iter_fineart_fast_records(
-    shards: list[tuple[str, int, int]] | tuple[tuple[str, int, int], ...],
-    allow_null_progress: bool,
-    position_unit: str | None,
-    limit: int | None,
-) -> Iterator[dict[str, Any]]:
+def _line_offsets(path):
+    import numpy as np
+    with path.open("rb") as stream:
+        sizes = np.fromiter((len(line) for line in stream), dtype=np.int64)
+    return sizes.cumsum() - sizes
+
+
+def _fineart_renderer(shard_path, allow_null_progress, position_unit):
+    prompt_file = shard_path.with_name("system_prompt.txt")
+    if not prompt_file.is_file() and len(shard_path.parents) >= 3:
+        prompt_file = shard_path.parents[2] / "system_prompt.txt"
+    prompt = prompt_file.read_text(encoding="utf-8") if prompt_file.is_file() else None
+    return FineARTFastDataset([], prompt, allow_null_progress=allow_null_progress,
+                              position_unit=position_unit,
+                              map_path=partial(resolve_fineart_local_path, anchor_dir=shard_path.parent))
+
+
+def iter_fineart_fast_records(shards, allow_null_progress, position_unit, limit,
+                              global_shuffle=False, external_view_dropout=0.0, seed=42, task_split=None):
+    rng = random.Random(seed)
+    renderer_for = lru_cache(maxsize=64)(partial(
+        _fineart_renderer, allow_null_progress=allow_null_progress, position_unit=position_unit
+    ))
+
+    def render(path, row):
+        cameras = CAMERAS
+        if external_view_dropout:
+            cameras = tuple(camera for camera in CAMERAS[:2] if rng.random() >= external_view_dropout) + CAMERAS[2:]
+        return renderer_for(path).render(row, cameras=cameras)
+
+    if global_shuffle or task_split:
+        order = None
+        if task_split:
+            from .fineart_sampling import stratified_order, task_rows
+
+            validation = task_split == "validation"
+            order = stratified_order(task_rows(shards, validation), 42 if validation else seed,
+                                     validation=validation, limit=limit)
+
+        @lru_cache(maxsize=32)
+        def reader(filename):
+            return open(filename, "rb")
+        for filename, offset in shuffled_locations(shards, _line_offsets, seed, order=order):
+            if limit == 0:
+                return
+            stream = reader(filename)
+            stream.seek(int(offset))
+            line = stream.readline()
+            if not line.strip():
+                continue
+            row = json.loads(line)
+            if allow_null_progress or _has_progress(row["messages"]):
+                yield render(Path(filename), row)
+                if limit is not None:
+                    limit -= 1
+        return
+
     remaining = limit
-    for offset, (filename, _, _) in enumerate(shards):
+    for i, (filename, *_) in enumerate(shards):
         if remaining == 0:
             break
-        shard_path = Path(filename)
-        prompt_file = shard_path.with_name("system_prompt.txt")
-        if not prompt_file.is_file() and len(shard_path.parents) >= 3:
-            alt = shard_path.parents[2] / "system_prompt.txt"
-            if alt.is_file():
-                prompt_file = alt
-        robot_prompt = prompt_file.read_text(encoding="utf-8") if prompt_file.is_file() else None
-        renderer = FineARTFastDataset(
-            [],
-            robot_prompt,
-            allow_null_progress=allow_null_progress,
-            position_unit=position_unit,
-            map_path=partial(resolve_fineart_local_path, anchor_dir=shard_path.parent),
-        )
-        records = stream_rows(shard_path)
+        path = Path(filename)
+        records = stream_rows(path)
         if not allow_null_progress:
             records = (row for row in records if _has_progress(row["messages"]))
         if remaining is not None:
-            pending_shards = len(shards) - offset
-            per_shard = max(1, (remaining + pending_shards - 1) // pending_shards)
-            records = islice(records, per_shard)
-        for record in records:
-            yield renderer.render(record)
+            pending = len(shards) - i
+            records = islice(records, (remaining + pending - 1) // pending)
+        for row in records:
+            yield render(path, row)
             if remaining is not None:
                 remaining -= 1
 
@@ -489,11 +532,21 @@ class FineARTFastSource(BaseDatasetSource):
         seed: int = 42,
         position_unit: str | None = "cm",
         allow_null_progress: bool = True,
+        global_shuffle: bool = False,
+        external_view_dropout: float = 0.0,
+        task_stratified: bool = False,
     ) -> None:
         super().__init__(path, split=split, seed=seed)
         _validate_position_unit(position_unit)
         if split not in {"train", "val", "validation", "test"}:
             raise ValueError(f"Unsupported FineART split {split!r}; expected train, validation, or test")
+        if not 0 <= external_view_dropout <= 1 or (external_view_dropout and split != "train"):
+            raise ValueError("external_view_dropout must be in [0, 1] and is only enabled for training")
+        if task_stratified and (split == "test" or not allow_null_progress):
+            raise ValueError("task_stratified requires train or validation and allow_null_progress=true")
+        self.task_stratified = task_stratified
+        self.global_shuffle = global_shuffle
+        self.external_view_dropout = external_view_dropout
         self.position_unit = position_unit
         self.allow_null_progress = bool(allow_null_progress)
 
@@ -514,22 +567,24 @@ class FineARTFastSource(BaseDatasetSource):
             return
 
     def _discover_shards(self) -> list[tuple[str, int, int]]:
-        return read_fineart_shards(self.path, split=self.split)
+        return read_fineart_shards(self.path, split="train" if self.task_stratified else self.split)
 
     def generator_and_kwargs(
         self, limit: int | None = None
     ) -> tuple[Callable[..., Iterator[dict[str, Any]]], dict[str, Any]]:
         if limit is not None and limit < 1:
             raise ValueError("FineARTFastSource sample limit must be positive")
-        shards: list[tuple[str, int, int]] | tuple[tuple[str, int, int], ...] = self._discover_shards()
-        if limit is not None:
-            shards = tuple(shards)
-        return (
-            iter_fineart_fast_records,
-            {
-                "shards": shards,
-                "allow_null_progress": self.allow_null_progress,
-                "position_unit": self.position_unit,
-                "limit": limit,
-            },
-        )
+        shards = self._discover_shards()
+        indexed = self.global_shuffle or self.task_stratified
+        kwargs = {
+            "shards": tuple(shards) if limit is not None or indexed else shards,
+            "allow_null_progress": self.allow_null_progress,
+            "position_unit": self.position_unit,
+            "limit": limit,
+        }
+        if indexed or self.external_view_dropout:
+            kwargs.update(global_shuffle=self.global_shuffle, external_view_dropout=self.external_view_dropout,
+                          seed=self.seed)
+        if self.task_stratified:
+            kwargs["task_split"] = "train" if self.split == "train" else "validation"
+        return iter_fineart_fast_records, kwargs

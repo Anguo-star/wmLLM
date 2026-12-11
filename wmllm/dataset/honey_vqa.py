@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import random
+from functools import lru_cache
 from collections.abc import Callable, Iterator
 from itertools import islice
 from pathlib import Path
 from typing import Any
 
-from .split_files import split_files, stream_rows
+from .split_files import split_files, stream_rows, shuffled_locations
 from .registry import BaseDatasetSource, register_dataset_class
 
 _ROLE_MAP = {
@@ -80,6 +81,47 @@ def iter_honey_vqa_records(shards: list[tuple[str, int]] | tuple[tuple[str, int]
     yield from islice(_dialogues(), limit)
 
 
+def _dialogue_locations(path):
+    """Locate individual dialogues using the annotation column only."""
+    import numpy as np
+    import pyarrow.compute as pc
+    from pyarrow.parquet import ParquetFile
+
+    groups = []
+    with ParquetFile(path) as parquet:
+        # The list offsets survive a single-leaf projection. Honey's turn count
+        # is much smaller than the messages or embedded images in each row.
+        paths = [parquet.schema.column(i).path for i in range(len(parquet.schema))]
+        leaf = next((path for path in paths if path.startswith("data.") and path.endswith(".n_turns")), "data")
+        for group in range(parquet.num_row_groups):
+            data = parquet.read_row_group(group, columns=[leaf]).column("data")
+            counts = pc.fill_null(pc.list_value_length(data), 0).to_numpy().astype(np.int64)
+            rows = np.repeat(np.arange(len(counts)), counts)
+            starts = np.repeat(counts.cumsum() - counts, counts)
+            groups.append(np.column_stack((np.full(len(rows), group), rows, np.arange(len(rows)) - starts)))
+    return np.concatenate(groups).astype(np.int32) if groups else np.empty((0, 3), dtype=np.int32)
+
+
+def iter_shuffled_honey_records(shards, limit, seed):
+    from pyarrow.parquet import ParquetFile
+
+    @lru_cache(maxsize=1)
+    def read_group(filename, group):
+        with ParquetFile(filename) as parquet:
+            return parquet.read_row_group(group, columns=["data", "images"])
+
+    for filename, (group, row, dialogue) in shuffled_locations(shards, _dialogue_locations, seed, index_workers=16):
+        if limit == 0:
+            return
+        table = read_group(filename, int(group))
+        data = table["data"][int(row)].as_py()[int(dialogue)]
+        messages = _normalize_messages(data.get("messages")) if isinstance(data, dict) else None
+        if messages is not None:
+            yield {"messages": messages, "images": _resolve_images(table["images"][int(row)].as_py(), Path(filename).parent)}
+            if limit is not None:
+                limit -= 1
+
+
 @register_dataset_class("honey_vqa")
 class HoneyVQASource(BaseDatasetSource):
     """Local Honey-Data-V2 (or compatible ShareGPT Parquet VQA) dataset source."""
@@ -91,9 +133,11 @@ class HoneyVQASource(BaseDatasetSource):
         split: str = "train",
         seed: int = 42,
         pattern: str | None = None,
+        global_shuffle: bool = False,
     ) -> None:
         super().__init__(path, split=split, seed=seed)
         self.pattern = pattern
+        self.global_shuffle = global_shuffle
 
     def validate(self) -> None:
         resolved = self.path.expanduser()
@@ -130,6 +174,8 @@ class HoneyVQASource(BaseDatasetSource):
         if limit is not None and limit < 1:
             raise ValueError("HoneyVQASource sample limit must be positive")
         shards: list[tuple[str, int]] | tuple[tuple[str, int], ...] = self._discover_shards()
+        if self.global_shuffle:
+            return iter_shuffled_honey_records, {"shards": tuple(shards), "limit": limit, "seed": self.seed}
         if limit is not None:
             shuffled = list(shards)
             random.Random(self.seed).shuffle(shuffled)

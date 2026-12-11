@@ -618,6 +618,8 @@ def discover_fineart_robot_prompt(
     manifest_path: str | Path | None = None,
     tasks: Sequence[TaskSpec | dict[str, Any]] = (),
     explicit_prompt_file: str | Path | None = None,
+    *,
+    fallback_canonical: bool = False,
 ) -> str | None:
     """Auto-discover FineART `system_prompt.txt` across eval and RL manifests."""
     if explicit_prompt_file:
@@ -632,6 +634,9 @@ def discover_fineart_robot_prompt(
         if meta_path.is_file():
             try:
                 meta = json.loads(meta_path.read_text(encoding="utf-8"))
+                direct_sp = meta.get("system_prompt_path")
+                if direct_sp and Path(direct_sp).is_file():
+                    return Path(direct_sp).read_text(encoding="utf-8")
                 for split_key in ("val", "train"):
                     sp = (meta.get(split_key) or {}).get("system_prompt_path")
                     if sp and Path(sp).is_file():
@@ -641,6 +646,9 @@ def discover_fineart_robot_prompt(
 
     for item in list(tasks)[:4]:
         meta_dict = item.metadata if isinstance(item, TaskSpec) else (item.get("metadata") or {})
+        direct_prompt_path = meta_dict.get("robot_prompt_file")
+        if direct_prompt_path and Path(str(direct_prompt_path)).is_file():
+            return Path(str(direct_prompt_path)).read_text(encoding="utf-8")
         shard_str = meta_dict.get("source_shard")
         if not shard_str:
             continue
@@ -653,6 +661,20 @@ def discover_fineart_robot_prompt(
         for candidate in candidates:
             if candidate.is_file():
                 return candidate.read_text(encoding="utf-8")
+
+    if fallback_canonical:
+        wm_root = Path(__file__).resolve().parents[2]
+        canonical = (
+            wm_root
+            / "configs"
+            / "protocols"
+            / "action"
+            / "ee_delta_mm_deg_v3"
+            / "fineart_trossen"
+            / "system_prompt.txt"
+        )
+        if canonical.is_file():
+            return canonical.read_text(encoding="utf-8")
     return None
 
 

@@ -9,56 +9,46 @@
 
 两条线天然**一个用 GPU 训策略、一个用纯 CPU 造数与校准物理引擎**，可零抢卡同步推进：
 
-| 维度 | 窗口 A：方案 A（直接 RL 路线 · GPU 侧） | 窗口 B：方案 B（无头仿真与反事实路线 · CPU 优先） |
+| 维度 | 窗口 A：方案 A（直接 RL 路线 · GPU 侧） | 窗口 B：方案 B（共享物理仿真底座建设、反事实造数与因果内化线 · CPU 优先） |
 | --- | --- | --- |
-| **对应技术路线** | **路线一**：零慢思考 SFT 造数前置，靠 Prompt 约定 + 纯结果/几何奖励直接跑 GRPO / 异步 RL | **路线三（兼衔接路线二合流）**：无头 Trossen 双臂物理引擎对齐校准、成对反事实造数与过程防瞎编 RLVR |
-| **算力资源** | 训练 GPU（复用正在训的 FineART SFT checkpoint 热启动） | **前期 100% 纯 CPU**（`$WM_RUNTIME/envs/fineart-mujoco-py310`），仅最后对照微调/RL 时用卡 |
-| **核心验证问题** | 不造任何慢思考监督数据，只靠 Prompt 规矩 + 结果奖励，模型能涌现出多准的动作与多长的前瞻链？ | 加上同图成败反事实分支与 `<sim>` 过程保真惩罚后，能否攻克直接 RL 学不出来的换手、扶稳防滑与多步前瞻？ |
-| **允许修改的代码范围**<br>*(防双窗口 Git 冲突)* | • `configs/training/rl/{fineart_*,bimanual_direct_*,robotwin_*}`<br>• `wmllm/trainer/backends/{swift,areal}/*`<br>• `wmllm/reward/fineart.py`<br>• `wmllm/reward/causal_trace.py`（仅 `outcome_only` 进度塑形分支） | • `wmllm/env/bimanual_code/*`<br>• `tools/data/{synthesize_bimanual_causal_traces,annotate_fineart_world_states,compile_slow_sft_jsonl}.py`<br>• `configs/training/rl/bimanual_causal_*`<br>• `wmllm/eval/state_predict.py` |
-| **只读冻结契约**<br>*(双方均勿单边破坏)* | `wmllm/api/{types.py, protocol.py, causal.py}`、`configs/protocols/state/world_state_v1/schema.json`（如需扩字段，仅向后兼容追加可选键） | 同左；产出的共享数据集统一写入 `${DATA_DIR}/processed/llm_wm/bimanual_causal_v1/`（不入 Git，供窗口 A 直接只读消费） |
+| **对应技术路线** | **路线一**：零慢思考 SFT 造数前置，在**真实物理仿真环境**中靠 Prompt 约定 + 纯物理任务完成度奖励直接跑 GRPO / 异步闭环 RL | **共享仿真底座 + 路线三（兼衔接路线二）**：同构 Trossen 双臂物理仿真引擎校准与场景扩充、成对反事实造数与 `<sim>` 过程防瞎编 RLVR |
+| **算力资源** | 训练 GPU（可直接用原生 `Qwen3.5-9B` 基座跑通链路，后续无缝切换 FineART SFT checkpoint 热启动） | **前期 100% 纯 CPU**（`$WM_RUNTIME/envs/fineart-mujoco-py310`），仅最后对照微调/RL 时用卡 |
+| **核心验证问题** | 不造任何慢思考监督数据、不抄任何专家动作 GT，只靠物理仿真环境交互与任务成败奖励，模型能涌现出多高的任务成功率与多长的前瞻规划链？ | 在**同一套双臂物理仿真环境**上，加上同图成败反事实分支与 `<sim>` 过程保真惩罚后，能否攻克纯结果直接 RL 难以探索出来的换手、扶稳防滑与长程协同？ |
+| **允许修改的代码范围**<br>*(防双窗口 Git 冲突)* | • `configs/training/rl/{bimanual_direct_*,robotwin_*}`<br>• `wmllm/trainer/backends/{swift,areal}/*`<br>• `wmllm/reward/causal_trace.py`（仅 `outcome_only` 物理进度塑形分支） | • `wmllm/env/bimanual_code/*`（**两条 RL 线共用的物理仿真底座**）<br>• `tools/data/{synthesize_bimanual_causal_traces,annotate_fineart_world_states,compile_slow_sft_jsonl}.py`<br>• `configs/training/rl/bimanual_causal_*`<br>• `wmllm/eval/state_predict.py` |
+| **只读冻结契约**<br>*(双方均勿单边破坏)* | `wmllm/api/{types.py, protocol.py, causal.py}`、`configs/protocols/state/world_state_v1/schema.json`（如需扩字段，仅向后兼容追加可选键） | 同左；产出的共享仿真任务清单与配对数据集统一写入 `${DATA_DIR}/processed/llm_wm/bimanual_causal_v1/`（不入 Git，供窗口 A 直接只读消费） |
+
+> **铁律**：真机离线数据（`offline_fineart`）**仅作为第 4 节的离线几何评测标尺**，严禁拿离线专家动作 GT 算距离伪装成 RL 训练；所有 RL 训练必须接入真实物理仿真环境（`bimanual_code` 或 `RoboTwin 2.0`）以物理任务达成为目标。
 
 ---
 
 ## 2. 窗口 A 执行清单：直接 RL 路线（Direct RLVR）
 
 ### 2.1 开跑前必查的 3 个实战暗礁（务必先核对）
-1. **Megatron SFT 权重转 HF 格式**：当前主力 SFT（如 `configs/training/sft/qwen3_5_9b_fp8_fineart_honey_vqa.yaml`）使用 `TRAIN_BACKEND: megatron` 训练；在喂给 `ms-swift rlhf (GRPO)`、`AReaL` 或 `SGLang` 评测前，需先将该步 checkpoint 导出为标准 HuggingFace `safetensors` 目录。
-2. **量纲严格保持 `position_unit: cm`**：主力 SFT 配方已统一采用 `position_unit: cm`（末端坐标与 `move` 为 `cm`，`rotate` 为 `deg`，`grip` 为 `0..44 mm`）。RL YAML 中 `protocol.position_unit` 必须保持 `cm`（现有 `fineart_swift_grpo_smoke.yaml` 与 `bimanual_direct_free_cot_grpo_smoke.yaml` 已对齐为 `cm`）。
+1. **模型起点与后续 Megatron SFT 权重转 HF**：前期可直接用原生 HuggingFace 格式的 `${MODELS_DIR}/Qwen/Qwen3.5-9B` 基座跑通仿真 RL 全链路（注意基座未背过动作语法，需在 `protocol.robot_prompt_file` 传入完整坐标与带正负号命令规范）；待主力 SFT（`TRAIN_BACKEND: megatron`）产出理想步数后，先导出为标准 HuggingFace `safetensors` 目录再喂给 `ms-swift` / `AReaL` / `SGLang`。
+2. **量纲严格保持 `position_unit: cm`**：主力 SFT 与无头双臂仿真引擎已统一采用 `position_unit: cm`（末端坐标与 `move` 为 `cm`，`rotate` 为 `deg`，`grip` 为 `0..44 mm`）。RL YAML 中 `protocol.position_unit` 必须保持 `cm`（现有 `bimanual_direct_free_cot_grpo_smoke.yaml` 与 `robotwin_smoke.yaml` 均已对齐为 `cm`）。
 3. **Qwen3.5 `thinking` 前缀开关与截断长度**：
-   - 主力 FAST SFT 配方设置了 `enable_thinking: false` + `add_non_thinking_prefix: true`（即习惯直出空 `<think>\n\n</think>`）。
-   - 若在窗口 A 跑 **`FAST` 直接 RL**（只精调动作数值）：保持 `context.think_mode: fast`，`max_completion_length: 384`。
-   - 若在窗口 A 跑 **`SLOW_FREE` 自然语言慢思考直接 RL**：必须设 `context.think_mode: slow_free`，确保推理模板**不预填闭合的空 `<think></think>`**，并将 `max_completion_length` 设为 **`1024 ~ 1536`**（防止 `<think>` 写太长把后面的动作 JSON 截断拿 `-0.5` 格式罚分）。
+   - 主力 FAST SFT 配方设置了 `enable_thinking: false` + `add_non_thinking_prefix: true`（即习惯直出空 `<think>\n\n</think>`），而原生 `Qwen3.5-9B` 基座默认开启思考。
+   - 若跑 **`FAST` 仿真闭环 RL**：保持 `context.think_mode: fast` 并显式关闭模板 `enable_thinking`，`max_completion_length: 384`。
+   - 若跑 **`SLOW_FREE` 自然语言慢思考直接 RL**：必须设 `context.think_mode: slow_free`，确保推理模板开启思考（**不预填闭合的空 `<think></think>`**），并将 `max_completion_length` 设为 **`1024 ~ 1536`**（防止 `<think>` 写太长把后面的动作 JSON 截断拿 `-0.5` 格式罚分）。
 
-### 2.2 分步执行路线
+### 2.2 分步执行路线（纯物理仿真交互，零动作 GT 依赖）
 
-#### 步骤 A1：真机离线五档几何 GRPO（0 仿真依赖，最快跑通 RL 闭环）
-- **起点配置**：[`configs/training/rl/fineart_swift_grpo_smoke.yaml`](../configs/training/rl/fineart_swift_grpo_smoke.yaml)（复制派生正式实验 YAML，如 `fineart_direct_grpo.yaml`，将 `max_steps` 扩至 `300 ~ 1000`、`num_generations: 8`）。
-- **启动命令**：
-  ```bash
-  bash scripts/train/run_rl.sh \
-    --RL_CONFIG=configs/training/rl/fineart_swift_grpo_smoke.yaml \
-    --MODEL_DIR=/path/to/exported_hf_sft_ckpt \
-    --WM_TASK_MANIFEST=/path/to/fineart_rl_train.jsonl
-  ```
-- **重点观察与整改点**：
-  - 盯紧训练日志中的奖励均值、组内标准差（`reward_std`）与格式非法率：若 `SLOW_FREE` 下模型思考过长导致 JSON 截断，在奖励中加轻度思考超长惩罚或收紧 System Prompt 字数建议（如“思考不超过 4 句话”）。
-  - 每 200 步跑一次 [`scripts/eval/run_eval.sh`](../scripts/eval/run_eval.sh)（`--THINK_MODE=fast` / `slow_free`）与 `vqa-guard`，确认 `Chunk ADE`、旋转测地角、夹爪开合宏 F1 相比纯 SFT 改善且通用 VQA 不退化。
-
-#### 步骤 A2：无头物理引擎“纯结果奖励”直接 RL（与窗口 B 同台对照基线）
-- **起点配置**：[`configs/training/rl/bimanual_direct_free_cot_grpo_smoke.yaml`](../configs/training/rl/bimanual_direct_free_cot_grpo_smoke.yaml)（使用 `wmllm_bimanual_exec`，即 `reward_style="outcome_only"`：`<think>` 完全自由自然语言，只把输出的 `1..24` 步 `ee_delta` 丢进无头双臂引擎真跑看成败）。
-- **数据源**：直接读取窗口 B 生成好的 `${DATA_DIR}/processed/llm_wm/bimanual_causal_v1/rlvr_train.jsonl`（窗口 B 未生成完前可先合成 40 条小集合冒烟）。
+#### 步骤 A1：无头同构双臂物理仿真“纯任务结果奖励”直接 RL（与路线三共用物理引擎、同台对照基线）
+- **起点配置**：[`configs/training/rl/bimanual_direct_free_cot_grpo_smoke.yaml`](../configs/training/rl/bimanual_direct_free_cot_grpo_smoke.yaml)（使用 `wmllm_bimanual_exec`，即 `reward_style="outcome_only"`：`<think>` 完全自由自然语言，没有任何专家动作 GT，只把模型输出的 `1..24` 步 `ee_delta` 丢进同构 Trossen MuJoCo 双臂引擎真跑接触物理看任务成败；正式训练将 `max_steps` 扩至 `300 ~ 1000`、`num_generations: 8`）。
+- **共享环境与任务清单**：与路线三共用 `wmllm/env/bimanual_code` 物理引擎，直接读取 `${DATA_DIR}/processed/llm_wm/bimanual_causal_v1/train/rlvr_manifest.jsonl`（全量生成完前可先用 `synthesize_bimanual_causal_traces.py` 合成 40 条任务清单快速开跑）。
 - **启动命令**：
   ```bash
   bash scripts/train/run_rl.sh \
     --RL_CONFIG=configs/training/rl/bimanual_direct_free_cot_grpo_smoke.yaml \
-    --MODEL_DIR=/path/to/exported_hf_sft_ckpt \
-    --WM_TASK_MANIFEST=${DATA_DIR}/processed/llm_wm/bimanual_causal_v1/rlvr_train.jsonl
+    --MODEL_DIR=${MODELS_DIR}/Qwen/Qwen3.5-9B \
+    --WM_TASK_MANIFEST=${DATA_DIR}/processed/llm_wm/bimanual_causal_v1/train/rlvr_manifest.jsonl
   ```
 - **重点观察与整改点（冷启动稀疏奖励坍缩处理）**：
-  - 4 步短链场景（`hold_and_pull`、`simultaneous_lift`）通常较快采样出正样本；但 11 步跨阶段长链（`handover_reorient`、`obstacle_deconfliction`）若初期 8 次采样全 0 分（`reward_std == 0`），需在 [`wmllm/reward/causal_trace.py`](../wmllm/reward/causal_trace.py) 的 `outcome_only` 分支打开**分段密集进度塑形分**（如“末端靠近待操作物距离缩减分 + 成功抓起/推开中间里程碑分”）。
+  - 盯紧组内奖励标准差（`reward_std`）、物理任务成功率（`task_success`）与格式截断率。
+  - 4 步短链场景（`hold_and_pull`、`simultaneous_lift`）通常较快采样出正物理进度样本；但 11 步跨阶段长链（`handover_reorient`、`obstacle_deconfliction`）若初期 8 次采样全 0 分（`reward_std == 0`），需在 [`wmllm/reward/causal_trace.py`](../wmllm/reward/causal_trace.py) 的 `outcome_only` 分支打开**基于物理状态的密集进度塑形分**（如“末端靠近待操作物物理距离缩减分 + 成功抓起/推开中间物理里程碑分”，严禁引入专家轨迹模仿项）。
 
-#### 步骤 A3（进阶）：RoboTwin 2.0 多轮闭环交互 RL
-- **起点配置**：[`configs/training/rl/robotwin_smoke.yaml`](../configs/training/rl/robotwin_smoke.yaml)（`AReaL-v2` + `SGLang` 多轮视觉/报错反馈闭环），验证“首轮抓偏 → 看见新画面/报错 → 次轮慢思考修正”。
+#### 步骤 A2：RoboTwin 2.0 多轮视觉闭环物理交互 RL
+- **起点配置**：[`configs/training/rl/robotwin_smoke.yaml`](../configs/training/rl/robotwin_smoke.yaml)（`AReaL-v2` + `SGLang` + SAPIEN/PhysX 多相机实时渲染，默认 `terminal_binary` 纯物理终局 `0/1` 成败奖励），验证多轮视觉闭环下的“首轮抓偏 → 看见新渲染画面/护栏报错 → 次轮慢思考修正直到任务达成”。
 
 ---
 
@@ -111,8 +101,8 @@ bash scripts/eval/run_eval.sh \
 
 # 尺子 2：同图好坏动作反事实识破率 + 4 大双臂场景只看首帧图的一次长链达成率
 python3 -m wmllm.eval state-predict \
-  --dataset ${DATA_DIR}/processed/llm_wm/bimanual_causal_v1/val/val_sft.jsonl \
-  --bimanual-benchmark \
+  --dataset ${DATA_DIR}/processed/llm_wm/bimanual_causal_v1/val/sft_chat.jsonl \
+  --bimanual-benchmark --episodes-per-scenario 50 --seed-offset 10000 \
   --base-url http://127.0.0.1:30000/v1 --model-name Qwen3.5-9B \
   --think-mode slow_free --out-dir /tmp/eval_ckpt
 

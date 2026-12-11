@@ -30,6 +30,15 @@ def test_action_place_values_and_signs_exclude_progress_and_vqa():
     assert targets.terms(tokenizer.encode('{"steps":[" not a complete array')) == ([], [])
 
 
+def test_tiktoken_offsets_match_fast_tokenizer_targets():
+    text = '{"progress":"抓取 7","steps":[["move x -12.5"]]}'
+    tokenizer = CharTokenizer()
+    ids = tokenizer.encode(text)
+    expected = NumberTargets(tokenizer).terms(ids)
+    tokenizer.model = SimpleNamespace(decode_with_offsets=lambda ids: (tokenizer.decode(ids), list(range(len(ids)))))
+    assert NumberTargets(tokenizer).terms(ids) == expected
+
+
 def test_packed_numeric_loss_uses_equal_sample_denominator_and_gradients():
     tokenizer = CharTokenizer()
     targets = NumberTargets(tokenizer)

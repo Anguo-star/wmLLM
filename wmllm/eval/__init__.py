@@ -4,16 +4,16 @@ from __future__ import annotations
 
 from typing import Any
 
-from .client import (
-    MockPolicyClient,
-    OpenAICompatiblePolicyClient,
-    PolicyCallStats,
-    PolicyClient,
-    PolicyResponse,
-    StaticWaitPolicyClient,
-    build_openai_messages,
-    encode_camera_frame_data_url,
-)
+_CLIENT_EXPORTS = {
+    "MockPolicyClient",
+    "OpenAICompatiblePolicyClient",
+    "PolicyCallStats",
+    "PolicyClient",
+    "PolicyResponse",
+    "StaticWaitPolicyClient",
+    "build_openai_messages",
+    "encode_camera_frame_data_url",
+}
 
 _FINEART_OFFLINE_EXPORTS = frozenset(
     {
@@ -89,6 +89,10 @@ __all__ = [
 
 
 def __getattr__(name: str) -> Any:
+    if name in _CLIENT_EXPORTS:
+        from . import client
+
+        return getattr(client, name)
     if name in _FINEART_OFFLINE_EXPORTS:
         from . import fineart_offline
 

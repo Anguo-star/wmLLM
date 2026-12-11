@@ -35,11 +35,17 @@ def _discover_summary_files(spec_val: str) -> list[Path]:
         if p.is_file():
             files.append(p)
         elif p.is_dir():
-            if (p / "summary.json").is_file():
-                files.append(p / "summary.json")
-            for sub in sorted(p.rglob("summary.json")):
+            # Discover non-clobbering `<suite>_summary.json` files first, then nested `summary.json`, then top-level `summary.json`.
+            for sub in sorted(p.rglob("*_summary.json")):
+                if sub.name == "combined_summary.json":
+                    continue
                 if sub not in files:
                     files.append(sub)
+            for sub in sorted(p.rglob("summary.json")):
+                if sub != (p / "summary.json") and sub not in files:
+                    files.append(sub)
+            if (p / "summary.json").is_file() and (p / "summary.json") not in files:
+                files.append(p / "summary.json")
     return files
 
 
@@ -71,9 +77,10 @@ def _extract_metrics_from_summaries(files: list[Path]) -> dict[str, float | None
         if suite == "bimanual_causal_benchmark" or "one_shot_success_rate" in overall:
             metrics["bimanual_oneshot_sr"] = float(overall["one_shot_success_rate"])
 
-        # 3) Closed-loop simulator (`RoboTwin 2.0` / Remote)
-        if "success_rate" in overall and "turn_error_rate" in overall:
-            metrics["sim_closed_loop_sr"] = float(overall["success_rate"])
+        # 3) Closed-loop simulator (`RoboTwin 2.0` / `bimanual_code` / Remote)
+        cl_src = overall if ("success_rate" in overall and "turn_error_rate" in overall) else data
+        if "success_rate" in cl_src and ("turn_error_rate" in cl_src or suite == "sim_closed_loop"):
+            metrics["sim_closed_loop_sr"] = float(cl_src["success_rate"])
 
         # 4) VQA anti-forgetting guard
         if suite == "vqa_guard" or ("accuracy" in overall and "nonempty_rate" in overall):
@@ -216,21 +223,34 @@ def main(argv: list[str] | None = None, *, prog: str | None = None) -> int:
     ap.add_argument(
         "--run",
         action="append",
-        required=True,
+        default=[],
         help="Run specification `<label>=<eval_dir_or_comma_separated_summary_jsons>`",
     )
-    ap.add_argument("--baseline", default=None, help="Optional baseline run label (defaults to first --run)")
+    ap.add_argument(
+        "--baseline",
+        default=None,
+        help="Baseline run label OR `<label>=<eval_dir>` specification (defaults to first --run)",
+    )
     ap.add_argument("--out-dir", type=Path, default=None)
     args = ap.parse_args(argv)
 
     specs: list[tuple[str, str]] = []
+    baseline_label: str | None = args.baseline
+    if args.baseline and "=" in args.baseline:
+        b_lbl, b_val = args.baseline.split("=", 1)
+        baseline_label = b_lbl.strip()
+        specs.append((baseline_label, b_val.strip()))
+
     for item in args.run:
         if "=" not in item:
             ap.error(f"Expected `--run <label>=<path>`, got {item!r}")
         lbl, val = item.split("=", 1)
         specs.append((lbl.strip(), val.strip()))
 
-    res = compare_checkpoints(specs, baseline=args.baseline, out_dir=args.out_dir)
+    if not specs:
+        ap.error("At least one `--run <label>=<path>` (or `--baseline <label>=<path>`) is required")
+
+    res = compare_checkpoints(specs, baseline=baseline_label, out_dir=args.out_dir)
     print(res["markdown"])
     return 0
 

@@ -6,6 +6,9 @@ export HF_ENDPOINT=https://hf-mirror.com/
 
 # ================= 配置区 =================
 
+# REPO_ID="Hugo-AGI/nanoAstra"
+# LOCAL_DIR="/opt/huawei/explorer-env/dataset/ag_data/models/nanoAstra"
+
 # REPO_ID="Qwen/Qwen3.5-9B"
 # LOCAL_DIR="/opt/huawei/explorer-env/dataset/ag_data/models/Qwen/Qwen3.5-9B"
 
@@ -52,6 +55,20 @@ export HF_ENDPOINT="https://hf-mirror.com"
 # 如果直连官网可用，建议注释上面镜像行并配置自己的 Token：
 # export HF_TOKEN="hf_你的Token"
 # =========================================
+
+if ! command -v hf >/dev/null 2>&1; then
+    for candidate in /opt/huawei/explorer-env/dataset/ag_data/wm_runtime/envs/*/bin/hf; do
+        if [ -x "$candidate" ]; then
+            export PATH="$(dirname "$candidate"):$PATH"
+            break
+        fi
+    done
+fi
+
+if ! command -v hf >/dev/null 2>&1; then
+    echo "错误：未找到 hf 命令，请先安装 huggingface_hub[cli] 或激活对应的虚拟环境。" >&2
+    exit 1
+fi
 
 tmp_log=$(mktemp)
 cleanup() {

@@ -346,3 +346,138 @@ def test_local_dataset_split_layouts(tmp_path, name, suffix):
     make("shards/data/train-00000" + suffix)
     named_test = make("shards/data/test-00000" + suffix)
     assert paths(tmp_path / "shards", "test") == {named_test}
+
+
+def test_global_shuffle_preserves_population_and_camera_alignment(tmp_path, monkeypatch, records):
+    from wmllm.dataset.fineart_fast import CAMERAS, FineARTFastSource, iter_fineart_fast_records
+
+    monkeypatch.setenv("HF_DATASETS_CACHE", str(tmp_path / "cache"))
+    shards = []
+    for shard in range(3):
+        path = tmp_path / f"{shard}.jsonl"
+        rows = []
+        for index in range(24):
+            row = dict(records[0], images=[f"{shard}-{index}/{name}.jpg" for name, _ in CAMERAS])
+            rows.append(json.dumps(row))
+        path.write_text("\n".join(rows))
+        shards.append((str(path), 0, 0))
+
+    def read(seed, dropout, limit=None):
+        return list(iter_fineart_fast_records(shards, True, "cm", limit, True, dropout, seed))
+
+    all_rows = read(42, 0.5)
+    masks, ids = set(), []
+    for row in all_rows:
+        images = [Path(p) for p in row["images"]]
+        ids.append(images[0].parent.name)
+        mask = tuple(p.stem for p in images)
+        masks.add(mask)
+        assert mask[-2:] == tuple(key for key, _ in CAMERAS[2:])
+        system, user, _ = row["messages"]
+        assert user["content"].count("<image>") == len(images)
+        for key, name in CAMERAS:
+            assert (name in system["content"]) == (key in mask)
+    assert len(masks) == 4
+    assert sorted(ids) == sorted(f"{s}-{i}" for s in range(3) for i in range(24))
+    assert read(42, 0.5, 12) == all_rows[:12]
+    assert read(43, 0.5, 12) != all_rows[:12]
+    assert all(len(row["images"]) == 4 for row in read(42, 0, 12))
+    with pytest.raises(ValueError, match="only enabled for training"):
+        FineARTFastSource(tmp_path, split="test", external_view_dropout=0.5)
+
+
+def test_honey_global_shuffle_visits_each_dialogue(tmp_path, monkeypatch):
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+    from wmllm.dataset.honey_vqa import iter_shuffled_honey_records
+
+    monkeypatch.setenv("HF_DATASETS_CACHE", str(tmp_path / "cache"))
+    shards, expected = [], []
+    for shard in range(3):
+        rows = []
+        for row in range(5):
+            dialogues = []
+            for dialogue in range(row + 1):
+                label = f"{shard}-{row}-{dialogue}"
+                expected.append(label)
+                dialogues.append({"messages": [{"role": "assistant", "content": label}]})
+            rows.append({"images": [], "data": dialogues})
+        path = tmp_path / f"{shard}.parquet"
+        pq.write_table(pa.Table.from_pylist(rows), path, row_group_size=2)
+        shards.append((str(path), 0))
+    def labels(seed, limit=None):
+        return [row["messages"][-1]["content"] for row in iter_shuffled_honey_records(shards, limit, seed)]
+    ordered = labels(42)
+    assert sorted(ordered) == sorted(expected)
+    assert labels(42, 12) == ordered[:12]
+    assert labels(43) != ordered
+
+
+def test_task_stratified_split_and_shuffle(tmp_path, monkeypatch, records):
+    from collections import Counter
+    from wmllm.dataset.fineart_fast import FineARTFastSource
+
+    monkeypatch.setenv("HF_DATASETS_CACHE", str(tmp_path / "cache"))
+    root = tmp_path / "fineart"
+    (root / "train").mkdir(parents=True)
+    for shard in range(2):
+        # Each episode spans both shards. A singleton task must stay in train.
+        with (root / "train" / f"{shard}.jsonl").open("w") as out:
+            for episode, task in enumerate(["common"] * 5 + ["rare"] * 2 + ["singleton"]):
+                for frame in range(4):
+                    row = json.loads(json.dumps(records[0]))
+                    cameras, payload = row["messages"][1]["content"].rsplit("\n", 1)
+                    row["messages"][1]["content"] = cameras + "\n" + json.dumps({**json.loads(payload), "task": task})
+                    row["images"] = [f"images/ep{episode}/{shard}-{frame}-{cam}" for cam in row["images"]]
+                    out.write(json.dumps(row) + "\n")
+
+    def draw(split, seed, limit=None, **options):
+        source = FineARTFastSource(root, split=split, seed=seed, task_stratified=True, **options)
+        return [(row["messages"][1]["content"].split("TASK\n")[1].split("\n")[0], Path(row["images"][0]))
+                for row in source.iter_records(limit)]
+
+    train, val = draw("train", 42), draw("validation", 42)
+    assert len(set(train + val)) == len(train) + len(val) == 64
+    assert {p.parent for _, p in train}.isdisjoint(p.parent for _, p in val)
+    assert {task for task, _ in train} == {"common", "rare", "singleton"}
+    assert Counter(task for task, _ in val[:6]) == {"common": 3, "rare": 3}
+    assert draw("validation", 99, 7) == val[:7]
+    assert draw("train", 42, 10) == train[:10] != draw("train", 99, 10)
+    assert all({task for task, _ in train[i:i + 9]} == {"common", "rare", "singleton"}
+               for i in range(len(train) - 8))
+
+
+def test_fixed_validation_is_separate_from_indexed_test_split(tmp_path, records):
+    from wmllm.dataset.fineart_fast import FineARTFastSource
+
+    test = tmp_path / "test"
+    test.mkdir()
+    legacy = test / "holdout.jsonl"
+    panel = test / "validation.jsonl"
+    legacy.write_text(json.dumps(records[0]) + "\n")
+    panel.write_text(json.dumps(records[1]) + "\n")
+    (test / "index.json").write_text(json.dumps({"files": {"holdout": {
+        "status": "data_path_verified", "jsonl": legacy.name, "rows": 1
+    }}}))
+    for path in (tmp_path, test):
+        assert [Path(s[0]) for s in FineARTFastSource(path, split="test")._discover_shards()] == [legacy]
+    rows = list(FineARTFastSource(panel, split="validation").iter_records(1))
+    assert len(rows) == 1
+    assert json.loads(rows[0]["messages"][-1]["content"])["progress"] == "Grasp the can"
+
+
+def test_stratified_encoding_only_skips_overlength_honey(monkeypatch):
+    pytest.importorskip("swift")
+    from swift.template import MaxLengthError
+    from wmllm.trainer.backends.swift import dataset_bridge
+
+    def encode(row, **_):
+        raise MaxLengthError("too many tokens")
+
+    encoder = dataset_bridge._CoveragePreprocessor(SimpleNamespace(encode=encode))
+    monkeypatch.setitem(dataset_bridge._REGISTERED_SPECS, "vqa", SimpleNamespace(name="honey_vqa"))
+    assert encoder.preprocess({"dataset": "vqa"}) is None
+    with pytest.raises(MaxLengthError):
+        encoder.preprocess({"dataset": "fineart_fast_train"})
+    with pytest.raises(MaxLengthError):
+        encoder.preprocess({"dataset": "fineart_fast_val"})

@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import uuid
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from wmllm.api.protocol import ActionProtocol, ParseError, partial_format_score
@@ -15,6 +15,7 @@ from wmllm.api.types import (
     EpisodeRecord,
     StepOutcome,
     TaskSpec,
+    ThinkMode,
     TurnRecord,
     VerifyResult,
 )
@@ -96,7 +97,19 @@ class AsyncEpisodeDriver:
         system_prompt = self.protocol.render_system(think_mode=self.budget.think_mode)
         window = ContextWindow(system_prompt, self.budget)
 
-        obs = await asyncio.to_thread(self.backend.reset, task)
+        reset_task = task
+        if (
+            self.budget.think_mode in {ThinkMode.FAST, ThinkMode.SLOW_FREE}
+            and isinstance(task.init_kwargs, dict)
+            and task.init_kwargs.get("causal_trace_eval")
+            and "reward_style" not in task.init_kwargs
+        ):
+            reset_task = replace(
+                task,
+                init_kwargs={**task.init_kwargs, "reward_style": "outcome_only"},
+            )
+
+        obs = await asyncio.to_thread(self.backend.reset, reset_task)
         prev_priv = await asyncio.to_thread(self.backend.privileged_state)
         self.verifier.reset(prev_priv)
 
@@ -108,6 +121,7 @@ class AsyncEpisodeDriver:
         succeeded = False
         aborted = False
         final_progress = 0.0
+        verify_progress_state = 0.0
 
         for turn_idx in range(1, self.budget.max_turns + 1):
             user_text = self.protocol.render_user(task, obs, turn=turn_idx, feedback=feedback)
@@ -144,7 +158,7 @@ class AsyncEpisodeDriver:
                 )
                 curr_priv = prev_priv
                 verify = VerifyResult(
-                    progress=final_progress,
+                    progress=verify_progress_state,
                     progress_delta=0.0,
                     terminal_success=False,
                     reason="parse_error",
@@ -201,7 +215,11 @@ class AsyncEpisodeDriver:
             obs = outcome.observation
             prev_priv = curr_priv
             feedback = outcome.feedback or outcome.execution_error
-            final_progress = verify.progress
+            verify_progress_state = verify.progress
+            if isinstance(curr_priv, dict) and isinstance(curr_priv.get("causal_eval"), dict):
+                final_progress = float(curr_priv["causal_eval"].get("final_progress", verify.progress))
+            else:
+                final_progress = verify.progress
             succeeded = verify.terminal_success
             terminated = outcome.terminated or succeeded
             truncated = outcome.truncated

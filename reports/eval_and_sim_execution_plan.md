@@ -99,7 +99,7 @@ wmLLM/
 
 | 类别 | 目标后端 | 用途与定位 | 隔离与传输方式 | `wmLLM` 适配模块 | 状态 |
 | --- | --- | --- | --- | --- | --- |
-| **真机离线回放** | **`offline_fineart`** | FineART 48 任务真机轨迹回放与精确 SO(3)/前缀插值几何评估（RL 轨道 A 底座） | 进程内纯 Python | `env/offline_fineart.py` | **已完成** |
+| **真机离线回放** | **`offline_fineart`** | FineART 48 任务真机留出集轨迹回放与精确 SO(3)/前缀插值**离线几何评测标尺**（严禁拿离线动作 GT 伪装 RL 训练） | 进程内纯 Python | `env/offline_fineart.py` | **已完成** |
 | **单元测试环境** | **`mock`** | 纯 CPU 双臂确定性闭环测试与 CI 冒烟 | 进程内纯 Python | `env/mock.py` | **已完成** |
 | **主力双臂物理仿真** | **`RoboTwin 2.0`**（`$WM_RUNTIME/simulators/robotwin`） | SAPIEN 双臂操作主基准 + RL 轨道 B 闭环交互环境（离线包 + 3D 资产统一收拢于 `$WM_RUNTIME`，复用原生 `mplib/curobo` `endpose/qpos` 控制与 PhysX 快照） | `stdio` JSON-RPC 或 `WebSocket` | `env/robotwin/{env.py, worker.py}` | **已完成** |
 | **无头刚体因果先知** | **`bimanual_code`（无头 Trossen MuJoCo）** | **训练/RLVR 期专用因果动力学先知**：加载 FineART 同构 `trossen_dual_arm_SA.urdf`，Code-First 仅稀疏渲染首帧/扰动帧（$I_0 / I_t$），同时支撑**零特权纯 `ee_delta` 1..24 步长链路物理执行**与 **`<sim>` 探针树状反事实核验**（**推理部署期完全卸除**） | `stdio` JSON-RPC（`fineart-mujoco-py310`） | `env/bimanual_code/` | **已完成** |
@@ -115,7 +115,7 @@ wmLLM/
 
 | 类别 | 目标后端 | 用途与适用场景 | 核心复用机制 | `wmLLM` 适配模块 | 状态 |
 | --- | --- | --- | --- | --- | --- |
-| **SFT + 轻量单轮 RL** | **`ms-swift` / `Megatron-SWIFT`** | 1. PyTorch BF16 与 Megatron FP8 高吞吐多模态 SFT（含 `num_loss`）；<br>2. **零 Ray 依赖的轻量 GRPO RL**（直接支撑单轮离线动作 RLVR 与**仅首帧 $I_0$ 多步语言因果轨迹内化 RLVR**） | 数据集注册桥 + 薄 ORM Reward 插件直调 `wmllm.reward` | `trainer/backends/swift/{sft.py, rl.py, orm_plugin.py}` | **已完成** |
+| **SFT + 轻量单轮 RL** | **`ms-swift` / `Megatron-SWIFT`** | 1. PyTorch BF16 与 Megatron FP8 高吞吐多模态 SFT（含 `num_loss`）；<br>2. **零 Ray 依赖的轻量仿真 GRPO RL**（基于无头双臂物理引擎 `bimanual_code` 支撑纯任务结果直接 RL 与 `<sim>` 因果轨迹内化 RLVR） | 数据集注册桥 + 薄 ORM Reward 插件直调 `wmllm.reward` | `trainer/backends/swift/{sft.py, rl.py, orm_plugin.py}` | **已完成** |
 | **异步多轮闭环 RL** | **`AReaL-v2`**（`areal==2.1.2` 锁定包） | SGLang 异步推理 + FSDP/Megatron 训练 + Ray 调度，主力支撑**多轮仿真/真机闭环 Agentic RL**（轨道 B）及大规模异步单轮/多步 RLVR | `AsyncEpisodeDriver` + `RolloutWorkflow` 桥接 | `trainer/backends/areal/` | **已完成** |
 | **通用 RL 扩展对比** | **`verl` / `RLinf`** | 预留可替换分布式 RL 槽位（如 `verl + LMCache` 多轮长上下文前缀复用，或 `RLinf` 连续 VLA-RL 横向对比） | 实现统一 `RLBackend` 接口，直接复用 `wmllm.reward` 与 `wmllm.env` | `trainer/backends/verl/` | 预留槽位 |
 
@@ -136,7 +136,7 @@ wmLLM/
 
 | 技术路线 | 核心思路与监督信号 | 关键代码与配置入口 | 独特价值与组合方式 |
 | --- | --- | --- | --- |
-| **路线一：Prompt 约定直接 RL**<br>（Direct RLVR） | **零慢思考 SFT 造数前置**：直接通过 `SLOW_FREE` System Prompt 约定状态与后果推演要素及 `1..24` 步动作协议约束，由纯结果/几何可验证奖励驱动模型自主涌现长程 CoT 与动作链 | • `ThinkMode.SLOW_FREE`（[`protocol.py`](../wmllm/api/protocol.py)）<br>• 真机离线五档门控：`fineart_swift_grpo_smoke.yaml`<br>• 仿真多轮闭环：`robotwin_smoke.yaml`<br>• 无头纯物理结果 RL：`bimanual_direct_free_cot_grpo_smoke.yaml`（`wmllm_bimanual_exec`） | 启动最快、零标注依赖；既可直接在基座/FAST SFT 上单独跑 RL，也可接在路线二/三冷启动之后做二阶段强化 |
+| **路线一：Prompt 约定直接 RL**<br>（Direct RLVR） | **零慢思考 SFT 造数前置、零动作 GT 依赖**：与路线三共用物理仿真环境（`bimanual_code` / `RoboTwin 2.0`），通过 `SLOW_FREE` System Prompt 约定状态与后果推演要素及 `1..24` 步动作协议约束，完全由**物理引擎真实任务达成度奖励**驱动模型自主涌现长程 CoT 与动作链 | • `ThinkMode.SLOW_FREE`（[`protocol.py`](../wmllm/api/protocol.py)）<br>• 无头双臂纯物理结果 RL：`bimanual_direct_free_cot_grpo_smoke.yaml`（`wmllm_bimanual_exec`）<br>• 3D 视觉多轮闭环 RL：`robotwin_smoke.yaml` | 启动最快、零标注依赖；既可直接在基座/FAST SFT 上单独跑真实物理交互 RL，也可接在路线二/三冷启动之后做二阶段强化 |
 | **路线二：真机状态/原语描述打标与慢思考 CoT SFT** | 从真实四视角演示证据（`FineART`）提炼 `world_state_v1` 状态锚点、接地技能原语与阶段变化，自动过滤静止伪决策点，确定性编译多任务慢思考 SFT 数据 | • 真机证据导出：[`export_fineart_annotation_evidence.py`](../tools/data/export_fineart_annotation_evidence.py)<br>• 状态与原语打标：[`annotate_fineart_world_states.py`](../tools/data/annotate_fineart_world_states.py)<br>• 防泄漏多任务编译器：[`compile_slow_sft_jsonl.py`](../tools/data/compile_slow_sft_jsonl.py) | 零 Sim2Real 视觉画风鸿沟，赋予模型在真实多相机画面上的状态追踪（`DESCRIBE / COMPARE / PREDICT`）与接地 `SLOW ACT` 冷启动能力 |
 | **路线三：Code / 无头刚体仿真与反事实因果内化** | 用同构 Trossen 无头 MuJoCo 引擎（仅在 $I_0 / I_t$ 稀疏渲染，中间 0 渲染）极速分叉反事实失败分支，合成同源配对的 `free_cot / sim_cot` SFT 数据，并提供过程+终局双重因果奖励 RLVR | • 无头物理内核：[`wmllm/env/bimanual_code/`](../wmllm/env/bimanual_code/README.md)<br>• 成对反事实合成：[`synthesize_bimanual_causal_traces.py`](../tools/data/synthesize_bimanual_causal_traces.py)<br>• 双重因果 RLVR：`bimanual_causal_swift_grpo_smoke.yaml` & `bimanual_causal_areal_smoke.yaml` | 补齐真实离线演示缺失的**同图异动反事实因果边界**与双臂力学约束（防滑移扶稳、跨区换手、可供性遮挡、力矩防倾覆），消灭 CoT 脑补幻觉 |
 

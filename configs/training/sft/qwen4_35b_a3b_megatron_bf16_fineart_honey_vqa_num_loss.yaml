@@ -1,0 +1,122 @@
+# Qwen4-35B-A3B full SFT on H800, with numerical loss.
+ENV:
+  TRAIN_BACKEND: megatron
+  TRAIN_PRECISION: bf16
+  MODEL_PARALLEL_ORDER: tp_cp_ep_pp_dp  # Keep each 2-stage pipeline within one node.
+  TORCHDYNAMO_DISABLE: 1  # Work around the Qwen GDN + Transformer Engine trace error.
+  prepared_data_dir: ${DATA_DIR}/processed/llm_wm/sft_arrow
+  rebuild_dataset: false  # Reuse matching completed datasets; build missing ones.
+  HF_DATASETS_CACHE: ${prepared_data_dir}/hf_cache
+  LOG_BACKEND: [swanlab]
+  SWANLAB_MODE: online
+
+loss:
+  - type: num_loss
+    weight: 0.3
+
+model: ${MODELS_DIR}/Qwen/Qwen4-35B-A3B
+output_dir: ${RUNTIME_DIR}/outputs/qwen4_35b_a3b_megatron_bf16_fineart_honey_vqa_num_loss
+
+dataset_shuffle: false  # FineART 按任务分层、Honey 全局打乱，再按权重混合
+streaming: true  # 训练时按需读取数据
+strict: true  # FineART 编码错误直接报告；Honey 超长对话按原策略跳过
+datasets:
+  train:
+    - name: fineart_fast
+      split: train
+      path: ${DATA_DIR}/processed/llm_wm/fineart_fast
+      weight: 0.8
+      options:
+        position_unit: cm
+        allow_null_progress: true
+        task_stratified: true
+        external_view_dropout: 0.5  # 高、低视角独立丢弃，保留双腕
+    - name: honey_vqa
+      split: train
+      path: ${DATA_DIR}/HoneyDataV2/Honey-Data-V2
+      weight: 0.2
+      options:
+        global_shuffle: true
+  validation:
+    - name: fineart_fast
+      split: validation
+      path: ${DATA_DIR}/processed/llm_wm/fineart_fast/test/validation.jsonl
+      samples: 1920
+      options:
+        position_unit: cm
+        allow_null_progress: true
+
+stopping_strategy: first_exhausted
+
+# Model and sequence
+tuner_type: full
+freeze_vit: false
+freeze_aligner: false
+enable_thinking: false
+add_non_thinking_prefix: true
+max_length: 8192
+packing: false  # One original sample per microbatch.
+attention_backend: unfused  # H800 上支持 QSA 的自定义 attention mask。
+padding_free: false
+mtp_num_layers: 0  # 与 Transformers SFT 对齐，仅训练主预测头。
+bf16: true
+
+# Parallelism and activation recomputation
+tensor_model_parallel_size: 4
+expert_model_parallel_size: 4
+expert_tensor_parallel_size: 1
+moe_grouped_gemm: true
+moe_aux_loss_coeff: 0.001
+pipeline_model_parallel_size: 2
+decoder_first_pipeline_num_layers: 8  # 第一段同时承载视觉编码器与 PLE 词表。
+sequence_parallel: true
+linear_decoupled_in_proj: true
+recompute_granularity: full
+recompute_method: uniform
+recompute_num_layers: 1
+
+# Optimizer and batch
+num_train_epochs: 1
+train_iters: 2000
+calculate_per_token_loss: true  # The plugin supplies original-sample counts.
+micro_batch_size: 1
+global_batch_size: 192
+optimizer: adam
+use_precision_aware_optimizer: true
+optimizer_cpu_offload: true
+lr: 1e-5
+lr_decay_style: cosine
+lr_warmup_iters: 100
+weight_decay: 0.1
+
+# Logging, validation, and checkpointing
+logging_interval: 1
+eval_interval: 100
+eval_iters: 10  # Global batches per evaluation.
+save_interval: 500
+save_total_limit: 2
+save_safetensors: true
+swanlab_project: wmLLM
+swanlab_exp_name: qwen4_35b_a3b_megatron_bf16_fineart_honey_vqa_num_loss
+dataloader_num_workers: 4
+dataset_num_proc: 4
+seed: 42
+
+# 生成式 VQA 评测；上面的 eval_interval 和 eval_iters 控制验证 loss。
+evaluation:
+  enabled: false
+  before_train: true
+  reuse_service: true  # 评测后释放显存，下轮复用进程并加载当前 checkpoint。
+  interval: ${eval_interval}  # 训练步数；设为 0 时只按 before_train 控制训练前评测
+  tasks: [mmmu, erqa, cv_bench]  # CV-Bench 分别报告 2D 和 3D
+  data_dir: ${DATA_DIR}/vqa_benchmarks
+  backend: vllm
+  backend_args:
+    sglang:
+      context_length: ${max_length}
+      tp_size: 2
+    vllm:
+      gpu_memory_utilization: 0.75  # 为同卡训练状态和换权预留显存。
+      max_model_len: ${max_length}
+      tensor_parallel_size: 2
+  concurrency: auto  # 按推理 DP 副本总数计算；可填整数覆盖

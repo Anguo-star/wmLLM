@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 from functools import partial
 
-from swift.dataset import DatasetMeta, register_dataset
+from swift.dataset import DatasetMeta, EncodePreprocessor, register_dataset
 from swift.dataset.loader import DatasetLoader
 from swift.utils import safe_ddp_context
 
@@ -13,6 +13,21 @@ from wmllm.dataset import DatasetSpec, deserialize_dataset_specs
 from wmllm.dataset.materialize import materialize
 
 _REGISTERED_SPECS: dict[str, DatasetSpec] = {}
+
+
+class _CoveragePreprocessor(EncodePreprocessor):
+    """Strict FineART encoding while retaining Swift's overlength skip for Honey dialogues."""
+
+    def preprocess(self, row):
+        from swift.template import MaxLengthError
+
+        try:
+            return super().preprocess(row)
+        except MaxLengthError:
+            source = _REGISTERED_SPECS.get(row.get("dataset"))
+            if source is None or source.name != "honey_vqa":
+                raise
+            return None
 
 
 class WmSwiftDatasetLoader(DatasetLoader):
@@ -60,6 +75,10 @@ def register_swift_dataset_specs(specs: list[DatasetSpec]) -> list[str]:
             exist_ok=True,
         )
         registered_ids.append(swift_id)
+    if any(s.name == "fineart_fast" and s.options.get("task_stratified") for s in specs):
+        from swift.pipelines.train import sft
+
+        sft.EncodePreprocessor = _CoveragePreprocessor
     return registered_ids
 
 
