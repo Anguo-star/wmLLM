@@ -120,3 +120,17 @@ bash scripts/eval/run_eval.sh --SUITE=vqa-benchmarks --MODEL_DIR=/path/to/checkp
 达到生成上限时，评分器照常从已生成文本提取答案。若服务端明确因上下文超限拒绝请求，该题计零并保留在分母中；逐题记录包含错误原因，汇总文件的 `context_overflows` 给出各任务的超限题数。
 
 SwanLab 指标为 `eval/vqa_mmmu`、`eval/vqa_erqa`、`eval/vqa_cv_bench_2d`、`eval/vqa_cv_bench_3d`。
+
+
+### SwanLab 训练指标
+
+FSDP2 和 Megatron 共用 FineART 主预测头的损失计算。每条有监督的回答先对自身 token 的交叉熵取平均，再按回答数平均。动作数字和符号使用同一批回答作为分母，纯 VQA 回答的数值项为零。
+
+| 阶段 | 两后端的曲线 |
+| --- | --- |
+| 训练 | `train/loss`、`train/grad_norm`、`train/learning_rate`、`train/global_step`、`train/memory(GiB)`、`train/train_speed(s_it)` |
+| 验证 | `eval/loss` |
+| 启用数值损失 | `train/num_loss`、`eval/num_loss`，均为乘配置权重之前的数值 |
+| 启用四项生成评测 | `eval/vqa_mmmu`、`eval/vqa_erqa`、`eval/vqa_cv_bench_2d`、`eval/vqa_cv_bench_3d` |
+
+步速是本次启动以来的平均秒数，包含评测等待。显存使用框架记录的峰值预留 GiB。启用 MTP 的 Megatron 作业还会报告 `train/mtp_1_loss` 和 `eval/mtp_1_loss`。当前 Transformers 的 Qwen3.5-9B 主模型只训练主预测头。

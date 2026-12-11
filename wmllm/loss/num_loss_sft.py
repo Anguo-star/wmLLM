@@ -1,4 +1,4 @@
-"""Optional Swift SFT loss for FineART action digits and signs."""
+"""Swift Trainer adapter for the shared FineART sample-averaged loss."""
 
 import math
 import os
@@ -6,7 +6,9 @@ import os
 import torch
 from swift.loss.causal_lm import CustomCrossEntropyLoss
 from swift.loss.mapping import loss_map
+from swift.trainers import per_token_loss_func
 
+from wmllm.loss.num_loss import LossBatch, number_loss_sum, sample_loss
 from wmllm.loss.num_loss_targets import NumberTargets
 
 
@@ -17,48 +19,56 @@ class FineARTNumberLoss(CustomCrossEntropyLoss):
         if not math.isfinite(self.weight) or self.weight < 0:
             raise ValueError("NUM_LOSS_WEIGHT must be finite and nonnegative")
         template = trainer.template
-        if self.weight and (template.packing or template.padding_free or template.sequence_parallel_size > 1):
-            raise ValueError("FineART number loss requires unpacked sequences without sequence parallelism")
-        self.targets = NumberTargets(template.tokenizer)
-        self.digit_ids = self.targets.digit_ids
+        self.unpacked = not (template.packing or template.padding_free or template.sequence_parallel_size > 1)
+        if not self.unpacked:
+            if self.weight:
+                raise ValueError("FineART number loss requires unpacked sequences without sequence parallelism")
+            return
+        self.targets = NumberTargets(template.tokenizer) if self.weight else None
+        self.sample_divisor = None
+        self.count_tokens = trainer._get_num_items_in_batch
+        trainer._get_num_items_in_batch = self.count_batch
 
-    def target_terms(self, labels):
-        # Retain the Swift adapter's existing token denominator.
-        count = sum(token != -100 for token in labels)
-        digits, signs = self.targets.terms(labels)
-        return ([(*term[:-1], term[-1] * count) for term in digits],
-                [(*term[:-1], term[-1] * count) for term in signs])
+    def count_batch(self, batches, device):
+        # HF calls this once per accumulation window and separately for validation.
+        # Preserve its token count for Swift's MoE router and other native losses.
+        tokens = self.count_tokens(batches, device)
+        self.sample_divisor = None
+        if tokens is not None:
+            count = sum(b["labels"][..., 1:].ne(-100).any(-1).sum() for b in batches).to(device)
+            trainer = self.trainer
+            if trainer.args.world_size > 1:
+                count = trainer.accelerator.reduce(count, reduction="sum").clamp_min(1)
+                if not (trainer.args.average_tokens_across_devices and trainer.model_accepts_loss_kwargs):
+                    count = count / trainer.args.world_size
+            else:
+                count = count.clamp_min(1)
+            self.sample_divisor = count
+        return tokens
 
     def __call__(self, outputs, labels, *, num_items_in_batch=None, loss_scale=None, **kwargs):
-        loss = super().__call__(outputs, labels, num_items_in_batch=num_items_in_batch,
-                                loss_scale=loss_scale, **kwargs)
-        if not self.weight:
-            return loss
-        shifted = labels[:, 1:]
-        logits = outputs.logits[:, :-1]
-        digit_terms, sign_terms = [], []
-        for row, tokens in enumerate(shifted.detach().cpu().tolist()):
-            digits, signs = self.target_terms(tokens)
-            digit_terms.extend((row, *digit) for digit in digits)
-            sign_terms.extend((row, *sign) for sign in signs)
+        if not self.unpacked:
+            return super().__call__(outputs, labels, num_items_in_batch=num_items_in_batch, loss_scale=loss_scale)
 
-        device = logits.device
-        numeric_loss = loss.new_zeros(())
-        if digit_terms:
-            rows, positions, targets, weights = zip(*digit_terms, strict=True)
-            rows, positions, targets = (torch.tensor(x, device=device) for x in (rows, positions, targets))
-            vocab_ids = torch.tensor(self.digit_ids, device=device)
-            digit_logits = logits[rows[:, None], positions[:, None], vocab_ids[None, :]].float()
-            distances = (torch.arange(10, device=device) - targets[:, None]).abs()
-            penalties = (digit_logits.softmax(-1) * distances).sum(-1)
-            numeric_loss = numeric_loss + (penalties * torch.tensor(weights, device=device)).sum()
-        if sign_terms:
-            rows, positions, actual, flipped, weights = zip(*sign_terms, strict=True)
-            penalties = (logits[rows, positions, flipped].float() - logits[rows, positions, actual].float()).sigmoid()
-            numeric_loss = numeric_loss + (penalties * torch.tensor(weights, device=device)).sum()
-        if num_items_in_batch is None:
-            num_items_in_batch = (shifted != -100).sum()
-        return loss + self.weight * numeric_loss / num_items_in_batch
+        shifted = torch.nn.functional.pad(labels[:, 1:], (0, 1), value=-100)
+        batch = LossBatch()
+        batch.prepare({"labels": shifted}, self.targets)
+        logits = outputs.logits.transpose(0, 1)
+        digit_ids = self.targets.digit_ids if self.targets else []
+        batch.numeric_sum = number_loss_sum(logits, batch, digit_ids)
+
+        # Swift has already applied loss_scale when it supplies per-token CE.
+        token_losses = outputs.loss
+        if token_losses is None:
+            token_losses = per_token_loss_func(outputs, labels)
+        total, count, metrics = sample_loss(token_losses.view_as(labels), batch, self.weight)
+        mode = "train" if self.trainer.model.training else "eval"
+        metric = self.trainer.custom_metrics[mode]["num_loss"]
+        # Swift reduces each MeanMetric's sum and count across ranks at log time.
+        metric.state += metrics["num_loss"][0].item()
+        metric.count += len(batch.samples)
+        divisor = self.sample_divisor if num_items_in_batch is not None else None
+        return total / (count.clamp_min(1) if divisor is None else divisor)
 
 
 loss_map["fineart_num_loss"] = FineARTNumberLoss

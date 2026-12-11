@@ -789,6 +789,7 @@ def build_launch(env, swift_args, recipe_data=None, output=None):
             plugins.append(str(root / "wmllm/trainer/backends/swift/megatron_parallel.py"))
         plugins.append(str(root / "wmllm/trainer/backends/swift/megatron_logging.py"))
     else:
+        plugins.append(str(root / "wmllm/trainer/backends/swift/sft_logging.py"))
         tensorboard_dir = log_dir / "tensorboard"
         if env.get("WM_CONSOLE_RUN"):
             tensorboard_dir /= env["WM_CONSOLE_RUN"]
@@ -808,7 +809,7 @@ def build_launch(env, swift_args, recipe_data=None, output=None):
             fail("NUM_LOSS_WEIGHT must be finite and nonnegative.", 2)
         if backend == "megatron":
             plugins.append(str(root / "wmllm/loss/num_loss_megatron.py"))
-        elif weight:
+        else:
             if (env.get("LOSS_TYPE") or "fineart_num_loss") != "fineart_num_loss":
                 fail("NUM_LOSS_WEIGHT conflicts with LOSS_TYPE.", 2)
             env["LOSS_TYPE"] = "fineart_num_loss"
