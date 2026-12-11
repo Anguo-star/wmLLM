@@ -12,25 +12,33 @@
 - **单文件自包含交互式 HTML 展示看板**（可直接下载到本地双击浏览器打开，或直接在 IDE 预览）：[step1_visual_alignment_showcase.html](step1_visual_alignment_showcase.html)
 - **独立高清原图与动态 GIF 目录**：[assets/step1_showcase/](assets/step1_showcase/)
 
-### 1. 一张真机四视角输入图 + 6-DoF 状态如何 1:1 映射为无头 MuJoCo 孪生初态
-左侧为 FineART 实验室 Trossen 双臂真机 4 路相机原始输入帧（`cam_high`、`cam_low`、`cam_left_wrist`、`cam_right_wrist`，`640×360`），中间为 **0 字节差异的规范 Prompt 与 6-DoF 阻尼最小二乘 SE(3) 逆运动学桥接**（初始位置残差：左臂 `0.0147 mm / 0.0000°`、右臂 `0.0014 mm / 0.0000°`），右侧为 CPU OSMesa 无头渲染出的 MuJoCo 孪生首帧（桌面绿色防静电垫、双臂位姿、夹爪开度 `9.2 mm / 3.3 mm` 与真机抓取/放置三维位点一一对应）：
+### 1. 一张真机四视角输入图 + 6-DoF 状态如何 1:1 映射为无头 MuJoCo 孪生初态（含真机像素 3D 夹爪重投影）
+左侧为 FineART 实验室 Trossen 双臂真机 4 路相机原始输入帧（`ep08691` `f000443`，`640×360`），上面**直接叠画了无头 MuJoCo 由 14-DoF 运动学与 D405 相机标定内参/外参实时投影回真机像素的 3D 夹爪标记（青色左爪、亮绿右爪双指连线）**；中间为 **0 字节差异的规范 Prompt、1:1 对齐范围与非 Real2Sim 背景杂物重建边界说明**；右侧为真实桌面高度（`table_z = -4.6 cm` 桦木桌面）上含动态可抓取黄积木与左右收纳盒的 MuJoCo 孪生初态：
 
 ![一张真机输入图如何变成无头仿真孪生初态](assets/step1_showcase/showcase_01_real_input_to_sim_twin.png)
 
-### 2. 真机连续执行过程 vs 无头 MuJoCo 纯开环物理推演并列动态图（仅 `t=0` 初始化一次）
-下图 **仅在 `t=0` 同步一次真机初态**，随后连续 16 步全部在无头 MuJoCo 物理引擎中以 **纯开环 `ee_delta_mm_deg_v3`（cm 制）伺服积分** 驱动，不借助任何中间帧重对齐。底部实时曲线同步展示双臂位置与姿态漂移，全程 16 步累计最大位置漂移仅 **`0.17 mm`**、最大姿态漂移仅 **`0.06°`**：
+### 2. 真机完整“抓黄积木→跨桌搬运→投入收纳盒”连续过程 vs 无头 MuJoCo 单批次纯开环物理推演（仅在 `f0443` 初始化一次）
+下图选取 `ep08691` 完整抓放段（`f000443 → f000624`，共 20 个严格非重叠时刻）：**仅在首帧 `f0443` 同步一次真机 14-DoF 关节角**，随后作为**单一 19 步 `ee_delta_mm_deg_v3`（cm 制）开环批次一次性连续执行**，全程不重置状态，且每帧直接对比**真机真实关节编码器正运动学真值**（终局左臂误差 `0.06 mm / 0.05°`，右臂误差 `0.18 mm / 0.07°`）。左侧真机画面上的亮绿投影轨迹与右侧无头仿真中**物理夹起动态黄积木、跨桌搬运（左腕相机同样可见）并松爪落入右侧收纳盒**完全同步：
 
 ![真机连续过程 vs 无头仿真纯开环推演并列动态对比](assets/step1_showcase/showcase_02_real_vs_sim_rollout.gif)
 
-### 3. 首帧输入 (`t=0`) → 接近预抓取 (`t=5`) → 抓取转移 (`t=11`) → 最终结果帧 (`t=16`) 定格对比
-四阶段定格视图将真机四相机与无头仿真四相机上下并列，底部列出双臂三维坐标（`cm`）、夹爪开合度（`mm`）及各阶段误差，最终结果帧（右侧绿色高亮框）对齐情况一目了然：
+### 3. 首帧输入 (`f0443`) → 夹紧黄积木 (`f0517`) → 空中跨桌搬运 (`f0554`) → 投入收纳盒最终结果帧 (`f0624`) 定格对比
+四阶段定格视图将真机四相机（带 3D 仿真夹爪重投影）与无头仿真四相机上下并列，底部列出真机编码器坐标与纯开环仿真坐标、夹爪开合度及动态黄积木位置：
 
 ![首帧 → 过程帧 → 最终结果帧高清定格对比](assets/step1_showcase/showcase_03_real_vs_sim_keyframes_and_result.png)
 
-### 4. Window A（Direct RL）与 Window B（Causal RLVR）共用的四大双臂接触物理场景：正例达成 vs 反事实失败动态对比
-按照 [parallel_ab_execution_guide.md](parallel_ab_execution_guide.md) 的核心前提，Window A 与 Window B **严格共用同一套无头 MuJoCo 刚体接触物理环境** [wmllm/env/bimanual_code/engine.py](../wmllm/env/bimanual_code/engine.py)（绝不使用 `offline_fineart` 专家动作真值冒充在线 RL）。下面两张图并列展示四大双臂物理场景在纯 `ee_delta` 动作链下的 **正例成功动态过程（`prog=1.00`）**、**反事实物理失败动态过程（`prog=0.00`）** 以及 **最终结果帧总览**：
+### 4. Window A（Direct RL）与 Window B（Causal RLVR）共用的四大双臂接触物理场景：分场景逐物理步连续推演（零跳帧、零场景切换闪现）
+按照 [parallel_ab_execution_guide.md](parallel_ab_execution_guide.md) 的核心前提，Window A 与 Window B **严格共用同一套无头 MuJoCo 刚体接触物理环境** [wmllm/env/bimanual_code/engine.py](../wmllm/env/bimanual_code/engine.py)。以下为四大场景各自独立的**连续物理步采样 GIF（每 35~65 个 MuJoCo 物理 tick 连续取帧，彻底消除跨任务切镜与跳步瞬移）**及同屏四宫格总览与最终结果帧：
 
-![四大共享 RL 双臂接触物理场景：正例达成 vs 反事实失败动态对比](assets/step1_showcase/showcase_04_shared_rl_physics_nominal_vs_counterfactual.gif)
+| 4A. `handover_reorient`（空中换手插槽 vs 插头端阻挡） | 4B. `hold_and_pull`（左扶右拉抽屉 vs 未扶稳整柜滑移） |
+| --- | --- |
+| ![handover_reorient](assets/step1_showcase/showcase_04a_handover_reorient.gif) | ![hold_and_pull](assets/step1_showcase/showcase_04b_hold_and_pull.gif) |
+
+| 4C. `obstacle_deconfliction`（推离红障入槽 vs 未清障叠放失败） | 4D. `simultaneous_lift`（双臂平举重横梁 vs 单臂力矩倾覆） |
+| --- | --- |
+| ![obstacle_deconfliction](assets/step1_showcase/showcase_04c_obstacle_deconfliction.gif) | ![simultaneous_lift](assets/step1_showcase/showcase_04d_simultaneous_lift.gif) |
+
+![四大共享 RL 双臂接触物理场景同屏四宫格连续对比](assets/step1_showcase/showcase_04_shared_rl_physics_nominal_vs_counterfactual.gif)
 
 ![四大共享 RL 双臂接触物理场景最终结果帧总览](assets/step1_showcase/showcase_05_shared_rl_result_frames.png)
 
