@@ -34,6 +34,11 @@ def configure_eval_parallelism(env):
     if backend == "vllm":
         parser.add_argument("--prefill-context-parallel-size", "-pcp", type=int, default=1, dest="pcp")
     tokens = [token.replace("_", "-") if token.startswith("-") else token for token in flags]
+    sleep_flag = "--enable-memory-saver" if backend == "sglang" else "--enable-sleep-mode"
+    if (env.get("WM_EVAL_REUSE_SERVICE", "true").lower() == "true"
+            and env.get("BENCHMARK_INTERVAL") != "0"
+            and any(token in {sleep_flag + "=false", "--no-" + sleep_flag[2:]} for token in tokens)):
+        raise ValueError(f"evaluation.reuse_service requires {sleep_flag}")
     sizes, _ = parser.parse_known_args(tokens)
     factors = [value for value in (sizes.tp, sizes.pp, getattr(sizes, "pcp", None)) if value is not None]
     if min([local, nodes, *factors]) < 1 or (sizes.dp is not None and sizes.dp < 1):
@@ -80,7 +85,7 @@ def _launch(model_dir, out_dir, gpu, *, max_length=None, backend_options=True):
     for key in ("RANK", "WORLD_SIZE", "LOCAL_RANK", "LOCAL_WORLD_SIZE", "GROUP_RANK", "ROLE_RANK",
                 "ROLE_WORLD_SIZE", "MASTER_ADDR", "MASTER_PORT", "NNODES", "NODE_RANK", "NPROC_PER_NODE",
                 "WM_VENV", "WM_SWIFT_OVERLAY", "PYTHONPATH", "VIRTUAL_ENV", "HF_DATASETS_CACHE",
-                "TORCHDYNAMO_DISABLE"):
+                "TORCHDYNAMO_DISABLE", "WM_EVAL_CONTROL_TOKEN"):
         env.pop(key, None)
     for key in list(env):
         if key.startswith("TORCHELASTIC_"):
@@ -113,6 +118,7 @@ def node_replica(model_dir, out_dir, gpu, *, max_length=None, control_token=None
         args, env = _launch(model_dir, out_dir, gpu, max_length=max_length)
         if control_token:
             env["WM_EVAL_CONTROL_TOKEN"] = control_token
+            env["VLLM_SERVER_DEV_MODE"] = "0"
         process = subprocess.Popen([*args, f"--LISTEN_HOST={host}", f"--READY_FILE={ready}"], env=env, cwd=env["CODE_DIR"])
         try:
             deadline = monotonic() + int(env.get("WM_SGLANG_START_TIMEOUT", 600)) + 120
@@ -138,8 +144,9 @@ def run_checkpoint(model_dir, out_dir, tasks, *, gpu, max_length=None, replicas=
         endpoints = [Endpoint(*replica) for replica in replicas]
         env["WM_EVAL_CHECKPOINT"] = str(Path(model_dir).resolve())
         if len(endpoints) == 1:
-            url, model, env["WM_VQA_API_KEY"] = endpoints[0]
-            args.extend([f"--BASE_URL={url}", f"--MODEL={model}"])
+            endpoint = endpoints[0]
+            env["WM_VQA_API_KEY"] = endpoint.api_key
+            args.extend([f"--BASE_URL={endpoint.url}", f"--MODEL={endpoint.model}"])
         elif endpoints:
             models = {endpoint.model for endpoint in endpoints}
             if len(models) != 1:
@@ -197,7 +204,9 @@ def _serve(module, argv):
         if module == "sglang.launch_server":
             # Vision embeddings depend on the encoder weights and survive SGLang's KV flush.
             os.environ["SGLANG_VLM_CACHE_SIZE_MB"] = "0"
-            argv = [*argv, "--enable-memory-saver", "--api-key", token, "--admin-api-key", token]
+            if not any(arg.partition("=")[0] == "--api-key" for arg in argv):
+                argv = [*argv, f"--api-key={token}"]
+            argv = [*argv, "--enable-memory-saver", f"--admin-api-key={token}"]
         else:
             argv = [*argv, "--enable-sleep-mode", "--middleware", "wmllm.eval.resident_inference.vllm_control"]
     sys.argv = [module, *_native_booleans(parser, argv)]

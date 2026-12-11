@@ -1,5 +1,6 @@
 """Keep a node's inference workers alive between training checkpoints."""
 
+import argparse
 from contextlib import ExitStack, contextmanager
 import json
 import os
@@ -14,7 +15,8 @@ from wmllm.eval.serving import Endpoint, node_replica
 @contextmanager
 def training_inference_service():
     """One service per node leader, owned by the enclosing training run."""
-    if os.environ.get("WM_EVAL_REUSE_SERVICE", "true").lower() == "false":
+    reuse = os.environ.get("WM_EVAL_REUSE_SERVICE", "true").lower() == "true"
+    if not reuse or os.environ.get("BENCHMARK_INTERVAL") == "0":
         yield None
         return
     with ExitStack() as processes:
@@ -25,17 +27,36 @@ class ResidentInference:
     def __init__(self, processes):
         self.processes = processes
         self.backend = os.environ.get("EVAL_BACKEND", "sglang")
-        self.token = token_urlsafe(32)
+        flags = json.loads(os.environ.get("WM_EVAL_BACKEND_ARGS", "{}")).get(self.backend, [])
+        auth = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+        auth.add_argument("--api-key", nargs="+")
+        auth.add_argument("--admin-api-key")
+        keys, _ = auth.parse_known_args(flags)
+        self.token = keys.admin_api_key or token_urlsafe(32)
+        self.api_key = keys.api_key[0] if keys.api_key else (self.token if self.backend == "sglang" else "EMPTY")
         self.url = None
 
     def request(self, path, body=None):
+        key = self.api_key if path == "/v1/models" else self.token
         request = Request(
             self.url.removesuffix("/v1") + path,
             data=None if body is None else json.dumps(body).encode(),
-            headers={"Content-Type": "application/json", "Authorization": f"Bearer {self.token}"},
+            headers={"Content-Type": "application/json", "Authorization": f"Bearer {key}"},
         )
         with build_opener(ProxyHandler({})).open(request, timeout=600) as response:
             return json.loads(response.read() or b"null")
+
+    def reload(self, checkpoint):
+        if self.backend == "sglang":
+            self.request("/resume_memory_occupation", {})
+            reply = self.request("/update_weights_from_disk", {
+                "model_path": checkpoint, "weight_version": checkpoint, "flush_cache": True,
+            })
+            if not reply["success"]:
+                raise RuntimeError(f"SGLang could not load {checkpoint}: {reply['message']}")
+        else:
+            self.request("/wm-eval/reload", {"checkpoint": checkpoint})
+        return self.request("/v1/models")["data"][0]["id"]
 
     @contextmanager
     def active(self, model_dir, out_dir, gpu, *, max_length):
@@ -48,19 +69,10 @@ class ResidentInference:
                     checkpoint, out_dir, gpu, max_length=max_length, control_token=self.token,
                 ))
             else:
-                if self.backend == "sglang":
-                    self.request("/resume_memory_occupation", {})
-                    reply = self.request("/update_weights_from_disk", {
-                        "model_path": checkpoint, "weight_version": checkpoint, "flush_cache": True,
-                    })
-                    if not reply["success"]:
-                        raise RuntimeError(f"SGLang could not load {checkpoint}: {reply['message']}")
-                else:
-                    self.request("/wm-eval/reload", {"checkpoint": checkpoint})
-                model = self.request("/v1/models")["data"][0]["id"]
+                model = self.reload(checkpoint)
             action = "started" if cold else "reloaded"
             print(f"[wm-eval] {self.backend} {action} {checkpoint} on {self.url} in {monotonic() - started:.1f}s", flush=True)
-            yield Endpoint(self.url, model, self.token if self.backend == "sglang" else "EMPTY")
+            yield Endpoint(self.url, model, self.api_key)
             started = monotonic()
             self.request("/release_memory_occupation" if self.backend == "sglang" else "/wm-eval/sleep", {})
             print(f"[wm-eval] {self.backend} sleeping in {monotonic() - started:.1f}s", flush=True)

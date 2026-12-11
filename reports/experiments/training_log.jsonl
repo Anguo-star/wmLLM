@@ -5,3 +5,5 @@
 {"date": "2026-12-11", "experiment": "qwen3_5_9b_fsdp2_megatron", "note": "完整 9B 四卡 FSDP2 完成 7 步、5 轮生成评测、4 次验证及保存，同输入纯训练达 6,298 token/s，Megatron FP8 达 3,023 token/s；正式 VQA 每轮 3,938 题，四项 SwanLab 指标已离线验收。"}
 {"date": "2026-12-11", "experiment": "qwen3_5_9b_fsdp2_erqa_context", "step": 0, "note": "六节点 FSDP2 训练前评测在 ERQA_75 失败，本地复现输入 12,354 token 超过 8,192，将该配方推理上下文调至 16,384 后三道最长 ERQA 题均完成评分。"}
 {"date": "2026-12-11", "experiment": "sft_eval_auto_dp", "note": "训练内评测按模型并行自动推导 DP；本机两个双卡节点组共评五题，9B 双卡 SGLang/vLLM 均验证了原进程休眠、换权和恢复生成。"}
+{"date": "2026-12-11", "experiment": "sft_resident_eval_auto_resume", "note": "9B FSDP2 + SGLang 和 0.8B Megatron + vLLM 均连续三次换权，图文探针与同断点冷加载一致，两个训练后端均自动续训至第 8 步。"}
+{"date": "2026-12-11", "experiment": "sft_sglang_key_argparse", "note": "修复 SGLang 将前导连字符的临时密钥误读为启动选项，本机 9B 八卡 DP=8 验证两轮评分、休眠和换权。"}

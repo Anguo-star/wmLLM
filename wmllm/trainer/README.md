@@ -81,6 +81,10 @@ python3 tools/data/curate_rollout_trajectories.py \
 ```
 产出 `sft_chat.jsonl`（可直接作为 `name: chat_files` 配进 SFT YAML 混训）、`episodes.jsonl` 与分类统计 `summary.json`。
 
+### SFT 断点续训
+
+`resume` 同时适用于 Swift FSDP2 和 Megatron，可用云侧环境变量 `RESUME` 或命令行 `--resume` 覆盖。默认 `false` 从头训练，同一个 `SAVE_DIR` 下自动新建版本。设为 `auto` 时按版本号、步数从新到旧寻找同一后端和基座的完整训练断点，首次运行从第 0 步开始。也可直接指定 `checkpoint-N` 目录。恢复使用框架原生的模型、优化器和训练进度。实际使用的路径记在新作业的 `wm_launch.json` 中。
+
 ### SFT 同卡 VQA 评测
 
 在 Qwen3.5-9B FineART + Honey 配方末尾，将 `evaluation.enabled` 改为 `true` 即可启用。

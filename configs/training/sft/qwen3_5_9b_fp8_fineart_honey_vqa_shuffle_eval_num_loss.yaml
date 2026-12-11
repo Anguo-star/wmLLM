@@ -16,6 +16,7 @@ loss:
 
 model: ${MODELS_DIR}/Qwen/Qwen3.5-9B
 output_dir: ${RUNTIME_DIR}/outputs/qwen3_5_9b_fp8_fineart_honey_vqa_shuffle_eval_num_loss
+resume: false  # false 从头训，auto 自动续训，也可填 checkpoint 路径。
 
 dataset_shuffle: false  # FineART 按任务分层、Honey 全局打乱，再按权重混合
 streaming: true  # 训练时按需读取数据

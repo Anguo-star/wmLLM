@@ -259,6 +259,32 @@ def test_native_bool_forms_preserve_false_and_typed_values():
     assert _native_booleans(parser, ["--eager=true", "--unknown"]) == ["--eager", "--unknown"]
 
 
+@pytest.mark.parametrize("client_key", [None, "configured-client"])
+def test_sglang_accepts_dash_prefixed_control_token(monkeypatch, client_key):
+    import argparse
+    import runpy
+    import sys
+
+    server_args = pytest.importorskip("sglang.srt.server_args").ServerArgs
+    from wmllm.eval.serving import _serve
+
+    def check_server_args(module, run_name):
+        parser = argparse.ArgumentParser()
+        server_args.add_cli_args(parser)
+        args = parser.parse_args(sys.argv[1:])
+        assert args.api_key == (client_key or "-regression")
+        assert args.admin_api_key == "-regression"
+
+    monkeypatch.setattr(runpy, "run_module", check_server_args)
+    monkeypatch.setattr(sys, "argv", ["wmllm.eval.serving"])
+    monkeypatch.setenv("WM_EVAL_CONTROL_TOKEN", "-regression")
+    monkeypatch.setenv("SGLANG_VLM_CACHE_SIZE_MB", "0")
+    flags = ["--model-path", "stub"]
+    if client_key:
+        flags.extend(["--api-key", client_key])
+    _serve("sglang.launch_server", flags)
+
+
 def test_resident_service_scores_only_after_current_weights_load(tmp_path, monkeypatch):
     from contextlib import contextmanager
     from wmllm.eval import resident_inference as inference
@@ -298,4 +324,24 @@ def test_resident_service_scores_only_after_current_weights_load(tmp_path, monke
         ("start", "base"), ("score", "model"), ("/release_memory_occupation", None),
         ("/resume_memory_occupation", None), ("load", "checkpoint-2"), ("score", "updated"),
         ("/release_memory_occupation", None), ("/resume_memory_occupation", None), ("load", "bad"), ("exit", None),
+    ]
+
+
+def test_vllm_reloads_weights_before_waking_kv_cache(monkeypatch):
+    import asyncio
+    from unittest.mock import AsyncMock, call
+    pytest.importorskip("starlette")
+    from wmllm.eval.resident_inference import vllm_control
+
+    monkeypatch.setenv("WM_EVAL_CONTROL_TOKEN", "test")
+    engine = AsyncMock()
+    request = SimpleNamespace(method="POST", url=SimpleNamespace(path="/wm-eval/reload"),
+                              headers={"authorization": "Bearer test"},
+                              app=SimpleNamespace(state=SimpleNamespace(engine_client=engine)),
+                              json=AsyncMock(return_value={"checkpoint": "/checkpoint-8"}))
+    assert asyncio.run(vllm_control(request, None)).status_code == 204
+    assert engine.mock_calls == [
+        call.wake_up(tags=["weights"]),
+        call.collective_rpc("reload_weights", kwargs={"weights_path": "/checkpoint-8"}),
+        call.wake_up(tags=["kv_cache"]),
     ]

@@ -68,8 +68,12 @@ cleanup() {
     set +e
     if [[ -n "$SERVER_PID" ]] && kill -0 -- "-$SERVER_PID" 2>/dev/null; then
         log "Shutting down temporary inference server (PID=$SERVER_PID)..."
-        kill -TERM -- "-$SERVER_PID" 2>/dev/null
-        sleep 2
+        # Give the server time to release its engine workers before training restores CUDA state.
+        kill -TERM "$SERVER_PID" 2>/dev/null
+        for ((i=0; i<80; i++)); do
+            kill -0 -- "-$SERVER_PID" 2>/dev/null || break
+            sleep 0.25
+        done
         kill -KILL -- "-$SERVER_PID" 2>/dev/null
     fi
     if [[ -n "$SERVER_PID" ]]; then wait "$SERVER_PID" 2>/dev/null; fi

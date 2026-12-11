@@ -593,3 +593,36 @@ def test_fineart_ignores_unneeded_cloud_parameters(tmp_path, cloud, save_dir_sou
     expected_output = output if save_dir_source else groups / 'runs/group-6'
     assert args[args.index('--out') + 1] == str(expected_output / 'events')
     assert args[args.index('--workers') + 1] == '96'
+
+
+@pytest.mark.parametrize("backend", ["swift", "megatron"])
+def test_auto_resume_selects_newest_complete_checkpoint(tmp_path, backend):
+    from wmllm.trainer.checkpoints import resolve_checkpoint
+
+    def checkpoint(version, step):
+        path = tmp_path / f"v{version}-run" / f"checkpoint-{step}"
+        path.mkdir(parents=True)
+        if backend == "swift":
+            (path / "trainer_state.json").write_text(json.dumps({"global_step": step}))
+            for name in ("model.safetensors", "optimizer.pt", "scheduler.pt"):
+                (path / name).touch()
+        else:
+            (path / "latest_checkpointed_iteration.txt").write_text(str(step))
+            shards = path / f"iter_{step:07d}"
+            shards.mkdir()
+            (shards / ".metadata").touch()
+            (shards / "__0_0.distcp").touch()
+        return path
+
+    model = tmp_path / "model"
+    assert resolve_checkpoint("auto", tmp_path, backend, model) is None
+    checkpoint(2, 1000)
+    latest = checkpoint(10, 80)
+    (latest.parent / "checkpoint-100").mkdir()
+    other = checkpoint(11, 200)
+    (other.parent / "wm_launch.json").write_text(json.dumps({"model_dir": "/other", "backend": backend}))
+    assert resolve_checkpoint("auto", tmp_path, backend, model) == latest
+    assert resolve_checkpoint(str(latest), tmp_path, backend, model) == latest
+    assert resolve_checkpoint("false", tmp_path, backend, model) is None
+    with pytest.raises(ValueError, match="complete"):
+        resolve_checkpoint(str(latest / "hf"), tmp_path, backend, model)

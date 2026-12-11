@@ -22,6 +22,7 @@ _WM_ROOT = Path(__file__).resolve().parents[2]
 if str(_WM_ROOT) not in sys.path:
     sys.path.insert(0, str(_WM_ROOT))
 
+from wmllm.trainer.checkpoints import resolve_checkpoint
 from wmllm.trainer.intervals import SWIFT_INTERVALS, translate_intervals
 from wmllm.dataset import (  # noqa: E402
     create_dataset_source,
@@ -85,6 +86,7 @@ SETTINGS = OVERRIDES.keys() | {
     "WM_RUNTIME",
     "MODEL_DIR",
     "SAVE_DIR",
+    "RESUME",
     "DATASET_PATH",
     "prepared_data_dir",
     "rebuild_dataset",
@@ -111,6 +113,7 @@ BACKENDS = {
 NATIVE_INPUTS = {
     "model": "MODEL_DIR",
     "output_dir": "SAVE_DIR",
+    "resume": "RESUME",
     "tuner_type": "TUNER_TYPE",
 }
 CSV_SETTINGS = {"LOG_BACKEND", "INTERLEAVE_PROB"}
@@ -748,6 +751,24 @@ def build_launch(env, swift_args, recipe_data=None, output=None):
         plugins.append(str(root / "wmllm/trainer/backends/swift" / callback))
         dataset_audit = dict(dataset_audit or {}, benchmarks=json.loads(env["WM_VQA_TASKS"]) or "default")
     args = ["--model", str(model), *data_args]
+    resume = env.get("RESUME", "false")
+    checkpoint = None
+    if resume.lower() != "false":
+        native_resume = {"resume_from_checkpoint", "mcore_model", "finetune"}
+        if native_resume.intersection(swift_flags | recipe.keys()):
+            fail("Choose either RESUME or native checkpoint options.", 2)
+        try:
+            checkpoint = resolve_checkpoint(expand(resume, env), output, backend, model)
+        except ValueError as error:
+            fail(str(error), 2)
+        if checkpoint is None:
+            print(f"[wm-train] No complete checkpoint for {model.name} in {output}. Starting from step 0.")
+        elif backend == "megatron":
+            args.extend(["--mcore_model", str(checkpoint), "--finetune", "false"])
+        else:
+            args.extend(["--resume_from_checkpoint", str(checkpoint)])
+        if checkpoint:
+            print(f"[wm-train] Resuming from {checkpoint}")
 
     if (
         backend == "megatron"
@@ -839,6 +860,7 @@ def build_launch(env, swift_args, recipe_data=None, output=None):
         "swift_source": str(swift_dir),
         "python": sys.executable,
         "model_dir": str(model),
+        "resume_checkpoint": str(checkpoint) if checkpoint else None,
         "save_dir": str(output),
         "log_dir": str(log_dir),
         "datasets": dataset_audit,
