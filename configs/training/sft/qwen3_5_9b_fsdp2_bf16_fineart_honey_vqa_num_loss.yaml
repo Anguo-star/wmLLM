@@ -17,6 +17,7 @@ dataset_shuffle: false  # FineART 按任务分层、Honey 全局打乱，再按�
 streaming: true  # 训练时按需读取数据
 strict: true  # FineART 编码错误直接报告；Honey 超长对话按原策略跳过
 datasets:
+  read_workers: 32  # 各流式数据源并发预取，1 为串行
   train:
     - name: fineart_fast
       split: train
@@ -33,7 +34,6 @@ datasets:
       weight: 0.2
       options:
         global_shuffle: true
-        read_workers: 32  # 全局 rank 0 上并发读取 Honey Parquet 的线程数
   validation:
     - name: fineart_fast
       split: validation
@@ -88,6 +88,7 @@ save_strategy: steps
 save_interval: 500
 save_total_limit: 2
 dataloader_num_workers: 4
+# dataloader_prefetch_factor: 2  # 手动指定预取的全局 micro batch 数，覆盖按梯度累积推导的默认值。
 dataset_num_proc: 4
 seed: 42
 report_to: [swanlab]

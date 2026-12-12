@@ -490,11 +490,11 @@ def test_stratified_encoding_only_skips_overlength_honey(monkeypatch):
         encoder.preprocess({"dataset": "fineart_fast_val"})
 
 
-@pytest.mark.parametrize("rank,workers,explicit,expected", [
-    (0, 1, None, (1, 8)), (1, 1, None, (0, None)),
-    (0, 1, 3, (1, 12)), (0, 0, None, (0, None)),
+@pytest.mark.parametrize("rank,workers,explicit,accumulation,expected", [
+    (0, 1, None, 1, (1, 8)), (0, 1, None, 6, (1, 24)), (1, 1, None, 6, (0, None)),
+    (0, 1, 3, 6, (1, 12)), (0, 1, 2, 6, (1, 8)), (0, 0, None, 6, (0, None)),
 ])
-def test_swift_dispatcher_prefetch(monkeypatch, rank, workers, explicit, expected):
+def test_swift_dispatcher_prefetch(monkeypatch, rank, workers, explicit, accumulation, expected):
     pytest.importorskip("swift")
     from swift.dataloader import DataLoaderDispatcher
     from swift.trainers.mixin import DataLoaderMixin
@@ -505,9 +505,42 @@ def test_swift_dispatcher_prefetch(monkeypatch, rank, workers, explicit, expecte
     loader = DataLoaderDispatcher(reader)
     monkeypatch.setattr(DataLoaderDispatcher, "world_size", 4)
     monkeypatch.setattr(DataLoaderDispatcher, "rank", rank)
+    monkeypatch.setattr("sys.argv", ["sft"] if explicit is None else ["sft", f"--dataloader-prefetch-factor={explicit}"])
     monkeypatch.setattr(DataLoaderMixin, "get_train_dataloader", lambda self: loader)
     _configure_stream_prefetch()
     _configure_stream_prefetch()
-    trainer = SimpleNamespace(args=SimpleNamespace(dataloader_prefetch_factor=explicit))
+    trainer = SimpleNamespace(args=SimpleNamespace(dataloader_prefetch_factor=explicit or 2, gradient_accumulation_steps=accumulation))
     assert DataLoaderMixin.get_train_dataloader(trainer) is loader
     assert (reader.num_workers, reader.prefetch_factor) == expected
+
+
+def test_stream_prefetch_keeps_input_order_images_and_resume(tmp_path):
+    pytest.importorskip("datasets")
+    from wmllm.dataset import deserialize_dataset_specs, parse_datasets_config, serialize_dataset_specs
+    from wmllm.dataset.materialize import materialize
+
+    image = tmp_path / "camera.jpg"
+    image.write_bytes(b"original image")
+    path = tmp_path / "samples.jsonl"
+    rows = [{"messages": [{"role": "user", "content": f"sample {i}"},
+                          {"role": "assistant", "content": "ok"}], "images": [str(image)]}
+            for i in range(12)]
+    path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+    entry = {"name": "chat_files", "path": str(path)}
+    train, val, _ = parse_datasets_config({"read_workers": 4, "train": [entry], "validation": [entry]}, {})
+    specs = deserialize_dataset_specs(serialize_dataset_specs(train + val))
+    for spec in specs:
+        assert spec.read_workers == 4
+        dataset = materialize(spec, streaming=True)
+        full = list(dataset)
+        assert [row["messages"] for row in full] == [row["messages"] for row in rows]
+        assert all(row["images"] == [{"bytes": image.read_bytes(), "path": str(image)}] for row in full)
+        prefix = iter(dataset)
+        for _ in range(3):
+            next(prefix)
+        checkpoint = dataset.state_dict()
+        prefix.close()
+        dataset.load_state_dict(checkpoint)
+        assert list(dataset) == full[3:]
+    with pytest.raises(ValueError, match="positive integer"):
+        parse_datasets_config({"read_workers": 0, "train": [entry]}, {})

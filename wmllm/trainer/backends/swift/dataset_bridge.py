@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import os
+import sys
+from dataclasses import replace
 from functools import partial, wraps
 
 from swift.dataset import DatasetMeta, EncodePreprocessor, register_dataset
@@ -11,6 +13,7 @@ from swift.utils import safe_ddp_context
 
 from wmllm.dataset import DatasetSpec, deserialize_dataset_specs
 from wmllm.dataset.materialize import materialize
+from wmllm.trainer.sft import native_flags
 
 _REGISTERED_SPECS: dict[str, DatasetSpec] = {}
 
@@ -23,18 +26,22 @@ def _configure_stream_prefetch():
     if getattr(build, "_wm_stream_prefetch", False):
         return
 
+    # Swift fills an omitted factor with 2 before constructing the trainer.
+    auto_depth = "dataloader_prefetch_factor" not in native_flags(sys.argv[1:])
+
     @wraps(build)
     def get_train_dataloader(trainer, *args, **kwargs):
         loader = build(trainer, *args, **kwargs)
-        if isinstance(loader, DataLoaderDispatcher) and loader.world_size > 1:
+        if isinstance(loader, DataLoaderDispatcher):
             reader = loader.base_dataloader
             if loader.rank != 0:
                 # These ranks only receive batches. Starting workers would read and discard the same images.
                 reader.num_workers = 0
                 reader.prefetch_factor = None
-            elif reader.num_workers and trainer.args.dataloader_prefetch_factor is None:
-                # Match Swift's explicit prefetch setting: one dispatcher round consumes world_size batches.
-                reader.prefetch_factor *= loader.world_size
+            elif reader.num_workers and auto_depth:
+                # Prepare the next optimizer step while the current one runs on the GPUs.
+                rounds = max(trainer.args.dataloader_prefetch_factor or 2, trainer.args.gradient_accumulation_steps)
+                reader.prefetch_factor = rounds * loader.world_size
         return loader
 
     get_train_dataloader._wm_stream_prefetch = True
@@ -80,16 +87,7 @@ def register_swift_dataset_specs(specs: list[DatasetSpec]) -> list[str]:
     registered_ids: list[str] = []
     for idx, spec in enumerate(specs):
         swift_id = spec.swift_id or f"{spec.name}_{spec.split}_{idx}"
-        normalized = DatasetSpec(
-            name=spec.name,
-            path=spec.path,
-            split=spec.split,
-            samples=spec.samples,
-            weight=spec.weight,
-            options=dict(spec.options),
-            seed=spec.seed,
-            swift_id=swift_id,
-        )
+        normalized = replace(spec, swift_id=swift_id, options=dict(spec.options))
         _REGISTERED_SPECS[swift_id] = normalized
         register_dataset(
             DatasetMeta(

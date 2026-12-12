@@ -35,6 +35,7 @@ class DatasetSpec:
     options: dict[str, Any] = field(default_factory=dict)
     seed: int = 42
     swift_id: str = ""
+    read_workers: int | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -46,6 +47,7 @@ class DatasetSpec:
             "options": dict(self.options),
             "seed": self.seed,
             "swift_id": self.swift_id,
+            "read_workers": self.read_workers,
         }
 
     @classmethod
@@ -59,6 +61,7 @@ class DatasetSpec:
             options=dict(raw.get("options") or {}),
             seed=int(raw.get("seed", 42)),
             swift_id=str(raw.get("swift_id") or ""),
+            read_workers=raw.get("read_workers"),
         )
 
 
@@ -235,11 +238,14 @@ def parse_datasets_config(
         raise ValueError("Recipe must define a datasets mapping with 'train' (and optional 'validation')")
     if "validation" in datasets_cfg and "val" in datasets_cfg:
         raise ValueError("Specify only one of datasets.validation and its legacy alias datasets.val")
-    unknown_sections = set(datasets_cfg) - {"train", "validation", "val"}
+    unknown_sections = set(datasets_cfg) - {"train", "validation", "val", "read_workers"}
     if unknown_sections:
         raise ValueError(
-            f"datasets has unsupported keys {sorted(unknown_sections)}; expected 'train' and optional 'validation'"
+            f"datasets has unsupported keys {sorted(unknown_sections)}; expected 'train', optional 'validation' and 'read_workers'"
         )
+    read_workers = datasets_cfg.get("read_workers")
+    if read_workers is not None and (type(read_workers) is not int or read_workers < 1):
+        raise ValueError("datasets.read_workers must be a positive integer")
     raw_train = datasets_cfg.get("train")
     if not isinstance(raw_train, list) or not raw_train:
         raise ValueError("datasets.train must be a non-empty list of dataset mappings")
@@ -268,6 +274,7 @@ def parse_datasets_config(
 
     for section in ("train", "val"):
         for idx, item in enumerate(entries[section]):
+            item["read_workers"] = read_workers
             if "${" in item["path"]:
                 raise ValueError(
                     f"datasets.{section}[{idx}] ({item['name']}) path has unresolved variable in {item['path']!r}"

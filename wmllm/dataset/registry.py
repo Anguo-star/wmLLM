@@ -20,6 +20,8 @@ class BaseDatasetSource(ABC):
     directly in ``__init__`` rather than reading global environment variables.
     """
 
+    read_workers: int = 4
+
     def __init__(
         self,
         path: str | Path,

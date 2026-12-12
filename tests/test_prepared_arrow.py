@@ -5,11 +5,13 @@ from datasets import Dataset
 
 from tools.data.publish_prepared_arrow import publish
 from wmllm.dataset import DatasetSpec, create_dataset_source
+from wmllm.dataset.materialize import materialize
 
 
 def examples():
     for text in ("first", "second"):
-        yield {"messages": [{"role": "assistant", "content": text}], "images": []}
+        yield {"messages": [{"role": "assistant", "content": text, "source": "published"}],
+               "images": [{"bytes": b"embedded image", "path": "original.jpg"}]}
 
 
 def test_publish_and_read_without_regeneration(tmp_path, monkeypatch):
@@ -19,7 +21,9 @@ def test_publish_and_read_without_regeneration(tmp_path, monkeypatch):
     publish(source, target)
     publish(source, target)
     monkeypatch.setattr(Dataset, "from_generator", lambda *a, **kw: pytest.fail("Regenerated snapshot"))
-    prepared = create_dataset_source(DatasetSpec(name="prepared_arrow", path=str(target)))
+    spec = DatasetSpec(name="prepared_arrow", path=str(target))
+    prepared = create_dataset_source(spec)
+    assert list(materialize(spec, limit=1, streaming=True)) == [generated[0]]
     assert list(prepared.open()) == list(generated)
     assert list(prepared.iter_records(limit=1)) == [generated[0]]
     assert Path(prepared.open().cache_files[0]["filename"]).samefile(generated.cache_files[0]["filename"])
