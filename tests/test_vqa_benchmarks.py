@@ -139,6 +139,31 @@ def test_callback_scores_baseline_interval_and_final_step(tmp_path, monkeypatch)
     assert trainer.call_event.call_count == 3
 
 
+def test_fsdp2_export_publishes_only_complete_weights(tmp_path, monkeypatch):
+    pytest.importorskip("swift.pipelines.train.sft")
+    from wmllm.trainer.backends.swift.fsdp2_eval_callback import _export_hf
+
+    target = tmp_path / "hf"
+
+    def write_shard(directory, state_dict):
+        (Path(directory) / "weights").write_text(state_dict)
+        if state_dict == "partial":
+            assert not target.exists()
+            raise OSError("interrupted export")
+
+    trainer = SimpleNamespace(_save=write_shard)
+    monkeypatch.setattr(Path, "rename", Mock(side_effect=PermissionError("directory rename denied")))
+    with pytest.raises(OSError, match="interrupted export"):
+        _export_hf(trainer, "partial", target)
+    assert list(tmp_path.iterdir()) == []
+
+    _export_hf(trainer, "complete", target)
+    assert not target.readlink().is_absolute()
+    _export_hf(trainer, "concurrent export", target)
+    assert (target / "weights").read_text() == "complete"
+    assert set(tmp_path.iterdir()) == {target, target.resolve()}
+
+
 def test_fsdp2_benchmark_schedule(tmp_path, monkeypatch):
     pytest.importorskip("swift.pipelines.train.sft")
     from wmllm.trainer.backends.swift import fsdp2_eval_callback as benchmarks

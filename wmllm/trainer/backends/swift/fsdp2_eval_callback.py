@@ -2,11 +2,12 @@
 
 import json
 import os
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from functools import wraps
 from itertools import chain
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from shutil import rmtree
+from tempfile import mkdtemp
 from time import perf_counter
 
 import torch
@@ -21,15 +22,28 @@ from wmllm.eval.resident_inference import training_inference_service
 from wmllm.trainer.train_eval_switch import create_eval_group, evaluate_training_checkpoint
 
 
+def _export_hf(trainer, weights, target):
+    # Publish a complete export with a relative link. The cloud mount rejects directory renames.
+    with ExitStack() as cleanup:
+        payload = Path(mkdtemp(prefix=".hf-", dir=target.parent))
+        cleanup.callback(rmtree, payload)
+        trainer._save(str(payload), state_dict=weights)
+        try:
+            target.symlink_to(payload.name, target_is_directory=True)
+        except FileExistsError:
+            if not target.is_dir():
+                raise
+        else:
+            cleanup.pop_all()  # The checkpoint now owns the linked payload.
+
+
 @contextmanager
 def pause_fsdp2(trainer, export_dir=None):
     model = trainer.model_wrapped
     if export_dir is not None:
         weights = get_model_state_dict(model, options=StateDictOptions(full_state_dict=True, cpu_offload=True))
         if trainer.is_world_process_zero():
-            with TemporaryDirectory(dir=export_dir.parent) as tmp:
-                trainer._save(tmp, state_dict=weights)
-                Path(tmp).rename(export_dir)
+            _export_hf(trainer, weights, export_dir)
         del weights
 
     # FSDP and the optimizer retain views into the same backing storages. Restore
