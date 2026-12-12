@@ -1,4 +1,5 @@
 {"date": "2026-12-10", "experiment": "qwen3_5_9b_fp8_fineart_honey_vqa ± num_loss", "step": 1000, "note": "采样回放显示 FineART 前 1000 步仅覆盖 143 种任务中的 4 种，是两个 checkpoint 偏向甜味剂任务的首要嫌疑，拟验证 FineART 全训练集按样本 shuffle 后再与 Honey 混合，按任务和 episode 固定验证样本，并参照 nanoAstra 跟踪 MMMU、ERQA、CV-Bench 2D/3D 准确率。"}
+{"date": "2026-12-12", "experiment": "qwen3_5_9b_fsdp2_bf16_fineart_honey_vqa_num_loss", "step": 100, "note": "六节点重启在超过上次读过的样本后从 25.0 增至 90.5 秒/步，Honey 按全局索引并发读取后，本机八卡相同输入由预热串行的 32.24 降至 27.13 秒/步。"}
 {"date": "2026-12-10", "experiment": "qwen3_5_08b_sft_eval_smoke", "step": 10, "note": "八卡 PP2 十步完成 6 轮生成评测及 5 轮验证和保存，vLLM 连续切换 4 轮成功，FineART/Honey 全局排列无重无漏，现有 FineART 验证全集仅含 4 种任务。"}
 {"date": "2026-12-10", "experiment": "qwen3_5_fineart_task_stratified", "step": 10, "note": "八卡十步验收通过，正式批量 192 下连续 508 步覆盖 145 个训练任务，960 条独立验证样本覆盖 134 个任务，0.8B 实测验证 loss 0.9238894。"}
 {"date": "2026-12-11", "experiment": "qwen3_5_fineart_validation_1920", "note": "两份 9B 配方每轮验证 10 个全局 batch，补入 4 条独立轨迹后，1,920 条样本均衡覆盖 138 个任务，与训练零轨迹重叠，剩余 7 个任务各缺第二条轨迹。"}

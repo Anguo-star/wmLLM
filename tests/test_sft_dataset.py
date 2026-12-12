@@ -401,14 +401,21 @@ def test_honey_global_shuffle_visits_each_dialogue(tmp_path, monkeypatch):
                 label = f"{shard}-{row}-{dialogue}"
                 expected.append(label)
                 dialogues.append({"messages": [{"role": "assistant", "content": label}]})
-            rows.append({"images": [], "data": dialogues})
+            dialogues.append({"messages": []})
+            rows.append({"images": [{"bytes": f"{shard}-{row}".encode()}], "data": dialogues})
         path = tmp_path / f"{shard}.parquet"
         pq.write_table(pa.Table.from_pylist(rows), path, row_group_size=2)
         shards.append((str(path), 0))
-    def labels(seed, limit=None):
-        return [row["messages"][-1]["content"] for row in iter_shuffled_honey_records(shards, limit, seed)]
+    def labels(seed, limit=None, workers=4):
+        labels = []
+        for row in iter_shuffled_honey_records(shards, limit, seed, workers):
+            label = row["messages"][-1]["content"]
+            assert row["images"][0]["bytes"].decode() == label.rsplit("-", 1)[0]
+            labels.append(label)
+        return labels
     ordered = labels(42)
     assert sorted(ordered) == sorted(expected)
+    assert labels(42, workers=1) == ordered
     assert labels(42, 12) == ordered[:12]
     assert labels(43) != ordered
 
@@ -481,3 +488,26 @@ def test_stratified_encoding_only_skips_overlength_honey(monkeypatch):
         encoder.preprocess({"dataset": "fineart_fast_train"})
     with pytest.raises(MaxLengthError):
         encoder.preprocess({"dataset": "fineart_fast_val"})
+
+
+@pytest.mark.parametrize("rank,workers,explicit,expected", [
+    (0, 1, None, (1, 8)), (1, 1, None, (0, None)),
+    (0, 1, 3, (1, 12)), (0, 0, None, (0, None)),
+])
+def test_swift_dispatcher_prefetch(monkeypatch, rank, workers, explicit, expected):
+    pytest.importorskip("swift")
+    from swift.dataloader import DataLoaderDispatcher
+    from swift.trainers.mixin import DataLoaderMixin
+    from torch.utils.data import DataLoader
+    from wmllm.trainer.backends.swift.dataset_bridge import _configure_stream_prefetch
+
+    reader = DataLoader(range(16), num_workers=workers, prefetch_factor=explicit * 4 if explicit else None)
+    loader = DataLoaderDispatcher(reader)
+    monkeypatch.setattr(DataLoaderDispatcher, "world_size", 4)
+    monkeypatch.setattr(DataLoaderDispatcher, "rank", rank)
+    monkeypatch.setattr(DataLoaderMixin, "get_train_dataloader", lambda self: loader)
+    _configure_stream_prefetch()
+    _configure_stream_prefetch()
+    trainer = SimpleNamespace(args=SimpleNamespace(dataloader_prefetch_factor=explicit))
+    assert DataLoaderMixin.get_train_dataloader(trainer) is loader
+    assert (reader.num_workers, reader.prefetch_factor) == expected

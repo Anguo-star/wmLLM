@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import os
-from functools import partial
+from functools import partial, wraps
 
 from swift.dataset import DatasetMeta, EncodePreprocessor, register_dataset
 from swift.dataset.loader import DatasetLoader
@@ -13,6 +13,32 @@ from wmllm.dataset import DatasetSpec, deserialize_dataset_specs
 from wmllm.dataset.materialize import materialize
 
 _REGISTERED_SPECS: dict[str, DatasetSpec] = {}
+
+
+def _configure_stream_prefetch():
+    from swift.dataloader import DataLoaderDispatcher
+    from swift.trainers.mixin import DataLoaderMixin
+
+    build = DataLoaderMixin.get_train_dataloader
+    if getattr(build, "_wm_stream_prefetch", False):
+        return
+
+    @wraps(build)
+    def get_train_dataloader(trainer, *args, **kwargs):
+        loader = build(trainer, *args, **kwargs)
+        if isinstance(loader, DataLoaderDispatcher) and loader.world_size > 1:
+            reader = loader.base_dataloader
+            if loader.rank != 0:
+                # These ranks only receive batches. Starting workers would read and discard the same images.
+                reader.num_workers = 0
+                reader.prefetch_factor = None
+            elif reader.num_workers and trainer.args.dataloader_prefetch_factor is None:
+                # Match Swift's explicit prefetch setting: one dispatcher round consumes world_size batches.
+                reader.prefetch_factor *= loader.world_size
+        return loader
+
+    get_train_dataloader._wm_stream_prefetch = True
+    DataLoaderMixin.get_train_dataloader = get_train_dataloader
 
 
 class _CoveragePreprocessor(EncodePreprocessor):
@@ -84,3 +110,5 @@ def register_swift_dataset_specs(specs: list[DatasetSpec]) -> list[str]:
 
 if _raw_specs := os.environ.get("WM_DATASET_SPECS"):
     register_swift_dataset_specs(deserialize_dataset_specs(_raw_specs))
+    if os.environ.get("TRAIN_BACKEND", "swift") == "swift":
+        _configure_stream_prefetch()

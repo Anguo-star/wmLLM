@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import random
-from functools import lru_cache
 from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache
 from itertools import islice
 from pathlib import Path
 from typing import Any
@@ -102,7 +103,7 @@ def _dialogue_locations(path):
     return np.concatenate(groups).astype(np.int32) if groups else np.empty((0, 3), dtype=np.int32)
 
 
-def iter_shuffled_honey_records(shards, limit, seed):
+def iter_shuffled_honey_records(shards, limit, seed, read_workers=4):
     from pyarrow.parquet import ParquetFile
 
     @lru_cache(maxsize=1)
@@ -110,16 +111,29 @@ def iter_shuffled_honey_records(shards, limit, seed):
         with ParquetFile(filename) as parquet:
             return parquet.read_row_group(group, columns=["data", "images"])
 
-    for filename, (group, row, dialogue) in shuffled_locations(shards, _dialogue_locations, seed, index_workers=16):
-        if limit == 0:
-            return
+    def read_dialogue(location):
+        filename, (group, row, dialogue) = location
         table = read_group(filename, int(group))
         data = table["data"][int(row)].as_py()[int(dialogue)]
         messages = _normalize_messages(data.get("messages")) if isinstance(data, dict) else None
         if messages is not None:
-            yield {"messages": messages, "images": _resolve_images(table["images"][int(row)].as_py(), Path(filename).parent)}
-            if limit is not None:
-                limit -= 1
+            images = _resolve_images(table["images"][int(row)].as_py(), Path(filename).parent)
+            return {"messages": messages, "images": images}
+
+    locations = shuffled_locations(shards, _dialogue_locations, seed, index_workers=16)
+    # Bound in-flight Parquet reads and yield results in the original global order.
+    with ThreadPoolExecutor(max_workers=read_workers) as pool:
+        read = pool.map if read_workers > 1 else map
+        while limit != 0:
+            window = read_workers * 2 if limit is None else min(read_workers * 2, limit)
+            batch = list(islice(locations, window))
+            if not batch:
+                return
+            for record in read(read_dialogue, batch):
+                if record is not None:
+                    yield record
+                    if limit is not None:
+                        limit -= 1
 
 
 @register_dataset_class("honey_vqa")
@@ -134,10 +148,14 @@ class HoneyVQASource(BaseDatasetSource):
         seed: int = 42,
         pattern: str | None = None,
         global_shuffle: bool = False,
+        read_workers: int = 4,
     ) -> None:
         super().__init__(path, split=split, seed=seed)
         self.pattern = pattern
         self.global_shuffle = global_shuffle
+        if read_workers < 1:
+            raise ValueError("HoneyVQA read_workers must be positive")
+        self.read_workers = read_workers
 
     def validate(self) -> None:
         resolved = self.path.expanduser()
@@ -175,7 +193,8 @@ class HoneyVQASource(BaseDatasetSource):
             raise ValueError("HoneyVQASource sample limit must be positive")
         shards: list[tuple[str, int]] | tuple[tuple[str, int], ...] = self._discover_shards()
         if self.global_shuffle:
-            return iter_shuffled_honey_records, {"shards": tuple(shards), "limit": limit, "seed": self.seed}
+            return iter_shuffled_honey_records, {"shards": tuple(shards), "limit": limit, "seed": self.seed,
+                                                "read_workers": self.read_workers}
         if limit is not None:
             shuffled = list(shards)
             random.Random(self.seed).shuffle(shuffled)
