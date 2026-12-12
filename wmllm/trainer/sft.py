@@ -22,7 +22,7 @@ _WM_ROOT = Path(__file__).resolve().parents[2]
 if str(_WM_ROOT) not in sys.path:
     sys.path.insert(0, str(_WM_ROOT))
 
-from wmllm.trainer.checkpoints import resolve_checkpoint
+from wmllm.trainer.checkpoints import resolve_checkpoint, swanlab_run_id
 from wmllm.trainer.intervals import SWIFT_INTERVALS, translate_intervals
 from wmllm.dataset import (  # noqa: E402
     create_dataset_source,
@@ -104,6 +104,8 @@ SETTINGS = OVERRIDES.keys() | {
     "OMP_NUM_THREADS",
     "TORCHDYNAMO_DISABLE",
     "SWANLAB_MODE",
+    "SWANLAB_RUN_ID",
+    "SWANLAB_RESUME",
     "MODEL_PARALLEL_ORDER",
 }
 BACKENDS = {
@@ -414,6 +416,25 @@ def native_flags(arguments):
         for argument in arguments
         if argument.startswith("--")
     }
+
+
+def resume_swanlab(checkpoint, arguments, env):
+    """Follow the selected training checkpoint unless the user overrides tracking."""
+    parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+    parser.add_argument("--report_to", "--report-to", nargs="+", default=[])
+    parser.add_argument("--swanlab_mode", "--swanlab-mode", default=env.get("SWANLAB_MODE", "cloud"))
+    options, _ = parser.parse_known_args(arguments)
+    if not {"swanlab", "all"}.intersection(options.report_to) or options.swanlab_mode not in {"online", "cloud"}:
+        return
+    if env.get("SWANLAB_RESUME", "").lower() in {"never", "false"}:
+        return
+    run_id = env.get("SWANLAB_RUN_ID") or swanlab_run_id(checkpoint)
+    if run_id:
+        env["SWANLAB_RUN_ID"] = run_id
+        env.setdefault("SWANLAB_RESUME", "must")
+        print(f"[wm-train] Resuming SwanLab run {run_id}")
+    else:
+        print("[wm-train] No SwanLab run ID for this checkpoint. Starting a new experiment.")
 
 
 def swift_batch_arguments(arguments, env):
@@ -847,6 +868,16 @@ def build_launch(env, swift_args, recipe_data=None, output=None):
     if env.get("WM_PLATFORM_LAUNCH") == "1":
         args.extend(["--ignore_args_error", "true"])
 
+    overridden = native_flags(args) | swift_flags
+    if backend == "swift" and "global_batch_size" in overridden:
+        overridden.add("gradient_accumulation_steps")
+    defaults = recipe_arguments(recipe, overridden)
+    arguments = [*defaults, *args, *swift_args]
+    if backend == "swift":
+        arguments = swift_batch_arguments(arguments, env)
+    if checkpoint:
+        resume_swanlab(checkpoint, arguments, env)
+
     launch_settings = (
         (SETTINGS | recipe_env)
         - OVERRIDES.keys()
@@ -888,13 +919,6 @@ def build_launch(env, swift_args, recipe_data=None, output=None):
     }
     env.pop("SWANLAB_PROJECT", None)
     env.pop("SWANLAB_EXP_NAME", None)
-    overridden = native_flags(args) | swift_flags
-    if backend == "swift" and "global_batch_size" in overridden:
-        overridden.add("gradient_accumulation_steps")
-    defaults = recipe_arguments(recipe, overridden)
-    arguments = [*defaults, *args, *swift_args]
-    if backend == "swift":
-        arguments = swift_batch_arguments(arguments, env)
     command = [sys.executable, "-m", module, "sft", *arguments]
     return swift_dir, backend, command, launch_record
 

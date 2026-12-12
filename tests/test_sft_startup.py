@@ -622,7 +622,49 @@ def test_auto_resume_selects_newest_complete_checkpoint(tmp_path, backend):
     other = checkpoint(11, 200)
     (other.parent / "wm_launch.json").write_text(json.dumps({"model_dir": "/other", "backend": backend}))
     assert resolve_checkpoint("auto", tmp_path, backend, model) == latest
+    assert resolve_checkpoint("True", tmp_path, backend, model) == latest
     assert resolve_checkpoint(str(latest), tmp_path, backend, model) == latest
     assert resolve_checkpoint("false", tmp_path, backend, model) is None
     with pytest.raises(ValueError, match="complete"):
         resolve_checkpoint(str(latest / "hf"), tmp_path, backend, model)
+
+
+@pytest.mark.parametrize("backend", ["swift", "megatron"])
+def test_swanlab_follows_checkpoint_version(tmp_path, backend, monkeypatch):
+    from types import SimpleNamespace
+    from wmllm.trainer.checkpoints import save_swanlab_run
+    from wmllm.trainer.sft import resume_swanlab
+
+    version = tmp_path / "v4-run"
+    checkpoint = version / "checkpoint-300"
+    checkpoint.mkdir(parents=True)
+    logs = tmp_path / "logs"
+    if backend == "swift":
+        (logs / "console").mkdir(parents=True)
+        (logs / "console" / "v4.log").write_text("https://swanlab.cn/@user/project/runs/original\n")
+        (version / "wm_launch.json").write_text(json.dumps({"console_log": "/cloud/logs/console/v4.log"}))
+    else:
+        archive = logs / "swanlab" / version.name / "run-20261212-original"
+        archive.mkdir(parents=True)
+        (archive / "run-original.swanlab").touch()
+
+    args = ["--report_to", "tensorboard", "swanlab"]
+    env = {}
+    resume_swanlab(checkpoint, args, env)
+    assert env == {"SWANLAB_RUN_ID": "original", "SWANLAB_RESUME": "must"}
+    run = SimpleNamespace(id="native", mode="online")
+    monkeypatch.setitem(sys.modules, "swanlab", SimpleNamespace(get_run=lambda: run))
+    save_swanlab_run(version)
+    env = {}
+    resume_swanlab(checkpoint, ["--report_to=swanlab"], env)
+    assert env["SWANLAB_RUN_ID"] == "native"
+
+    for overrides in ({"SWANLAB_RESUME": "never"}, {"SWANLAB_MODE": "offline"}):
+        resume_swanlab(checkpoint, args, overrides)
+        assert "SWANLAB_RUN_ID" not in overrides
+    env = {}
+    resume_swanlab(checkpoint, ["--report_to", "tensorboard"], env)
+    assert env == {}
+    env = {"SWANLAB_RUN_ID": "explicit"}
+    resume_swanlab(checkpoint, args, env)
+    assert env["SWANLAB_RUN_ID"] == "explicit"

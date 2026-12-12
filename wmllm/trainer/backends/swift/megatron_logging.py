@@ -8,6 +8,7 @@ from swift.megatron.callbacks.swanlab import SwanlabCallback
 from swift.megatron.callbacks.tensorboard import TensorboardCallback
 
 from wmllm.trainer.backends.swift import swanlab_metrics
+from wmllm.trainer.checkpoints import save_swanlab_run
 
 
 def metric_dir(backend, output_dir):
@@ -27,6 +28,8 @@ class SharedSwanlabCallback(SwanlabCallback):
     def setup(self):
         self.save_dir = metric_dir("swanlab", self.args.output_dir)
         super().setup()
+        if self.writer is not None:
+            save_swanlab_run(self.args.output_dir)
 
 
 megatron_callbacks_map.update(tensorboard=SharedTensorboardCallback, swanlab=SharedSwanlabCallback)

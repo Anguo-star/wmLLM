@@ -83,7 +83,9 @@ python3 tools/data/curate_rollout_trajectories.py \
 
 ### SFT 断点续训
 
-`resume` 同时适用于 Swift FSDP2 和 Megatron，可用云侧环境变量 `RESUME` 或命令行 `--resume` 覆盖。默认 `false` 从头训练，同一个 `SAVE_DIR` 下自动新建版本。设为 `auto` 时按版本号、步数从新到旧寻找同一后端和基座的完整训练断点，首次运行从第 0 步开始。也可直接指定 `checkpoint-N` 目录。恢复使用框架原生的模型、优化器和训练进度。实际使用的路径记在新作业的 `wm_launch.json` 中。
+`resume` 同时适用于 Swift FSDP2 和 Megatron，可用云侧环境变量 `RESUME` 或命令行 `--resume` 覆盖。默认 `false` 从头训练，同一个 `SAVE_DIR` 下自动新建版本。`True` 和 `auto` 均按版本号、步数从新到旧寻找同一后端和基座的完整训练断点，首次运行从第 0 步开始。也可直接指定 `checkpoint-N` 目录。恢复使用框架原生的模型、优化器和训练进度。实际使用的路径记在新作业的 `wm_launch.json` 中。
+
+启用在线 SwanLab 后，续训自动沿用所选断点所属版本的实验 ID。每次启动仍有独立的本地日志。版本目录的 `swanlab_run_id` 保存实际 ID，旧版本从对应日志查找。找不到 ID 时会提示并新建实验。只想恢复训练并另开实验可设 `SWANLAB_RESUME=never`，指定已有实验可设 `SWANLAB_RUN_ID`。
 
 ### SFT 同卡 VQA 评测
 

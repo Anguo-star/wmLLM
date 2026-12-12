@@ -5,6 +5,49 @@ from pathlib import Path
 import re
 
 
+def save_swanlab_run(output_dir):
+    """Called once by the logging rank, after the native callback initializes SwanLab."""
+    import swanlab
+
+    run = swanlab.get_run()
+    if run.mode == "online":
+        try:
+            (Path(output_dir) / "swanlab_run_id").write_text(run.id + "\n")
+        except OSError as error:
+            print(f"[wm-train] Could not save SwanLab run ID {run.id}: {error}")
+
+
+def swanlab_run_id(checkpoint):
+    """Resolve the experiment belonging to this training version, never the latest log."""
+    version = checkpoint.parent
+    saved = version / "swanlab_run_id"
+    if saved.is_file():
+        return saved.read_text().strip()
+
+    # Older Megatron runs have a version-specific SwanLab log directory.
+    logs = version.parent / "logs"
+    archives = (logs / "swanlab" / version.name).glob("run-*/run-*.swanlab")
+    ids = {path.stem.removeprefix("run-") for path in archives}
+    if len(ids) == 1:
+        return ids.pop()
+
+    # Older FSDP2 runs share a log directory. Only inspect this version's launch log.
+    launch = version / "wm_launch.json"
+    if not launch.is_file():
+        return None
+    name = json.loads(launch.read_text()).get("console_log")
+    if not name:
+        return None
+    console = logs / "console" / Path(name).name
+    if console.is_file():
+        with console.open(errors="replace") as lines:
+            for line in lines:
+                match = re.search(r"https://swanlab\.cn/@[^/\s]+/[^/\s]+/runs/([\w-]+)", line)
+                if match:
+                    return match[1]
+    return None
+
+
 def _shards(directory):
     # PyTorch DCP publishes .metadata after its workers finish writing shards.
     return (directory / ".metadata").is_file() and any(directory.glob("*.distcp"))
