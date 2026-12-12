@@ -33,6 +33,7 @@ datasets:
       weight: 0.2
       options:
         global_shuffle: true
+        read_workers: 32  # 全局 rank 0 上并发读取 Honey Parquet 的线程数
   validation:
     - name: fineart_fast
       split: validation
