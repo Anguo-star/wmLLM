@@ -9,3 +9,4 @@
 {"date": "2026-12-11", "experiment": "sft_resident_eval_auto_resume", "note": "9B FSDP2 + SGLang 和 0.8B Megatron + vLLM 均连续三次换权，图文探针与同断点冷加载一致，两个训练后端均自动续训至第 8 步。"}
 {"date": "2026-12-11", "experiment": "sft_sglang_key_argparse", "note": "修复 SGLang 将前导连字符的临时密钥误读为启动选项，本机 9B 八卡 DP=8 验证两轮评分、休眠和换权。"}
 {"date": "2026-12-12", "experiment": "sft_stream_prefetch", "note": "FineART、HoneyVQA 与验证 loss 共用有序预取，9B 八卡 28 步稳定在 20.34 秒/步，六节点 Honey 32 路重启后第 23–99 步由 90.46 降至 14.24 秒/步。"}
+{"date": "2026-12-12", "experiment": "sft_stream_cold_read", "note": "六节点 v4 仅 Honey 用 32 路，第 200 步评测前后分别为 38.06 和 38.34 秒/步，统一预取后本机八卡同输入从 34.39 降至 20.62 秒/步。"}
