@@ -1,0 +1,18 @@
+{
+  "case_1_causal": 1.0,
+  "case_1_direct": 1.0,
+  "case_2_causal": 0.6,
+  "case_2_direct": 1.0,
+  "case_3_causal": 0.6,
+  "case_3_direct": 1.0,
+  "case_4_causal": 0.6,
+  "case_4_direct": 1.0,
+  "case_5_causal": 0.1795,
+  "case_5_direct": 0.1928,
+  "case_6_causal": 0.0,
+  "case_6_direct": 0.0,
+  "case_7_causal": -0.2,
+  "case_7_direct": -0.2,
+  "case_8_causal": -0.25,
+  "case_8_direct": 1.0
+}
