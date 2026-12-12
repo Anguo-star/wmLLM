@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 import math
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -49,13 +49,25 @@ OUTCOME_CATEGORIES: frozenset[str] = frozenset(
 )
 
 
+VALID_HELD_BY: frozenset[str] = frozenset({"none", "left", "right", "both"})
+VALID_STABILIZED_BY: frozenset[str] = frozenset({"none", "left", "right"})
+
+
 def _round_vec3(v: Any, *, field_name: str) -> tuple[float, float, float]:
     if not isinstance(v, list | tuple) or len(v) != 3:
         raise ParseError(f"{field_name!r} must be a 3-element [x, y, z] list in cm")
-    vals = tuple(round(float(x), 1) for x in v)
-    if not all(math.isfinite(x) for x in vals):
-        raise ParseError(f"{field_name!r} contains non-finite coordinate: {v!r}")
-    return vals  # type: ignore[return-value]
+    parsed: list[float] = []
+    for x in v:
+        if isinstance(x, bool) or not isinstance(x, int | float | str):
+            raise ParseError(f"{field_name!r} contains invalid coordinate {x!r}")
+        try:
+            fx = float(x)
+        except (TypeError, ValueError) as exc:
+            raise ParseError(f"{field_name!r} contains non-numeric coordinate {x!r}") from exc
+        if not math.isfinite(fx):
+            raise ParseError(f"{field_name!r} contains non-finite coordinate: {v!r}")
+        parsed.append(round(fx, 1))
+    return (parsed[0], parsed[1], parsed[2])
 
 
 @dataclass(frozen=True)
@@ -318,6 +330,8 @@ class SimProbe:
             )
         if self.verdict not in {"reject", "commit"}:
             raise ParseError(f"Unsupported <sim> verdict {self.verdict!r}; expected 'reject' or 'commit'")
+        if self.from_step is not None and (isinstance(self.from_step, bool) or not isinstance(self.from_step, int) or self.from_step < 0):
+            raise ParseError(f"Invalid <sim> from_step {self.from_step!r}; expected non-negative int")
 
     def to_dict(self) -> dict[str, Any]:
         pred: dict[str, Any] = {
@@ -348,20 +362,49 @@ class SimProbe:
         fail = pred.get("failure") or pred.get("failure_code")
         raw_arms = pred.get("arm_cm") or {}
         arms_cm: dict[str, tuple[float, float, float]] = {}
-        if isinstance(raw_arms, dict):
-            for arm_k, coords in raw_arms.items():
-                if arm_k in VALID_ARMS and isinstance(coords, list | tuple) and len(coords) == 3:
-                    arms_cm[arm_k] = _round_vec3(coords, field_name=f"pred.arm_cm.{arm_k}")
+        if not isinstance(raw_arms, dict):
+            raise ParseError("<sim> pred.arm_cm must be a JSON object")
+        for arm_k, coords in raw_arms.items():
+            if arm_k not in VALID_ARMS:
+                raise ParseError(f"Unsupported arm key {arm_k!r} in <sim> pred.arm_cm")
+            arms_cm[arm_k] = _round_vec3(coords, field_name=f"pred.arm_cm.{arm_k}")
         raw_objs = pred.get("obj") or pred.get("objects") or {}
+        if not isinstance(raw_objs, dict):
+            raise ParseError("<sim> pred.obj must be a JSON object")
         objs: dict[str, dict[str, Any]] = {}
-        if isinstance(raw_objs, dict):
-            for oname, odict in raw_objs.items():
-                if isinstance(odict, dict):
-                    objs[str(oname)] = dict(odict)
+        for oname, odict in raw_objs.items():
+            if not isinstance(odict, dict):
+                raise ParseError(f"<sim> pred.obj.{oname} must be a JSON object")
+            clean_odict: dict[str, Any] = {}
+            if "pos_cm" in odict and odict["pos_cm"] is not None:
+                clean_odict["pos_cm"] = list(_round_vec3(odict["pos_cm"], field_name=f"pred.obj.{oname}.pos_cm"))
+            if "held_by" in odict and odict["held_by"] is not None:
+                hb = str(odict["held_by"])
+                if hb not in VALID_HELD_BY:
+                    raise ParseError(f"Invalid held_by {hb!r} in <sim> pred.obj.{oname}")
+                clean_odict["held_by"] = hb
+            if "stabilized_by" in odict and odict["stabilized_by"] is not None:
+                sb = str(odict["stabilized_by"])
+                if sb not in VALID_STABILIZED_BY:
+                    raise ParseError(f"Invalid stabilized_by {sb!r} in <sim> pred.obj.{oname}")
+                clean_odict["stabilized_by"] = sb
+            if "zone" in odict and odict["zone"] is not None:
+                zn = str(odict["zone"]).strip()
+                if not zn:
+                    raise ParseError(f"Empty zone in <sim> pred.obj.{oname}")
+                clean_odict["zone"] = zn
+            objs[str(oname)] = clean_odict
         verdict = str(data.get("verdict") or ("reject" if fail else "commit"))
         if verdict == "commit_goal":
             verdict = "commit"
         f_step = data.get("from_step")
+        parsed_f_step: int | None = None
+        if f_step is not None:
+            if isinstance(f_step, bool) or not isinstance(f_step, int):
+                raise ParseError(f"<sim> from_step must be an integer, got {f_step!r}")
+            if f_step < 0:
+                raise ParseError(f"<sim> from_step must be >= 0, got {f_step}")
+            parsed_f_step = f_step
         return cls(
             skill=BimanualSkill.from_dict(data["skill"]),
             pred_outcome=outcome,
@@ -369,7 +412,7 @@ class SimProbe:
             pred_objects=objs,
             pred_arms_cm=arms_cm,
             verdict=verdict,
-            from_step=None if f_step is None else int(f_step),
+            from_step=parsed_f_step,
         )
 
 
@@ -378,7 +421,15 @@ def format_sim_probe(probe: SimProbe) -> str:
     return "<sim>" + json.dumps(probe.to_dict(), ensure_ascii=False, separators=(",", ":")) + "</sim>"
 
 
-def extract_sim_probes(think_text: str, *, strict: bool = False) -> tuple[SimProbe, ...]:
+MAX_SIM_PROBES_PER_RESPONSE = 12
+
+
+def extract_sim_probes(
+    think_text: str,
+    *,
+    strict: bool = False,
+    max_probes: int | None = MAX_SIM_PROBES_PER_RESPONSE,
+) -> tuple[SimProbe, ...]:
     """Extract inline `<sim>{...}</sim>` probes from a natural-language `<think>` block."""
     if not think_text:
         return ()
@@ -386,6 +437,10 @@ def extract_sim_probes(think_text: str, *, strict: bool = False) -> tuple[SimPro
         raise ParseError("Unbalanced <sim>...</sim> tags inside <think>")
     probes: list[SimProbe] = []
     for match in _SIM_PROBE_RE.finditer(think_text):
+        if max_probes is not None and len(probes) >= max_probes:
+            if strict:
+                raise ParseError(f"Too many <sim> probes inside <think> (max {max_probes})")
+            break
         raw_inner = match.group(1).strip()
         try:
             parsed = json.loads(raw_inner)
@@ -473,8 +528,11 @@ def _format_move_cmds(
     min_q = 0.01 if position_unit == "cm" else 0.1
     cmds: list[str] = []
     for axis, val_cm in (("x", dx_cm), ("y", dy_cm), ("z", dz_cm)):
-        clamped_cm = max(-max_step_cm, min(max_step_cm, val_cm))
-        q = round(clamped_cm * scale, decimals)
+        if not math.isfinite(val_cm) or abs(val_cm) > max_step_cm + 1e-6:
+            raise ValueError(
+                f"Single-step move {axis}={val_cm:.2f} cm exceeds max_step_cm={max_step_cm:.2f} cm without segmentation"
+            )
+        q = round(val_cm * scale, decimals)
         if abs(q) >= min_q:
             cmds.append(f"move {axis} {q:+.{decimals}f}")
     g_q = round(grip_delta_mm, 2)
@@ -552,10 +610,12 @@ def _split_3d_segments(
     *,
     seg_limit_cm: float = 9.8,
     max_segs: int = 3,
+    hard_axis_limit_cm: float = 27.5,
 ) -> list[tuple[float, float, float]]:
-    """Segment a 3D translation into `1..max_segs` smooth substeps aligned with FineART `< 9.8 cm` step lengths."""
+    """Segment a 3D translation into smooth substeps without exceeding protocol per-step move limits."""
     dist_cm = math.sqrt(dx * dx + dy * dy + dz * dz)
-    n_seg = min(max_segs, max(1, int(math.ceil(dist_cm / seg_limit_cm))))
+    min_required = max(1, int(math.ceil(max(abs(dx), abs(dy), abs(dz)) / hard_axis_limit_cm)))
+    n_seg = max(min_required, min(max_segs, max(1, int(math.ceil(dist_cm / seg_limit_cm)))))
     return [(dx / n_seg, dy / n_seg, dz / n_seg) for _ in range(n_seg)]
 
 
@@ -680,7 +740,7 @@ def compile_skill_to_ee_delta_payload(
         # Keep >= 6.4 cm Y separation between left (+Y) and right (-Y) grippers while honoring requested `skill.part`!
         src_y = ty + (3.2 if src_arm == "left" else -3.2)
         if skill.part == "insert_tip":
-            dst_y = ty + (-9.0 if src_arm == "left" else 9.0)
+            dst_y = ty + (-7.2 if src_arm == "left" else 7.2)
         elif skill.part == "left_end":
             dst_y = ty + (-8.2 if src_arm == "left" else 8.2)
         elif skill.part == "right_end":
@@ -712,7 +772,7 @@ def compile_skill_to_ee_delta_payload(
             dst_seq.append(["wait"])
 
         src_seq.append(["wait"])
-        dst_seq.append(_format_move_cmds(0.0, 0.0, -4.0, grip_delta_mm=close_dst, position_unit=position_unit))
+        dst_seq.append(_format_move_cmds(0.0, 0.0, -6.4, grip_delta_mm=close_dst, position_unit=position_unit))
 
         src_seq.append(
             _format_move_cmds(
@@ -723,7 +783,7 @@ def compile_skill_to_ee_delta_payload(
                 position_unit=position_unit,
             )
         )
-        dst_seq.append(_format_move_cmds(0.0, 0.0, 2.0, position_unit=position_unit))
+        dst_seq.append(_format_move_cmds(0.0, 0.0, 4.4, position_unit=position_unit))
         if src_arm == "left":
             left_seq, right_seq = src_seq, dst_seq
         else:
@@ -761,6 +821,314 @@ def compile_skill_to_ee_delta(
     return proto.parse_response(json.dumps(payload, ensure_ascii=False))
 
 
+def _mat3_mul(
+    a: tuple[tuple[float, float, float], ...],
+    b: tuple[tuple[float, float, float], ...],
+) -> tuple[tuple[float, float, float], ...]:
+    return tuple(
+        tuple(a[i][0] * b[0][j] + a[i][1] * b[1][j] + a[i][2] * b[2][j] for j in range(3))
+        for i in range(3)
+    )
+
+
+def _mat3_vec(m: tuple[tuple[float, float, float], ...], v: tuple[float, float, float]) -> tuple[float, float, float]:
+    return (
+        m[0][0] * v[0] + m[0][1] * v[1] + m[0][2] * v[2],
+        m[1][0] * v[0] + m[1][1] * v[1] + m[1][2] * v[2],
+        m[2][0] * v[0] + m[2][1] * v[1] + m[2][2] * v[2],
+    )
+
+
+def _axis_rot3(axis_idx: int, sign: float, angle: float) -> tuple[tuple[float, float, float], ...]:
+    th = sign * angle
+    c, s = math.cos(th), math.sin(th)
+    if axis_idx == 0:
+        return ((1.0, 0.0, 0.0), (0.0, c, -s), (0.0, s, c))
+    if axis_idx == 1:
+        return ((c, 0.0, s), (0.0, 1.0, 0.0), (-s, 0.0, c))
+    return ((c, -s, 0.0), (s, c, 0.0), (0.0, 0.0, 1.0))
+
+
+def _mat3_to_quat_xyzw(m: tuple[tuple[float, float, float], ...]) -> tuple[float, float, float, float]:
+    tr = m[0][0] + m[1][1] + m[2][2]
+    if tr > 0.0:
+        s = math.sqrt(tr + 1.0) * 2.0
+        qw = 0.25 * s
+        qx = (m[2][1] - m[1][2]) / s
+        qy = (m[0][2] - m[2][0]) / s
+        qz = (m[1][0] - m[0][1]) / s
+    elif m[0][0] > m[1][1] and m[0][0] > m[2][2]:
+        s = math.sqrt(1.0 + m[0][0] - m[1][1] - m[2][2]) * 2.0
+        qw = (m[2][1] - m[1][2]) / s
+        qx = 0.25 * s
+        qy = (m[0][1] + m[1][0]) / s
+        qz = (m[0][2] + m[2][0]) / s
+    elif m[1][1] > m[2][2]:
+        s = math.sqrt(1.0 + m[1][1] - m[0][0] - m[2][2]) * 2.0
+        qw = (m[0][2] - m[2][0]) / s
+        qx = (m[0][1] + m[1][0]) / s
+        qy = 0.25 * s
+        qz = (m[1][2] + m[2][1]) / s
+    else:
+        s = math.sqrt(1.0 + m[2][2] - m[0][0] - m[1][1]) * 2.0
+        qw = (m[1][0] - m[0][1]) / s
+        qx = (m[0][2] + m[2][0]) / s
+        qy = (m[1][2] + m[2][1]) / s
+        qz = 0.25 * s
+    n = math.sqrt(qx * qx + qy * qy + qz * qz + qw * qw) or 1.0
+    return (qx / n, qy / n, qz / n, qw / n)
+
+
+_TROSSEN_JOINTS: tuple[tuple[tuple[float, float, float], int, float, float, float], ...] = (
+    ((0.0, 0.0, 0.05725), 2, 1.0, -3.054326, 3.054326),
+    ((0.02, 0.0, 0.04625), 1, 1.0, 0.0, 3.141593),
+    ((-0.264, 0.0, 0.0), 1, -1.0, 0.0, 2.356194),
+    ((0.245, 0.0, 0.06), 1, -1.0, -1.570796, 1.570796),
+    ((0.06775, 0.0, 0.0455), 2, -1.0, -1.570796, 1.570796),
+    ((0.02895, 0.0, -0.0455), 0, 1.0, -3.141593, 3.141593),
+)
+_TROSSEN_SITE_OFFSET = (0.156062, 0.0, 0.0)
+
+
+def _trossen_fk_and_jac(
+    side: str,
+    q: list[float],
+) -> tuple[
+    tuple[float, float, float],
+    tuple[tuple[float, float, float], ...],
+    list[tuple[float, float, float]],
+    list[tuple[float, float, float]],
+]:
+    if side == "left":
+        p = (0.0, 0.915, 0.0)
+        r = _axis_rot3(2, 1.0, -math.pi * 0.5)
+    else:
+        p = (0.0, 0.0, 0.0)
+        r = _axis_rot3(2, 1.0, math.pi * 0.5)
+    j_origins: list[tuple[float, float, float]] = []
+    j_axes: list[tuple[float, float, float]] = []
+    for idx, (off, ax_i, sign, _, _) in enumerate(_TROSSEN_JOINTS):
+        dp = _mat3_vec(r, off)
+        p = (p[0] + dp[0], p[1] + dp[1], p[2] + dp[2])
+        j_origins.append(p)
+        col = (r[0][ax_i] * sign, r[1][ax_i] * sign, r[2][ax_i] * sign)
+        j_axes.append(col)
+        r = _mat3_mul(r, _axis_rot3(ax_i, sign, q[idx]))
+    ds = _mat3_vec(r, _TROSSEN_SITE_OFFSET)
+    p_site = (p[0] + ds[0], p[1] + ds[1], p[2] + ds[2])
+    jp: list[tuple[float, float, float]] = []
+    for jo, ja in zip(j_origins, j_axes):
+        rx, ry, rz = p_site[0] - jo[0], p_site[1] - jo[1], p_site[2] - jo[2]
+        jp.append((ja[1] * rz - ja[2] * ry, ja[2] * rx - ja[0] * rz, ja[0] * ry - ja[1] * rx))
+    return p_site, r, jp, j_axes
+
+
+def make_pure_python_trossen_6dof_orientation_fn() -> Callable[[str, tuple[float, float, float]], tuple[float, float, float, float] | None]:
+    """Pure standard-library exact Trossen 6-R URDF FK + nullspace IK orientation solver (zero MuJoCo/NumPy)."""
+    home_by_side = {
+        "left": [0.26, 0.62, 0.88, -0.48, 0.0, 0.0],
+        "right": [-0.26, 0.62, 0.88, -0.48, 0.0, 0.0],
+    }
+    r_home_by_side = {s: _trossen_fk_and_jac(s, q0)[1] for s, q0 in home_by_side.items()}
+    prev_q = {s: list(q0) for s, q0 in home_by_side.items()}
+
+    def _solve(side: str, target_pos_mm: tuple[float, float, float]) -> tuple[float, float, float, float] | None:
+        if side not in home_by_side:
+            return None
+        tgt = (target_pos_mm[0] / 1000.0, target_pos_mm[1] / 1000.0, target_pos_mm[2] / 1000.0)
+        by = 0.915 if side == "left" else 0.0
+        if math.hypot(tgt[0], tgt[1] - by) > 0.635:
+            return None
+        seeds = (
+            prev_q[side],
+            home_by_side[side],
+            [0.0, 1.65, 1.95, -0.45, 0.0, 0.0],
+            [0.85, 1.45, 0.65, 0.55, 0.65, 0.20],
+            [-0.85, 1.45, 0.65, 0.55, -0.65, -0.20],
+        )
+        r_ref = r_home_by_side[side]
+        if side == "right" and (
+            (tgt[0] >= 0.226 and tgt[1] >= 0.340 and tgt[2] >= 0.11)
+            or (tgt[0] >= 0.200 and tgt[1] <= 0.258)
+        ):
+            yaw_nat = math.atan2(tgt[1], max(0.08, tgt[0]))
+            r_ref = _mat3_mul(_axis_rot3(2, 1.0, yaw_nat), _axis_rot3(1, 1.0, 0.48))
+        best_q = list(prev_q[side])
+        best_err = 1e9
+        best_r = r_ref
+        for s_idx, seed in enumerate(seeds):
+            q = [max(lo, min(hi, float(v))) for v, (_, _, _, lo, hi) in zip(seed, _TROSSEN_JOINTS)]
+            for _ in range(85):
+                cur, r_cur, jp, jr = _trossen_fk_and_jac(side, q)
+                ex, ey, ez = tgt[0] - cur[0], tgt[1] - cur[1], tgt[2] - cur[2]
+                enorm = math.sqrt(ex * ex + ey * ey + ez * ez)
+                cx = max(-0.08, min(0.08, ex))
+                cy = max(-0.08, min(0.08, ey))
+                cz = max(-0.08, min(0.08, ez))
+                lam2 = max(1e-6, min(0.035 * 0.035, 0.05 * enorm * enorm + 1e-5))
+                # 3x3 J @ J^T + lam2 * I
+                a00 = sum(jp[k][0] * jp[k][0] for k in range(6)) + lam2
+                a01 = sum(jp[k][0] * jp[k][1] for k in range(6))
+                a02 = sum(jp[k][0] * jp[k][2] for k in range(6))
+                a11 = sum(jp[k][1] * jp[k][1] for k in range(6)) + lam2
+                a12 = sum(jp[k][1] * jp[k][2] for k in range(6))
+                a22 = sum(jp[k][2] * jp[k][2] for k in range(6)) + lam2
+                det = (
+                    a00 * (a11 * a22 - a12 * a12)
+                    - a01 * (a01 * a22 - a12 * a02)
+                    + a02 * (a01 * a12 - a11 * a02)
+                )
+                if abs(det) < 1e-12:
+                    break
+                inv_d = 1.0 / det
+                i00 = (a11 * a22 - a12 * a12) * inv_d
+                i01 = (a02 * a12 - a01 * a22) * inv_d
+                i02 = (a01 * a12 - a02 * a11) * inv_d
+                i11 = (a00 * a22 - a02 * a02) * inv_d
+                i12 = (a02 * a01 - a00 * a12) * inv_d
+                i22 = (a00 * a11 - a01 * a01) * inv_d
+                # J_pinv (6x3) = J^T @ inv(JJt)
+                jpinv = [
+                    (
+                        jp[k][0] * i00 + jp[k][1] * i01 + jp[k][2] * i02,
+                        jp[k][0] * i01 + jp[k][1] * i11 + jp[k][2] * i12,
+                        jp[k][0] * i02 + jp[k][1] * i12 + jp[k][2] * i22,
+                    )
+                    for k in range(6)
+                ]
+                dq_pos = [jpinv[k][0] * cx + jpinv[k][1] * cy + jpinv[k][2] * cz for k in range(6)]
+                # Nullspace orientation pull toward R_home
+                dr_m = _mat3_mul(r_ref, ((r_cur[0][0], r_cur[1][0], r_cur[2][0]), (r_cur[0][1], r_cur[1][1], r_cur[2][1]), (r_cur[0][2], r_cur[1][2], r_cur[2][2])))
+                er_raw = (0.5 * (dr_m[2][1] - dr_m[1][2]), 0.5 * (dr_m[0][2] - dr_m[2][0]), 0.5 * (dr_m[1][0] - dr_m[0][1]))
+                er = tuple(max(-0.5, min(0.5, v)) for v in er_raw)
+                g_rot = [0.22 * (jr[k][0] * er[0] + jr[k][1] * er[1] + jr[k][2] * er[2]) for k in range(6)]
+                jg = (
+                    sum(jp[k][0] * g_rot[k] for k in range(6)),
+                    sum(jp[k][1] * g_rot[k] for k in range(6)),
+                    sum(jp[k][2] * g_rot[k] for k in range(6)),
+                )
+                dq_null = [
+                    g_rot[k] - (jpinv[k][0] * jg[0] + jpinv[k][1] * jg[1] + jpinv[k][2] * jg[2])
+                    for k in range(6)
+                ]
+                if enorm < 5e-5 and math.sqrt(sum(v * v for v in dq_null)) < 1e-3:
+                    break
+                for k in range(6):
+                    lo, hi = _TROSSEN_JOINTS[k][3], _TROSSEN_JOINTS[k][4]
+                    step_k = max(-0.35, min(0.35, dq_pos[k] + dq_null[k]))
+                    q[k] = max(lo, min(hi, q[k] + step_k))
+            cur_f, r_f, _, _ = _trossen_fk_and_jac(side, q)
+            err_cm = math.dist(tgt, cur_f) * 100.0
+            jump = 0.0 if s_idx == 0 else 0.02 * math.sqrt(sum((a - b) ** 2 for a, b in zip(q, prev_q[side])))
+            cost = err_cm + jump
+            if cost < best_err:
+                best_err = cost
+                best_q = list(q)
+                best_r = r_f
+            if s_idx == 0 and err_cm < 0.05:
+                break
+            if err_cm < 0.01 and s_idx > 0 and best_err < 0.03:
+                break
+        prev_q[side] = best_q
+        return _mat3_to_quat_xyzw(best_r)
+
+    return _solve
+
+
+def _has_non_identity_arm_quats(arms: dict[str, ArmState]) -> bool:
+    return any(
+        tuple(round(v, 4) for v in st.quaternion_xyzw) != (0.0, 0.0, 0.0, 1.0)
+        for st in arms.values()
+    )
+
+
+def _quat_xyzw_to_mat3(q: tuple[float, float, float, float]) -> tuple[tuple[float, float, float], ...]:
+    x, y, z, w = q
+    n = math.sqrt(x * x + y * y + z * z + w * w) or 1.0
+    x, y, z, w = x / n, y / n, z / n, w / n
+    return (
+        (1.0 - 2.0 * (y * y + z * z), 2.0 * (x * y - z * w), 2.0 * (x * z + y * w)),
+        (2.0 * (x * y + z * w), 1.0 - 2.0 * (x * x + z * z), 2.0 * (y * z - x * w)),
+        (2.0 * (x * z - y * w), 2.0 * (y * z + x * w), 1.0 - 2.0 * (x * x + y * y)),
+    )
+
+
+def _world_rpy_deg_between_quats(
+    q_from: tuple[float, float, float, float],
+    q_to: tuple[float, float, float, float],
+) -> tuple[float, float, float]:
+    """Compute `(roll, pitch, yaw)` in deg such that `Rz(yaw) @ Ry(pitch) @ Rx(roll) @ R_from == R_to`."""
+    rf = _quat_xyzw_to_mat3(q_from)
+    rt = _quat_xyzw_to_mat3(q_to)
+    # dR = rt @ rf^T
+    dr = tuple(
+        tuple(sum(rt[i][k] * rf[j][k] for k in range(3)) for j in range(3))
+        for i in range(3)
+    )
+    sy = max(-1.0, min(1.0, -dr[2][0]))
+    pitch = math.asin(sy)
+    if abs(math.cos(pitch)) > 1e-6:
+        roll = math.atan2(dr[2][1], dr[2][2])
+        yaw = math.atan2(dr[1][0], dr[0][0])
+    else:
+        roll = 0.0
+        yaw = math.atan2(-dr[0][1], dr[1][1])
+    return (round(math.degrees(roll), 1), round(math.degrees(pitch), 1), round(math.degrees(yaw), 1))
+
+
+def upgrade_ee_delta_payload_6dof(
+    payload: dict[str, Any],
+    initial_arms: dict[str, ArmState],
+    orientation_fn: Callable[[str, tuple[float, float, float]], tuple[float, float, float, float] | None],
+    *,
+    position_unit: str = "cm",
+) -> dict[str, Any]:
+    """Enrich a 3D `ee_delta` payload with reachable 6-DoF `rotate roll/pitch/yaw` commands per active step."""
+    raw_steps = payload.get("steps") or []
+    if not raw_steps:
+        return payload
+    proto = FineARTEeDeltaProtocol(position_unit=position_unit, max_steps_per_turn=max(24, len(raw_steps)))
+    parsed = proto.parse_response(json.dumps(payload, ensure_ascii=False))
+    curr_arms = dict(initial_arms)
+    steps_6d: list[dict[str, list[str]]] = []
+
+    for st_dict, p_step in zip(raw_steps, parsed.steps):
+        new_st: dict[str, list[str]] = {}
+        for side in ("left", "right"):
+            cmds = list(st_dict.get(side) or ["wait"])
+            if cmds == ["wait"] or side not in curr_arms:
+                new_st[side] = cmds
+                continue
+            nxt_pos_only = compose_arm_step(curr_arms[side], p_step[side])
+            has_explicit_rot = any(c.startswith("rotate ") for c in cmds)
+            by_mm = 915.0 if side == "left" else 0.0
+            rad_mm = math.hypot(nxt_pos_only.position_mm[0], nxt_pos_only.position_mm[1] - by_mm)
+            steady_midair_carry = (
+                8.0 <= curr_arms[side].carriage_mm <= 20.0
+                and 8.0 <= nxt_pos_only.carriage_mm <= 20.0
+                and nxt_pos_only.position_mm[2] >= 75.0
+                and 340.0 <= rad_mm <= 575.0
+            )
+            if not has_explicit_rot and not steady_midair_carry:
+                tgt_quat = orientation_fn(side, nxt_pos_only.position_mm)
+                if tgt_quat is not None:
+                    rr, rp, ry = _world_rpy_deg_between_quats(curr_arms[side].quaternion_xyzw, tgt_quat)
+                    rot_cmds = [
+                        f"rotate {ax_n} {deg_v:+.1f}"
+                        for ax_n, deg_v in (("roll", rr), ("pitch", rp), ("yaw", ry))
+                        if abs(deg_v) >= 0.1
+                    ]
+                    cmds = (rot_cmds + cmds) or ["wait"]
+            new_st[side] = cmds
+            other = "right" if side == "left" else "left"
+            one_step = proto.parse_response(
+                json.dumps({"progress": "p", "steps": [{side: cmds, other: ["wait"]}]}, ensure_ascii=False)
+            )
+            curr_arms[side] = compose_arm_step(curr_arms[side], one_step.steps[0][side])
+        steps_6d.append(new_st)
+    return {"progress": payload.get("progress"), "steps": steps_6d}
+
+
 def compile_skill_chain_to_ee_delta_payload(
     skills: Sequence[BimanualSkill],
     initial_arms: dict[str, ArmState],
@@ -768,10 +1136,13 @@ def compile_skill_chain_to_ee_delta_payload(
     progress: str | None = None,
     position_unit: str = "cm",
     max_steps: int = 24,
+    allow_truncate: bool | None = None,
+    orientation_fn: Callable[[str, tuple[float, float, float]], tuple[float, float, float, float] | None] | None = None,
 ) -> dict[str, Any]:
     """Roll `ArmState` forward across a multi-stage `skills` sequence to emit one long `ee_delta` chain."""
     if not skills:
         raise ValueError("compile_skill_chain_to_ee_delta_payload requires at least one BimanualSkill")
+    eff_allow_truncate = (int(max_steps) < 24) if allow_truncate is None else bool(allow_truncate)
     stage_proto = FineARTEeDeltaProtocol(position_unit=position_unit, max_steps_per_turn=max(24, max_steps))
     curr_arms = dict(initial_arms)
     all_steps: list[dict[str, list[str]]] = []
@@ -782,6 +1153,10 @@ def compile_skill_chain_to_ee_delta_payload(
         sub_batch = stage_proto.parse_response(json.dumps(sub_payload, ensure_ascii=False))
         for step_dict, parsed_step in zip(sub_payload["steps"], sub_batch.steps):
             if len(all_steps) >= max_steps:
+                if not eff_allow_truncate:
+                    raise ValueError(
+                        f"Compiled skill chain exceeds max_steps={max_steps}; segment into multiple turns instead of truncating"
+                    )
                 break
             all_steps.append(step_dict)
             for side in ("left", "right"):
@@ -789,22 +1164,37 @@ def compile_skill_chain_to_ee_delta_payload(
                     curr_arms[side] = compose_arm_step(curr_arms[side], parsed_step[side])
         # When `hold_stabilize` is executed sequentially (not inside `simultaneous`) before another stage,
         # the holding arm releases stabilization before transitioning to the next sequential stage!
-        if sk.kind == "hold_stabilize" and sk.arm in VALID_ARMS and (sk_idx + 1) < len(skills) and len(all_steps) < max_steps:
-            rel_arm = sk.arm
-            assert rel_arm is not None
-            other_arm = "right" if rel_arm == "left" else "left"
-            open_pad = min(32.0, max(0.0, 36.0 - curr_arms[rel_arm].carriage_mm))
-            rel_cmds = _format_move_cmds(0.0, 0.0, 6.0, grip_delta_mm=open_pad, position_unit=position_unit)
-            rel_dict = {rel_arm: rel_cmds, other_arm: ["wait"]}
-            rel_batch = stage_proto.parse_response(json.dumps({"progress": "release_hold", "steps": [rel_dict]}, ensure_ascii=False))
-            all_steps.append(rel_dict)
-            for side in ("left", "right"):
-                if side in curr_arms:
-                    curr_arms[side] = compose_arm_step(curr_arms[side], rel_batch.steps[0][side])
+        if sk.kind == "hold_stabilize" and sk.arm in VALID_ARMS and (sk_idx + 1) < len(skills):
+            if len(all_steps) >= max_steps:
+                if not eff_allow_truncate:
+                    raise ValueError(f"Compiled skill chain exceeds max_steps={max_steps} at release_hold transition")
+            else:
+                rel_arm = sk.arm
+                assert rel_arm is not None
+                other_arm = "right" if rel_arm == "left" else "left"
+                open_pad = min(32.0, max(0.0, 36.0 - curr_arms[rel_arm].carriage_mm))
+                rel_cmds = _format_move_cmds(0.0, 0.0, 6.0, grip_delta_mm=open_pad, position_unit=position_unit)
+                rel_dict = {rel_arm: rel_cmds, other_arm: ["wait"]}
+                rel_batch = stage_proto.parse_response(json.dumps({"progress": "release_hold", "steps": [rel_dict]}, ensure_ascii=False))
+                all_steps.append(rel_dict)
+                for side in ("left", "right"):
+                    if side in curr_arms:
+                        curr_arms[side] = compose_arm_step(curr_arms[side], rel_batch.steps[0][side])
         stage_labels.append(f"{sk.kind}({sk.target or 'bimanual'})")
 
     prog = progress or " -> ".join(stage_labels)
-    return {"progress": prog, "steps": all_steps}
+    result = {"progress": prog, "steps": all_steps}
+    eff_ori_fn = orientation_fn
+    if eff_ori_fn is None and _has_non_identity_arm_quats(initial_arms):
+        eff_ori_fn = make_pure_python_trossen_6dof_orientation_fn()
+    if eff_ori_fn is not None:
+        result = upgrade_ee_delta_payload_6dof(
+            result,
+            initial_arms,
+            eff_ori_fn,
+            position_unit=position_unit,
+        )
+    return result
 
 
 def compile_skill_chain_to_ee_delta(

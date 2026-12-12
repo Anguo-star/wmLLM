@@ -122,6 +122,45 @@ class WmVlmRolloutWorkflow(_RolloutWorkflowBase):
             else None
         )
         self.max_pixels = max_pixels
+        self._env_pool_max = 8
+        self._env_pool: asyncio.Queue[Any] = asyncio.Queue()
+        self._env_pool_sem = asyncio.Semaphore(self._env_pool_max)
+
+    async def _acquire_env_backend(self) -> Any:
+        await self._env_pool_sem.acquire()
+        try:
+            try:
+                return self._env_pool.get_nowait()
+            except asyncio.QueueEmpty:
+                pass
+            raw_backend = await asyncio.to_thread(create_env_backend, self.env_backend_name)
+            return raw_backend if self.env_backend_name == "offline_fineart" else EnvGuard(raw_backend)
+        except BaseException:
+            self._env_pool_sem.release()
+            raise
+
+    async def _release_env_backend(self, backend: Any, *, broken: bool = False) -> None:
+        try:
+            if broken:
+                try:
+                    await asyncio.to_thread(backend.close)
+                except Exception:
+                    pass
+                return
+            self._env_pool.put_nowait(backend)
+        finally:
+            self._env_pool_sem.release()
+
+    def close(self) -> None:
+        while True:
+            try:
+                b = self._env_pool.get_nowait()
+            except asyncio.QueueEmpty:
+                break
+            try:
+                b.close()
+            except Exception:
+                pass
 
     def _prepare_sglang_inputs(
         self, messages: list[dict[str, str]], frames: list[CameraFrame]
@@ -193,12 +232,7 @@ class WmVlmRolloutWorkflow(_RolloutWorkflowBase):
                     robot_prompt=auto_prompt,
                 )
                 protocol = self.protocol
-        raw_backend = create_env_backend(self.env_backend_name)
-        backend = (
-            raw_backend
-            if self.env_backend_name == "offline_fineart"
-            else EnvGuard(raw_backend)
-        )
+        backend = await self._acquire_env_backend()
         verifier = create_verifier(self.verifier_name)
         driver = AsyncEpisodeDriver(
             backend=backend,
@@ -256,10 +290,14 @@ class WmVlmRolloutWorkflow(_RolloutWorkflowBase):
                 },
             )
 
+        broken_env = False
         try:
             rollout = await driver.run_episode(task, generate_fn)
+        except Exception:
+            broken_env = True
+            raise
         finally:
-            await asyncio.to_thread(backend.close)
+            await self._release_env_backend(backend, broken=broken_env)
 
         if rollout.aborted or not rollout.transitions:
             return None

@@ -377,7 +377,7 @@ def test_anti_reward_hacking_cross_backend_parity_and_eval_client(tmp_path: Path
         slow_cases = [oracle_sim, no_sim_in_slow, trace_wait_resp, neg_grip_oob, pos_grip_oob, ik_unreach, malformed_sim]
         swift_causal_orm = WmCausalTraceORM(position_unit="cm", think_mode="slow")  # default_reward_style == "world_and_outcome"
         swift_vals = swift_causal_orm(completions=slow_cases, task_spec=[hold_spec.to_dict()] * len(slow_cases))
-        assert swift_vals[1] == pytest.approx(0.45, abs=1e-4)  # missing <sim> probes capped at 0.45 * R_task!
+        assert swift_vals[1] == pytest.approx(0.60, abs=1e-4)  # probe-free physical success scores 0.60 (> 0.45 partial fail, < 0.95 grounded <sim>!)
         assert swift_vals[3] == pytest.approx(-0.20, abs=1e-6)  # negative grip OOB == -0.20!
 
         areal_vals: list[float] = []

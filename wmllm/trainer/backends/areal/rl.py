@@ -68,6 +68,19 @@ class ArealRLBackend(BaseRLBackend):
             raise ValueError(
                 f"Unsupported AReaL rollout backend {rollout_backend!r}; expected sglang:* or vllm:*"
             )
+        if spec.recipe.get("production_strict"):
+            wm_root = Path(spec.env.get("WM_ROOT") or Path(__file__).resolve().parents[4]).resolve()
+            env_cfg = spec.recipe.get("env") or {}
+            if not env_cfg.get("task_manifest") or not env_cfg.get("valid_task_manifest"):
+                raise ValueError(
+                    "production_strict=true requires explicit `env.task_manifest` and `env.valid_task_manifest`."
+                )
+            for key_n in ("task_manifest", "valid_task_manifest"):
+                p_chk = Path(str(env_cfg[key_n]))
+                if not p_chk.is_absolute():
+                    p_chk = (wm_root / p_chk).resolve()
+                if not p_chk.is_file():
+                    raise FileNotFoundError(f"Production RL manifest `{key_n}` not found: {p_chk}")
 
     def _build_areal_config(self, spec: RLJobSpec, wm_root: Path) -> dict[str, Any]:
         areal_cfg = copy.deepcopy(spec.recipe.get("areal") or {})
@@ -145,6 +158,7 @@ class ArealRLBackend(BaseRLBackend):
             "wm_reward_mode": str(reward_cfg.get("mode", "terminal_binary")),
             "wm_trajectory_sink": str(spec.save_dir / "trajectories" / "rollouts.jsonl"),
             "wm_save_rollout_frames": bool(env_cfg.get("save_rollout_frames", False)),
+            "wm_production_strict": bool(spec.recipe.get("production_strict", False)),
         }
         if task_manifest := env_cfg.get("task_manifest"):
             manifest_path = Path(task_manifest)

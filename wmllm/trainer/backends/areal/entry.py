@@ -33,6 +33,7 @@ class WmArealGRPOConfig(_BaseGRPOConfig):
     wm_trajectory_sink: str = ""
     wm_save_rollout_frames: bool = False
     wm_max_pixels: int = 784000
+    wm_production_strict: bool = False
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -42,6 +43,8 @@ def main(argv: list[str] | None = None) -> int:
     args = sys.argv[1:] if argv is None else argv
     config, _ = load_expr_config(args, WmArealGRPOConfig)
 
+    if config.wm_production_strict and not config.wm_task_manifest:
+        raise ValueError("wm_production_strict=True requires explicit wm_task_manifest (refusing smoke fallback)")
     train_dataset = load_task_manifest(
         config.wm_task_manifest or None,
         default_env=config.wm_env_backend,
@@ -53,6 +56,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     valid_dataset = None
     if eval_enabled:
+        if config.wm_production_strict and not config.wm_valid_task_manifest:
+            raise ValueError(
+                "wm_production_strict=True with evaluator enabled requires explicit wm_valid_task_manifest "
+                "(refusing train-split eval fallback)"
+            )
         valid_dataset = (
             load_task_manifest(
                 config.wm_valid_task_manifest,

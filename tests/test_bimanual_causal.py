@@ -429,7 +429,7 @@ def test_paired_cot_synthesis_direct_free_rl_and_dual_backend_causal_parity(tmp_
 
     assert r_oracle >= 0.95
     assert r_oracle > r_honest > r_halluc > 0.0 > r_oob > r_syntax
-    assert r_oracle > r_lazy > r_halluc
+    assert r_lazy == pytest.approx(0.0, abs=1e-6)
     assert r_oob == pytest.approx(-0.20, abs=1e-6)
     assert -0.50 <= r_syntax <= -0.25
 

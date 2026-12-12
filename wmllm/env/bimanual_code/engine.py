@@ -691,7 +691,17 @@ def build_trossen_scene_mjcf(
             ET.SubElement(
                 o_body,
                 "geom",
-                {"name": f"geom_{obj.name}_floor", "type": "box", "pos": f"0 0 {-hz + 0.004:.4f}", "size": f"{hx:.4f} {hy:.4f} 0.004", "rgba": c_str},
+                {
+                    "name": f"geom_{obj.name}_floor",
+                    "type": "box",
+                    "pos": f"0 0 {-hz + 0.004:.4f}",
+                    "size": f"{hx:.4f} {hy:.4f} 0.004",
+                    "rgba": c_str,
+                    "friction": f_str,
+                    "solimp": "0.95 0.99 0.001",
+                    "solref": "0.006 1",
+                    "condim": "4",
+                },
             )
             for w_idx, (wx, wy, sx, sy) in enumerate(
                 (
@@ -704,7 +714,17 @@ def build_trossen_scene_mjcf(
                 ET.SubElement(
                     o_body,
                     "geom",
-                    {"name": f"geom_{obj.name}_w{w_idx}", "type": "box", "pos": f"{wx:.4f} {wy:.4f} 0", "size": f"{sx:.4f} {sy:.4f} {hz:.4f}", "rgba": c_str},
+                    {
+                        "name": f"geom_{obj.name}_w{w_idx}",
+                        "type": "box",
+                        "pos": f"{wx:.4f} {wy:.4f} 0",
+                        "size": f"{sx:.4f} {sy:.4f} {hz:.4f}",
+                        "rgba": c_str,
+                        "friction": f_str,
+                        "solimp": "0.95 0.99 0.001",
+                        "solref": "0.006 1",
+                        "condim": "4",
+                    },
                 )
         elif obj.shape == "drawer_cabinet":
             # Free-body outer cabinet shell (can slide on table if unstabilized!) + 1-DoF prismatic drawer child!
@@ -795,7 +815,12 @@ def build_trossen_scene_mjcf(
 
 
 class HeadlessTrossenEngine:
-    """Sub-millisecond headless MuJoCo causal dynamics engine with optional sparse camera rendering."""
+    """Sub-millisecond headless MuJoCo causal dynamics engine with optional sparse camera rendering.
+
+    Physics profile `assisted_v1`: combines exact Trossen URDF kinematics, 6-DoF SE(3) Jacobian IK,
+    2 ms Newton contact dynamics, and narrowphase bilateral jaw-clamp acquisition with local-SE(3)
+    post-grasp payload transport (plus explicit torque-topple, dual-arm stretch-slip, and obstacle checks).
+    """
 
     def __init__(
         self,
@@ -806,7 +831,13 @@ class HeadlessTrossenEngine:
         table_z_m: float = 0.0,
         render_width: int = 640,
         render_height: int = 360,
+        controller_mode: str = "pose_6dof",
+        physics_profile: str = "assisted_v1",
     ) -> None:
+        if controller_mode not in {"pose_6dof", "xyz_nullspace"}:
+            raise ValueError(f"Unsupported controller_mode {controller_mode!r}; expected 'pose_6dof' or 'xyz_nullspace'")
+        self.controller_mode = controller_mode
+        self.physics_profile = physics_profile
         self.urdf_path = urdf_path or discover_trossen_urdf()
         self.object_specs = {o.name: o for o in objects}
         self.table_z_m = float(table_z_m)
@@ -887,13 +918,14 @@ class HeadlessTrossenEngine:
         self._step_arm_obj_contacts: dict[str, set[str]] = {"left": set(), "right": set()}
         self._step_jaw_contacts: dict[str, dict[str, set[str]]] = {"left": {}, "right": {}}
 
-        # Grasp attachment state: side -> {"obj": str, "part": str, "rel_pos_m": np.ndarray}
+        # Grasp attachment state: side -> {"obj", "part", "rel_pos_m", "local_pos_m", "local_rot_mat", "quat_wxyz"}
         self._held: dict[str, dict[str, Any] | None] = {"left": None, "right": None}
         self._stabilized_by: dict[str, str] = {}
-        self._track_orientation: bool = False
+        self._track_orientation: bool = self.controller_mode == "pose_6dof"
         self._cabinet_anchor_xy_m: dict[str, tuple[float, float]] = {}
         self._initial_arm_pos_cm: dict[str, tuple[float, float, float]] = {}
         self._home_rot_mat: dict[str, np.ndarray] = {}
+        self._commanded_arms: dict[str, ArmState] = {}
         self.step_count = 0
         self.reset_home()
 
@@ -915,6 +947,7 @@ class HeadlessTrossenEngine:
                 float(pos_m[2] * 100.0),
             )
             self._home_rot_mat[side] = self.data.site_xmat[sid].reshape(3, 3).copy()
+        self._commanded_arms = self.arm_states()
 
     def initial_arm_positions_cm(self) -> dict[str, tuple[float, float, float]]:
         return dict(self._initial_arm_pos_cm)
@@ -940,8 +973,8 @@ class HeadlessTrossenEngine:
         self._invalid_socket_releases: set[tuple[str, str]] = set()
         self._stretch_dropped_objects: set[str] = set()
         self._last_batch_step_ticks: list[int] = []
-        self._track_orientation = False
-        self._set_servo_profile(high_precision=False)
+        self._track_orientation = self.controller_mode == "pose_6dof"
+        self._set_servo_profile(high_precision=self._track_orientation)
         self.step_count = 0
         mujoco.mj_forward(self.model, self.data)
         # Settle objects under gravity for 25 physics steps.
@@ -974,7 +1007,9 @@ class HeadlessTrossenEngine:
             self.data.qpos[lq] = carr_m
             self.data.ctrl[ra] = carr_m
             self.data.ctrl[la] = carr_m
+        self.controller_mode = "pose_6dof"
         self._track_orientation = True
+        self._set_servo_profile(high_precision=True)
         mujoco.mj_forward(self.model, self.data)
         self._capture_arm_reference()
 
@@ -1010,7 +1045,9 @@ class HeadlessTrossenEngine:
             self.data.ctrl[ra] = carr_m
             self.data.ctrl[la] = carr_m
 
+        self.controller_mode = "pose_6dof" if track_orientation else "xyz_nullspace"
         self._track_orientation = track_orientation
+        self._set_servo_profile(high_precision=track_orientation)
         mujoco.mj_forward(self.model, self.data)
         self._capture_arm_reference()
         actual = self.arm_states()
@@ -1034,7 +1071,42 @@ class HeadlessTrossenEngine:
             }
         return residuals
 
+    def _attach_object(self, side: str, obj_name: str, part: str) -> None:
+        """Record gripper-local SE(3) transform at grasp acquisition (or re-anchor on dual->single transition)."""
+        if obj_name == "drawer_handle":
+            self._held[side] = {
+                "obj": "drawer_handle",
+                "part": part,
+                "rel_pos_m": np.zeros(3, dtype=np.float64),
+                "local_pos_m": np.zeros(3, dtype=np.float64),
+                "local_rot_mat": np.eye(3, dtype=np.float64),
+                "quat_wxyz": None,
+            }
+            return
+        sid = self._ee_site_id[side]
+        ee_p = self.data.site_xpos[sid].copy()
+        R_ee = self.data.site_xmat[sid].reshape(3, 3).copy()
+        op_m, R_obj = self._body_pos_rot(f"obj_{obj_name}")
+        rel_world = op_m - ee_p
+        self._held[side] = {
+            "obj": obj_name,
+            "part": part,
+            "rel_pos_m": rel_world,
+            "local_pos_m": R_ee.T @ rel_world,
+            "local_rot_mat": R_ee.T @ R_obj,
+            "quat_wxyz": self._get_free_object_quat(obj_name),
+        }
+
     def snapshot(self) -> dict[str, Any]:
+        def _copy_held_entry(v: dict[str, Any] | None) -> dict[str, Any] | None:
+            if v is None:
+                return None
+            out = dict(v)
+            for arr_k in ("rel_pos_m", "local_pos_m", "local_rot_mat", "quat_wxyz"):
+                if out.get(arr_k) is not None:
+                    out[arr_k] = np.array(out[arr_k], dtype=np.float64).copy()
+            return out
+
         return {
             "time": float(self.data.time),
             "qpos": self.data.qpos.copy(),
@@ -1042,33 +1114,38 @@ class HeadlessTrossenEngine:
             "qacc_warmstart": self.data.qacc_warmstart.copy(),
             "act": self.data.act.copy() if self.model.na > 0 else np.empty(0, dtype=np.float64),
             "ctrl": self.data.ctrl.copy(),
-            "held": {
-                k: (
-                    None
-                    if v is None
-                    else {
-                        **v,
-                        "rel_pos_m": v["rel_pos_m"].copy(),
-                        **(
-                            {"quat_wxyz": v["quat_wxyz"].copy()}
-                            if v.get("quat_wxyz") is not None
-                            else {}
-                        ),
-                    }
-                )
-                for k, v in self._held.items()
-            },
+            "held": {k: _copy_held_entry(v) for k, v in self._held.items()},
             "stabilized_by": dict(self._stabilized_by),
             "invalid_socket_releases": sorted(self._invalid_socket_releases),
             "stretch_dropped_objects": sorted(self._stretch_dropped_objects),
+            "controller_mode": self.controller_mode,
+            "physics_profile": self.physics_profile,
             "track_orientation": self._track_orientation,
             "cabinet_anchor_xy_m": dict(self._cabinet_anchor_xy_m),
             "initial_arm_pos_cm": dict(self._initial_arm_pos_cm),
             "home_rot_mat": {k: v.copy() for k, v in self._home_rot_mat.items()},
+            "commanded_arms": {k: v.to_dict() for k, v in self._commanded_arms.items()},
+            "commanded_arms_exact": {
+                k: {
+                    "position_mm": list(v.position_mm),
+                    "quaternion_xyzw": list(v.quaternion_xyzw),
+                    "carriage_mm": float(v.carriage_mm),
+                }
+                for k, v in self._commanded_arms.items()
+            },
             "step_count": self.step_count,
         }
 
     def restore(self, snap: dict[str, Any]) -> None:
+        def _restore_held_entry(v: dict[str, Any] | None) -> dict[str, Any] | None:
+            if v is None:
+                return None
+            out = dict(v)
+            for arr_k in ("rel_pos_m", "local_pos_m", "local_rot_mat", "quat_wxyz"):
+                if out.get(arr_k) is not None:
+                    out[arr_k] = np.array(out[arr_k], dtype=np.float64).copy()
+            return out
+
         if "time" in snap:
             self.data.time = float(snap["time"])
         self.data.qpos[:] = snap["qpos"]
@@ -1080,22 +1157,7 @@ class HeadlessTrossenEngine:
         self.data.ctrl[:] = snap["ctrl"]
         self.data.xfrc_applied[:] = 0.0
         self.data.qfrc_applied[:] = 0.0
-        self._held = {
-            k: (
-                None
-                if v is None
-                else {
-                    **v,
-                    "rel_pos_m": np.array(v["rel_pos_m"], dtype=np.float64),
-                    **(
-                        {"quat_wxyz": np.array(v["quat_wxyz"], dtype=np.float64)}
-                        if v.get("quat_wxyz") is not None
-                        else {}
-                    ),
-                }
-            )
-            for k, v in snap["held"].items()
-        }
+        self._held = {k: _restore_held_entry(v) for k, v in snap["held"].items()}
         self._stabilized_by = dict(snap["stabilized_by"])
         self._invalid_socket_releases = {
             (str(pair[0]), str(pair[1])) for pair in snap.get("invalid_socket_releases", ())
@@ -1103,7 +1165,11 @@ class HeadlessTrossenEngine:
         self._stretch_dropped_objects = {str(x) for x in snap.get("stretch_dropped_objects", ())}
         self._step_jaw_contacts = {"left": {}, "right": {}}
         self._step_arm_obj_contacts = {"left": set(), "right": set()}
-        self._track_orientation = bool(snap.get("track_orientation", False))
+        if "controller_mode" in snap:
+            self.controller_mode = str(snap["controller_mode"])
+        if "physics_profile" in snap:
+            self.physics_profile = str(snap["physics_profile"])
+        self._track_orientation = bool(snap.get("track_orientation", self.controller_mode == "pose_6dof"))
         if "cabinet_anchor_xy_m" in snap:
             self._cabinet_anchor_xy_m = dict(snap["cabinet_anchor_xy_m"])
         if "initial_arm_pos_cm" in snap:
@@ -1113,6 +1179,19 @@ class HeadlessTrossenEngine:
         self._set_servo_profile(high_precision=self._track_orientation)
         self.step_count = int(snap["step_count"])
         mujoco.mj_forward(self.model, self.data)
+        if "commanded_arms_exact" in snap and isinstance(snap["commanded_arms_exact"], dict):
+            self._commanded_arms = {
+                k: ArmState(
+                    position_mm=tuple(float(x) for x in v["position_mm"]),  # type: ignore[arg-type]
+                    quaternion_xyzw=tuple(float(x) for x in v["quaternion_xyzw"]),  # type: ignore[arg-type]
+                    carriage_mm=float(v["carriage_mm"]),
+                )
+                for k, v in snap["commanded_arms_exact"].items()
+            }
+        elif "commanded_arms" in snap and isinstance(snap["commanded_arms"], dict):
+            self._commanded_arms = {k: ArmState.from_dict(v) for k, v in snap["commanded_arms"].items()}
+        else:
+            self._commanded_arms = self.arm_states()
 
     def arm_states(self) -> dict[str, ArmState]:
         out: dict[str, ArmState] = {}
@@ -1183,6 +1262,7 @@ class HeadlessTrossenEngine:
         if quat_wxyz is not None:
             self.data.qpos[qadr + 3 : qadr + 7] = quat_wxyz
         self.data.qvel[dadr : dadr + 6] = 0.0
+        mujoco.mj_forward(self.model, self.data)
 
     def _zero_free_object_vel(self, obj_name: str) -> None:
         jid = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_JOINT, f"free_{obj_name}")
@@ -1257,14 +1337,18 @@ class HeadlessTrossenEngine:
         inst_jaws: set[str],
         step_jaws: set[str],
     ) -> bool:
-        """Verify simultaneous live force-bearing bilateral opposing-jaw clamp (BOTH `left` AND `right` `con.dist <= 0`, separated >= 10 mm across the object)."""
+        """Verify simultaneous opposing-jaw clamp (`left` AND `right` `con.dist <= 0`, opposing inward normals, separated >= 10 mm)."""
         del step_jaws
         if inst_jaws != {"left", "right"}:
             return False
-        obj_bid = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_BODY, f"obj_{obj_name}")
+        obj_bid = (
+            mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_BODY, "obj_drawer_handle")
+            if obj_name == "drawer_handle"
+            else mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_BODY, f"obj_{obj_name}")
+        )
         if obj_bid < 0:
             return False
-        jaw_pts: dict[str, list[np.ndarray]] = {"left": [], "right": []}
+        jaw_contacts: dict[str, list[tuple[np.ndarray, np.ndarray]]] = {"left": [], "right": []}
         min_dist_by_jaw: dict[str, float] = {"left": 1e9, "right": 1e9}
         for i in range(self.data.ncon):
             con = self.data.contact[i]
@@ -1273,26 +1357,30 @@ class HeadlessTrossenEngine:
                 continue
             g1, g2 = int(con.geom1), int(con.geom2)
             b1, b2 = int(self.model.geom_bodyid[g1]), int(self.model.geom_bodyid[g2])
+            # MuJoCo `con.frame[:3]` points from `geom1` toward `geom2`; orient `n_inward` from jaw into object.
             if b2 == obj_bid and self._finger_geom_to_side_jaw.get(g1) in {(side, "left"), (side, "right")}:
                 _, jaw = self._finger_geom_to_side_jaw[g1]
-                jaw_pts[jaw].append(np.array(con.pos, dtype=np.float64))
+                n_inward = np.array(con.frame[:3], dtype=np.float64)
+                jaw_contacts[jaw].append((np.array(con.pos, dtype=np.float64), n_inward))
                 min_dist_by_jaw[jaw] = min(min_dist_by_jaw[jaw], d)
             elif b1 == obj_bid and self._finger_geom_to_side_jaw.get(g2) in {(side, "left"), (side, "right")}:
                 _, jaw = self._finger_geom_to_side_jaw[g2]
-                jaw_pts[jaw].append(np.array(con.pos, dtype=np.float64))
+                n_inward = -np.array(con.frame[:3], dtype=np.float64)
+                jaw_contacts[jaw].append((np.array(con.pos, dtype=np.float64), n_inward))
                 min_dist_by_jaw[jaw] = min(min_dist_by_jaw[jaw], d)
         if (
             min_dist_by_jaw["left"] > 1.0e-5
             or min_dist_by_jaw["right"] > 1.0e-5
-            or not jaw_pts["left"]
-            or not jaw_pts["right"]
+            or not jaw_contacts["left"]
+            or not jaw_contacts["right"]
         ):
             return False
-        return any(
-            float(np.linalg.norm(pl - pr)) >= 0.010
-            for pl in jaw_pts["left"]
-            for pr in jaw_pts["right"]
-        )
+        min_sep_m = 0.008 if obj_name == "drawer_handle" else 0.010
+        for pl, nl in jaw_contacts["left"]:
+            for pr, nr in jaw_contacts["right"]:
+                if float(np.linalg.norm(pl - pr)) >= min_sep_m and float(np.dot(nl, nr)) <= -0.35:
+                    return True
+        return False
 
     def inject_object_perturbation_cm(self, obj_name: str, delta_cm: tuple[float, float, float]) -> None:
         """Apply an unexpected external slip/nudge and physically settle object on tabletop (zero mid-air levitation)."""
@@ -1406,6 +1494,9 @@ class HeadlessTrossenEngine:
             np.array([-0.55, 0.95, 1.15, 0.35, -0.45, 0.0], dtype=np.float64),
             np.array([0.0, 1.25, 1.45, -0.35, 0.0, 1.2], dtype=np.float64),
             np.array([0.0, 1.25, 1.45, -0.35, 0.0, -1.2], dtype=np.float64),
+            np.array([0.0, 1.65, 1.95, -0.45, 0.0, 0.0], dtype=np.float64),
+            np.array([1.05, 1.50, 0.55, 0.72, 0.85, 0.35], dtype=np.float64),
+            np.array([-1.05, 1.50, 0.55, 0.72, -0.85, -0.35], dtype=np.float64),
         ]
 
         scratch = mujoco.MjData(self.model)
@@ -1499,38 +1590,112 @@ class HeadlessTrossenEngine:
             jid = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_JOINT, f"{side}_joint_{idx}")
             j_limits.append((float(self.model.jnt_range[jid, 0]), float(self.model.jnt_range[jid, 1])))
 
+        cur_seed = np.array([self.data.qpos[idx] for idx in q_indices], dtype=np.float64)
+        seeds_3d = [
+            cur_seed,
+            np.array(DEFAULT_HOME_Q_BY_SIDE[side], dtype=np.float64),
+            np.array([0.0, 1.65, 1.95, -0.45, 0.0, 0.0], dtype=np.float64),
+            np.array([0.85, 1.45, 0.65, 0.55, 0.65, 0.20], dtype=np.float64),
+            np.array([-0.85, 1.45, 0.65, 0.55, -0.65, -0.20], dtype=np.float64),
+        ]
         jacp = np.zeros((3, self.model.nv), dtype=np.float64)
         jacr = np.zeros((3, self.model.nv), dtype=np.float64)
         eye3 = np.eye(3, dtype=np.float64)
         eye6 = np.eye(6, dtype=np.float64)
         R_ref = self._home_rot_mat.get(side)
-        for _ in range(max_iters):
-            cur = scratch.site_xpos[sid]
-            err = target_pos_m - cur
-            err_norm = float(np.linalg.norm(err))
-            mujoco.mj_jacSite(self.model, scratch, jacp, jacr, sid)
-            J = jacp[:, dof_indices]
-            lam2 = max(1e-6, min(damping**2, 0.05 * err_norm * err_norm + 1e-5))
-            JJt = J @ J.T + lam2 * eye3
-            J_pinv = J.T @ np.linalg.solve(JJt, eye3)
-            dq_pos = J_pinv @ np.clip(err, -0.08, 0.08)
-            dq_null = np.zeros(6, dtype=np.float64)
-            if R_ref is not None:
-                R_cur = scratch.site_xmat[sid].reshape(3, 3)
-                err_r, _ = _so3_world_error(R_cur, R_ref)
-                Jr = jacr[:, dof_indices]
-                dq_null = (eye6 - J_pinv @ J) @ (0.22 * (Jr.T @ np.clip(err_r, -0.5, 0.5)))
-            if err_norm < 5e-5 and float(np.linalg.norm(dq_null)) < 1e-3:
-                break
-            dq = np.clip(dq_pos + dq_null, -0.35, 0.35)
+        if side == "right" and (
+            (float(target_pos_m[0]) >= 0.226 and float(target_pos_m[1]) >= 0.340 and float(target_pos_m[2]) >= 0.11)
+            or (float(target_pos_m[0]) >= 0.200 and float(target_pos_m[1]) <= 0.258)
+        ):
+            yaw_nat = math.atan2(float(target_pos_m[1]), max(0.08, float(target_pos_m[0])))
+            R_ref = _rpy_to_rotmat((0.0, 0.48, yaw_nat))
+        best_q = cur_seed.copy()
+        best_err_cm = 1e9
+
+        for seed_idx, q_seed in enumerate(seeds_3d):
+            scratch.qpos[:] = self.data.qpos
             for k, q_idx in enumerate(q_indices):
                 lo, hi = j_limits[k]
-                scratch.qpos[q_idx] = float(np.clip(scratch.qpos[q_idx] + dq[k], lo, hi))
+                scratch.qpos[q_idx] = float(np.clip(q_seed[k], lo, hi))
             mujoco.mj_forward(self.model, scratch)
 
-        final_err_cm = float(np.linalg.norm(target_pos_m - scratch.site_xpos[sid])) * 100.0
-        q_sol = np.array([scratch.qpos[idx] for idx in q_indices], dtype=np.float64)
-        return q_sol, final_err_cm
+            for _ in range(max_iters):
+                cur = scratch.site_xpos[sid]
+                err = target_pos_m - cur
+                err_norm = float(np.linalg.norm(err))
+                mujoco.mj_jacSite(self.model, scratch, jacp, jacr, sid)
+                J = jacp[:, dof_indices]
+                lam2 = max(1e-6, min(damping**2, 0.05 * err_norm * err_norm + 1e-5))
+                JJt = J @ J.T + lam2 * eye3
+                J_pinv = J.T @ np.linalg.solve(JJt, eye3)
+                dq_pos = J_pinv @ np.clip(err, -0.08, 0.08)
+                dq_null = np.zeros(6, dtype=np.float64)
+                if R_ref is not None:
+                    R_cur = scratch.site_xmat[sid].reshape(3, 3)
+                    err_r, _ = _so3_world_error(R_cur, R_ref)
+                    Jr = jacr[:, dof_indices]
+                    dq_null = (eye6 - J_pinv @ J) @ (0.22 * (Jr.T @ np.clip(err_r, -0.5, 0.5)))
+                if err_norm < 5e-5 and float(np.linalg.norm(dq_null)) < 1e-3:
+                    break
+                dq = np.clip(dq_pos + dq_null, -0.35, 0.35)
+                for k, q_idx in enumerate(q_indices):
+                    lo, hi = j_limits[k]
+                    scratch.qpos[q_idx] = float(np.clip(scratch.qpos[q_idx] + dq[k], lo, hi))
+                mujoco.mj_forward(self.model, scratch)
+
+            cand_err_cm = float(np.linalg.norm(target_pos_m - scratch.site_xpos[sid])) * 100.0
+            cand_q = np.array([scratch.qpos[idx] for idx in q_indices], dtype=np.float64)
+            if cand_err_cm < best_err_cm:
+                best_err_cm = cand_err_cm
+                best_q = cand_q
+            if seed_idx == 0 and best_err_cm < 0.05:
+                break
+            if best_err_cm < 0.02:
+                break
+
+        return best_q, best_err_cm
+
+    def natural_6dof_waypoint_orientation(
+        self,
+        side: str,
+        target_pos_m: np.ndarray,
+        *,
+        seed_q: np.ndarray | None = None,
+    ) -> tuple[np.ndarray, np.ndarray, float]:
+        """Compute reachable natural 6-DoF `(q_sol, R_nat_3x3, pos_err_cm)` on scratch `MjData` without mutating `self.data`."""
+        sid = self._ee_site_id[side]
+        q_indices = self._arm_qpos_idx[side]
+        saved = np.array([self.data.qpos[idx] for idx in q_indices], dtype=np.float64)
+        try:
+            if seed_q is not None and len(seed_q) == 6:
+                for k, idx in enumerate(q_indices):
+                    self.data.qpos[idx] = float(seed_q[k])
+            q_sol, err_cm = self.solve_arm_ik(side, target_pos_m)
+            scratch = mujoco.MjData(self.model)
+            scratch.qpos[:] = self.data.qpos
+            for k, idx in enumerate(q_indices):
+                scratch.qpos[idx] = float(q_sol[k])
+            mujoco.mj_forward(self.model, scratch)
+            R_nat = scratch.site_xmat[sid].reshape(3, 3).copy()
+            return q_sol, R_nat, err_cm
+        finally:
+            for k, idx in enumerate(q_indices):
+                self.data.qpos[idx] = float(saved[k])
+
+    def make_6dof_orientation_fn(self):
+        """Return a stateful `(side, target_pos_mm) -> quat_xyzw` solver closure without mutating engine state."""
+        seed_by_side = {
+            side: np.array([self.data.qpos[i] for i in self._arm_qpos_idx[side]], dtype=np.float64)
+            for side in ("left", "right")
+        }
+
+        def _solve_quat(side: str, target_pos_mm: tuple[float, float, float]) -> tuple[float, float, float, float]:
+            tgt_m = np.asarray(target_pos_mm, dtype=np.float64) / 1000.0
+            q_sol, R_nat, _ = self.natural_6dof_waypoint_orientation(side, tgt_m, seed_q=seed_by_side.get(side))
+            seed_by_side[side] = q_sol
+            return _rotmat_to_quat_xyzw(R_nat)
+
+        return _solve_quat
 
     def _set_servo_profile(self, *, high_precision: bool) -> None:
         arm_kp, arm_kv = (380.0, 14.0) if high_precision else (160.0, 18.0)
@@ -1615,7 +1780,6 @@ class HeadlessTrossenEngine:
 
         self.data.xfrc_applied[:] = 0.0
         self.data.qfrc_applied[:] = 0.0
-        self._sync_held_objects()
         post_held_objs = {
             str(v["obj"]) for v in self._held.values() if v is not None and v["obj"] != "drawer_handle"
         }
@@ -1640,15 +1804,21 @@ class HeadlessTrossenEngine:
         left_h = self._held["left"]
         right_h = self._held["right"]
         if left_h and right_h and left_h["obj"] == right_h["obj"]:
-            # If one arm is actively opening its gripper (>= 28 mm) during handover release, transfer cleanly to the closed arm!
+            # If one arm is actively opening its gripper (>= 28 mm) during handover release, re-anchor the surviving closed arm first!
             l_open = float(self.data.ctrl[self._carriage_act_idx["left"][0]]) >= 0.028
             r_open = float(self.data.ctrl[self._carriage_act_idx["right"][0]]) >= 0.028
             if l_open and not r_open:
+                surv_obj, surv_part = str(right_h["obj"]), str(right_h["part"])
                 self._held["left"] = None
+                self._attach_object("right", surv_obj, surv_part)
                 left_h = None
+                right_h = self._held["right"]
             elif r_open and not l_open:
+                surv_obj, surv_part = str(left_h["obj"]), str(left_h["part"])
                 self._held["right"] = None
+                self._attach_object("left", surv_obj, surv_part)
                 right_h = None
+                left_h = self._held["left"]
 
         if left_h and right_h and left_h["obj"] == right_h["obj"]:
             obj_name = left_h["obj"]
@@ -1698,63 +1868,78 @@ class HeadlessTrossenEngine:
             if h is None:
                 continue
             obj_name = h["obj"]
+            if obj_name == "drawer_handle":
+                continue
             spec = self.object_specs.get(obj_name)
-            ee_p = self.data.site_xpos[self._ee_site_id[side]].copy()
-            target_p = ee_p + h["rel_pos_m"]
-            # Check single-arm off-center gravity torque topple on wide heavy beams!
+            sid = self._ee_site_id[side]
+            ee_p = self.data.site_xpos[sid].copy()
+            R_ee = self.data.site_xmat[sid].reshape(3, 3).copy()
+            if h.get("local_pos_m") is not None and h.get("local_rot_mat") is not None:
+                world_offset = R_ee @ np.asarray(h["local_pos_m"], dtype=np.float64)
+                R_target = R_ee @ np.asarray(h["local_rot_mat"], dtype=np.float64)
+            else:
+                world_offset = np.asarray(h["rel_pos_m"], dtype=np.float64)
+                q_prev = h.get("quat_wxyz")
+                R_target = _quat_xyzw_to_rotmat((q_prev[1], q_prev[2], q_prev[3], q_prev[0])) if q_prev is not None else np.eye(3)
+            target_p = ee_p + world_offset
+            target_quat_wxyz = np.array(_rotmat_to_quat_wxyz(R_target), dtype=np.float64)
+            # Check single-arm off-center gravity torque topple on wide heavy beams (rotation-aware horizontal lever arm)!
             if spec is not None and spec.shape == "beam" and spec.size_m[1] >= 0.14 and spec.mass_kg >= 0.45:
-                lever_m = abs(float(h["rel_pos_m"][1]))
+                lever_m = float(np.linalg.norm(world_offset[:2]))
                 if lever_m >= 0.08 and target_p[2] > spec.size_m[2] + 0.035:
-                    # Single-arm off-center lift tips the opposite end downward under gravity torque!
-                    tilt_sign = 1.0 if h["rel_pos_m"][1] < 0 else -1.0
+                    tilt_sign = 1.0 if float(world_offset[1]) < 0 else -1.0
                     tilt_rad = tilt_sign * min(0.78, (target_p[2] - spec.size_m[2]) * 4.8)
                     quat = _rotmat_to_quat_wxyz(_rpy_to_rotmat((tilt_rad, 0.0, spec.yaw_rad)))
                     dropped_p = np.array([target_p[0], target_p[1], max(spec.size_m[2] + 0.02, target_p[2] - 0.05)])
                     self._set_free_object_pose(obj_name, dropped_p, np.array(quat))
                     continue
-            # Rubber-pad lateral compliance (<= 5.5 mm) when the receiving arm's closing finger physically presses on a single-held object during handover!
+            # Quasi-static elastic pad/wrist self-centering (<= 16 mm) when the receiving arm's symmetric jaws close onto a single-held object during handover!
             other_s = "right" if side == "left" else "left"
             if (
                 spec is not None
-                and obj_name != "drawer_handle"
                 and self._held[other_s] is None
                 and 0.0065 < float(self.data.ctrl[self._carriage_act_idx[other_s][0]]) <= 0.020
             ):
-                obj_bid_c = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_BODY, f"obj_{obj_name}")
-                other_finger_touching = False
-                for ci in range(int(self.data.ncon)):
-                    con = self.data.contact[ci]
-                    if float(con.dist) > 1.0e-5:
-                        continue
-                    g1, g2 = int(con.geom1), int(con.geom2)
-                    b1, b2 = int(self.model.geom_bodyid[g1]), int(self.model.geom_bodyid[g2])
-                    if (b2 == obj_bid_c and self._finger_geom_to_side_jaw.get(g1, ("", ""))[0] == other_s) or (
-                        b1 == obj_bid_c and self._finger_geom_to_side_jaw.get(g2, ("", ""))[0] == other_s
-                    ):
-                        other_finger_touching = True
-                        break
-                if other_finger_touching:
-                    gl_o, gr_o = self._finger_geom_ids[other_s]
-                    jaw_mid_o = 0.5 * (self.data.geom_xpos[gl_o] + self.data.geom_xpos[gr_o])
-                    if abs(float(jaw_mid_o[1] - target_p[1])) <= 0.045:
-                        target_p = target_p.copy()
-                        target_p[0] += float(np.clip(float(jaw_mid_o[0] - target_p[0]), -0.0055, 0.0055))
-            # Prevent a kinematically carried object from tunneling downward through an unheld obstacle underneath it!
-            if spec is not None and obj_name != "drawer_handle":
+                gl_o, gr_o = self._finger_geom_ids[other_s]
+                p_jl = self.data.geom_xpos[gl_o]
+                p_jr = self.data.geom_xpos[gr_o]
+                jaw_mid_o = 0.5 * (p_jl + p_jr)
+                rod_axis = R_target[:, 1]
+                s_rod = float(np.dot(jaw_mid_o - target_p, rod_axis))
+                jaw_span = p_jl - p_jr
+                jaw_norm = float(np.linalg.norm(jaw_span))
+                if abs(s_rod) <= float(spec.size_m[1]) + 0.010 and jaw_norm > 1e-5:
+                    u_close = jaw_span / jaw_norm
+                    pt_on_rod = target_p + rod_axis * s_rod
+                    rel_vec = pt_on_rod - jaw_mid_o
+                    offset_close = float(np.dot(rel_vec, u_close))
+                    orth_vec = rel_vec - rod_axis * float(np.dot(rel_vec, rod_axis)) - u_close * offset_close
+                    orth_dist = float(np.linalg.norm(orth_vec))
+                    if abs(offset_close) <= 0.022 and orth_dist <= float(spec.size_m[2]) + 0.014:
+                        rq_o, lq_o = self._carriage_qpos_idx[other_s]
+                        min_carr_o = min(float(self.data.qpos[rq_o]), float(self.data.qpos[lq_o]))
+                        close_prog = float(np.clip((0.035 - min_carr_o) / 0.013, 0.0, 1.0))
+                        if close_prog > 0.0:
+                            target_p = target_p - u_close * (offset_close * close_prog)
+            # Prevent a kinematically carried object from tunneling downward through an unheld obstacle underneath it (rotation-aware AABB)!
+            if spec is not None:
+                abs_R = np.abs(R_target)
+                ext_m = abs_R @ np.asarray(spec.size_m, dtype=np.float64)
                 for o_other, o_spec in self.object_specs.items():
                     if o_other == obj_name or o_spec.static or o_spec.shape in {"socket", "drawer_cabinet"}:
                         continue
                     if any(v is not None and v["obj"] == o_other for v in self._held.values()):
                         continue
-                    op_m, _ = self._body_pos_rot(f"obj_{o_other}")
+                    op_m, R_other = self._body_pos_rot(f"obj_{o_other}")
+                    o_ext_m = np.abs(R_other) @ np.asarray(o_spec.size_m, dtype=np.float64)
                     if (
-                        abs(float(target_p[0] - op_m[0])) < spec.size_m[0] + o_spec.size_m[0] - 0.004
-                        and abs(float(target_p[1] - op_m[1])) < spec.size_m[1] + o_spec.size_m[1] - 0.004
+                        abs(float(target_p[0] - op_m[0])) < float(ext_m[0] + o_ext_m[0]) - 0.004
+                        and abs(float(target_p[1] - op_m[1])) < float(ext_m[1] + o_ext_m[1]) - 0.004
                     ):
-                        min_stack_z = float(op_m[2] + o_spec.size_m[2] + spec.size_m[2] + 0.001)
+                        min_stack_z = float(op_m[2] + o_ext_m[2] + ext_m[2] + 0.001)
                         if float(target_p[2]) < min_stack_z:
                             target_p = np.array([target_p[0], target_p[1], min_stack_z], dtype=np.float64)
-            self._set_free_object_pose(obj_name, target_p, h.get("quat_wxyz"))
+            self._set_free_object_pose(obj_name, target_p, target_quat_wxyz)
 
     def _part_offset_m(self, obj_name: str, part: str | None) -> np.ndarray:
         spec = self.object_specs[obj_name]
@@ -1766,7 +1951,7 @@ class HeadlessTrossenEngine:
         elif part == "right_end":
             local[1] = -hy * 0.72
         elif part == "insert_tip":
-            local[1] = hy * 0.80
+            local[1] = hy * 0.62
         elif part == "top_rim":
             local[2] = hz
         elif part == "handle":
@@ -1784,11 +1969,14 @@ class HeadlessTrossenEngine:
     def _resolve_nearest_object(self, pos_cm: tuple[float, float, float], preferred_name: str | None) -> tuple[str | None, float]:
         query_m = np.array(pos_cm, dtype=np.float64) / 100.0
         if preferred_name == "drawer_handle" and mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_BODY, "obj_drawer_handle") >= 0:
-            hb_p, _ = self._body_pos_rot("obj_drawer_handle")
-            # Drawer handle bar sits on -Y side of drawer_box.
-            cab_spec = next((s for s in self.object_specs.values() if s.shape == "drawer_cabinet"), None)
-            hy = cab_spec.size_m[1] if cab_spec else 0.08
-            bar_p = hb_p + np.array([0.0, -hy - 0.028, 0.004])
+            hbar_gid = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_GEOM, "geom_drawer_handle_bar")
+            if hbar_gid >= 0:
+                bar_p = self.data.geom_xpos[hbar_gid].copy()
+            else:
+                hb_p, _ = self._body_pos_rot("obj_drawer_handle")
+                cab_spec = next((s for s in self.object_specs.values() if s.shape == "drawer_cabinet"), None)
+                hy = cab_spec.size_m[1] if cab_spec else 0.08
+                bar_p = hb_p + np.array([0.0, -hy - 0.028, 0.004])
             return "drawer_handle", float(np.linalg.norm(query_m - bar_p)) * 100.0
 
         if preferred_name and preferred_name in self.object_specs:
@@ -1890,14 +2078,43 @@ class HeadlessTrossenEngine:
             if spec.shape == "drawer_cabinet":
                 open_cm = self.drawer_open_cm()
                 d_state = "open" if open_cm >= 7.0 else "closed"
+                hbar_gid = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_GEOM, "geom_drawer_handle_bar")
+                if hbar_gid >= 0:
+                    hp_m = self.data.geom_xpos[hbar_gid]
+                    h_pos_cm = (
+                        round(float(hp_m[0] * 100.0), 1),
+                        round(float(hp_m[1] * 100.0), 1),
+                        round(float(hp_m[2] * 100.0), 1),
+                    )
+                else:
+                    h_pos_cm = (pos_cm[0], round(pos_cm[1] - spec.size_m[1] * 100.0 - open_cm, 1), pos_cm[2])
+                lh_dh = self._held["left"] and self._held["left"]["obj"] == "drawer_handle"
+                rh_dh = self._held["right"] and self._held["right"]["obj"] == "drawer_handle"
+                if lh_dh and rh_dh:
+                    dh_held = "both"
+                    dh_part: str | None = "handle+handle"
+                    relations.append(("left_gripper", "carrying", "drawer_handle"))
+                    relations.append(("right_gripper", "carrying", "drawer_handle"))
+                elif lh_dh:
+                    dh_held = "left"
+                    dh_part = str(self._held["left"]["part"])
+                    relations.append(("left_gripper", "carrying", "drawer_handle"))
+                elif rh_dh:
+                    dh_held = "right"
+                    dh_part = str(self._held["right"]["part"])
+                    relations.append(("right_gripper", "carrying", "drawer_handle"))
+                else:
+                    dh_held = "none"
+                    dh_part = None
+                h_zone = workspace_zone_from_pos_cm(h_pos_cm)
                 anchors.append(
                     ObjectAnchor(
                         name="drawer_handle",
-                        zone=zone,
-                        pos_cm=(pos_cm[0], round(pos_cm[1] - spec.size_m[1] * 100.0 - open_cm, 1), pos_cm[2]),
+                        zone=h_zone,
+                        pos_cm=h_pos_cm,
                         major_axis=d_state,
-                        held_by="none",
-                        grasp_part=None,
+                        held_by=dh_held,
+                        grasp_part=dh_part,
                         stabilized_by=stab,
                     )
                 )
@@ -1921,43 +2138,57 @@ class HeadlessTrossenEngine:
         self._stabilized_by.clear()
         self._set_servo_profile(high_precision=True)
 
-        if skill.kind == "simultaneous":
-            return self._exec_simultaneous(skill)
-        if skill.kind == "handover":
-            return self._exec_handover(skill)
-        if skill.kind == "grasp":
-            return self._exec_grasp(skill)
-        if skill.kind == "place":
-            return self._exec_place(skill)
-        if skill.kind == "hold_stabilize":
-            return self._exec_hold_stabilize(skill)
-        if skill.kind == "articulate":
-            return self._exec_articulate(skill, stabilized_cabinet=None)
-        if skill.kind == "push_clear":
-            return self._exec_push_clear(skill)
-        raise ValueError(f"Unhandled skill kind: {skill.kind}")
+        try:
+            if skill.kind == "simultaneous":
+                return self._exec_simultaneous(skill)
+            if skill.kind == "handover":
+                return self._exec_handover(skill)
+            if skill.kind == "grasp":
+                return self._exec_grasp(skill)
+            if skill.kind == "place":
+                return self._exec_place(skill)
+            if skill.kind == "hold_stabilize":
+                return self._exec_hold_stabilize(skill)
+            if skill.kind == "articulate":
+                return self._exec_articulate(skill, stabilized_cabinet=None)
+            if skill.kind == "push_clear":
+                return self._exec_push_clear(skill)
+            raise ValueError(f"Unhandled skill kind: {skill.kind}")
+        finally:
+            self._commanded_arms = self.arm_states()
 
     def _check_arm_reach(self, arm: str, target_m: np.ndarray) -> tuple[np.ndarray, float, SkillExecutionResult | None]:
-        # Check kinematic reachability via exact Trossen Jacobian IK + MuJoCo link-table/base collision check.
+        # Check kinematic reachability via exact Trossen Jacobian IK + workspace reach check (clean Python floats!).
         base_y_m = 0.915 if arm == "left" else 0.0
         radial_xy_cm = math.hypot(float(target_m[0]), float(target_m[1]) - base_y_m) * 100.0
         q_sol, err_cm = self.solve_arm_ik(arm, target_m)
-        if err_cm > 3.5 or radial_xy_cm > 62.5:
-            eff_err = max(err_cm, radial_xy_cm - 62.5 + 3.6)
-            detail = (
-                f"{arm}_arm cannot reach pos_cm={[round(v * 100.0, 1) for v in target_m]} "
-                f"(radial distance {radial_xy_cm:.1f} cm from {arm} base exceeds 62.5 cm collision-free workspace; "
-                f"IK residual {eff_err:.1f} cm)."
-            )
+        pos_cm_clean = [round(float(v) * 100.0, 1) for v in target_m]
+        if radial_xy_cm > 62.5 or err_cm > 3.5:
+            if radial_xy_cm > 62.5 and err_cm > 3.5:
+                reason_body = (
+                    f"radial distance {radial_xy_cm:.1f} cm from {arm} base exceeds 62.5 cm collision-free workspace "
+                    f"and IK residual is {err_cm:.2f} cm"
+                )
+            elif radial_xy_cm > 62.5:
+                reason_body = (
+                    f"radial distance {radial_xy_cm:.1f} cm from {arm} base exceeds 62.5 cm collision-free workspace "
+                    f"(IK residual {err_cm:.2f} cm)"
+                )
+            else:
+                reason_body = (
+                    f"IK convergence residual {err_cm:.2f} cm exceeds 3.50 cm tolerance "
+                    f"(radial distance {radial_xy_cm:.1f} cm within 62.5 cm workspace)"
+                )
+            detail = f"{arm}_arm cannot reach pos_cm={pos_cm_clean} ({reason_body})."
             ws = self.build_world_state(predicted_outcome="out_of_bounds", failure_reason=f"IK_UNREACHABLE: {detail}")
-            return q_sol, eff_err, SkillExecutionResult(
+            return q_sol, float(err_cm), SkillExecutionResult(
                 world_state=ws,
                 outcome_category="out_of_bounds",
                 failure_code="IK_UNREACHABLE",
                 failure_detail=detail,
-                ik_error_cm=round(eff_err, 2),
+                ik_error_cm=round(float(err_cm), 2),
             )
-        return q_sol, err_cm, None
+        return q_sol, float(err_cm), None
 
     def _exec_grasp(self, skill: BimanualSkill) -> SkillExecutionResult:
         assert skill.arm is not None and skill.pos_cm is not None
@@ -2021,14 +2252,7 @@ class HeadlessTrossenEngine:
             )
 
         self._invalid_socket_releases = {p for p in self._invalid_socket_releases if p[0] != obj_name}
-        ee_now = self.data.site_xpos[self._ee_site_id[arm]].copy()
-        obj_now_m, _ = self._body_pos_rot(f"obj_{obj_name}")
-        self._held[arm] = {
-            "obj": obj_name,
-            "part": part,
-            "rel_pos_m": obj_now_m - ee_now,
-            "quat_wxyz": self._get_free_object_quat(obj_name),
-        }
+        self._attach_object(arm, obj_name, part)
         lift_target_m = part_world_m + np.array([0.0, 0.0, 0.155])
         q_lift, _ = self.solve_arm_ik(arm, lift_target_m)
         col3 = self._drive_arms_and_step({arm: q_lift}, {arm: 0.010}, n_steps=120, ramp_fraction=0.45)
@@ -2100,23 +2324,32 @@ class HeadlessTrossenEngine:
                 object_collision=True,
             )
 
+        def _compute_handover_recv_target_m() -> np.ndarray:
+            obj_mid_m, R_obj = self._body_pos_rot(f"obj_{obj_name}")
+            hy_lim = self.object_specs[obj_name].size_m[1] * 0.85
+            if recv_part == "center":
+                target_y = float((xfer_m + dst_off)[1])
+                y_axis = R_obj[:, 1]
+                s_along = (target_y - float(obj_mid_m[1])) / (float(y_axis[1]) if abs(float(y_axis[1])) > 0.25 else 1.0)
+                s_along = float(np.clip(s_along, -hy_lim, hy_lim))
+                pt_m = obj_mid_m + y_axis * s_along
+            else:
+                pt_m = obj_mid_m + self._part_offset_m(obj_name, recv_part)
+            # Keep ee_site -8 mm relative to part centerline so +27.5 deg top-down pitched finger pads center on rod sidewall.
+            return np.array([float(pt_m[0]), float(pt_m[1]), float(pt_m[2]) - 0.008], dtype=np.float64)
+
         self._drive_arms_and_step({src: q_src}, {src: 0.010}, n_steps=165, ramp_fraction=0.40)
-        obj_mid_m, _ = self._body_pos_rot(f"obj_{obj_name}")
-        if recv_part == "center":
-            dst_recv_m = np.array([obj_mid_m[0], float((xfer_m + dst_off)[1]), float(obj_mid_m[2]) + 0.017], dtype=np.float64)
-        else:
-            dst_recv_m = obj_mid_m + self._part_offset_m(obj_name, recv_part)
-            dst_recv_m[2] = float(obj_mid_m[2]) + 0.017
-        q_dst_hover, _ = self.solve_arm_ik(dst, dst_recv_m + np.array([0.0, 0.0, 0.045]))
+        orient_fn = self.make_6dof_orientation_fn() if self._track_orientation else None
+        dst_recv_m = _compute_handover_recv_target_m()
+        hover_m = dst_recv_m + np.array([0.0, 0.0, 0.050])
+        quat_hover = orient_fn(dst, tuple((hover_m * 1000.0).tolist())) if orient_fn is not None else None
+        q_dst_hover, _ = self.solve_arm_ik(dst, hover_m, target_quat_xyzw=quat_hover)
         self._drive_arms_and_step({dst: q_dst_hover}, {dst: 0.036}, n_steps=180, ramp_fraction=0.45)
-        obj_mid_m, _ = self._body_pos_rot(f"obj_{obj_name}")
-        if recv_part == "center":
-            dst_recv_m = np.array([obj_mid_m[0], float((xfer_m + dst_off)[1]), float(obj_mid_m[2]) + 0.017], dtype=np.float64)
-        else:
-            dst_recv_m = obj_mid_m + self._part_offset_m(obj_name, recv_part)
-            dst_recv_m[2] = float(obj_mid_m[2]) + 0.017
-        q_dst_clamp, _ = self.solve_arm_ik(dst, dst_recv_m)
-        self._drive_arms_and_step({dst: q_dst_clamp}, {dst: 0.010}, n_steps=175, ramp_fraction=0.35)
+        dst_recv_m = _compute_handover_recv_target_m()
+        quat_clamp = orient_fn(dst, tuple((dst_recv_m * 1000.0).tolist())) if orient_fn is not None else None
+        q_dst_clamp, _ = self.solve_arm_ik(dst, dst_recv_m, target_quat_xyzw=quat_clamp)
+        self._drive_arms_and_step({dst: q_dst_clamp}, {dst: 0.036}, n_steps=115, ramp_fraction=0.45)
+        self._drive_arms_and_step({dst: q_dst_clamp}, {dst: 0.010}, n_steps=115, ramp_fraction=0.35)
         _, ho_live_jaws = self._inspect_narrowphase_contacts()
         if not self._has_bilateral_enclosing_clamp(
             dst,
@@ -2132,15 +2365,8 @@ class HeadlessTrossenEngine:
                 failure_code="MISSED_GRASP",
                 failure_detail=detail,
             )
-        obj_pos_m, _ = self._body_pos_rot(f"obj_{obj_name}")
-        ee_dst_now = self.data.site_xpos[self._ee_site_id[dst]].copy()
         self._held[src] = None
-        self._held[dst] = {
-            "obj": obj_name,
-            "part": recv_part,
-            "rel_pos_m": obj_pos_m - ee_dst_now,
-            "quat_wxyz": self._get_free_object_quat(obj_name),
-        }
+        self._attach_object(dst, obj_name, recv_part)
 
         retreat_src_m = xfer_m + np.array([0.0, 0.14 if src == "left" else -0.14, 0.06])
         q_ret, _ = self.solve_arm_ik(src, retreat_src_m)
@@ -2304,6 +2530,14 @@ class HeadlessTrossenEngine:
                 self._drive_arms_and_step({other_arm: q_rel}, {other_arm: 0.036}, n_steps=40, ramp_fraction=0.35)
 
         self._drive_arms_and_step({arm: q_start}, {arm: 0.010}, n_steps=60, ramp_fraction=0.35, downward_press_arm=stabilized_cabinet)
+        _, dh_live_jaws = self._inspect_narrowphase_contacts()
+        if self._has_bilateral_enclosing_clamp(
+            arm,
+            "drawer_handle",
+            dh_live_jaws[arm].get("drawer_handle", set()),
+            self._step_jaw_contacts[arm].get("drawer_handle", set()),
+        ):
+            self._attach_object(arm, "drawer_handle", "handle")
 
         # Apply real force coupling through MuJoCo physics: pulling the drawer handle applies pull force
         # along -Y on `obj_drawer_handle`! When `downward_press_arm` is active (+22N normal press on cabinet),
@@ -2398,12 +2632,15 @@ class HeadlessTrossenEngine:
         u_xy = push_xy / max(1e-6, p_norm)
         obj_p, _ = self._body_pos_rot(f"obj_{obj_name}")
         pre_m = np.array([obj_p[0] - u_xy[0] * 0.045, obj_p[1] - u_xy[1] * 0.045, obj_p[2]])
+        pre_above_m = np.array([pre_m[0], pre_m[1], obj_p[2] + 0.12])
         post_m = np.array([obj_p[0] + delta_m[0], obj_p[1] + delta_m[1], obj_p[2]])
+        q_pre_above, _ = self.solve_arm_ik(arm, pre_above_m)
         q_pre, _ = self.solve_arm_ik(arm, pre_m)
         q_post, _ = self.solve_arm_ik(arm, post_m)
 
-        col1 = self._drive_arms_and_step({arm: q_pre}, {arm: 0.004}, n_steps=95, ramp_fraction=0.45)
-        had_push_contact = obj_name in self._step_arm_obj_contacts[arm]
+        col0 = self._drive_arms_and_step({arm: q_pre_above}, {arm: 0.004}, n_steps=65, ramp_fraction=0.45)
+        col1 = self._drive_arms_and_step({arm: q_pre}, {arm: 0.004}, n_steps=55, ramp_fraction=0.45)
+        had_push_contact = obj_name in self._inspect_narrowphase_contacts()[0][arm]
         ee_before_m = self.data.site_xpos[self._ee_site_id[arm]].copy()
         # Sweep obstacle via verified narrowphase arm-object contact in MuJoCo.
         bid = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_BODY, f"obj_{obj_name}")
@@ -2471,7 +2708,7 @@ class HeadlessTrossenEngine:
         col2 = self._drive_arms_and_step({arm: q_up}, {arm: 0.036}, n_steps=55, ramp_fraction=0.45)
         for _ in range(20):
             mujoco.mj_step(self.model, self.data)
-        if col1 or col2 or bid < 0:
+        if col0 or col1 or col2 or bid < 0:
             return self._collision_result("ARM_ARM_COLLISION", "Dual-arm collision during push_clear.")
 
         ws = self.build_world_state(subtask=f"pushed {obj_name} clear", predicted_outcome="progressed")
@@ -2594,11 +2831,8 @@ class HeadlessTrossenEngine:
                         failure_detail=detail,
                     )
 
-                ee_l_now = self.data.site_xpos[self._ee_site_id["left"]].copy()
-                ee_r_now = self.data.site_xpos[self._ee_site_id["right"]].copy()
-                obj_now_m, _ = self._body_pos_rot(f"obj_{obj_l}")
-                self._held["left"] = {"obj": obj_l, "part": l_sk.part or "left_end", "rel_pos_m": obj_now_m - ee_l_now}
-                self._held["right"] = {"obj": obj_l, "part": r_sk.part or "right_end", "rel_pos_m": obj_now_m - ee_r_now}
+                self._attach_object("left", obj_l, l_sk.part or "left_end")
+                self._attach_object("right", obj_l, r_sk.part or "right_end")
                 ql_mid, _ = self.solve_arm_ik("left", pl_exact + np.array([0.0, 0.0, 0.0775]))
                 qr_mid, _ = self.solve_arm_ik("right", pr_exact + np.array([0.0, 0.0, 0.0775]))
                 col2a = self._drive_arms_and_step({"left": ql_mid, "right": qr_mid}, {"left": 0.010, "right": 0.010}, n_steps=140, ramp_fraction=0.35)
@@ -2681,17 +2915,15 @@ class HeadlessTrossenEngine:
         *,
         track_orientation: bool | None = None,
     ) -> tuple[int, str | None]:
-        """Execute `ee_delta_mm_deg_v3` `ActionBatch` (1..24 steps) with 6-DoF IK, contact, grasp, push, and drawer physics."""
-        arms = self.arm_states()
+        """Execute `ee_delta_mm_deg_v3` `ActionBatch` (1..24 steps) with prefix- & chunk-invariant controller semantics."""
+        if not self._commanded_arms:
+            self._commanded_arms = self.arm_states()
+        arms = dict(self._commanded_arms)
         executed = 0
-        has_rotate_cmd = any(
-            cmd.kind == "rotate"
-            for st in batch.steps
-            for cmds in st.values()
-            for cmd in cmds
-        )
+        # Controller mode is immutable per episode/reset unless caller explicitly overrides `track_orientation`
+        # (NEVER scan future steps in `batch.steps` to choose controller!).
         use_6dof_ik = (
-            (self._track_orientation or has_rotate_cmd)
+            (self.controller_mode == "pose_6dof" or self._track_orientation)
             if track_orientation is None
             else bool(track_orientation)
         )
@@ -2709,6 +2941,11 @@ class HeadlessTrossenEngine:
             for side in ("left", "right")
         }
         self._last_batch_step_ticks = []
+        self.last_exec_trace: dict[str, Any] = {
+            "step_arms_cm": [],
+            "interacted_objects": [],
+        }
+        interacted_objs: set[str] = set()
         dt_opt = float(self.model.opt.timestep)
 
         for step_cmds in batch.steps:
@@ -2745,6 +2982,8 @@ class HeadlessTrossenEngine:
 
             for side in ("left", "right"):
                 cmds = step_cmds.get(side, ())
+                if not use_6dof_ik and any(c.kind == "rotate" for c in cmds):
+                    return executed, f"{side} rotate command rejected under xyz_nullspace controller_mode"
                 raw_dgrip = sum(c.value for c in cmds if c.kind == "grip")
                 raw_next_carr = arms[side].carriage_mm + raw_dgrip
                 if raw_next_carr < -1e-6 or raw_next_carr > 44.0 + 1e-6:
@@ -2755,26 +2994,33 @@ class HeadlessTrossenEngine:
                 target_m = np.array(next_arm.position_mm, dtype=np.float64) / 1000.0
                 base_y_m = 0.915 if side == "left" else 0.0
                 radial_xy_cm = math.hypot(float(target_m[0]), float(target_m[1]) - base_y_m) * 100.0
+                pos_mm_clean = tuple(round(float(v), 2) for v in next_arm.position_mm)
                 if use_6dof_ik:
                     q_sol, err_cm, rot_err_deg = self.solve_arm_pose_ik(
                         side,
                         target_m,
                         next_arm.quaternion_xyzw,
                     )
-                    if err_cm > 1.5 or rot_err_deg > 10.0 or radial_xy_cm > 76.5:
+                    max_rad_6d = 62.5 if self.table_z_m >= -0.01 else 76.5
+                    if err_cm > 1.5 or rot_err_deg > 10.0 or radial_xy_cm > max_rad_6d:
                         return (
                             executed,
-                            f"{side} 6-DoF target {next_arm.position_mm} mm IK unreachable "
-                            f"(pos_err={err_cm:.2f} cm, rot_err={rot_err_deg:.1f} deg)",
+                            f"{side} 6-DoF target {pos_mm_clean} mm IK unreachable "
+                            f"(pos_err={err_cm:.2f} cm, rot_err={rot_err_deg:.1f} deg, radial={radial_xy_cm:.1f} cm)",
                         )
                 else:
                     q_sol, err_cm = self.solve_arm_ik(side, target_m)
                     if err_cm > 4.0 or radial_xy_cm > 62.5:
-                        return executed, f"{side} target {next_arm.position_mm} mm IK unreachable (err={err_cm:.1f} cm)"
+                        return (
+                            executed,
+                            f"{side} target {pos_mm_clean} mm IK unreachable "
+                            f"(pos_err={err_cm:.2f} cm, radial={radial_xy_cm:.1f} cm)",
+                        )
                 targets_q[side] = q_sol
                 carr_m[side] = next_arm.carriage_mm / 1000.0
                 next_targets_m[side] = target_m
                 arms[side] = next_arm
+                self._commanded_arms[side] = next_arm
 
             # 1) Check if an arm holding `drawer_handle` is actively pulling the drawer in this step!
             pulling_side: str | None = None
@@ -2867,8 +3113,16 @@ class HeadlessTrossenEngine:
                     assert released is not None
                     r_obj = str(released["obj"])
                     r_part = str(released["part"])
+                    if r_obj != "drawer_handle" and self._held[other] is not None and self._held[other]["obj"] == r_obj:
+                        self._attach_object(other, r_obj, str(self._held[other]["part"]))
                     if r_obj != "drawer_handle" and (self._held[other] is None or self._held[other]["obj"] != r_obj):
-                        obj_p, _ = self._body_pos_rot(f"obj_{r_obj}")
+                        obj_p, R_rel_obj = self._body_pos_rot(f"obj_{r_obj}")
+                        r_spec = self.object_specs.get(r_obj)
+                        r_ext = (
+                            np.abs(R_rel_obj) @ np.asarray(r_spec.size_m, dtype=np.float64)
+                            if r_spec is not None
+                            else np.zeros(3)
+                        )
                         near_sock = None
                         for s_name, s_spec in self.object_specs.items():
                             if s_spec.shape == "socket":
@@ -2876,6 +3130,8 @@ class HeadlessTrossenEngine:
                                 if (
                                     abs(float(obj_p[0] - sp_m[0])) <= s_spec.size_m[0] - 0.004
                                     and abs(float(obj_p[1] - sp_m[1])) <= s_spec.size_m[1] - 0.004
+                                    and float(r_ext[0]) <= s_spec.size_m[0] + 0.016
+                                    and float(r_ext[1]) <= s_spec.size_m[1] + 0.016
                                 ):
                                     near_sock = (s_name, s_spec, sp_m)
                                     break
@@ -2899,7 +3155,12 @@ class HeadlessTrossenEngine:
                                 self._invalid_socket_releases.add((r_obj, s_name))
                                 self._zero_free_object_vel(r_obj)
                                 for _ in range(95):
+                                    self.data.qfrc_applied[:] = 0.0
+                                    for s_a in ("left", "right"):
+                                        for d_i in self._arm_dof_idx[s_a]:
+                                            self.data.qfrc_applied[d_i] = self.data.qfrc_bias[d_i]
                                     mujoco.mj_step(self.model, self.data)
+                                self.data.qfrc_applied[:] = 0.0
                             else:
                                 # Lowered release at exact `obj_p` (zero pose snap) & settle under gravity (onto floor or occupant)!
                                 if occupied:
@@ -2908,11 +3169,21 @@ class HeadlessTrossenEngine:
                                     self._invalid_socket_releases.discard((r_obj, s_name))
                                 self._zero_free_object_vel(r_obj)
                                 for _ in range(95):
+                                    self.data.qfrc_applied[:] = 0.0
+                                    for s_a in ("left", "right"):
+                                        for d_i in self._arm_dof_idx[s_a]:
+                                            self.data.qfrc_applied[d_i] = self.data.qfrc_bias[d_i]
                                     mujoco.mj_step(self.model, self.data)
+                                self.data.qfrc_applied[:] = 0.0
                         else:
                             self._zero_free_object_vel(r_obj)
                             for _ in range(95):
+                                self.data.qfrc_applied[:] = 0.0
+                                for s_a in ("left", "right"):
+                                    for d_i in self._arm_dof_idx[s_a]:
+                                        self.data.qfrc_applied[d_i] = self.data.qfrc_bias[d_i]
                                 mujoco.mj_step(self.model, self.data)
+                            self.data.qfrc_applied[:] = 0.0
 
                 # (b) Contact-verified planar obstacle sweep when gripper is in closed-pad mode (<= 6.5 mm) at table height
                 elif self._held[side] is None and c_mm <= 6.5:
@@ -2994,15 +3265,20 @@ class HeadlessTrossenEngine:
                     jaw_mid_m = 0.5 * (self.data.geom_xpos[gid_l].copy() + self.data.geom_xpos[gid_r].copy())
                     if drawer_bid >= 0 and cab_name is not None:
                         dh_inst = inst_jaw_contacts[side].get("drawer_handle", set())
-                        if dh_inst == {"left", "right"}:
-                            hb_p, _ = self._body_pos_rot("obj_drawer_handle")
-                            hy = self.object_specs[cab_name].size_m[1]
-                            bar_p = hb_p + np.array([0.0, -hy - 0.028, 0.004])
+                        dh_step = self._step_jaw_contacts[side].get("drawer_handle", set())
+                        if self._has_bilateral_enclosing_clamp(side, "drawer_handle", dh_inst, dh_step):
+                            hbar_gid = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_GEOM, "geom_drawer_handle_bar")
+                            bar_p = (
+                                self.data.geom_xpos[hbar_gid].copy()
+                                if hbar_gid >= 0
+                                else self._body_pos_rot("obj_drawer_handle")[0]
+                                + np.array([0.0, -self.object_specs[cab_name].size_m[1] - 0.028, 0.004])
+                            )
                             if (
                                 float(np.linalg.norm(jaw_mid_m[:2] - bar_p[:2])) <= 0.030
                                 and abs(float(jaw_mid_m[2] - bar_p[2])) <= 0.026
                             ):
-                                self._held[side] = {"obj": "drawer_handle", "part": "handle", "rel_pos_m": np.zeros(3)}
+                                self._attach_object(side, "drawer_handle", "handle")
                                 continue
 
                     for o_name, o_spec in self.object_specs.items():
@@ -3026,13 +3302,7 @@ class HeadlessTrossenEngine:
                             self._invalid_socket_releases = {
                                 p for p in self._invalid_socket_releases if p[0] != o_name
                             }
-                            # Exact relative offset & orientation at contact moment -> ZERO teleportation or pin-joint spin!
-                            self._held[side] = {
-                                "obj": o_name,
-                                "part": part,
-                                "rel_pos_m": op_m - ee_now,
-                                "quat_wxyz": self._get_free_object_quat(o_name),
-                            }
+                            self._attach_object(side, o_name, part)
                             break
                     # Check immediate dual-arm unbalanced beam topple right upon closing grippers
                     self._sync_held_objects()
@@ -3043,6 +3313,20 @@ class HeadlessTrossenEngine:
                                     self._held[s_drop] = None
                             for _ in range(25):
                                 mujoco.mj_step(self.model, self.data)
+
+            for s_tr in ("left", "right"):
+                if self._held[s_tr] is not None:
+                    interacted_objs.add(str(self._held[s_tr]["obj"]))
+                interacted_objs.update(self._step_arm_obj_contacts[s_tr])
+            interacted_objs.update(self._stabilized_by.keys())
+            cur_arms_step = self.arm_states()
+            self.last_exec_trace["step_arms_cm"].append(
+                {
+                    s_tr: [round(float(v) / 10.0, 1) for v in cur_arms_step[s_tr].position_mm]
+                    for s_tr in ("left", "right")
+                }
+            )
+            self.last_exec_trace["interacted_objects"] = sorted(interacted_objs)
 
             prev_cmd_m = dict(next_targets_m)
             self._last_batch_step_ticks.append(max(1, int(round((float(self.data.time) - t_wp0) / dt_opt))))

@@ -53,7 +53,8 @@ class BimanualCodeWorkerBackend:
         self._reward_style: str = "auto"
         self._init_q14: list[float] | None = None
         self._init_arms_0: dict[str, Any] | None = None
-        self._track_orientation: bool = False
+        self._controller_mode: str = "pose_6dof"
+        self._track_orientation: bool = True
         self._table_z_m: float = 0.0
         self._snapshots: dict[str, dict[str, Any]] = {}
         self._snap_seq: int = 0
@@ -72,6 +73,7 @@ class BimanualCodeWorkerBackend:
         width = int(kw.get("render_width", 640))
         height = int(kw.get("render_height", 360))
         table_z_m = float(kw.get("table_z_m", 0.0))
+        ctrl_mode = str(kw.get("controller_mode") or ("xyz_nullspace" if kw.get("track_orientation") is False else "pose_6dof"))
 
         self._instance = build_scenario_instance(scenario_name, seed=self._seed)
         self._engine = HeadlessTrossenEngine(
@@ -80,15 +82,18 @@ class BimanualCodeWorkerBackend:
             table_z_m=table_z_m,
             render_width=width,
             render_height=height,
+            controller_mode=ctrl_mode,
         )
         raw_q14 = kw.get("observation_state_14d")
         raw_arms_0 = kw.get("arms_0") or kw.get("initial_arms")
         self._init_q14 = None
         self._init_arms_0 = None
-        self._track_orientation = False
+        self._controller_mode = ctrl_mode
+        self._track_orientation = ctrl_mode == "pose_6dof"
         self._table_z_m = table_z_m
         if isinstance(raw_q14, list | tuple) and len(raw_q14) == 14:
             self._init_q14 = [float(v) for v in raw_q14]
+            self._controller_mode = "pose_6dof"
             self._track_orientation = True
             self._engine.set_joint_state_14d(self._init_q14)
         elif (
@@ -98,6 +103,7 @@ class BimanualCodeWorkerBackend:
         ):
             track_ori = bool(kw.get("track_orientation", True))
             self._init_arms_0 = dict(raw_arms_0)
+            self._controller_mode = "pose_6dof" if track_ori else "xyz_nullspace"
             self._track_orientation = track_ori
             self._engine.set_arm_states(raw_arms_0, track_orientation=track_ori)
         ok, prog, extra = evaluate_scenario_goal(self._engine, self._instance)
@@ -157,7 +163,7 @@ class BimanualCodeWorkerBackend:
             act_dict = batch.to_dict()
             act_dict["__kind__"] = "ActionBatch"
             act_dict["raw_text"] = batch.raw_text
-            sim_out = self.rpc_eval_response(
+            sim_out = self._eval_response_impl(
                 scenario_name=self._instance.scenario_name,
                 seed=self._seed,
                 action=act_dict,
@@ -167,7 +173,10 @@ class BimanualCodeWorkerBackend:
                 observation_state_14d=self._init_q14,
                 track_orientation=self._track_orientation,
                 table_z_m=self._table_z_m,
+                controller_mode=self._controller_mode,
+                include_final_snap=self._causal_trace_eval,
             )
+            final_exec_snap = sim_out.pop("_final_exec_snap", None)
             causal_eval = compute_response_scores(
                 batch=batch,
                 sim_out=sim_out,
@@ -177,13 +186,19 @@ class BimanualCodeWorkerBackend:
             )
 
         if self._causal_trace_eval and causal_eval is not None and batch is not None:
-            # Advance `self._engine` through the actual `ActionBatch` so post-step observation & step_index are exact!
+            # Reuse the evaluated final snapshot directly instead of re-running 140xN MuJoCo steps a second time!
             if not bool(causal_eval.get("carriage_in_bounds", True)):
                 executed_steps = 0
                 exec_err = "Gripper carriage out of [0, 44] mm bounds"
                 feedback = f"[CONTROLLER_ERROR] {exec_err}"
             else:
-                executed_steps, exec_err = self._engine.execute_ee_delta_batch(batch)
+                exec_block = (sim_out or {}).get("exec") or {}
+                executed_steps = int(exec_block.get("executed_steps", 0))
+                exec_err = exec_block.get("execution_error")
+                if final_exec_snap is not None:
+                    self._engine.restore(final_exec_snap)
+                else:
+                    executed_steps, exec_err = self._engine.execute_ee_delta_batch(batch)
                 if exec_err:
                     feedback = f"[CONTROLLER_ERROR] {exec_err}"
             ok = bool(causal_eval["task_success"])
@@ -292,18 +307,21 @@ class BimanualCodeWorkerBackend:
         seed: int = 0,
         arms_0: dict[str, Any] | None = None,
         observation_state_14d: list[float] | None = None,
-        track_orientation: bool = False,
+        track_orientation: bool = True,
         table_z_m: float = 0.0,
+        controller_mode: str = "pose_6dof",
         **_kwargs: Any,
     ) -> dict[str, Any]:
         """Headless multi-step physical rollout of a `CausalTrace` (0 camera rendering, < 5 ms)."""
         parsed_trace = CausalTrace.from_dict(trace)
+        ctrl_mode = "xyz_nullspace" if (controller_mode == "xyz_nullspace" or track_orientation is False) else "pose_6dof"
 
         inst = build_scenario_instance(str(scenario_name), seed=int(seed))
         eng = HeadlessTrossenEngine(
             list(inst.objects),
             table_rgba=inst.table_rgba,
             table_z_m=float(table_z_m),
+            controller_mode=ctrl_mode,
         )
         try:
             self._apply_initial_arm_override(
@@ -352,41 +370,68 @@ class BimanualCodeWorkerBackend:
         trace: dict[str, Any] | None = None,
         arms_0: dict[str, Any] | None = None,
         observation_state_14d: list[float] | None = None,
-        track_orientation: bool = False,
+        track_orientation: bool = True,
         table_z_m: float = 0.0,
+        controller_mode: str = "pose_6dof",
         **_kwargs: Any,
+    ) -> dict[str, Any]:
+        return self._eval_response_impl(
+            scenario_name=scenario_name,
+            action=action,
+            seed=seed,
+            probes=probes,
+            trace=trace,
+            arms_0=arms_0,
+            observation_state_14d=observation_state_14d,
+            track_orientation=track_orientation,
+            table_z_m=table_z_m,
+            controller_mode=controller_mode,
+            include_final_snap=False,
+        )
+
+    def _eval_response_impl(
+        self,
+        *,
+        scenario_name: str,
+        action: dict[str, Any],
+        seed: int = 0,
+        probes: list[dict[str, Any]] | None = None,
+        trace: dict[str, Any] | None = None,
+        arms_0: dict[str, Any] | None = None,
+        observation_state_14d: list[float] | None = None,
+        track_orientation: bool = True,
+        table_z_m: float = 0.0,
+        controller_mode: str = "pose_6dof",
+        include_final_snap: bool = False,
     ) -> dict[str, Any]:
         """Evaluate pure `ee_delta` physical execution AND optional `<sim>` probes / `CausalTrace` in < 15 ms."""
         inst = build_scenario_instance(str(scenario_name), seed=int(seed))
         parsed_action = deserialize_action(action)
         batch = parsed_action.batch if isinstance(parsed_action, ActionChunk) else parsed_action
         assert isinstance(batch, ActionBatch)
+        ctrl_mode = "xyz_nullspace" if (controller_mode == "xyz_nullspace" or track_orientation is False) else "pose_6dof"
 
         # Single shared engine instance with snapshot/restore across `exec`, `probes`, and `trace` (3x less memory/compile overhead!)
         eng = HeadlessTrossenEngine(
             list(inst.objects),
             table_rgba=inst.table_rgba,
             table_z_m=float(table_z_m),
+            controller_mode=ctrl_mode,
         )
+        final_exec_snap: dict[str, Any] | None = None
         try:
             self._apply_initial_arm_override(
                 eng,
                 observation_state_14d=observation_state_14d,
                 arms_0=arms_0,
-                track_orientation=track_orientation,
+                track_orientation=(ctrl_mode == "pose_6dof"),
             )
             base_snap = eng.snapshot()
             true_s0 = eng.build_world_state().to_dict()
             init_arms_obj = eng.arm_states()
             init_arms = {k: v.to_dict() for k, v in init_arms_obj.items()}
-            nom_ee_steps: int | None = None
-            if probes or trace is not None:
-                nom_payload = compile_skill_chain_to_ee_delta_payload(
-                    inst.nominal_skills, init_arms_obj, position_unit="cm"
-                )
-                nom_ee_steps = len(nom_payload["steps"])
 
-            # 1) Pure `ee_delta` physical execution rollout (0 privileged skills!)
+            # 1) Pure `ee_delta` physical execution rollout (0 privileged skills, probe-independent efficiency!)
             exec_n, exec_err = eng.execute_ee_delta_batch(batch)
             exec_ok, exec_prog, exec_extra = evaluate_scenario_goal(eng, inst)
             if exec_err is not None:
@@ -394,22 +439,39 @@ class BimanualCodeWorkerBackend:
                 exec_prog = 0.0
             exec_collision = bool(exec_err and "COLLISION" in exec_err)
             exec_final_state = eng.build_world_state().to_dict()
+            exec_step_arms_cm = list(eng.last_exec_trace.get("step_arms_cm") or [])
+            exec_interacted_objs = list(eng.last_exec_trace.get("interacted_objects") or [])
+            if include_final_snap:
+                final_exec_snap = eng.snapshot()
 
-            # 2) Optional tree-branching `<sim>` probe verification via snapshot/restore
+            # 2) Optional tree-branching `<sim>` probe verification via strict snapshot ancestry!
             probe_results: list[dict[str, Any]] = []
             probe_chain_goal_ok = False
             probe_chain_progress = 0.0
             if probes:
                 committed_snaps: dict[int, dict[str, Any]] = {0: base_snap}
                 curr_idx = 0
-                for raw_p in probes:
+                for raw_p in list(probes)[:12]:
                     sp = SimProbe.from_dict(raw_p)
-                    src_idx = sp.from_step if (sp.from_step is not None and sp.from_step in committed_snaps) else curr_idx
+                    if sp.from_step is not None and sp.from_step not in committed_snaps:
+                        probe_results.append(
+                            {
+                                "invalid_ancestry": True,
+                                "true_outcome": "invalid_ancestry",
+                                "true_failure": "INVALID_FROM_STEP",
+                                "true_state": true_s0,
+                                "true_arms_cm": {},
+                                "collision": False,
+                            }
+                        )
+                        continue
+                    src_idx = sp.from_step if sp.from_step is not None else curr_idx
                     eng.restore(committed_snaps[src_idx])
                     res = eng.execute_skill(sp.skill)
                     arms_after = eng.arm_states()
                     probe_results.append(
                         {
+                            "invalid_ancestry": False,
                             "true_outcome": res.outcome_category,
                             "true_failure": res.failure_code,
                             "true_state": res.world_state.to_dict(),
@@ -420,7 +482,7 @@ class BimanualCodeWorkerBackend:
                             "collision": res.arm_arm_collision or res.object_collision,
                         }
                     )
-                    if sp.verdict == "commit":
+                    if sp.verdict == "commit" and res.outcome_category == "progressed" and res.failure_code is None:
                         curr_idx = src_idx + 1
                         committed_snaps[curr_idx] = eng.snapshot()
                 if curr_idx > 0 and curr_idx in committed_snaps:
@@ -460,7 +522,7 @@ class BimanualCodeWorkerBackend:
         finally:
             eng.close()
 
-        return {
+        out_payload: dict[str, Any] = {
             "true_state_0": true_s0,
             "initial_arms": init_arms,
             "exec": {
@@ -468,9 +530,11 @@ class BimanualCodeWorkerBackend:
                 "execution_error": exec_err,
                 "task_success": exec_ok,
                 "final_progress": exec_prog,
-                "nominal_ee_steps": nom_ee_steps,
+                "nominal_ee_steps": None,
                 "any_collision": exec_collision,
                 "final_state": exec_final_state,
+                "step_arms_cm": exec_step_arms_cm,
+                "interacted_objects": exec_interacted_objs,
                 "extra": exec_extra,
             },
             "probe_results": probe_results,
@@ -478,6 +542,9 @@ class BimanualCodeWorkerBackend:
             "probe_chain_progress": probe_chain_progress,
             "trace_out": trace_out,
         }
+        if include_final_snap and final_exec_snap is not None:
+            out_payload["_final_exec_snap"] = final_exec_snap
+        return out_payload
 
     def rpc_inspect_scenario(
         self,
@@ -530,10 +597,15 @@ class BimanualCodeWorkerBackend:
                         ],
                     }
                 res = eng.execute_skill(sk)
+                nom_arms_after = eng.arm_states()
                 nominal_trace.append(
                     {
                         "skill": sk.to_dict(),
                         "arms_before": arms_before,
+                        "arms_after_cm": {
+                            s_k: [round(v / 10.0, 1) for v in nom_arms_after[s_k].position_mm]
+                            for s_k in ("left", "right")
+                        },
                         "after_state": res.world_state.to_dict(),
                         "outcome_category": res.outcome_category,
                         "failure_code": res.failure_code,
@@ -568,12 +640,13 @@ class BimanualCodeWorkerBackend:
                         )
                     rec_skill_ok, _, _ = evaluate_scenario_goal(eng, inst)
 
-                    # Hard physical pure-ee_delta replay verification from the exact settled perturbed snapshot!
+                    # Hard physical pure-ee_delta replay verification from the exact settled perturbed snapshot (6-DoF orientation-aware)!
                     eng.restore(snap_p_settled)
                     rec_ee_payload = compile_skill_chain_to_ee_delta_payload(
                         rec_skills,
                         p_arms_obj,
                         position_unit="cm",
+                        orientation_fn=eng.make_6dof_orientation_fn(),
                     )
                     from wmllm.api.protocol import FineARTEeDeltaProtocol
                     import json as _json
@@ -622,6 +695,7 @@ class BimanualCodeWorkerBackend:
                 inst.nominal_skills,
                 init_obs.arms,
                 position_unit="cm",
+                orientation_fn=eng.make_6dof_orientation_fn(),
             )
             nom_batch = proto_cm.parse_response(_json.dumps(nom_ee_payload, ensure_ascii=False))
             nom_exec_n, nom_exec_err = eng.execute_ee_delta_batch(nom_batch)
@@ -640,6 +714,7 @@ class BimanualCodeWorkerBackend:
                     (inst.nominal_skills[-1],),
                     chk_arms_live,
                     position_unit="cm",
+                    orientation_fn=eng.make_6dof_orientation_fn(),
                 )
                 chk_batch = proto_cm.parse_response(_json.dumps(chk_ee_payload, ensure_ascii=False))
                 chk_exec_n, chk_exec_err = eng.execute_ee_delta_batch(chk_batch)
@@ -650,13 +725,16 @@ class BimanualCodeWorkerBackend:
                 checkpoint_payload["ee_delta_executed_steps"] = chk_exec_n
                 checkpoint_payload["ee_delta_progress"] = chk_ee_prog
 
-            # 2) Counterfactual branches from s0 (both skill rollout AND compiled pure ee_delta verification!)
+            # 2) Counterfactual branches from s0 (both skill rollout AND compiled 6-DoF pure ee_delta verification!)
             cf_results: list[dict[str, Any]] = []
             for cf in inst.counterfactual_branches:
                 eng.restore(snap0)
                 cf_steps = []
+                first_failure_code: str | None = None
                 for sk in cf.skills:
                     r_cf = eng.execute_skill(sk)
+                    if first_failure_code is None and r_cf.failure_code is not None:
+                        first_failure_code = str(r_cf.failure_code)
                     cf_steps.append(
                         {
                             "skill": sk.to_dict(),
@@ -669,7 +747,12 @@ class BimanualCodeWorkerBackend:
                 cf_ok, cf_prog, _ = evaluate_scenario_goal(eng, inst)
 
                 eng.restore(snap0)
-                cf_ee_payload = compile_skill_chain_to_ee_delta_payload(cf.skills, init_obs.arms, position_unit="cm")
+                cf_ee_payload = compile_skill_chain_to_ee_delta_payload(
+                    cf.skills,
+                    init_obs.arms,
+                    position_unit="cm",
+                    orientation_fn=eng.make_6dof_orientation_fn(),
+                )
                 cf_batch = proto_cm.parse_response(_json.dumps(cf_ee_payload, ensure_ascii=False))
                 _, cf_ee_err = eng.execute_ee_delta_batch(cf_batch)
                 cf_ee_ok, cf_ee_prog, _ = evaluate_scenario_goal(eng, inst)
@@ -682,6 +765,8 @@ class BimanualCodeWorkerBackend:
                         "branch_id": cf.branch_id,
                         "category": cf.category,
                         "expected_failure_code": cf.expected_failure_code,
+                        "first_failure_code": first_failure_code,
+                        "intended_failure_matched": (first_failure_code == cf.expected_failure_code),
                         "steps": cf_steps,
                         "task_success": cf_ok,
                         "final_progress": cf_prog,

@@ -24,6 +24,8 @@ SCENARIO_NAMES: tuple[str, ...] = (
     "simultaneous_lift",
 )
 
+ALL_SCENARIO_NAMES: tuple[str, ...] = SCENARIO_NAMES + ("dual_bin_sort",)
+
 
 def discover_mujoco_python() -> str | None:
     """Resolve the isolated headless MuJoCo Python interpreter under `$WM_RUNTIME`."""
@@ -111,8 +113,9 @@ class BimanualCodeEnvBackend(SubprocessRpcEnvBackend):
         seed: int = 0,
         arms_0: dict[str, Any] | None = None,
         observation_state_14d: list[float] | None = None,
-        track_orientation: bool = False,
+        track_orientation: bool = True,
         table_z_m: float = 0.0,
+        controller_mode: str = "pose_6dof",
     ) -> dict[str, Any]:
         """Verify a multi-step `CausalTrace` against headless MuJoCo physics in one RPC call."""
         payload = trace.to_dict() if isinstance(trace, CausalTrace) else dict(trace)
@@ -126,6 +129,7 @@ class BimanualCodeEnvBackend(SubprocessRpcEnvBackend):
                 "observation_state_14d": observation_state_14d,
                 "track_orientation": bool(track_orientation),
                 "table_z_m": float(table_z_m),
+                "controller_mode": str(controller_mode),
             },
         )
 
@@ -139,8 +143,9 @@ class BimanualCodeEnvBackend(SubprocessRpcEnvBackend):
         trace: dict[str, Any] | None = None,
         arms_0: dict[str, Any] | None = None,
         observation_state_14d: list[float] | None = None,
-        track_orientation: bool = False,
+        track_orientation: bool = True,
         table_z_m: float = 0.0,
+        controller_mode: str = "pose_6dof",
     ) -> dict[str, Any]:
         """Execute `ee_delta` action chain + optional `<sim>` probes or `CausalTrace` in one headless RPC call."""
         return self._call(
@@ -155,6 +160,7 @@ class BimanualCodeEnvBackend(SubprocessRpcEnvBackend):
                 "observation_state_14d": observation_state_14d,
                 "track_orientation": bool(track_orientation),
                 "table_z_m": float(table_z_m),
+                "controller_mode": str(controller_mode),
             },
         )
 

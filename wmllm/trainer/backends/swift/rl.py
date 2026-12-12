@@ -68,6 +68,18 @@ class SwiftRLBackend(BaseRLBackend):
                 "RL_BACKEND=swift requires either `env.task_manifest` (TaskSpec JSONL) "
                 "or `swift.dataset` in the recipe."
             )
+        if spec.recipe.get("production_strict"):
+            wm_root = Path(spec.env.get("WM_ROOT") or Path(__file__).resolve().parents[4]).resolve()
+            if not env_cfg.get("task_manifest") or not env_cfg.get("valid_task_manifest"):
+                raise ValueError(
+                    "production_strict=true requires explicit `env.task_manifest` and `env.valid_task_manifest`."
+                )
+            for key_n in ("task_manifest", "valid_task_manifest"):
+                p_chk = Path(str(env_cfg[key_n]))
+                if not p_chk.is_absolute():
+                    p_chk = (wm_root / p_chk).resolve()
+                if not p_chk.is_file():
+                    raise FileNotFoundError(f"Production RL manifest `{key_n}` not found: {p_chk}")
 
     def build_launch(self, spec: RLJobSpec) -> LaunchPlan:
         self.validate(spec)

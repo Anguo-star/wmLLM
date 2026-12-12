@@ -18,6 +18,7 @@ from .causal import (
     format_sim_probe,
     parse_causal_response,
     render_causal_response,
+    upgrade_ee_delta_payload_6dof,
 )
 from .protocol import (
     ActionProtocol,
@@ -95,5 +96,6 @@ __all__ = [
     "partial_format_score",
     "render_causal_response",
     "split_think_and_body",
+    "upgrade_ee_delta_payload_6dof",
     "workspace_zone_from_pos_cm",
 ]

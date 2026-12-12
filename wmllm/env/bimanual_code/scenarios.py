@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import math
 import random
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -80,24 +81,55 @@ def _inward_delta(val: float, lo: float, hi: float, mag: float) -> float:
     return -abs(mag) if val > mid else abs(mag)
 
 
+@dataclass(frozen=True)
+class ScenarioAdapter:
+    """Pluggable task adapter allowing new headless tasks to register without modifying core engine/worker."""
+
+    name: str
+    build_fn: Callable[[int], ScenarioInstance]
+    eval_fn: Callable[[HeadlessTrossenEngine, ScenarioInstance], tuple[bool, float, dict[str, Any]]]
+    recovery_fn: Callable[[ScenarioInstance, dict[str, Any]], tuple[BimanualSkill, ...]]
+
+
+_CUSTOM_SCENARIO_ADAPTERS: dict[str, ScenarioAdapter] = {}
+
+
+def register_scenario_adapter(adapter: ScenarioAdapter) -> None:
+    """Register a custom or declarative headless task adapter globally in this process."""
+    _CUSTOM_SCENARIO_ADAPTERS[adapter.name] = adapter
+
+
+def get_scenario_adapter(name: str) -> ScenarioAdapter | None:
+    return _CUSTOM_SCENARIO_ADAPTERS.get(name)
+
+
+def list_all_scenario_names() -> tuple[str, ...]:
+    extra = tuple(sorted(k for k in _CUSTOM_SCENARIO_ADAPTERS if k not in SCENARIO_NAMES))
+    return SCENARIO_NAMES + extra
+
+
 def build_scenario_instance(scenario_name: str, seed: int = 0) -> ScenarioInstance:
     """Procedurally sample a physically valid bimanual scene instance with exact ground-truth anchors."""
+    if scenario_name in _CUSTOM_SCENARIO_ADAPTERS:
+        return _CUSTOM_SCENARIO_ADAPTERS[scenario_name].build_fn(seed)
     if scenario_name not in SCENARIO_NAMES:
-        raise ValueError(f"Unknown scenario {scenario_name!r}; expected one of {SCENARIO_NAMES}")
+        raise ValueError(
+            f"Unknown scenario {scenario_name!r}; expected one of {list_all_scenario_names()}"
+        )
     rng = random.Random(seed)
     table_rgba = _rand_table_rgba(rng)
 
     if scenario_name == "handover_reorient":
         rx_lo, rx_hi = 16.6, 23.6
         ry_lo, ry_hi = 64.0, 69.5  # far_left (hypot >= 66.1 cm > 62.5 cm from right base): unreachable by right arm!
-        sx_lo, sx_hi = 16.0, 23.5
+        sx_lo, sx_hi = 20.2, 25.2
         sy_lo, sy_hi = 18.5, 25.5  # far_right (hypot >= 67.9 cm > 62.5 cm from left base): unreachable by left arm!
 
         rod_x = round(rng.uniform(rx_lo, rx_hi), 1)
         rod_y = round(rng.uniform(ry_lo, ry_hi), 1)
         sock_x = round(rng.uniform(sx_lo, sx_hi), 1)
         sock_y = round(rng.uniform(sy_lo, sy_hi), 1)
-        xfer_x = round(0.5 * (rod_x + sock_x), 1)
+        xfer_x = round(0.5 * (rod_x + sock_x) + 4.5, 1)
         xfer_y = 45.8
 
         objects = (
@@ -132,7 +164,7 @@ def build_scenario_instance(scenario_name: str, seed: int = 0) -> ScenarioInstan
         rod_y_d = _half_span_decoy(rod_y, ry_lo, ry_hi)
         sock_x_d = _half_span_decoy(sock_x, sx_lo, sx_hi)
         sock_y_d = _half_span_decoy(sock_y, sy_lo, sy_hi)
-        xfer_x_d = round(0.5 * (rod_x_d + sock_x_d), 1)
+        xfer_x_d = round(0.5 * (rod_x_d + sock_x_d) + 4.5, 1)
         grasp_y_d = round(rod_y_d + 5.8, 1)
 
         cfs = (
@@ -179,8 +211,8 @@ def build_scenario_instance(scenario_name: str, seed: int = 0) -> ScenarioInstan
         )
 
     if scenario_name == "hold_and_pull":
-        cx_lo, cx_hi = 11.5, 26.5
-        cy_lo, cy_hi = 42.5, 52.5
+        cx_lo, cx_hi = 15.5, 26.5
+        cy_lo, cy_hi = 47.0, 52.5
         cab_x = round(rng.uniform(cx_lo, cx_hi), 1)
         cab_y = round(rng.uniform(cy_lo, cy_hi), 1)
         handle_y = round(cab_y - 10.6, 1)
@@ -222,7 +254,7 @@ def build_scenario_instance(scenario_name: str, seed: int = 0) -> ScenarioInstan
             kind="hold_stabilize",
             arm="left",
             target="drawer_box",
-            pos_cm=(cab_x_d, round(cab_y_d + 2.5, 1), 9.0),
+            pos_cm=(cab_x_d, round(cab_y + 9.2, 1), 9.0),
             part="top_rim",
             axis="-z",
         )
@@ -401,7 +433,7 @@ def build_scenario_instance(scenario_name: str, seed: int = 0) -> ScenarioInstan
         )
 
     # scenario_name == "simultaneous_lift"
-    bx_lo, bx_hi = 13.5, 25.5
+    bx_lo, bx_hi = 13.5, 22.2
     by_lo, by_hi = 41.5, 50.0
     beam_x = round(rng.uniform(bx_lo, bx_hi), 1)
     beam_y = round(rng.uniform(by_lo, by_hi), 1)
@@ -524,6 +556,8 @@ def build_recovery_skills_from_world_state(
     world_state_dict: dict[str, Any],
 ) -> tuple[BimanualSkill, ...]:
     """Construct the physically grounded recovery skill sequence from the settled post-perturbation `WorldState`."""
+    if instance.scenario_name in _CUSTOM_SCENARIO_ADAPTERS:
+        return _CUSTOM_SCENARIO_ADAPTERS[instance.scenario_name].recovery_fn(instance, world_state_dict)
     objs = {o["name"]: o for o in world_state_dict.get("objects", []) if isinstance(o, dict) and "name" in o}
 
     if instance.scenario_name == "handover_reorient":
@@ -531,7 +565,7 @@ def build_recovery_skills_from_world_state(
         sock_pos = objs["target_socket"]["pos_cm"]
         rod_x, rod_y = round(float(rod_pos[0]), 1), round(float(rod_pos[1]), 1)
         sock_x, sock_y = round(float(sock_pos[0]), 1), round(float(sock_pos[1]), 1)
-        xfer_x = round(0.5 * (rod_x + sock_x), 1)
+        xfer_x = round(0.5 * (rod_x + sock_x) + 4.5, 1)
         grasp_y = round(rod_y + 5.8, 1)
         return (
             BimanualSkill(kind="grasp", arm="left", target="blue_rod", pos_cm=(rod_x, grasp_y, 2.5), part="right_end", axis="y"),
@@ -614,6 +648,8 @@ def build_recovery_skills_from_world_state(
 
 def evaluate_scenario_goal(engine: HeadlessTrossenEngine, instance: ScenarioInstance) -> tuple[bool, float, dict[str, Any]]:
     """Evaluate exact physical task completion and stage progress `[0.0, 1.0]` in headless MuJoCo."""
+    if instance.scenario_name in _CUSTOM_SCENARIO_ADAPTERS:
+        return _CUSTOM_SCENARIO_ADAPTERS[instance.scenario_name].eval_fn(engine, instance)
     ws = engine.build_world_state()
     obj_by_name = {o.name: o for o in ws.objects}
     rels = set(ws.relations)
@@ -712,3 +748,213 @@ def evaluate_scenario_goal(engine: HeadlessTrossenEngine, instance: ScenarioInst
         "held_by": beam.held_by,
         "approach_progress": approach,
     }
+
+
+def _build_dual_bin_sort(seed: int = 0) -> ScenarioInstance:
+    """5th onboarded bimanual task: color-matched dual-arm sorting of `blue_cube -> blue_bin` & `orange_cube -> orange_bin`."""
+    rng = random.Random(seed)
+    table_rgba = _rand_table_rgba(rng)
+
+    lx_lo, lx_hi = 17.5, 22.0
+    ly_lo, ly_hi = 52.5, 57.5
+    rx_lo, rx_hi = 17.5, 22.0
+    ry_lo, ry_hi = 34.0, 39.0
+
+    bx_lo, bx_hi = 16.5, 19.5
+    by_lo, by_hi = 67.5, 71.5
+    ox_lo, ox_hi = 16.5, 19.5
+    oy_lo, oy_hi = 20.0, 24.0
+
+    lc_x, lc_y = round(rng.uniform(lx_lo, lx_hi), 1), round(rng.uniform(ly_lo, ly_hi), 1)
+    rc_x, rc_y = round(rng.uniform(rx_lo, rx_hi), 1), round(rng.uniform(ry_lo, ry_hi), 1)
+    bb_x, bb_y = round(rng.uniform(bx_lo, bx_hi), 1), round(rng.uniform(by_lo, by_hi), 1)
+    ob_x, ob_y = round(rng.uniform(ox_lo, ox_hi), 1), round(rng.uniform(oy_lo, oy_hi), 1)
+
+    objects = (
+        SceneObjectSpec(
+            name="blue_bin",
+            shape="socket",
+            pos_m=(bb_x / 100.0, bb_y / 100.0, 0.016),
+            size_m=(0.048, 0.048, 0.016),
+            rgba=(0.20, 0.48, 0.88, 1.0),
+            static=True,
+        ),
+        SceneObjectSpec(
+            name="orange_bin",
+            shape="socket",
+            pos_m=(ob_x / 100.0, ob_y / 100.0, 0.016),
+            size_m=(0.048, 0.048, 0.016),
+            rgba=(0.94, 0.54, 0.16, 1.0),
+            static=True,
+        ),
+        SceneObjectSpec(
+            name="blue_cube",
+            shape="box",
+            pos_m=(lc_x / 100.0, lc_y / 100.0, 0.020),
+            size_m=(0.018, 0.018, 0.020),
+            rgba=(0.16, 0.56, 0.95, 1.0),
+            mass_kg=0.11,
+        ),
+        SceneObjectSpec(
+            name="orange_cube",
+            shape="box",
+            pos_m=(rc_x / 100.0, rc_y / 100.0, 0.020),
+            size_m=(0.018, 0.018, 0.020),
+            rgba=(0.96, 0.48, 0.14, 1.0),
+            mass_kg=0.11,
+        ),
+    )
+
+    g_left = BimanualSkill(kind="grasp", arm="left", target="blue_cube", pos_cm=(lc_x, lc_y, 2.3), part="center", axis="-z")
+    g_right = BimanualSkill(kind="grasp", arm="right", target="orange_cube", pos_cm=(rc_x, rc_y, 2.3), part="center", axis="-z")
+    p_left = BimanualSkill(kind="place", arm="left", target="blue_bin", pos_cm=(bb_x, bb_y, 2.8), axis="-z")
+    p_right = BimanualSkill(kind="place", arm="right", target="orange_bin", pos_cm=(ob_x, ob_y, 2.8), axis="-z")
+
+    nominal = (
+        BimanualSkill(kind="simultaneous", left=g_left, right=g_right),
+        BimanualSkill(kind="simultaneous", left=p_left, right=p_right),
+    )
+
+    lc_x_d = round(lc_x + 4.4, 1) if lc_x <= 0.5 * (lx_lo + lx_hi) else round(lc_x - 4.4, 1)
+    lc_y_d = _half_span_decoy(lc_y, ly_lo, ly_hi)
+    rc_x_d = round(rc_x + 4.4, 1) if rc_x <= 0.5 * (rx_lo + rx_hi) else round(rc_x - 4.4, 1)
+    rc_y_d = _half_span_decoy(rc_y, ry_lo, ry_hi)
+
+    cfs = (
+        CounterfactualBranchSpec(
+            branch_id="cf_right_reach_far_left_bin_unreachable",
+            category="kinematic_reachability",
+            skills=(
+                g_right,
+                BimanualSkill(kind="place", arm="right", target="blue_bin", pos_cm=(bb_x, bb_y, 2.8), axis="-z"),
+            ),
+            expected_failure_code="IK_UNREACHABLE",
+        ),
+        CounterfactualBranchSpec(
+            branch_id="cf_visual_pose_misaligned",
+            category="visual_grounding",
+            skills=(
+                BimanualSkill(
+                    kind="simultaneous",
+                    left=BimanualSkill(kind="grasp", arm="left", target="blue_cube", pos_cm=(lc_x_d, lc_y_d, 2.3), part="center", axis="-z"),
+                    right=BimanualSkill(kind="grasp", arm="right", target="orange_cube", pos_cm=(rc_x_d, rc_y_d, 2.3), part="center", axis="-z"),
+                ),
+            ),
+            expected_failure_code="MISSED_GRASP",
+        ),
+        CounterfactualBranchSpec(
+            branch_id="cf_double_stack_same_bin_occupied",
+            category="workspace_deconfliction",
+            skills=(
+                g_right,
+                p_right,
+                BimanualSkill(kind="grasp", arm="right", target="blue_cube", pos_cm=(lc_x, 42.0, 2.3), part="center", axis="-z")
+                if False
+                else g_left,
+            ),
+            expected_failure_code="MISSED_GRASP",
+        ),
+    )
+    # Replace 3rd counterfactual with clean single-arm omission / empty-hand place (`NOT_HOLDING`)!
+    cfs = (
+        cfs[0],
+        cfs[1],
+        CounterfactualBranchSpec(
+            branch_id="cf_place_without_grasping",
+            category="precondition_violation",
+            skills=(p_left,),
+            expected_failure_code="NOT_HOLDING",
+        ),
+    )
+
+    p_dx = _inward_delta(lc_x, lx_lo, lx_hi, 3.2)
+    p_dy = _inward_delta(lc_y, ly_lo, ly_hi, 2.8)
+    return ScenarioInstance(
+        scenario_name="dual_bin_sort",
+        seed=seed,
+        instruction="Simultaneously pick up the blue cube with the left arm and the orange cube with the right arm, and place each cube into its color-matched bin.",
+        objects=objects,
+        table_rgba=table_rgba,
+        nominal_skills=nominal,
+        counterfactual_branches=cfs,
+        perturbation_step_idx=0,
+        perturbation_obj="blue_cube",
+        perturbation_delta_cm=(p_dx, p_dy, 0.0),
+    )
+
+
+def _eval_dual_bin_sort(engine: HeadlessTrossenEngine, _instance: ScenarioInstance) -> tuple[bool, float, dict[str, Any]]:
+    ws = engine.build_world_state()
+    obj_by_name = {o.name: o for o in ws.objects}
+    rels = set(ws.relations)
+    blue_in = ("blue_cube", "inside", "blue_bin") in rels and engine.has_socket_floor_contact("blue_cube", "blue_bin")
+    orange_in = ("orange_cube", "inside", "orange_bin") in rels and engine.has_socket_floor_contact("orange_cube", "orange_bin")
+    blue_held = obj_by_name["blue_cube"].held_by == "left"
+    orange_held = obj_by_name["orange_cube"].held_by == "right"
+    prog = 0.0
+    if blue_in:
+        prog += 0.5
+    elif blue_held:
+        prog += 0.25
+    if orange_in:
+        prog += 0.5
+    elif orange_held:
+        prog += 0.25
+    ok = blue_in and orange_in
+    approach = _compute_approach_progress(
+        engine,
+        {
+            "left": obj_by_name["blue_cube"].pos_cm,
+            "right": obj_by_name["orange_cube"].pos_cm,
+        },
+    )
+    return ok, round(prog, 4), {
+        "blue_in_bin": blue_in,
+        "orange_in_bin": orange_in,
+        "approach_progress": approach,
+    }
+
+
+def _recover_dual_bin_sort(_instance: ScenarioInstance, world_state_dict: dict[str, Any]) -> tuple[BimanualSkill, ...]:
+    objs = {o["name"]: o for o in world_state_dict.get("objects", []) if isinstance(o, dict) and "name" in o}
+    bc = objs["blue_cube"]
+    oc = objs["orange_cube"]
+    bb = objs["blue_bin"]["pos_cm"]
+    ob = objs["orange_bin"]["pos_cm"]
+    p_right = BimanualSkill(kind="place", arm="right", target="orange_bin", pos_cm=(round(float(ob[0]), 1), round(float(ob[1]), 1), 2.8), axis="-z")
+    p_left = BimanualSkill(kind="place", arm="left", target="blue_bin", pos_cm=(round(float(bb[0]), 1), round(float(bb[1]), 1), 2.8), axis="-z")
+    g_left = BimanualSkill(
+        kind="grasp",
+        arm="left",
+        target="blue_cube",
+        pos_cm=(round(float(bc["pos_cm"][0]), 1), round(float(bc["pos_cm"][1]), 1), 2.3),
+        part="center",
+        axis="-z",
+    )
+    if oc.get("held_by") == "right":
+        return (
+            BimanualSkill(kind="simultaneous", left=g_left, right=p_right),
+            p_left,
+        )
+    g_right = BimanualSkill(
+        kind="grasp",
+        arm="right",
+        target="orange_cube",
+        pos_cm=(round(float(oc["pos_cm"][0]), 1), round(float(oc["pos_cm"][1]), 1), 2.3),
+        part="center",
+        axis="-z",
+    )
+    return (
+        BimanualSkill(kind="simultaneous", left=g_left, right=g_right),
+        BimanualSkill(kind="simultaneous", left=p_left, right=p_right),
+    )
+
+
+register_scenario_adapter(
+    ScenarioAdapter(
+        name="dual_bin_sort",
+        build_fn=_build_dual_bin_sort,
+        eval_fn=_eval_dual_bin_sort,
+        recovery_fn=_recover_dual_bin_sort,
+    )
+)

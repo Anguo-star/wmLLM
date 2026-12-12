@@ -285,10 +285,15 @@ class FineARTEeDeltaProtocol:
                     f"IMAGES\nCamera views appear in this order:\n{views}",
                     f"ACTIONS\nUse move (x/y/z in {self.position_unit}), rotate (roll/pitch/yaw in deg), "
                     "grip (delta in mm), or wait.",
-                    "RESPONSE FORMAT\n"
+                    "RESPONSE FORMAT\nReturn one JSON object without reasoning text. "
                     + progress_rule
                     + '\n{"progress":"<current subtask>","steps":[{"left":["<command>"],"right":["<command>"]}]}',
                 )
+            )
+        if think_mode != ThinkMode.FAST:
+            base = base.replace(
+                "Return one JSON object without reasoning text. ",
+                "After closing </think>, return one JSON object. ",
             )
         if think_mode == ThinkMode.SLOW_SHORT:
             return (

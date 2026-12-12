@@ -97,15 +97,19 @@ class WmFineArtORM(_SwiftORMBase):  # type: ignore[misc]
         rewards: list[float] = []
         for comp, raw_row in zip(completions, rows):
             text = _extract_completion_text(comp)
-            task_or_row = _coerce_task_row(raw_row)
-            scored = score_fineart_response(
-                task_or_row,
-                text,
-                position_unit=self.position_unit,
-                think_mode=self.think_mode,
-                anchor_dir=self.anchor_dir,
-            )
-            rewards.append(float(scored["reward"]))
+            try:
+                task_or_row = _coerce_task_row(raw_row)
+                scored = score_fineart_response(
+                    task_or_row,
+                    text,
+                    position_unit=self.position_unit,
+                    think_mode=self.think_mode,
+                    anchor_dir=self.anchor_dir,
+                )
+                rewards.append(float(scored["reward"]))
+            except (ParseError, ValueError, TypeError, KeyError):
+                p_score = partial_format_score(text)
+                rewards.append(round(-0.50 + 0.25 * min(1.0, p_score / 0.85), 6))
         return rewards
 
 
@@ -132,7 +136,7 @@ class WmActionFormatORM(_SwiftORMBase):  # type: ignore[misc]
             try:
                 self.protocol.parse_response(text, think_mode=self.think_mode)
                 rewards.append(1.0)
-            except ParseError:
+            except (ParseError, ValueError, TypeError):
                 p_score = partial_format_score(text)
                 rewards.append(round(-0.50 + 0.25 * min(1.0, p_score / 0.85), 6))
         return rewards
@@ -173,20 +177,33 @@ class WmCausalTraceORM(_SwiftORMBase):  # type: ignore[misc]
                 f"Length mismatch between completions ({len(completions)}) and task rows ({len(rows)})"
             )
 
-        rewards: list[float] = []
-        for comp, raw_row in zip(completions, rows):
+        def _score_one(pair: tuple[Any, Any]) -> float:
+            comp, raw_row = pair
             text = _extract_completion_text(comp)
-            task_or_row = _coerce_task_row(raw_row)
-            scored = score_causal_trace(
-                task_or_row,
-                text,
-                position_unit=self.position_unit,
-                reward_style=self.reward_style,
-                require_reasoning=self.require_reasoning,
-                think_mode=self.think_mode,
-            )
-            rewards.append(float(scored["reward"]))
-        return rewards
+            try:
+                task_or_row = _coerce_task_row(raw_row)
+                scored = score_causal_trace(
+                    task_or_row,
+                    text,
+                    position_unit=self.position_unit,
+                    reward_style=self.reward_style,
+                    require_reasoning=self.require_reasoning,
+                    think_mode=self.think_mode,
+                )
+                val = float(scored["reward"])
+                return val if (-0.5 <= val <= 1.0) else max(-0.5, min(1.0, val))
+            except (ParseError, ValueError, TypeError, KeyError):
+                p_score = partial_format_score(text)
+                return round(-0.50 + 0.25 * min(1.0, p_score / 0.85), 6)
+
+        import concurrent.futures
+
+        pairs = list(zip(completions, rows))
+        max_w = max(1, min(len(pairs), int(os.environ.get("WM_BIMANUAL_POOL_SIZE") or min(4, os.cpu_count() or 1))))
+        if max_w > 1 and len(pairs) > 1:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=max_w) as ex:
+                return list(ex.map(_score_one, pairs))
+        return [_score_one(p) for p in pairs]
 
 
 class WmBimanualDirectExecORM(WmCausalTraceORM):
@@ -201,7 +218,7 @@ _SWIFT_ORMS["wmllm_causal_trace"] = WmCausalTraceORM
 _SWIFT_ORMS["wmllm_bimanual_exec"] = WmBimanualDirectExecORM
 
 
-def _bimanual_obs_from_spec(spec: TaskSpec) -> Observation | None:
+def _bimanual_obs_from_spec(spec: TaskSpec, *, base_dir: Path | None = None) -> Observation | None:
     kw = spec.init_kwargs or {}
     saved_images = kw.get("images")
     arms_raw = kw.get("arms_0")
@@ -209,19 +226,25 @@ def _bimanual_obs_from_spec(spec: TaskSpec) -> Observation | None:
         isinstance(saved_images, list)
         and len(saved_images) == len(CAMERAS)
         and isinstance(arms_raw, Mapping)
-        and all(Path(p).is_file() for p in saved_images)
     ):
-        frames = tuple(
-            CameraFrame(camera=cam_id, path=str(Path(img_path).resolve()))
-            for (cam_id, _), img_path in zip(CAMERAS, saved_images)
-        )
-        arms = {str(k): ArmState.from_dict(v) for k, v in arms_raw.items()}
-        return Observation(
-            step_index=0,
-            frames=frames,
-            arms=arms,
-            control=None,
-        )
+        resolved_paths: list[Path] = []
+        for p_str in saved_images:
+            p = Path(str(p_str))
+            if not p.is_absolute() and base_dir is not None:
+                p = (base_dir / p).resolve()
+            resolved_paths.append(p)
+        if all(p.is_file() for p in resolved_paths):
+            frames = tuple(
+                CameraFrame(camera=cam_id, path=str(img_path))
+                for (cam_id, _), img_path in zip(CAMERAS, resolved_paths)
+            )
+            arms = {str(k): ArmState.from_dict(v) for k, v in arms_raw.items()}
+            return Observation(
+                step_index=0,
+                frames=frames,
+                arms=arms,
+                control=None,
+            )
     return None
 
 
@@ -265,11 +288,15 @@ def prepare_swift_grpo_dataset(
 
     dst.parent.mkdir(parents=True, exist_ok=True)
     count = 0
+    import tempfile
+
+    tmp_fd, tmp_name = tempfile.mkstemp(prefix=f".{dst.name}.", suffix=".tmp", dir=str(dst.parent))
+    tmp_path = Path(tmp_name)
     try:
-        with dst.open("w", encoding="utf-8") as out:
+        with os.fdopen(tmp_fd, "w", encoding="utf-8") as out:
             for spec in specs:
                 if spec.env_name == "bimanual_code":
-                    obs = _bimanual_obs_from_spec(spec)
+                    obs = _bimanual_obs_from_spec(spec, base_dir=src.parent)
                     if obs is None:
                         if bimanual_env is None:
                             bimanual_env = create_env_backend("bimanual_code")
@@ -301,6 +328,10 @@ def prepare_swift_grpo_dataset(
                 }
                 out.write(json.dumps(record, ensure_ascii=False) + "\n")
                 count += 1
+        os.replace(tmp_path, dst)
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
     finally:
         if fineart_env is not None:
             fineart_env.close()

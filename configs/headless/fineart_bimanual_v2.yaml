@@ -1,0 +1,45 @@
+# Declarative Headless Simulation Onboarding Spec #1: Canonical 4-Task Bimanual CoT & RLVR Suite (`bimanual_causal_v2`)
+dataset:
+  mode: procedural_bimanual
+  out_dir: ${DATA_DIR}/processed/llm_wm/bimanual_causal_v2
+  position_unit: cm
+  train_episodes_per_task: 200
+  val_episodes_per_task: 50
+  train_seed_offset: 42
+  val_seed_offset: 10000
+  predict_ratio: 0.25
+  include_perturbation: true
+  render_frames: true
+  workers: 24
+
+robot:
+  profile_id: fineart_trossen_v1
+  urdf_path: ${RUNTIME_DIR}/assets/fineart_geometry_20261130/trossen_dual_arm_SA.urdf
+  urdf_sha256: cc1f4694a58f753ffb379c3d9ccc6008b8377517da4a0bb04f1bcd3d637caa4a
+  intrinsics_path: ${RUNTIME_DIR}/assets/fineart_geometry_20261130/cameras/intrinsics.json
+  intrinsics_sha256: ffe3deb587721093ee66ef9fbdb237e9289ba85209ff8569da85fa36e1dff230
+  geometry_lock_path: configs/protocols/action/ee_delta_mm_deg_v3/fineart_trossen/geometry.lock.json
+  controller_mode: pose_6dof
+  physics_profile: assisted_v1
+  dof: 14
+  gripper_range_mm: [0.0, 44.0]
+
+scene:
+  table_z_m: 0.0
+  cameras: [cam_high, cam_low, cam_left_wrist, cam_right_wrist]
+  render_resolution: [640, 360]
+
+task:
+  scenarios:
+    - handover_reorient
+    - hold_and_pull
+    - obstacle_deconfliction
+    - simultaneous_lift
+  gate4_seeds_per_task: 5
+  training_configs:
+    - configs/training/sft/qwen3_5_9b_fsdp2_bf16_bimanual_free_cot.yaml
+    - configs/training/sft/qwen3_5_9b_fsdp2_bf16_bimanual_sim_cot.yaml
+    - configs/training/rl/bimanual_direct_swift_grpo.yaml
+    - configs/training/rl/bimanual_causal_swift_grpo.yaml
+    - configs/training/rl/bimanual_direct_areal.yaml
+    - configs/training/rl/bimanual_causal_areal.yaml

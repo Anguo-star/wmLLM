@@ -1,0 +1,80 @@
+# Production Qwen3.5-9B Full-Parameter Sim-CoT (`<sim>` Probe) Action-Policy SFT (Swift / PyTorch FSDP2, BF16).
+# Paired Track B treatment: natural-language causal reasoning interwoven with inline `<sim>{skill, pred, verdict}</sim>`
+# forward/counterfactual probes + identical 6-DoF `ee_delta` action chains (`position_unit: cm`).
+# Note: To train with auxiliary counterfactual `PREDICT` rows (`predict_ratio=0.25` samples 25% of 4-branch
+# fork groups, ~30% of final multitask rows), point `datasets.train[0].path` to `sft_sim_cot.jsonl`.
+ENV:
+  TRAIN_BACKEND: swift
+  WM_SWIFT_PROFILE: fp8
+  TRAIN_PRECISION: bf16
+  HF_DATASETS_CACHE: ${DATA_DIR}/processed/llm_wm/sft_arrow/hf_cache
+
+# Optional numerical loss on post-</think> action numbers:
+# loss:
+#   - type: num_loss
+#     weight: 0.2
+
+model: ${MODELS_DIR}/Qwen/Qwen3.5-9B
+output_dir: ${RUNTIME_DIR}/outputs/qwen3_5_9b_fsdp2_bf16_bimanual_sim_cot
+resume: false
+
+dataset_shuffle: true
+streaming: false
+strict: true
+datasets:
+  read_workers: 8
+  train:
+    - name: chat_files
+      split: train
+      path: ${DATA_DIR}/processed/llm_wm/bimanual_causal_v2/train/sft_action_sim_cot.jsonl
+  validation:
+    - name: chat_files
+      split: validation
+      path: ${DATA_DIR}/processed/llm_wm/bimanual_causal_v2/val/sft_action_sim_cot.jsonl
+
+stopping_strategy: first_exhausted
+
+fsdp:
+  fsdp_version: 2
+  auto_wrap_policy: TRANSFORMER_BASED_WRAP
+  reshard_after_forward: true
+  activation_checkpointing: true
+  cpu_offload: false
+  cpu_ram_efficient_loading: true
+  state_dict_type: SHARDED_STATE_DICT
+
+gradient_checkpointing: false
+tuner_type: full
+freeze_vit: false
+freeze_aligner: false
+torch_dtype: bfloat16
+bf16: true
+attn_impl: flash_attn
+enable_thinking: true
+add_non_thinking_prefix: true
+max_length: 8192
+packing: false
+padding_free: false
+sequence_parallel_size: 1
+
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+global_batch_size: 32
+num_train_epochs: 3
+learning_rate: 1.0e-5
+lr_scheduler_type: cosine
+warmup_steps: 30
+weight_decay: 0.05
+optim: adamw_torch_fused
+
+logging_interval: 5
+eval_strategy: steps
+eval_interval: 50
+save_strategy: steps
+save_interval: 100
+save_total_limit: 3
+dataloader_num_workers: 4
+dataset_num_proc: 4
+seed: 42
+report_to: [tensorboard]
+run_name: qwen3_5_9b_fsdp2_bf16_bimanual_sim_cot

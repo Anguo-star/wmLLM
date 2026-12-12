@@ -104,6 +104,15 @@ def load_task_manifest(
                 raw = json.loads(line)
                 if "env_name" not in raw:
                     raw["env_name"] = default_env
+                init_kw = raw.get("init_kwargs")
+                if isinstance(init_kw, dict) and isinstance(init_kw.get("images"), list):
+                    resolved_imgs = []
+                    for img in init_kw["images"]:
+                        p_img = Path(str(img))
+                        resolved_imgs.append(
+                            str(p_img.resolve() if p_img.is_absolute() else (manifest.parent / p_img).resolve())
+                        )
+                    raw["init_kwargs"] = {**init_kw, "images": resolved_imgs}
                 try:
                     spec = TaskSpec.from_dict(raw)
                 except KeyError as exc:

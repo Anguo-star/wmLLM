@@ -301,7 +301,13 @@ def evaluate_world_state_tasks(
             kind = "predict"
         msgs = row["messages"]
         gt_raw = str(msgs[-1]["content"])
-        frames = tuple(CameraFrame(camera=f"cam_{i}", path=str(p)) for i, p in enumerate(row.get("images") or ()))
+        frames = tuple(
+            CameraFrame(
+                camera=f"cam_{i}",
+                path=str(Path(p).resolve() if Path(p).is_absolute() else (src.parent / p).resolve()),
+            )
+            for i, p in enumerate(row.get("images") or ())
+        )
 
         if isinstance(policy, str) and policy == "oracle":
             raw_reply = gt_raw

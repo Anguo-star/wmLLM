@@ -11,7 +11,9 @@ _ACTION_NUMBER = re.compile(r'"(?:move [xyz]|rotate (?:roll|pitch|yaw)|grip) ([+
 
 
 def action_numbers(text):
-    steps = _STEPS.search(text)
+    close_think = text.rfind("</think>")
+    search_pos = (close_think + len("</think>")) if close_think >= 0 else 0
+    steps = _STEPS.search(text, search_pos)
     if steps is None:
         return ()
     try:

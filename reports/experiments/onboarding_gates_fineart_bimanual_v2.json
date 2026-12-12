@@ -1,0 +1,130 @@
+{
+  "spec_path": "/opt/huawei/explorer-env/dataset/ag_data/code/wmLLM/configs/headless/fineart_bimanual_v2.yaml",
+  "mode": "procedural_bimanual",
+  "robot_profile": "fineart_trossen_v1",
+  "controller_mode": "pose_6dof",
+  "physics_profile": "assisted_v1",
+  "all_passed": true,
+  "gates": {
+    "gate1_asset_and_dataset_integrity": {
+      "passed": true,
+      "metrics": {
+        "urdf_sha256": "cc1f4694a58f753ffb379c3d9ccc6008b8377517da4a0bb04f1bcd3d637caa4a",
+        "intrinsics_sha256": "ffe3deb587721093ee66ef9fbdb237e9289ba85209ff8569da85fa36e1dff230",
+        "geometry_lock_channels": 14,
+        "position_unit": "cm",
+        "gripper_range_mm": [
+          0.0,
+          44.0
+        ],
+        "dataset_dir_exists": true,
+        "required_artifacts_present": true,
+        "train_scenes": 800,
+        "val_scenes": 200,
+        "split_overlap_count": 0,
+        "numpy_scalar_leaks": 0,
+        "missing_sampled_images": 0
+      }
+    },
+    "gate2_kinematics_timing_and_invariance": {
+      "passed": true,
+      "metrics": {
+        "max_independent_fk_pos_diff_mm": 0.0,
+        "max_independent_fk_rot_diff_deg": 0.0,
+        "median_ticks_per_waypoint": 140.0,
+        "prefix_invariance_passed": true,
+        "chunking_invariance_passed": true
+      }
+    },
+    "gate3_observation_geometry_and_cameras": {
+      "passed": true,
+      "metrics": {
+        "max_3d_to_2d_reprojection_err_px": 3.4,
+        "cameras": {
+          "cam_high": {
+            "resolution": [
+              640,
+              360
+            ],
+            "pct_white_clip": 0.0,
+            "pct_black_void": 0.0,
+            "object_pixels": 3161,
+            "target_reprojection_err_px": 1.06
+          },
+          "cam_low": {
+            "resolution": [
+              640,
+              360
+            ],
+            "pct_white_clip": 0.0,
+            "pct_black_void": 0.0,
+            "object_pixels": 6707,
+            "target_reprojection_err_px": 2.09
+          },
+          "cam_left_wrist": {
+            "resolution": [
+              640,
+              360
+            ],
+            "pct_white_clip": 0.0,
+            "pct_black_void": 0.0,
+            "object_pixels": 6809,
+            "target_reprojection_err_px": null
+          },
+          "cam_right_wrist": {
+            "resolution": [
+              640,
+              360
+            ],
+            "pct_white_clip": 0.0,
+            "pct_black_void": 0.0,
+            "object_pixels": 1471,
+            "target_reprojection_err_px": 3.4
+          }
+        }
+      }
+    },
+    "gate4_dynamics_causality_and_determinism": {
+      "passed": true,
+      "metrics": {
+        "nominal_6dof_pass": "20/20",
+        "recovery_6dof_pass": "20/20",
+        "counterfactual_attribution_pass": "60/60",
+        "negative_all_wait_rejected": "4/4",
+        "snapshot_determinism_exact": "4/4"
+      }
+    },
+    "gate5_training_and_rl_integration": {
+      "passed": true,
+      "metrics": {
+        "reward_hierarchy": {
+          "grounded_sim_success": 1.0,
+          "ungrounded_sim_success": 0.6,
+          "probe_free_success": 0.6,
+          "all_wait_with_probes": 0.0,
+          "partial_fail_with_probes": 0.1821,
+          "carriage_oob": -0.2,
+          "malformed_probe": -0.25,
+          "ordering_valid": true
+        },
+        "tokenizer_and_num_loss": {
+          "checked": true,
+          "completion_tokens": 1352,
+          "post_think_action_numbers": 87,
+          "digit_target_terms": 229,
+          "sign_target_terms": 87,
+          "within_2048_rl_budget": true,
+          "num_targets_built": true
+        },
+        "training_config_dry_runs": {
+          "configs/training/sft/qwen3_5_9b_fsdp2_bf16_bimanual_free_cot.yaml": true,
+          "configs/training/sft/qwen3_5_9b_fsdp2_bf16_bimanual_sim_cot.yaml": true,
+          "configs/training/rl/bimanual_direct_swift_grpo.yaml": true,
+          "configs/training/rl/bimanual_causal_swift_grpo.yaml": true,
+          "configs/training/rl/bimanual_direct_areal.yaml": true,
+          "configs/training/rl/bimanual_causal_areal.yaml": true
+        }
+      }
+    }
+  }
+}

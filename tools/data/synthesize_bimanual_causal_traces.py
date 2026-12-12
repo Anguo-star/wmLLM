@@ -50,7 +50,7 @@ from wmllm.api import (
     render_causal_response,
 )
 from wmllm.env import create_env
-from wmllm.env.bimanual_code import SCENARIO_NAMES
+from wmllm.env.bimanual_code import ALL_SCENARIO_NAMES, SCENARIO_NAMES
 from wmllm.env.offline_fineart import discover_fineart_robot_prompt
 
 PREDICT_SYSTEM_PROMPT = (
@@ -62,14 +62,23 @@ PREDICT_SYSTEM_PROMPT = (
 )
 
 
-def _save_frames(frames_raw: list[dict[str, Any]], dest_dir: Path, prefix: str) -> list[str]:
+def _save_frames(
+    frames_raw: list[dict[str, Any]],
+    dest_dir: Path,
+    prefix: str,
+    *,
+    base_dir: Path | None = None,
+) -> list[str]:
     dest_dir.mkdir(parents=True, exist_ok=True)
     paths: list[str] = []
     for item in frames_raw:
         cam = str(item["camera"])
         img_path = (dest_dir / f"{prefix}_{cam}.jpg").resolve()
         img_path.write_bytes(base64.b64decode(item["data_b64"]))
-        paths.append(str(img_path))
+        if base_dir is not None:
+            paths.append(img_path.relative_to(base_dir.resolve()).as_posix())
+        else:
+            paths.append(str(img_path))
     return paths
 
 
@@ -165,7 +174,7 @@ def _build_paired_cot_texts(
     state_now: WorldState,
     arms_now: dict[str, ArmState],
     rejected_cf: dict[str, Any] | None,
-    committed_steps: list[tuple[BimanualSkill, WorldState, str]],
+    committed_steps: list[tuple[BimanualSkill, WorldState, str, dict[str, tuple[float, float, float]]]],
     horizon_note: str,
 ) -> tuple[str, str]:
     """Build strictly paired `(free_cot_think, sim_cot_think)` texts for the exact same reasoning process."""
@@ -197,10 +206,10 @@ def _build_paired_cot_texts(
 
     free_lines.append("Validated forward rollout:")
     sim_lines.append("Validated forward rollout:")
-    for idx, (sk, after_ws, out_cat) in enumerate(committed_steps):
+    for idx, (sk, after_ws, out_cat, arms_after_cm) in enumerate(committed_steps):
         obj_summary: dict[str, dict[str, Any]] = {}
         compact_bits: list[str] = []
-        for o in after_ws.objects[:2]:
+        for o in after_ws.objects:
             entry: dict[str, Any] = {"zone": o.zone, "held_by": o.held_by}
             if o.pos_cm is not None:
                 entry["pos_cm"] = list(o.pos_cm)
@@ -221,6 +230,7 @@ def _build_paired_cot_texts(
             pred_outcome=out_cat,
             pred_failure=None,
             pred_objects=obj_summary,
+            pred_arms_cm=dict(arms_after_cm),
             verdict="commit",
             from_step=idx,
         )
@@ -245,9 +255,13 @@ def synthesize_dataset(
     render_width: int = 640,
     render_height: int = 360,
     workers: int = 1,
+    predict_ratio: float = 1.0,
+    relative_image_paths: bool = True,
 ) -> dict[str, Any]:
     if cot_style not in {"sim", "free", "both"}:
         raise ValueError(f"cot_style must be 'sim', 'free', or 'both', got {cot_style!r}")
+    if not (0.0 <= float(predict_ratio) <= 1.0):
+        raise ValueError(f"predict_ratio must be in [0.0, 1.0], got {predict_ratio!r}")
 
     out_dir = out_dir.resolve()
     frames_root = out_dir / "frames"
@@ -271,6 +285,7 @@ def synthesize_dataset(
     free_rows: list[dict[str, Any]] = []
     sim_rows: list[dict[str, Any]] = []
     shared_predict_rows: list[dict[str, Any]] = []
+    all_predict_rows: list[dict[str, Any]] = []
     rlvr_tasks: list[dict[str, Any]] = []
     ws_records: list[dict[str, Any]] = []
     counts: Counter[str] = Counter()
@@ -337,17 +352,24 @@ def synthesize_dataset(
                     )
                 replay_verified_counts["slow_start_plan"] += 1
 
-                # Hard physical replay gate #2: every counterfactual branch must fail in BOTH skill & pure `ee_delta`!
+                # Hard physical replay gate #2: every counterfactual branch must fail in BOTH skill & pure `ee_delta`
+                # AND match its intended causal failure stage (`intended_failure_matched`)!
                 for cf_chk in info["counterfactuals"]:
                     if bool(cf_chk.get("task_success")) or bool(cf_chk.get("ee_delta_task_success")):
                         raise RuntimeError(
                             f"Counterfactual physical gate failed on {scene_id}/{cf_chk['branch_id']}: "
                             f"skill_ok={cf_chk.get('task_success')}, ee_delta_ok={cf_chk.get('ee_delta_task_success')}"
                         )
+                    if "intended_failure_matched" in cf_chk and not bool(cf_chk.get("intended_failure_matched")):
+                        raise RuntimeError(
+                            f"Counterfactual causal attribution mismatch on {scene_id}/{cf_chk['branch_id']}: "
+                            f"expected={cf_chk.get('expected_failure_code')}, got_first={cf_chk.get('first_failure_code')}"
+                        )
                     replay_verified_counts["counterfactual_rejected"] += 1
 
+                frame_base = out_dir if relative_image_paths else None
                 ep_frame_dir = frames_root / scene_id
-                i0_paths = _save_frames(info["frames_0"], ep_frame_dir, "t0") if render_frames else []
+                i0_paths = _save_frames(info["frames_0"], ep_frame_dir, "t0", base_dir=frame_base) if render_frames else []
                 obs0 = _obs_from_saved(i0_paths, info["arms_0"], step_index=0)
                 state_0 = WorldState.from_dict(info["state_0"])
                 instruction = str(info["instruction"])
@@ -359,6 +381,10 @@ def synthesize_dataset(
                         BimanualSkill.from_dict(s["skill"]),
                         WorldState.from_dict(s["after_state"]),
                         str(s["outcome_category"]),
+                        {
+                            ak: (float(av[0]), float(av[1]), float(av[2]))
+                            for ak, av in (s.get("arms_after_cm") or {}).items()
+                        },
                     )
                     for s in nom_steps_raw
                 ]
@@ -468,7 +494,7 @@ def synthesize_dataset(
                         )
                     replay_verified_counts["fast_continuation"] += 1
                     chk_paths = (
-                        _save_frames(chk["frames"], ep_frame_dir, "t_chk")
+                        _save_frames(chk["frames"], ep_frame_dir, "t_chk", base_dir=frame_base)
                         if (render_frames and chk.get("frames"))
                         else []
                     )
@@ -517,7 +543,7 @@ def synthesize_dataset(
                         )
                     replay_verified_counts["slow_perturbation_replan"] += 1
                     it_paths = (
-                        _save_frames(pert["frames"], ep_frame_dir, "t_perturb")
+                        _save_frames(pert["frames"], ep_frame_dir, "t_perturb", base_dir=frame_base)
                         if (render_frames and pert.get("frames"))
                         else []
                     )
@@ -531,6 +557,10 @@ def synthesize_dataset(
                             BimanualSkill.from_dict(rs["skill"]),
                             WorldState.from_dict(rs["after_state"]),
                             str(rs["outcome_category"]),
+                            {
+                                ak: (float(av[0]), float(av[1]), float(av[2]))
+                                for ak, av in (rs.get("arms_after_cm") or {}).items()
+                            },
                         )
                         for rs in pert["recovery_steps"]
                     ]
@@ -642,6 +672,10 @@ def synthesize_dataset(
                         )
                     )
 
+                include_fork_in_sft = (
+                    float(predict_ratio) >= 1.0
+                    or (float(predict_ratio) > 0.0 and random.Random(seed * 7919 + 13).random() < float(predict_ratio))
+                )
                 random.Random(seed * 104729 + 37).shuffle(branches_for_predict)
                 for (
                     b_id,
@@ -664,32 +698,33 @@ def synthesize_dataset(
                         "failure_code": fail_code,
                         "after_state": after_st,
                     }
-                    shared_predict_rows.append(
-                        {
-                            "sample_id": f"{scene_id}_predict_{b_id}",
-                            "scene_id": scene_id,
-                            "fork_group_id": fork_id,
-                            "branch_type": b_type,
-                            "scenario_name": sc_name,
-                            "sample_type": "counterfactual_predict",
-                            "messages": [
-                                {"role": "system", "content": PREDICT_SYSTEM_PROMPT},
-                                {
-                                    "role": "user",
-                                    "content": _with_image_tags(
-                                        json.dumps(pred_query, ensure_ascii=False),
-                                        i0_paths,
-                                    ),
-                                },
-                                {
-                                    "role": "assistant",
-                                    "content": json.dumps(pred_target, ensure_ascii=False, separators=(",", ":")),
-                                },
-                            ],
-                            "images": i0_paths,
-                        }
-                    )
-                    counts["counterfactual_predict"] += 1
+                    pred_row = {
+                        "sample_id": f"{scene_id}_predict_{b_id}",
+                        "scene_id": scene_id,
+                        "fork_group_id": fork_id,
+                        "branch_type": b_type,
+                        "scenario_name": sc_name,
+                        "sample_type": "counterfactual_predict",
+                        "messages": [
+                            {"role": "system", "content": PREDICT_SYSTEM_PROMPT},
+                            {
+                                "role": "user",
+                                "content": _with_image_tags(
+                                    json.dumps(pred_query, ensure_ascii=False),
+                                    i0_paths,
+                                ),
+                            },
+                            {
+                                "role": "assistant",
+                                "content": json.dumps(pred_target, ensure_ascii=False, separators=(",", ":")),
+                            },
+                        ],
+                        "images": i0_paths,
+                    }
+                    all_predict_rows.append(pred_row)
+                    if include_fork_in_sft:
+                        shared_predict_rows.append(pred_row)
+                        counts["counterfactual_predict"] += 1
 
                     ws_records.append(
                         {
@@ -740,8 +775,12 @@ def synthesize_dataset(
     else:
         primary_rows = sim_rows + [r for r in free_rows if r["cot_style"] == "free"] + shared_predict_rows
 
-    for collection in (full_free, full_sim, primary_rows):
+    for collection in (free_rows, sim_rows, full_free, full_sim, primary_rows, all_predict_rows):
         for row in collection:
+            raw_row_txt = json.dumps(row, ensure_ascii=False)
+            assert "np.float" not in raw_row_txt and "numpy" not in raw_row_txt, (
+                f"Numpy scalar representation leaked into {row['sample_id']}"
+            )
             img_tag_count = row["messages"][1]["content"].count("<image>")
             assert img_tag_count == len(row["images"]), (
                 f"<image> count mismatch in {row['sample_id']}: {img_tag_count} vs {len(row['images'])}"
@@ -755,35 +794,34 @@ def synthesize_dataset(
             if row.get("branch_type") == "counterfactual":
                 assert row["sample_type"] == "counterfactual_predict", "Counterfactual action leaked into ACT supervision!"
 
-    (out_dir / "sft_free_cot.jsonl").write_text(
-        "\n".join(json.dumps(r, ensure_ascii=False) for r in full_free) + "\n",
-        encoding="utf-8",
-    )
-    (out_dir / "sft_sim_cot.jsonl").write_text(
-        "\n".join(json.dumps(r, ensure_ascii=False) for r in full_sim) + "\n",
-        encoding="utf-8",
-    )
-    (out_dir / "sft_chat.jsonl").write_text(
-        "\n".join(json.dumps(r, ensure_ascii=False) for r in primary_rows) + "\n",
-        encoding="utf-8",
-    )
-    (out_dir / "rlvr_manifest.jsonl").write_text(
-        "\n".join(json.dumps(t, ensure_ascii=False) for t in rlvr_tasks) + "\n",
-        encoding="utf-8",
-    )
-    (out_dir / "world_state_records.jsonl").write_text(
-        "\n".join(json.dumps(w, ensure_ascii=False) for w in ws_records) + "\n",
-        encoding="utf-8",
-    )
+    def _write_jsonl(target_p: Path, rows_list: list[dict[str, Any]]) -> None:
+        txt = ("\n".join(json.dumps(r, ensure_ascii=False) for r in rows_list) + "\n") if rows_list else ""
+        assert "np.float" not in txt, f"Numpy leak detected while writing {target_p}"
+        target_p.write_text(txt, encoding="utf-8")
+
+    _write_jsonl(out_dir / "sft_action_free_cot.jsonl", free_rows)
+    _write_jsonl(out_dir / "sft_action_sim_cot.jsonl", sim_rows)
+    _write_jsonl(out_dir / "sft_predict.jsonl", all_predict_rows)
+    _write_jsonl(out_dir / "sft_free_cot.jsonl", full_free)
+    _write_jsonl(out_dir / "sft_sim_cot.jsonl", full_sim)
+    _write_jsonl(out_dir / "sft_chat.jsonl", primary_rows)
+    _write_jsonl(out_dir / "rlvr_manifest.jsonl", rlvr_tasks)
+    _write_jsonl(out_dir / "world_state_records.jsonl", ws_records)
+
     summary = {
         "scenarios": list(scenarios),
         "episodes_per_scenario": episodes_per_scenario,
         "seed_offset": seed_offset,
         "position_unit": position_unit,
         "cot_style": cot_style,
+        "predict_ratio": float(predict_ratio),
+        "relative_image_paths": bool(relative_image_paths),
         "system_prompt_path": None if resolved_prompt_path is None else str(resolved_prompt_path),
         "system_prompt_sha256": prompt_sha256,
         "num_scenes": len(rlvr_tasks),
+        "num_sft_action_free_cot_rows": len(free_rows),
+        "num_sft_action_sim_cot_rows": len(sim_rows),
+        "num_sft_predict_rows": len(all_predict_rows),
         "num_sft_free_cot_rows": len(full_free),
         "num_sft_sim_cot_rows": len(full_sim),
         "num_sft_primary_rows": len(primary_rows),
@@ -793,6 +831,7 @@ def synthesize_dataset(
         "physical_replay_verified_counts": dict(replay_verified_counts),
         "physical_replay_gate_passed": True,
         "anti_leakage_verified": True,
+        "zero_numpy_scalar_leak_verified": True,
     }
     (out_dir / "summary.json").write_text(json.dumps(summary, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     return summary
@@ -802,7 +841,7 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--out-dir", type=Path, required=True, help="Output directory for SFT/RLVR JSONL & sparse frames")
     ap.add_argument("--episodes-per-scenario", type=int, default=4)
-    ap.add_argument("--scenarios", default=",".join(SCENARIO_NAMES))
+    ap.add_argument("--scenarios", default=",".join(SCENARIO_NAMES), help="Comma-separated scenarios or 'all'")
     ap.add_argument("--seed-offset", "--seed", dest="seed_offset", type=int, default=100)
     ap.add_argument("--no-perturbation", action="store_true")
     ap.add_argument("--no-render", action="store_true", help="Pure headless synthesis without camera rendering")
@@ -811,10 +850,15 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--robot-prompt-file", type=Path, default=None, help="Optional FineART system_prompt.txt path")
     ap.add_argument("--cot-style", choices=("sim", "free", "both"), default="sim")
     ap.add_argument("--position-unit", choices=("cm", "mm"), default="cm")
+    ap.add_argument("--predict-ratio", type=float, default=1.0, help="Fork-group sampling ratio [0..1] for PREDICT rows in multitask sft_*.jsonl")
+    ap.add_argument("--absolute-image-paths", action="store_true", help="Write absolute image paths instead of portable relative 'frames/...' paths")
     ap.add_argument("--workers", type=int, default=1, help="Number of single-thread RPC workers for parallel synthesis (1..32)")
     args = ap.parse_args(argv)
 
-    sc_tuple = tuple(s.strip() for s in args.scenarios.split(",") if s.strip())
+    if args.scenarios.strip().lower() == "all":
+        sc_tuple = ALL_SCENARIO_NAMES
+    else:
+        sc_tuple = tuple(s.strip() for s in args.scenarios.split(",") if s.strip())
     summary = synthesize_dataset(
         args.out_dir,
         episodes_per_scenario=args.episodes_per_scenario,
@@ -828,6 +872,8 @@ def main(argv: list[str] | None = None) -> int:
         render_width=args.render_width,
         render_height=args.render_height,
         workers=args.workers,
+        predict_ratio=args.predict_ratio,
+        relative_image_paths=not args.absolute_image_paths,
     )
     print(json.dumps(summary, indent=2, ensure_ascii=False))
     return 0

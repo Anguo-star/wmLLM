@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shlex
 import sys
 import traceback
@@ -40,6 +41,11 @@ SETTINGS: set[str] = {
     "RL_BACKEND",
     "RL_CONFIG",
     "TRAIN_CONFIG",
+    "CODE_DIR",
+    "DATA_DIR",
+    "MODELS_DIR",
+    "RUNTIME_DIR",
+    "WM_RUNTIME",
     "MODEL_DIR",
     "SAVE_DIR",
     "AREAL_DIR",
@@ -97,9 +103,35 @@ def resolve_recipe_path(env: dict[str, str], wm_root: Path) -> tuple[str, Path]:
     return backend_name, path
 
 
+_ENV_VAR_RE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
+
+
+def _populate_default_dirs(env: dict[str, str], wm_root: Path) -> dict[str, str]:
+    out = dict(env)
+    ag_root = Path(out.get("WM_AG_DATA") or wm_root.parent.parent).resolve()
+    out.setdefault("WM_ROOT", str(wm_root))
+    out.setdefault("CODE_DIR", str(ag_root / "code"))
+    out.setdefault("DATA_DIR", str(ag_root / "data"))
+    out.setdefault("MODELS_DIR", str(ag_root / "models"))
+    rt_default = str(Path(out.get("WM_RUNTIME") or out.get("RUNTIME_DIR") or (ag_root / "wm_runtime")).resolve())
+    out.setdefault("WM_RUNTIME", rt_default)
+    out.setdefault("RUNTIME_DIR", rt_default)
+    return out
+
+
+def _expand_env_vars(value: Any, env: dict[str, str]) -> Any:
+    if isinstance(value, str):
+        return _ENV_VAR_RE.sub(lambda m: env.get(m.group(1), m.group(0)), value)
+    if isinstance(value, list):
+        return [_expand_env_vars(x, env) for x in value]
+    if isinstance(value, dict):
+        return {k: _expand_env_vars(v, env) for k, v in value.items()}
+    return value
+
+
 def apply_env_overrides_to_recipe(recipe: dict[str, Any], env: dict[str, str]) -> dict[str, Any]:
-    """Apply flat CLI/env overrides cleanly on top of the loaded YAML recipe."""
-    merged = json.loads(json.dumps(recipe))
+    """Expand `${DATA_DIR}` / `${MODELS_DIR}` / `${RUNTIME_DIR}` and apply flat CLI/env overrides."""
+    merged = _expand_env_vars(json.loads(json.dumps(recipe)), env)
     env_sec = merged.setdefault("env", {})
     proto_sec = merged.setdefault("protocol", {})
     ctx_sec = merged.setdefault("context", {})
@@ -144,15 +176,15 @@ def build_job_spec(
         print(*(f"  {name}" for name in sorted(SETTINGS)), sep="\n")
         raise SystemExit(0)
 
-    env = {**base_env, **overrides, "WM_ROOT": str(wm_root)}
+    env = _populate_default_dirs({**base_env, **overrides, "WM_ROOT": str(wm_root)}, wm_root)
     backend_name, recipe_path = resolve_recipe_path(env, wm_root)
     raw_recipe, digest = load_yaml_recipe(recipe_path)
     recipe = apply_env_overrides_to_recipe(raw_recipe, env)
 
-    model_str = env.get("MODEL_DIR") or recipe.get("model_dir")
+    model_str = _expand_env_vars(env.get("MODEL_DIR") or recipe.get("model_dir"), env)
     if not model_str:
         fail("MODEL_DIR is required (pass --MODEL_DIR=... or set model_dir in recipe).", 2)
-    save_str = env.get("SAVE_DIR") or recipe.get("save_dir")
+    save_str = _expand_env_vars(env.get("SAVE_DIR") or recipe.get("save_dir"), env)
     if not save_str:
         runtime_root = Path(env.get("WM_RUNTIME") or (wm_root.parent.parent / "wm_runtime"))
         save_str = str(runtime_root / "outputs" / "rl" / f"{backend_name}_{recipe_path.stem}")

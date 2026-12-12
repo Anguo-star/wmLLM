@@ -1,0 +1,47 @@
+# Production Sim-Anchored Causal RLVR via ms-swift GRPO (Success-First Hierarchy + Grounded `<sim>` Probe Verification).
+# Launch:
+#   bash scripts/train/run_rl.sh --RL_CONFIG=configs/training/rl/bimanual_causal_swift_grpo.yaml
+rl_backend: swift
+production_strict: true
+
+model_dir: ${MODELS_DIR}/Qwen/Qwen3.5-9B
+save_dir: ${RUNTIME_DIR}/outputs/rl/bimanual_causal_swift_grpo
+
+env:
+  backend: bimanual_code
+  verifier: bimanual_causal_trace
+  task_manifest: ${DATA_DIR}/processed/llm_wm/bimanual_causal_v2/train/rlvr_manifest.jsonl
+  valid_task_manifest: ${DATA_DIR}/processed/llm_wm/bimanual_causal_v2/val/rlvr_manifest.jsonl
+
+protocol:
+  id: ee_delta_mm_deg_v3
+  position_unit: cm
+  robot_prompt_file: configs/protocols/action/ee_delta_mm_deg_v3/fineart_trossen/system_prompt.txt
+
+context:
+  think_mode: slow
+  max_turns: 1
+
+reward:
+  mode: progress_delta
+
+swift:
+  reward_funcs:
+    - wmllm_causal_trace
+  torch_dtype: bfloat16
+  tuner_type: lora
+  lora_rank: 32
+  lora_alpha: 64
+  learning_rate: 5.0e-6
+  max_steps: 500
+  per_device_train_batch_size: 1
+  gradient_accumulation_steps: 4
+  num_generations: 8
+  max_completion_length: 2048
+  temperature: 1.0
+  beta: 0.01
+  logging_interval: 5
+  eval_interval: 50
+  save_interval: 100
+  save_total_limit: 3
+  use_vllm: false
