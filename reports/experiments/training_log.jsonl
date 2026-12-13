@@ -10,3 +10,5 @@
 {"date": "2026-12-11", "experiment": "sft_sglang_key_argparse", "note": "修复 SGLang 将前导连字符的临时密钥误读为启动选项，本机 9B 八卡 DP=8 验证两轮评分、休眠和换权。"}
 {"date": "2026-12-12", "experiment": "sft_stream_prefetch", "note": "FineART、HoneyVQA 与验证 loss 共用有序预取，9B 八卡 28 步稳定在 20.34 秒/步，六节点 Honey 32 路重启后第 23–99 步由 90.46 降至 14.24 秒/步。"}
 {"date": "2026-12-12", "experiment": "sft_stream_cold_read", "note": "六节点 v4 仅 Honey 用 32 路，第 200 步评测前后分别为 38.06 和 38.34 秒/步，统一预取后本机八卡同输入从 34.39 降至 20.62 秒/步。"}
+{"date": "2026-12-13", "experiment": "qwen3_5_9b_fsdp2_bf16_fineart_semantic_honey_vqa_num_loss", "step": 3000, "note": "验证 loss 0.8774，放杯子 450 轮动作均可解析但成功 0/10，恢复基座标定后跟踪误差中位数从 17.56 降至 3.03 mm，详见 qwen3_5_9b_versions.md。"}
+{"date": "2026-12-13", "experiment": "qwen3_5_9b_fsdp2_bf16_fineart_closed_loop_honey_vqa_num_loss", "step": 3, "note": "新数据引入微动过滤、坐标平移与仅供上下文的历史示范，本机八卡 9B 完成 3 次验证、保存和 SGLang 换权，含训练前共 4 轮小样本流程验收，闭环增益待测。"}

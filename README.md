@@ -4,6 +4,8 @@
 
 ## 方案与研究报告
 
+- [Qwen3.5-9B 实验迭代与 RoboTwin 对照](reports/experiments/qwen3_5_9b_versions.md)
+
 - **[双窗口并行实操手册：方案 A（直接 RL）× 方案 B（无头仿真与反事实）](reports/parallel_ab_execution_guide.md)**：供两个独立终端窗口并行开展实验的完整行动清单、量纲/Thinking 开关必查暗礁、防冲突文件边界与统一四维PK命令。
 - **[主方案 Roadmap HTML](reports/nanoastra_fineart_semantic_world_model_roadmap.html)** · **[在线预览](https://htmlpreview.github.io/?https://github.com/Anguo-star/wmLLM/blob/main/reports/nanoastra_fineart_semantic_world_model_roadmap.html)**：一条统一顶层契约（弹性 `1..24` 步长链 + `free_cot / <sim>` 双模式思考）、三条正交技术路线（Prompt 直接 RL / 真机状态原语打标 CoT SFT / 无头刚体反事实与因果内化）、四维客观评测与 FineART 真实样本展示。
 - **[训评执一体化执行计划 Markdown](reports/eval_and_sim_execution_plan.md)**：系统职责边界、三维度可插拔后端清单与全阶段验收总表。

@@ -7,7 +7,8 @@ try:
 except ImportError:
     # The FP8 environment uses datasets 4.1 for compatibility with Transformers and Hub.
     NATIVE_JSON_MESSAGES = False
-    MESSAGE_FEATURE = [{"role": Value("string"), "content": Value("string")}]
+    # Swift uses None for its default supervision and False for history-only responses.
+    MESSAGE_FEATURE = [{"role": Value("string"), "content": Value("string"), "loss": Value("bool")}]
 else:
     NATIVE_JSON_MESSAGES = True
     MESSAGE_FEATURE = List(Json())

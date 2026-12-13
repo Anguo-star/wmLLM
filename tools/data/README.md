@@ -80,6 +80,16 @@ PYTHONPATH=.:../nanoAstra OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 \
 
 可用 `--train-rows` 和 `--val-rows` 调整样本量。更改后按新规模检查覆盖率和训练步数，原批次校验值仅适用于默认规模。
 
+### 闭环适配实验
+
+[独立 9B 配方](../../configs/training/sft/qwen3_5_9b_fsdp2_bf16_fineart_closed_loop_honey_vqa_num_loss.yaml) 读取同级 `fineart_closed_loop`。重建时沿用上面的计划，在构造命令中加 `--closed-loop`，输出改为全新目录。此版本保留原训练和验证轨迹划分，调整三处。
+
+- 过滤非关键的小幅平移与旋转，保留夹爪变化附近的动作和末端目标。逐帧复核超差或产生全等待步时回退到原编码。
+- 部分样本同步平移基座和双手坐标，保持相对动作不变。
+- 在轨迹足够长时抽取结束于当前帧的上一轮示范。历史回答标注 `loss: false`，只附当前图像、监督本轮回答。反馈由成功示范重建，不包含执行失败后的恢复示范。
+
+共享数据的逐任务数量见 `audit/records.json`。在发布目录内用 `sha256sum -c audit/SHA256SUMS` 复核文件。对比不同标签版本时，使用固定输入和闭环指标。
+
 ## FineART 数据处理管线
 
 日常从仓库根目录运行 [`scripts/data/build_fineart_fast_batch.sh`](../../scripts/data/build_fineart_fast_batch.sh)。同一个入口提供分组、按组处理、续跑、长度汇总和固定窗口对照。批处理按 Parquet 生成 FAST 样本，100 个固定窗口用于早期对照。方案和真实示例见[统一方案](../../reports/nanoastra_fineart_semantic_world_model_roadmap.html#data-plan)。

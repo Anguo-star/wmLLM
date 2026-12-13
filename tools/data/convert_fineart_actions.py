@@ -244,6 +244,8 @@ def encode_segments(
     knots: list[int],
     carriage_mm: dict | None = None,
     profile=DEFAULT_PROFILE,
+    *,
+    pose_filter=None,
 ) -> dict:
     """Encode chosen knots and measure source-time interpolation error per arm."""
     arrays = {arm: np.asarray(poses[arm], dtype=float) for arm in ARMS}
@@ -303,6 +305,9 @@ def encode_segments(
         for arm in ARMS:
             current, target = decoded[arm], arrays[arm][end]
             commands = pose_commands(current, target, profile)
+            if pose_filter is not None:
+                # Decode only what was sent so the next target includes any omitted motion.
+                commands = pose_filter(arm, end, commands)
             carriage_start = decoded_carriages[arm]
             carriage_target = quantize(float(carriages[arm][end]), grip_encoding)
             grip = format_command(

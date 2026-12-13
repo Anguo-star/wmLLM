@@ -34,6 +34,34 @@ from wmllm.env import (
 from wmllm.eval.sim_closed_loop import evaluate_sim_closed_loop, main as sim_eval_main
 
 
+def test_calibrated_robotwin_isolates_temp_and_checks_completion(tmp_path, monkeypatch):
+    wrapper = Path(__file__).resolve().parents[1] / "scripts/eval/run_robotwin_calibrated.py"
+    monkeypatch.setenv("NANOASTRA_ROOT", str(tmp_path))
+    script = tmp_path / "scripts/eval_robotwin.py"
+    script.parent.mkdir()
+    script.write_text("""
+from pathlib import Path
+import sys, tempfile
+assert sys.argv[-2:] == ["--mode", "paused"]
+print(tempfile.gettempdir())
+""")
+    output = tmp_path / "results"
+    cmd = [sys.executable, str(wrapper), "--output", str(output),
+           "--start_episode", "7", "--episodes", "1", "--mode", "paused"]
+    missing = subprocess.run(cmd, capture_output=True, text=True)
+    assert missing.returncode and "episode_007" in missing.stderr
+    scratch = Path(missing.stdout.strip())
+    assert "aloha-agilex" in scratch.name and not scratch.exists()
+    script.write_text(script.read_text() + """
+result = Path(sys.argv[2]) / "episode_007/result.json"
+result.parent.mkdir(parents=True)
+result.write_text('{"success":false}')
+""")
+    subprocess.run(cmd, check=True)
+    repeated = subprocess.run(cmd, capture_output=True, text=True)
+    assert repeated.returncode and "new output directory" in repeated.stderr
+
+
 def test_env_guard_bounds_nan_clamp_exception_and_intervention() -> None:
     proto = FineARTEeDeltaProtocol(position_unit="cm")
     raw_env = MockEnvBackend()

@@ -172,6 +172,29 @@ def test_swift_sample_limit_applies_across_all_shards(tmp_path, monkeypatch, rec
     assert len(dataset_bridge.WmSwiftDatasetLoader(num_proc=1).load(None, meta)) == 2
 
 
+def chat_messages(row):
+    # Arrow structs fill omitted fields with null. Native JSON leaves them absent.
+    return [{k: v for k, v in message.items() if v is not None} for message in row["messages"]]
+
+
+@pytest.mark.parametrize("streaming", [True, False])
+def test_chat_files_preserve_history_loss_mask(tmp_path, streaming):
+    pytest.importorskip("datasets")
+    from wmllm.dataset import DatasetSpec
+    from wmllm.dataset.materialize import materialize
+
+    messages = [
+        {"role": "user", "content": "Previous state"},
+        {"role": "assistant", "content": "Previous action", "loss": False},
+        {"role": "user", "content": "Current state"},
+        {"role": "assistant", "content": "Next action"},
+    ]
+    path = tmp_path / "history.jsonl"
+    path.write_text(json.dumps({"messages": messages}) + "\n")
+    dataset = materialize(DatasetSpec(name="chat_files", path=str(path)), streaming=streaming)
+    assert chat_messages(next(iter(dataset))) == messages
+
+
 def test_swift_bridge_blends_fineart_honey_and_multiple_chat_files(tmp_path, monkeypatch, records):
     datasets = pytest.importorskip("datasets")
     arrow = pytest.importorskip("pyarrow")
@@ -261,9 +284,9 @@ def test_swift_bridge_blends_fineart_honey_and_multiple_chat_files(tmp_path, mon
     assert len(dataset) == 4
     assert dataset[0]["images"][0] == {"path": records[0]["images"][0], "bytes": None}
     assert dataset[1]["images"] == [{"bytes": b"image", "path": None}]
-    assert dataset[1]["messages"][-1] == {"role": "assistant", "content": "Blue."}
+    assert chat_messages(dataset[1])[-1] == {"role": "assistant", "content": "Blue."}
     assert not dataset[2].get("images")
-    assert dataset[3]["messages"][-1] == {"role": "assistant", "content": "Bye."}
+    assert chat_messages(dataset[3])[-1] == {"role": "assistant", "content": "Bye."}
 
 
 def test_fineart_relocated_directory_resolves_without_path_map(tmp_path, records):
@@ -565,7 +588,7 @@ def test_stream_prefetch_keeps_input_order_images_and_resume(tmp_path):
         assert spec.read_workers == 4
         dataset = materialize(spec, streaming=True)
         full = list(dataset)
-        assert [row["messages"] for row in full] == [row["messages"] for row in rows]
+        assert [chat_messages(row) for row in full] == [row["messages"] for row in rows]
         assert all(row["images"] == [{"bytes": image.read_bytes(), "path": str(image)}] for row in full)
         prefix = iter(dataset)
         for _ in range(3):

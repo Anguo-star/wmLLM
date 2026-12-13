@@ -16,7 +16,7 @@ import pyarrow.parquet as pq
 from build_fineart_event_manifest import fk_trajectory, geometry, init_worker, joint_carriages
 from build_fineart_pilot import active_subtask
 from convert_fineart_actions import CAMERAS as SOURCES
-from fineart_semantic import CAMERAS, TRAVEL_MM, candidates, chat, commands
+from fineart_semantic import CAMERAS, HORIZON, TRAVEL_MM, candidates, chat, commands
 from robot_profile import DEFAULT_PROFILE_PATH
 from wmllm.dataset.fineart_sampling import stratified_order
 
@@ -36,7 +36,7 @@ def image_frames(path):
     return frames
 
 
-def windows(table, episode, frames, quota, assets):
+def windows(table, episode, frames, quota, assets, closed_loop=False):
     fk, mapping, _ = geometry(assets, DEFAULT_PROFILE_PATH)
     times = table["timestamp"].to_numpy()
     timeline = table["language_persistent"][0].as_py()
@@ -57,27 +57,42 @@ def windows(table, episode, frames, quota, assets):
     # FineART action[t] equals state[t+1]. Compute FK once per recorded frame.
     poses = fk_trajectory(states, fk, mapping)
     grip = joint_carriages(states, mapping)
-    rng = np.random.default_rng([42, episode])
-    used = None
-    for block, start, stop in candidates(starts, boundaries, poses, grip, quota, rng):
-        if block == used:
-            continue
+
+    def encode(start, stop):
         span = slice(start, stop + 1)
         path = {a: x[span] for a, x in poses.items()}
         opening = {a: x[span] for a, x in grip.items()}
         if any(x.min() < 0 or x.max() > TRAVEL_MM for x in opening.values()):
-            continue
-        result = commands(path, opening)
+            return None
+        result = commands(path, opening, sparse=closed_loop)
         if result is None:
-            continue
+            return None
         progress = active_subtask(timeline, times[start])["content"].strip()
-        if not progress:
+        if progress:
+            knots, steps, errors = result
+            return (path, opening, progress, steps), knots, errors
+
+    rng = np.random.default_rng([42, episode])
+    history = np.random.default_rng([42, episode, 1])
+    used = None
+    for block, start, stop in candidates(starts, boundaries, poses, grip, quota, rng):
+        if block == used:
+            continue
+        current = encode(start, stop)
+        if current is None:
             continue
         used = block
-        yield start, path, opening, progress, result
+        previous = None
+        if closed_loop and start > boundaries[0] and history.random() < 0.5:
+            # Use only frames up to the observation, within one annotated subtask.
+            boundary = boundaries[np.searchsorted(boundaries, start) - 1]
+            first = max(int(boundary), start - HORIZON)
+            if start - first >= 6 and (prior := encode(first, start)):
+                previous = (first, prior[0])
+        yield start, current, previous
 
 
-def build_file(job, *, assets, work, recovered):
+def build_file(job, *, assets, work, recovered, closed_loop=False):
     source, fast, folder, plan = job
     dest = work / (source.stem + ".tsv")
     frames = image_frames(fast)
@@ -96,14 +111,19 @@ def build_file(job, *, assets, work, recovered):
             images = frames[ep] if ep in frames else recovered[ep]
             base = folder if ep in frames else "recovered-episodes"
             rng = np.random.default_rng([ep, 42])
-            for start, path, opening, progress, (knots, steps, errors) in windows(table, ep, images, quota, assets):
+            origins = np.random.default_rng([ep, 42, 1])
+            for start, (current, knots, errors), previous in windows(table, ep, images, quota, assets, closed_loop):
                 keep = [i for i in (0, 1) if validation or rng.random() >= 0.5] + [2, 3]
                 names = tuple(CAMERAS[i] for i in keep)
                 prefix = f"../../fineart_file_groups_7/{base}/images/ep{ep:05d}/f{start:06d}"
                 paths = [f"{prefix}_{SOURCES[i]}.jpg" for i in keep]
-                row = dict(messages=chat(task, path, opening, progress, steps, names), images=paths)
+                shifted = closed_loop and origins.random() < 0.5
+                messages = chat(task, *current, names, previous=previous and previous[1], shifted=shifted)
+                row = dict(messages=messages, images=paths)
                 audit = dict(episode=ep, frame=start, task=task, knots=knots, camera_names=names,
                              paths=paths, errors=errors, validation=validation)
+                if closed_loop:
+                    audit.update(previous_frame=previous and previous[0], shifted=shifted)
                 out.write(compact(audit) + "\t" + compact(row) + "\n")
                 count += 1
     if seen != set(plan):
@@ -184,7 +204,8 @@ def generate(args):
         source = args.data / "lerobot/FineART/data/chunk-000" / f"{stem}.parquet"
         jobs.append((source, fast, folder, episodes))
     with TemporaryDirectory(prefix="fineart-") as tmp:
-        process = partial(build_file, work=Path(tmp), assets=args.assets, recovered=recovered)
+        process = partial(build_file, work=Path(tmp), assets=args.assets, recovered=recovered,
+                          closed_loop=args.closed_loop)
         with ProcessPoolExecutor(args.workers, initializer=init_worker) as pool:
             for stem, count in pool.map(process, jobs):
                 print(stem, count, flush=True)
@@ -196,6 +217,7 @@ if __name__ == "__main__":
     for key in ("data", "assets", "output", "plan"):
         p.add_argument("--" + key, type=Path, required=True)
     p.add_argument("--workers", type=int, default=8)
+    p.add_argument("--closed-loop", action="store_true", help="Use sparse actions, prior demonstrations and shifted origins")
     p.add_argument("--train-rows", type=int, default=600000)
     p.add_argument("--val-rows", type=int, default=1920)
     generate(p.parse_args())

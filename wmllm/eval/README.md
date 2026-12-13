@@ -1,5 +1,21 @@
 # `wmllm/eval/` · 客观定量评测模块
 
+## RoboTwin 的 ALOHA 标定对照
+
+nanoAstra `5a99fb7` 为腕部相机临时复制机器人配置。当前 RoboTwin 规划器按配置路径中的 `aloha-agilex` 选择基座偏航标定。下面的[入口](../../scripts/eval/run_robotwin_calibrated.py)仅给子进程指定带此名称的临时目录，调用原评测脚本并检查各局结果。仅用于此组合下的 ALOHA 诊断。
+
+在仓库根目录运行，`NANOASTRA_ROOT` 默认指向同级 nanoAstra。将 `API_BASE` 和 `MODEL` 设为已启动的推理服务地址和模型名。
+
+```bash
+"$WM_RUNTIME/envs/robotwin/bin/sim_python.sh" scripts/eval/run_robotwin_calibrated.py \
+  --task place_empty_cup --mode paused --episodes 10 --no_video \
+  --api_base "$API_BASE" --model "$MODEL" --output "$RUN_DIR/calibrated"
+```
+
+每次使用新输出目录。复现原版时将脚本换成 `../nanoAstra/scripts/eval_robotwin.py`，另存到 `$RUN_DIR/native`，保持原生和标定结果分列。
+
+## 评测模块
+
 一句话定位：**`wmLLM` 的纯客观物理与闭环能力标尺**——输入渲染与 SFT/RL 100% 同源，但**只汇报零主观权重的业界通用物理误差与真实闭环成功率**（零 PyTorch 依赖；RL 训练打分请用 [`wmllm/reward/`](../reward/README.md)）。
 
 ```text

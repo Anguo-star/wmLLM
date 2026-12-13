@@ -45,12 +45,48 @@ def keyframes(poses, grip):
     return split(0, len(paths[0]) - 1)
 
 
-def commands(poses, grip):
+def _sparse_filter(knots, grip, openings):
+    """Preserve both ends of gripper transitions and the final pose."""
+    protected = set()
+    for arm, g in grip.items():
+        start = 0
+        for i, end in enumerate(knots):
+            if openings[arm][i] != openings[arm][i + 1] or np.ptp(g[start:end + 1]) >= 0.5:
+                protected.update(((arm, start), (arm, end)))
+            start = end
+
+    def keep(arm, end, items):
+        if end == knots[-1] or (arm, end) in protected:
+            return items
+        # The underlying codec uses millimetres and degrees.
+        return [c for c in items if c != "wait" and
+                abs(float(c.split()[-1])) >= (2.0 if c.startswith("move ") else 1.0)] or ["wait"]
+
+    return keep
+
+
+def commands(poses, grip, *, sparse=False):
     """Check interpolation against every source frame before encoding absolute openings."""
     knots = keyframes(poses, grip)
     if len(knots) > MAX_STEPS:
         return None
-    encoded = encode_segments(poses, knots, grip)
+    openings = {a: [float(grip[a][0])] for a in ARMS}
+    for arm, values in openings.items():
+        for end in knots:
+            opening = grip[arm][end]
+            last = values[-1]
+            if abs(opening - last) >= 0.5:
+                last = round(float(opening) / TRAVEL_MM, 3) * TRAVEL_MM
+            values.append(last)
+    if sparse:
+        result = _encode(poses, grip, knots, openings, _sparse_filter(knots, grip, openings))
+        if result is not None:
+            return result
+    return _encode(poses, grip, knots, openings)
+
+
+def _encode(poses, grip, knots, openings, pose_filter=None):
+    encoded = encode_segments(poses, knots, grip, pose_filter=pose_filter)
     errors = encoded["errors_by_arm"].values()
     limits = {"position_mm": 6.2, "rotation_deg": 3.2, "carriage_mm": 0.82}
     worst = {k: max(e["max_" + k] for e in errors) for k in limits}
@@ -62,8 +98,7 @@ def commands(poses, grip):
     still = {a for a, x in poses.items()
              if np.linalg.norm(x[:, :3, 3] - x[0, :3, 3], axis=1).max() < 0.0015
              and np.linalg.norm(x[:, :3, :3] - x[0, :3, :3], axis=(1, 2)).max() < 0.02}
-    openings = {a: [float(grip[a][0])] for a in ARMS}
-    for end, step in zip(knots, steps):
+    for i, step in enumerate(steps, start=1):
         for arm, items in step.items():
             out = []
             for item in (() if arm in still else items):
@@ -76,13 +111,8 @@ def commands(poses, grip):
                     if abs(float(item.split()[-1])) > 90:
                         return None
                     out.append(item)
-            opening = grip[arm][end]
-            last = openings[arm][-1]
-            if abs(opening - last) >= 0.5:
-                value = round(float(opening) / TRAVEL_MM, 3)
-                out.append(f"gripper {value:.3f}")
-                last = value * TRAVEL_MM
-            openings[arm].append(last)
+            if openings[arm][i] != openings[arm][i - 1]:
+                out.append(f"gripper {openings[arm][i] / TRAVEL_MM:.3f}")
             step[arm] = out or ["wait"]
     if any(all(cmd == ["wait"] for cmd in step.values()) for step in steps):
         return None
@@ -129,29 +159,60 @@ def candidates(frames, boundaries, poses, grip, quota, rng):
             yield i, int(frames[j]), int(stops[j])
 
 
-@lru_cache(maxsize=4)
-def prompt(names):
+# A second world origin, in cm. This is a translation, so all relative actions stay unchanged.
+WORLD_OFFSET = (50, -45.75, 75)
+
+
+@lru_cache(maxsize=8)
+def prompt(names, shifted=False):
     from nanoastra.prompt import system_prompt
 
     captions = {"overview": "high external camera", "low_camera": "low external camera",
                 "left_camera": "left wrist camera", "right_camera": "right wrist camera"}
-    return system_prompt(PROFILE, "The two arms face each other across a table.",
+    profile = PROFILE
+    if shifted:
+        x, y, z = WORLD_OFFSET
+        frame = (f"Use fixed right-handed world axes in cm. The right arm base is at ({x}, {y}, {z}) "
+                 f"facing +y and the left at ({x}, {y + 91.5}, {z}) facing -y. +z is up.")
+        profile = dict(PROFILE, frame=frame)
+    return system_prompt(profile, "The two arms face each other across a table.",
                          [f"{name}: {captions[name]}" for name in names])
 
 
-def chat(task, poses, grip, progress, steps, names):
-    from nanoastra.prompt import turn_text
-
+def state_at_start(poses, grip, shifted):
     # The official ee_gripper_link already lies between the fingertips.
-    state = {
-        arm: dict(position_cm=x[0, :3, 3] * 100, approach=x[0, :3, 0], finger_axis=x[0, :3, 1],
+    return {
+        arm: dict(position_cm=x[0, :3, 3] * 100 + (WORLD_OFFSET if shifted else 0),
+                  approach=x[0, :3, 0], finger_axis=x[0, :3, 1],
                   gripper_measured=grip[arm][0] / TRAVEL_MM, gripper_commanded=None)
         for arm, x in poses.items()
     }
-    user = turn_text(1, task, state, [], list(names))
-    return [
-        {"role": "system", "content": prompt(names)},
-        {"role": "user", "content": "<image>" * len(names) + user},
-        {"role": "assistant", "content": json.dumps({"progress": progress, "steps": steps},
-                                                    ensure_ascii=False, separators=(",", ":"))},
-    ]
+
+
+def reply(progress, steps):
+    return json.dumps({"progress": progress, "steps": steps}, ensure_ascii=False, separators=(",", ":"))
+
+
+def chat(task, poses, grip, progress, steps, names, *, previous=None, shifted=False):
+    from nanoastra.prompt import turn_core, turn_text
+    from nanoastra.steps import parse_steps
+
+    messages = [{"role": "system", "content": prompt(names, shifted)}]
+    state = state_at_start(poses, grip, shifted)
+    results = []
+    if previous:
+        # A measured demonstration ending at the current observation. Reconstruct
+        # successful step feedback, without supervising the previous answer.
+        prev_poses, prev_grip, prev_progress, prev_steps = previous
+        before = state_at_start(prev_poses, prev_grip, shifted)
+        messages.append({"role": "user", "content": turn_core(1, task, before, [])})
+        messages.append({"role": "assistant", "content": reply(prev_progress, prev_steps), "loss": False})
+        for i, step in enumerate(parse_steps({"steps": prev_steps}), 1):
+            for arm in step.arms:
+                results.append({"command": f"step {i}: {arm.text()}", "ok": True})
+                if arm.gripper is not None:
+                    state[arm.arm]["gripper_commanded"] = arm.gripper
+    user = turn_text(2 if previous else 1, task, state, results, list(names))
+    messages.append({"role": "user", "content": "<image>" * len(names) + user})
+    messages.append({"role": "assistant", "content": reply(progress, steps)})
+    return messages
