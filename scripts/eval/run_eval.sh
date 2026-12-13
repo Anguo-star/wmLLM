@@ -66,6 +66,12 @@ cleanup() {
     local rc=$?
     trap - EXIT INT TERM HUP
     set +e
+    stop_server
+    exit "$rc"
+}
+
+stop_server() {
+    local i
     if [[ -n "$SERVER_PID" ]] && kill -0 -- "-$SERVER_PID" 2>/dev/null; then
         log "Shutting down temporary inference server (PID=$SERVER_PID)..."
         # Give the server time to release its engine workers before training restores CUDA state.
@@ -77,7 +83,7 @@ cleanup() {
         kill -KILL -- "-$SERVER_PID" 2>/dev/null
     fi
     if [[ -n "$SERVER_PID" ]]; then wait "$SERVER_PID" 2>/dev/null; fi
-    exit "$rc"
+    SERVER_PID=""
 }
 
 select_idle_gpus() {
@@ -280,15 +286,23 @@ main() {
     trap 'exit 143' TERM
     trap 'exit 129' HUP
 
-    log "Starting temporary $backend on GPU(s)=$resolved_gpus port=$port model=$model_dir (log: $server_log)"
-    (umask 077; exec setsid env CUDA_VISIBLE_DEVICES="$resolved_gpus" no_proxy=127.0.0.1,localhost \
-        "$WM_VENV/bin/python" "${server_args[@]}" >"$server_log" 2>&1) &
-    SERVER_PID=$!
-
-    local elapsed=0
-    local ready=0
+    local elapsed=0 ready=0 retried=0
     while (( elapsed < startup_timeout )); do
+        if [[ -z "$SERVER_PID" ]]; then
+            log "Starting temporary $backend on GPU(s)=$resolved_gpus port=$port model=$model_dir (log: $server_log)"
+            (umask 077; exec setsid env CUDA_VISIBLE_DEVICES="$resolved_gpus" no_proxy=127.0.0.1,localhost \
+                "$WM_VENV/bin/python" "${server_args[@]}" >"$server_log" 2>&1) &
+            SERVER_PID=$!
+        fi
         if ! kill -0 "$SERVER_PID" 2>/dev/null; then
+            # SGLang releases its internal DP ports before the schedulers bind them.
+            if [[ $backend == sglang && $retried == 0 ]] && grep -q 'DistNetworkError: .*EADDRINUSE' "$server_log"; then
+                log "SGLang distributed port conflict. Retrying once within the startup timeout."
+                stop_server || true
+                mv -- "$server_log" "$server_log.first"
+                retried=1
+                continue
+            fi
             log "$backend exited prematurely. Last 50 log lines:"
             tail -n 50 "$server_log" >&2 || true
             fail "$backend server startup failed"
@@ -317,4 +331,5 @@ main() {
     "${score_env[@]}" "$eval_python" "${eval_args[@]}"
 }
 
-main "$@"
+# Parse exit with main so Bash cannot read a changed script tail after scoring.
+main "$@"; exit "$?"

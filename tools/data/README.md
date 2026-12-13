@@ -60,6 +60,26 @@ python wm_data.py plan --config datasets.lock.json --all-datasets --out wm_audit
 
 `all` 选择全部指定范围，`fixed` 选择配置列出的文件，`filtered` 选择全部匹配完整文件，`budget` 在上限内确定性选择完整分片，`inventory` 只登记完整范围。预算含必要标注，不是实际容量。归档选择只是下载粒度；训练时仍要按成员、split、时间段和任务过滤。
 
+## FineART Semantic 短程训练
+
+[9B 训练配置](../../configs/training/sft/qwen3_5_9b_fsdp2_bf16_fineart_semantic_honey_vqa_num_loss.yaml) 直接读 `processed/llm_wm/fineart_semantic`。默认 60 万条训练窗口和 1,920 条固定验证，任务分布见数据目录下的 `数据统计.md`。视角丢弃和分层排序已离线完成，训练保留文件顺序。图像相对路径依赖同级 `fineart_file_groups_7`。
+
+[构造入口](build_fineart_semantic.py) 按 `audit/plan.json` 中锁定的任务、验证标记和原始分片读取轨迹，复用 FAST 可用图像帧索引。[窗口和动作编码](fineart_semantic.py) 从双臂实际运动中选关键点，使用 nanoAstra 的提示和回复格式。平移为厘米，夹爪为归一化绝对开度。旧 FAST 的协议和文件保持不变。
+
+在仓库根目录重建到新目录时，使用同一版本的 FineART 原始 Parquet、图像目录、几何资源和兄弟仓库 nanoAstra（本批使用 `5a99fb7`）。训练本身不需要导入 nanoAstra。
+
+```bash
+pool="$DATA_DIR/processed/llm_wm"
+PYTHONPATH=.:../nanoAstra OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 \
+  "$WM_RUNTIME/envs/geometry-py311/bin/python" tools/data/build_fineart_semantic.py \
+  --data "$DATA_DIR" --assets "$WM_RUNTIME/assets/fineart_geometry_20261130" \
+  --plan "$pool/fineart_semantic/audit/plan.json" \
+  --output "$pool/fineart_semantic_rebuild" --workers 32
+(cd "$pool/fineart_semantic_rebuild" && sha256sum -c ../fineart_semantic/audit/SHA256SUMS)
+```
+
+可用 `--train-rows` 和 `--val-rows` 调整样本量。更改后按新规模检查覆盖率和训练步数，原批次校验值仅适用于默认规模。
+
 ## FineART 数据处理管线
 
 日常从仓库根目录运行 [`scripts/data/build_fineart_fast_batch.sh`](../../scripts/data/build_fineart_fast_batch.sh)。同一个入口提供分组、按组处理、续跑、长度汇总和固定窗口对照。批处理按 Parquet 生成 FAST 样本，100 个固定窗口用于早期对照。方案和真实示例见[统一方案](../../reports/nanoastra_fineart_semantic_world_model_roadmap.html#data-plan)。

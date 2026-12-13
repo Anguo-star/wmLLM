@@ -49,7 +49,7 @@ def _configure_stream_prefetch():
 
 
 class _CoveragePreprocessor(EncodePreprocessor):
-    """Strict FineART encoding while retaining Swift's overlength skip for Honey dialogues."""
+    """Skip overlength Honey dialogues while encoding all other sources strictly."""
 
     def preprocess(self, row):
         from swift.template import MaxLengthError
@@ -99,7 +99,7 @@ def register_swift_dataset_specs(specs: list[DatasetSpec]) -> list[str]:
             exist_ok=True,
         )
         registered_ids.append(swift_id)
-    if any(s.name == "fineart_fast" and s.options.get("task_stratified") for s in specs):
+    if any(s.name == "honey_vqa" for s in specs):
         from swift.pipelines.train import sft
 
         sft.EncodePreprocessor = _CoveragePreprocessor

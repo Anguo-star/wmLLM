@@ -7,7 +7,7 @@ from functools import lru_cache
 
 
 _STEPS = re.compile(r'"steps"\s*:\s*(?=\[)')
-_ACTION_NUMBER = re.compile(r'"(?:move [xyz]|rotate (?:roll|pitch|yaw)|grip) ([+-]?\d+(?:\.\d+)?)"')
+_ACTION_NUMBER = re.compile(r'"(?:move [xyz]|rotate (?:roll|pitch|yaw)|grip(?:per)?) ([+-]?\d+(?:\.\d+)?)"')
 
 
 def action_numbers(text):

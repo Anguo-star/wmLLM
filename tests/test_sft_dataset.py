@@ -386,6 +386,23 @@ def test_global_shuffle_preserves_population_and_camera_alignment(tmp_path, monk
         FineARTFastSource(tmp_path, split="test", external_view_dropout=0.5)
 
 
+def test_image_paths_defer_symlink_traversal_until_read(tmp_path):
+    from wmllm.dataset.honey_vqa import _resolve_images
+
+    base = tmp_path / "train"
+    base.mkdir()
+    folder = tmp_path / "images"
+    (folder / "nested").mkdir(parents=True)
+    (base / "link").symlink_to(folder / "nested", target_is_directory=True)
+    image = folder / "camera.jpg"
+    image.write_bytes(b"camera")
+    relative = "link/../camera.jpg"
+    paths = [relative, {"path": relative}, str(image), {"path": str(image)}]
+    rows = _resolve_images(paths, base)
+    assert [row["path"] for row in rows] == [str(base / relative)] * 2 + [str(image)] * 2
+    assert all(Path(row["path"]).read_bytes() == b"camera" for row in rows)
+
+
 def test_honey_global_shuffle_visits_each_dialogue(tmp_path, monkeypatch):
     import pyarrow as pa
     import pyarrow.parquet as pq
@@ -473,17 +490,32 @@ def test_fixed_validation_is_separate_from_indexed_test_split(tmp_path, records)
     assert json.loads(rows[0]["messages"][-1]["content"])["progress"] == "Grasp the can"
 
 
-def test_stratified_encoding_only_skips_overlength_honey(monkeypatch):
+def test_strict_encoding_only_skips_overlength_honey(monkeypatch):
     pytest.importorskip("swift")
+    from swift.pipelines.train import sft
     from swift.template import MaxLengthError
+    from wmllm.dataset import DatasetSpec
     from wmllm.trainer.backends.swift import dataset_bridge
 
+    monkeypatch.setattr(dataset_bridge, "_REGISTERED_SPECS", {})
+    monkeypatch.setattr(dataset_bridge, "register_dataset", lambda *a, **kw: None)
+    monkeypatch.setattr(sft, "EncodePreprocessor", None)
+    task, vqa = dataset_bridge.register_swift_dataset_specs([
+        DatasetSpec(name="chat_files", path="train"),
+        DatasetSpec(name="honey_vqa", path="vqa"),
+    ])
+
     def encode(row, **_):
+        if row.get("broken"):
+            raise ValueError("invalid sample")
         raise MaxLengthError("too many tokens")
 
-    encoder = dataset_bridge._CoveragePreprocessor(SimpleNamespace(encode=encode))
-    monkeypatch.setitem(dataset_bridge._REGISTERED_SPECS, "vqa", SimpleNamespace(name="honey_vqa"))
-    assert encoder.preprocess({"dataset": "vqa"}) is None
+    encoder = sft.EncodePreprocessor(SimpleNamespace(encode=encode))
+    assert encoder.preprocess({"dataset": vqa}) is None
+    with pytest.raises(ValueError, match="invalid sample"):
+        encoder.preprocess({"dataset": vqa, "broken": True})
+    with pytest.raises(MaxLengthError):
+        encoder.preprocess({"dataset": task})
     with pytest.raises(MaxLengthError):
         encoder.preprocess({"dataset": "fineart_fast_train"})
     with pytest.raises(MaxLengthError):

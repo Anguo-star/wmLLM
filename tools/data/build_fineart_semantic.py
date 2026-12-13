@@ -1,0 +1,201 @@
+"""Build one deterministic, episode-isolated FineART semantic SFT subset."""
+
+import argparse
+import json
+import re
+import shutil
+from collections import Counter, defaultdict
+from concurrent.futures import ProcessPoolExecutor
+from functools import partial
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+import numpy as np
+import pyarrow.parquet as pq
+
+from build_fineart_event_manifest import fk_trajectory, geometry, init_worker, joint_carriages
+from build_fineart_pilot import active_subtask
+from convert_fineart_actions import CAMERAS as SOURCES
+from fineart_semantic import CAMERAS, TRAVEL_MM, candidates, chat, commands
+from robot_profile import DEFAULT_PROFILE_PATH
+from wmllm.dataset.fineart_sampling import stratified_order
+
+FRAME = re.compile(rb"images/ep(\d+)/f(\d+)_cam_high\.jpg")
+
+
+def compact(record):
+    return json.dumps(record, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+
+
+def image_frames(path):
+    frames = defaultdict(list)
+    with path.open("rb") as f:
+        for line in f:
+            ep, frame = FRAME.search(line).groups()
+            frames[int(ep)].append(int(frame))
+    return frames
+
+
+def windows(table, episode, frames, quota, assets):
+    fk, mapping, _ = geometry(assets, DEFAULT_PROFILE_PATH)
+    times = table["timestamp"].to_numpy()
+    timeline = table["language_persistent"][0].as_py()
+    ticks = sorted({v["timestamp"] for v in timeline if v.get("style") == "subtask" and v.get("content")})
+    if not ticks:
+        return
+    boundaries = np.r_[np.searchsorted(times, ticks), len(times) - 1]
+    starts = np.asarray(sorted(set(frames)))
+    starts = starts[(starts >= boundaries[0]) & (starts < len(times) - 1)]
+    if not len(starts):
+        return
+    states, actions = [table[k].combine_chunks().values.to_numpy().reshape(-1, 14)
+                       for k in ("observation.state", "action")]
+    if not (np.all(table["episode_index"].to_numpy() == episode)
+            and np.array_equal(table["frame_index"].to_numpy(), np.arange(len(times)))
+            and np.array_equal(states[1:], actions[:-1])):
+        raise ValueError(f"Source frame mismatch in episode {episode}")
+    # FineART action[t] equals state[t+1]. Compute FK once per recorded frame.
+    poses = fk_trajectory(states, fk, mapping)
+    grip = joint_carriages(states, mapping)
+    rng = np.random.default_rng([42, episode])
+    used = None
+    for block, start, stop in candidates(starts, boundaries, poses, grip, quota, rng):
+        if block == used:
+            continue
+        span = slice(start, stop + 1)
+        path = {a: x[span] for a, x in poses.items()}
+        opening = {a: x[span] for a, x in grip.items()}
+        if any(x.min() < 0 or x.max() > TRAVEL_MM for x in opening.values()):
+            continue
+        result = commands(path, opening)
+        if result is None:
+            continue
+        progress = active_subtask(timeline, times[start])["content"].strip()
+        if not progress:
+            continue
+        used = block
+        yield start, path, opening, progress, result
+
+
+def build_file(job, *, assets, work, recovered):
+    source, fast, folder, plan = job
+    dest = work / (source.stem + ".tsv")
+    frames = image_frames(fast)
+    raw = pq.ParquetFile(source)
+    count = 0
+    seen = set()
+    with dest.open("w", encoding="utf-8") as out:
+        for group in range(raw.num_row_groups):
+            table = raw.read_row_group(group, columns=["episode_index", "frame_index", "timestamp",
+                                                        "observation.state", "action", "language_persistent"])
+            ep = int(table["episode_index"][0].as_py())
+            if ep not in plan:
+                continue
+            seen.add(ep)
+            task, validation, quota = plan[ep]
+            images = frames[ep] if ep in frames else recovered[ep]
+            base = folder if ep in frames else "recovered-episodes"
+            rng = np.random.default_rng([ep, 42])
+            for start, path, opening, progress, (knots, steps, errors) in windows(table, ep, images, quota, assets):
+                keep = [i for i in (0, 1) if validation or rng.random() >= 0.5] + [2, 3]
+                names = tuple(CAMERAS[i] for i in keep)
+                prefix = f"../../fineart_file_groups_7/{base}/images/ep{ep:05d}/f{start:06d}"
+                paths = [f"{prefix}_{SOURCES[i]}.jpg" for i in keep]
+                row = dict(messages=chat(task, path, opening, progress, steps, names), images=paths)
+                audit = dict(episode=ep, frame=start, task=task, knots=knots, camera_names=names,
+                             paths=paths, errors=errors, validation=validation)
+                out.write(compact(audit) + "\t" + compact(row) + "\n")
+                count += 1
+    if seen != set(plan):
+        raise ValueError(f"Missing episodes {set(plan) - seen}")
+    return source.stem, count
+
+
+def order(groups, size, validation):
+    if size < len(groups):
+        raise ValueError("Select at least one sample per task")
+    # A round per task gives scarce tasks every available example without repeating frames.
+    arrays = [np.array(groups[key]) for key in sorted(groups)]
+    selected = stratified_order(arrays, 42, validation=True, limit=size)
+    if len(selected) != size:
+        raise ValueError(f"Only {len(selected)} candidates for {size} requested")
+    if validation:
+        return selected
+    # Keep the first complete round, space each remaining task according to its capped frequency.
+    first = selected[:len(arrays)]
+    mask = np.zeros(max(a.max() for a in arrays) + 1, dtype=bool)
+    mask[selected[len(first):]] = True
+    if size == len(first):
+        return first
+    rest = [a[mask[a]] for a in arrays if mask[a].any()]
+    return np.r_[first, stratified_order(rest, 42, validation=False, limit=size - len(first))]
+
+
+def publish(work, plan, args):
+    rows = []
+    groups = [defaultdict(list), defaultdict(list)]
+    for part in sorted(work.glob("*.tsv")):
+        with part.open("rb") as stream:
+            for line in stream:
+                info, sample = line.split(b"\t", 1)
+                meta = json.loads(info)
+                groups[meta["validation"]][meta["task"]].append(len(rows))
+                rows.append((info, sample))
+
+    orders = []
+    for validation, size in enumerate((args.train_rows, args.val_rows)):
+        expected = {t for t, v, _ in plan.values() if validation == v}
+        if expected != set(groups[validation]):
+            raise ValueError(f"Missing or unexpected tasks {expected ^ set(groups[validation])}")
+        orders.append(order(groups[validation], size, validation))
+
+    root = args.output
+    root.mkdir()
+    (root / "audit").mkdir()
+    shutil.copyfile(args.plan, root / "audit/plan.json")
+    for filename, indices in zip(("train/train.jsonl", "test/validation.jsonl"), orders):
+        path = root / filename
+        path.parent.mkdir()
+        with path.open("wb") as out, (root / "audit" / path.name).open("wb") as audit:
+            for i in indices:
+                info, sample = rows[i]
+                audit.write(info + b"\n")
+                out.write(sample)
+        print(path, len(indices))
+
+
+def generate(args):
+    root = args.data / "processed/llm_wm"
+    if args.output.exists() or args.output.parent.resolve() != root.resolve():
+        raise ValueError(f"Output must be a new sibling of {root / 'fineart_fast'}")
+    # Reuse the frozen split even when the source collection acquires more episodes.
+    plan = json.loads(args.plan.read_text())
+    sizes = Counter(task for task, val, _ in plan.values() if not val)
+    groups = defaultdict(dict)
+    for episode, (task, val, stem) in plan.items():
+        quota = 30 if val else min(52, max(1, 9800 // sizes[task]))
+        groups[stem][int(episode)] = task, val, quota
+
+    recovered = image_frames(root / "fineart_file_groups_7/recovered-episodes/candidates.jsonl")
+    jobs = []
+    for stem, episodes in sorted(groups.items()):
+        fast = (root / "fineart_fast/train" / f"chunk-000_{stem}.jsonl").resolve(strict=True)
+        folder = f"runs/{fast.parents[3].name}/events"
+        source = args.data / "lerobot/FineART/data/chunk-000" / f"{stem}.parquet"
+        jobs.append((source, fast, folder, episodes))
+    with TemporaryDirectory(prefix="fineart-") as tmp:
+        process = partial(build_file, work=Path(tmp), assets=args.assets, recovered=recovered)
+        with ProcessPoolExecutor(args.workers, initializer=init_worker) as pool:
+            for stem, count in pool.map(process, jobs):
+                print(stem, count, flush=True)
+        publish(Path(tmp), plan, args)
+
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser(description=__doc__)
+    for key in ("data", "assets", "output", "plan"):
+        p.add_argument("--" + key, type=Path, required=True)
+    p.add_argument("--workers", type=int, default=8)
+    p.add_argument("--train-rows", type=int, default=600000)
+    p.add_argument("--val-rows", type=int, default=1920)
+    generate(p.parse_args())

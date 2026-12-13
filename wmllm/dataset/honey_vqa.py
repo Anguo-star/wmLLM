@@ -46,24 +46,18 @@ def _normalize_messages(raw_messages: Any) -> list[dict[str, str]] | None:
 def _resolve_images(raw_images: Any, base_dir: Path) -> list[Any]:
     if not raw_images:
         return []
+    # Defer symlink traversal to the parallel file reads. Resolving each path here serializes metadata I/O.
+    base_dir = base_dir.absolute()
     resolved: list[Any] = []
     for item in raw_images:
         if isinstance(item, dict):
-            data = item.get("bytes")
-            if data:
-                resolved.append({"bytes": bytes(data), "path": None})
-            elif item.get("path"):
-                p = Path(item["path"])
-                full = p if p.is_absolute() else (base_dir / p).resolve()
-                resolved.append({"bytes": None, "path": str(full)})
-            else:
+            item = item.get("bytes") or item.get("path")
+            if not item:
                 raise ValueError(f"Empty image entry in Parquet under {base_dir}")
-        elif isinstance(item, (bytes, bytearray, memoryview)):
+        if isinstance(item, (bytes, bytearray, memoryview)):
             resolved.append({"bytes": bytes(item), "path": None})
         else:
-            p = Path(item)
-            full = p if p.is_absolute() else (base_dir / p).resolve()
-            resolved.append({"bytes": None, "path": str(full)})
+            resolved.append({"bytes": None, "path": str(base_dir / item)})
     return resolved
 
 

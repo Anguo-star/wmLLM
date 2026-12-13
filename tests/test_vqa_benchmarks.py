@@ -11,6 +11,21 @@ from wmllm.trainer.sft import read_options, read_recipe
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def test_eval_launcher_ignores_changes_after_main_starts(tmp_path):
+    import os
+    import subprocess
+
+    # While main is busy printing help, simulate another writer extending the script.
+    script = tmp_path / "run_eval.sh"
+    script.write_bytes((ROOT / "scripts/eval/run_eval.sh").read_bytes())
+    hook = tmp_path / "hook.sh"
+    hook.write_text("""cat() { printf '"' >> "$0"; command cat; }\n""")
+    result = subprocess.run(["bash", str(script), "--help"], env={**os.environ, "BASH_ENV": str(hook)},
+                            capture_output=True, text=True)
+    assert script.read_bytes().endswith(b'"')
+    assert result.returncode == 0, result.stderr
+
+
 def test_benchmark_recipe_preserves_loss_and_cli_override(tmp_path):
     path = tmp_path / "recipe.json"
     loss = [{"name": "fineart_fast", "samples": 960}]

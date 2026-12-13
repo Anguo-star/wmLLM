@@ -30,6 +30,15 @@ def test_action_place_values_and_signs_exclude_progress_and_vqa():
     assert targets.terms(tokenizer.encode('{"steps":[" not a complete array')) == ([], [])
 
 
+def test_gripper_opening_and_grip_delta_share_numeric_supervision():
+    tokenizer = CharTokenizer()
+    text = '{"progress":"pick 3","steps":[{"left":["gripper 0.125"],"right":["grip -0.5"]}]}'
+    digits, signs = NumberTargets(tokenizer).terms(tokenizer.encode(text))
+    assert [digit for _, digit, _ in digits] == [0, 1, 2, 5, 0, 5]
+    assert sum(weight for _, _, weight in digits[:4]) == pytest.approx(0.5)
+    assert [text[i] for i, *_ in signs] == ["-"]
+
+
 def test_tiktoken_offsets_match_fast_tokenizer_targets():
     text = '{"progress":"抓取 7","steps":[["move x -12.5"]]}'
     tokenizer = CharTokenizer()
