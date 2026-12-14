@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>wmLLM 双臂操作训练手册 · Free-CoT、Sim-CoT 与 RUA</title>
+<title>wmLLM 双臂操作训练手册 · 两种推演如何接入 RUA 反馈</title>
 <style>
 :root{color-scheme:dark;--bg:#0b1120;--panel:#121d32;--deep:#0b1426;--line:#2b3c58;--text:#edf5ff;--muted:#b1c1d7;--soft:#8fa6c1;--a:#55caff;--b:#c7a2ff;--c:#49e0b5;--gold:#ffce73;--red:#ff9999;--w:1256px;--mono:ui-monospace,"SFMono-Regular",Consolas,monospace}
 *{box-sizing:border-box;min-width:0}
@@ -30,8 +30,26 @@ main{padding:26px 0 0}
 .kicker i,.dot{display:inline-block;width:7px;height:7px;background:currentColor;border-radius:50%;box-shadow:0 0 0 4px #42d6b11c}.kicker i{color:var(--c)}
 .kicker time{font-weight:500;font-family:var(--mono);color:var(--soft);letter-spacing:0;border-left:1px solid var(--line);padding-left:12px}
 .intro p{font-size:16px;color:#c1d0e3;max-width:35em;margin:14px 0 22px}.a{--ink:var(--a)}.b{--ink:var(--b)}.c{--ink:var(--c)}.gold{--ink:var(--gold)}
+.intro p,.feedback p,.card p,.lead,summary{text-wrap:balance}
 .ink,.pill,.num{color:var(--ink,var(--a))}
 .steps{gap:12px;flex-wrap:wrap;color:#718ba9}.steps a{font-size:14px;font-weight:600;color:#e0edff;text-decoration:none}.steps a b{color:var(--a);margin-right:6px;font:600 12px var(--mono)}.steps a:hover{color:var(--a)}
+.backref{color:var(--a);font-size:13px;text-decoration:underline;text-underline-offset:4px}
+.backref:hover{color:white}.hero .backref{color:#a3c7e8}
+.handoff{display:flex;align-items:center;gap:10px 15px;flex-wrap:wrap;margin-top:16px;color:#c1d0e3;font-size:14px}
+.handoff .backref{margin-left:auto}.handoff strong{color:var(--c)}
+.switches{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+.switches>div{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.switches .tabs button[aria-pressed=true]{border-color:var(--ink);color:var(--ink);background:color-mix(in srgb,var(--ink) 10%,#0d172a)}
+.feedback{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin-top:16px}
+.feedback>div{position:relative;padding:16px;border-radius:12px;background:#0d192e;border:1px solid var(--line)}
+.feedback b{display:block;color:var(--ink);font-size:14px;margin-bottom:4px}.feedback p{font-size:14px;color:#d1deef}
+#cases .card{border-top:3px solid var(--ink)}
+#cases .card.c,.feedback>div.c{border-color:#336c68;border-top:3px solid var(--c);background:linear-gradient(160deg,#102039,#103036)}
+.feedback>div:not(:last-child)::after{content:"→";position:absolute;left:calc(100% + 9px);top:50%;transform:translate(-50%,-50%);width:20px;height:20px;display:grid;place-items:center;border-radius:50%;background:var(--panel);border:1px solid var(--c);color:var(--c);font:14px/1 var(--mono);z-index:1}
+.facts{display:flex;flex-wrap:wrap;gap:8px 22px;margin:12px 0 0;align-items:center;color:var(--muted);font-size:13px}
+.facts a{font-size:13px}.facts .backref{font-size:13px}
+.scores td:nth-child(2),.scores td:nth-child(3),.scores td:nth-child(4){font-variant-numeric:tabular-nums;white-space:nowrap}
+.config-table{margin:14px 0}.config-table td{font-size:13px}.config-table td:first-child{white-space:nowrap}
 .viewer{background:#091220;border:1px solid #39516e;border-radius:14px;overflow:hidden;box-shadow:0 15px 38px #040c1933}
 .shot{display:block;width:100%;aspect-ratio:2.34;position:relative;overflow:hidden;cursor:zoom-in}
 .shot img{display:block;width:100%;height:100%;object-fit:cover;position:absolute;inset:0}
@@ -67,7 +85,6 @@ pre{padding:15px;max-height:355px;line-height:1.65;overflow:auto;font-size:12.5p
 .codebox .spread{padding:10px 13px;border-bottom:1px solid var(--line);color:#bfd0e9;font-size:13px}
 .codebox pre{margin:0;border:0}.copy{flex:none;padding:5px 11px}.cmd{white-space:pre;overflow-wrap:normal}
 .flow{display:grid;grid-template-columns:repeat(5,1fr);gap:22px;margin-top:15px}.flow li{list-style:none;position:relative;color:var(--muted);padding:13px;border:1px solid #2d515b;background:#0d242e;border-radius:10px;font-size:13px}.flow b{color:var(--c);font-size:15px;display:block;margin-bottom:5px}.flow li:not(:last-child):after{content:'→';position:absolute;left:calc(100% + 4px);top:calc(50% - 14px);font-size:17px;color:#69aaad}.flow{padding:0}
-.branch{display:grid;grid-template-columns:1fr 1fr;align-items:center;gap:22px}.branch p{font-size:14px;color:#c6d4e6;margin-top:9px}.branch pre{margin:0;padding:14px 18px}
 .tablebox{border-radius:11px;border:1px solid var(--line);overflow:auto}
 table{width:100%;border-collapse:collapse;font-size:14px;line-height:1.6}
 th,td{padding:12px 15px;text-align:left;vertical-align:top}th{color:var(--gold);background:#0d182b;font-size:13px}td{border-top:1px solid var(--line)}
@@ -94,6 +111,11 @@ nav a{flex:none}
 @media(max-width:600px){nav{justify-content:space-between;gap:0}nav a{padding:5px clamp(4px,2vw,10px)}nav a span{display:none}.gallery .tabs{display:grid;grid-template-columns:repeat(2,1fr);white-space:normal}.gallery .tabs button{text-align:center}.gallery .tabs button:last-child{grid-column:1/-1}.branch .tabs button{flex:1}.flow b{font-size:14px}.note{overflow-wrap:anywhere}footer.spread{display:flex;flex-wrap:nowrap}.modalbar>b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}}
 @media(max-width:370px){.kicker{font-size:11px;letter-spacing:0;gap:6px}.kicker time{padding-left:6px}.num{display:none}.metrics .item{padding:8px}.val{font-size:17px}.hero h1{font-size:22px}}
 @media(min-width:601px) and (max-width:880px){.gallery .tabs{flex-wrap:wrap;overflow:visible}.gallery .tabs button{flex:1 0 auto;text-align:center}}
+@media(max-width:1060px){nav a{padding-inline:7px}}
+@media(max-width:880px){.feedback{grid-template-columns:1fr;gap:10px}.feedback>div{padding:12px 14px}.feedback>div:not(:last-child)::after{content:"↓";left:50%;top:calc(100% + 6px)}.handoff .backref{margin-left:0}.switches>div{gap:6px}.switches .tabs{gap:4px}.switches button{padding:6px 9px}}
+@media(max-width:770px){nav a span{display:none}nav{justify-content:space-between;gap:0}.tablebox table{min-width:0}.tablebox td{overflow-wrap:anywhere}.tablebox .scores td:nth-child(n){white-space:normal}}
+@media(min-width:601px) and (max-width:770px){td,th{font-size:13px;padding:10px}}
+@media(max-width:480px){nav a{padding:5px 4px;font-size:12px}.switches .sub{width:100%}.switches .tabs{display:flex;width:100%}.switches .tabs button{flex:1}.switches>div{width:100%}.handoff{font-size:13px}.config-table td:first-child{white-space:normal}}
 </style>
 </head>
 <body>
@@ -104,7 +126,7 @@ nav a{flex:none}
       wmLLM <small>双臂操作训练手册</small>
     </a>
     <nav aria-label="手册目录">
-      <a href="#sec-arch" class="active"><span>三条</span>路线</a><a href="#sec-sft">数据<span>准备</span></a><a href="#sec-rua">RUA<span> 交互</span></a><a href="#sec-rlvr">训练<span>顺序</span></a><a href="#sec-accuracy">验证<span>结果</span></a><a href="#sec-configs"><span>启动</span>命令</a>
+      <a href="#sec-arch" class="active">总览</a><a href="#sec-sft">数据<span>准备</span></a><a href="#sec-rua">RUA<span> 交互</span></a><a href="#sec-rlvr">训练<span>与评分</span></a><a href="#sec-accuracy">验证<span>结果</span></a><a href="#sec-generalize">案例<span>与图解</span></a><a href="#sec-configs">配置<span>与命令</span></a><a href="#sec-verify"><span>CPU </span>自查</a>
     </nav>
   </div>
 </header>
@@ -113,9 +135,9 @@ nav a{flex:none}
     <div class="intro">
       <div>
         <div class="kicker"><i></i> Qwen3.5-9B　/　无头 MuJoCo <time datetime="2026-12-14">2026.12.14</time></div>
-        <h1>一套仿真，<span class="ink">三条训练路线</span></h1>
-        <p>三条路线共用任务和仿真器。A、B 用同一批双臂示范，分开训练、同场评测。C 同时学用工具，能根据反馈纠错后，再加入多轮强化学习。</p>
-        <div class="steps"><a href="#sec-sft"><b>01</b>准备数据</a>→<a href="#sec-rua"><b>02</b>接入工具</a>→<a href="#sec-rlvr"><b>03</b>对照训练</a></div>
+        <h1>两种推演，<span class="ink">都能接入反馈</span></h1>
+        <p>A 用文字规划，B 再写下可核对的预测。<br>接入 RUA 后，两者都能根据执行结果改计划。</p>
+        <div class="steps"><a href="#examples"><b>01</b>看示范</a>→<a href="#feedback-demo"><b>02</b>试试纠错</a>→<a href="#sec-rlvr"><b>03</b>看怎么练</a></div>
       </div>
       <div class="viewer">
         <button class="shot" type="button" id="camera" aria-label="放大当前仿真原图">
@@ -138,27 +160,28 @@ nav a{flex:none}
         </div>
       </div>
     </div>
-    <div class="spread"><h2 id="question">把蓝杆放进黄色槽里，第一步怎么做？</h2><span class="sub">切换上方画面，对比三种做法</span></div>
+    <div class="spread"><h2 id="question">把蓝杆放进黄色槽里，第一步怎么做？</h2><span class="sub">切换画面，看看计划怎么变</span></div>
     <div id="cases" class="grid3" aria-live="polite">
       <article class="card a"><div class="row"><span class="badge"><b>A</b>Free-CoT</span><span class="pill">已有数据</span></div>
         <h3>用文字推演</h3><p id="route-a">右臂够不到蓝杆。先用左臂抓起，在中间交给右臂，再把橙色端送进槽里。</p>
-        <div class="tail"><b>怎么打分</b>看任务完成到哪一步</div></article>
+        <div class="tail"><b>模型推演</b>用文字说明下一步和理由</div></article>
       <article class="card b"><div class="row"><span class="badge"><b>B</b>Sim-CoT</span><span class="pill">已有数据</span></div>
-        <h3>写下预测，事后核对</h3><p id="route-b">预测右臂直接抓取会失败。再写下左臂抓起后，蓝杆在哪里、由谁夹住，交给仿真器核对。</p>
-        <div class="tail"><b>怎么打分</b>看任务结果，也查预测</div></article>
-      <article class="card c"><div class="row"><span class="badge"><b>C</b>RUA</span><span class="pill">拟新增</span></div>
-        <h3>先调工具试，再动手</h3><p id="route-c">先量蓝杆位置，在仿真副本里试两种抓法。选好后只执行到夹爪闭合，再看新画面决定是否抬起。</p>
-        <div class="tail"><b>怎么打分</b>看最终成败、纠错和耗时</div></article>
+        <h3>写下可核对的预测</h3><p id="route-b">预计右臂够不到。换左臂抓，预测抬起后蓝杆在哪里、由哪只夹爪夹住，交给仿真器核对。</p>
+        <div class="tail"><b>模型推演</b>用结构化字段记录预期结果</div></article>
+      <article class="card c"><div class="row"><span class="badge"><b>＋</b>RUA 交互</span><span class="pill">拟接入 A / B</span></div>
+        <h3>看执行结果，再决定</h3><p id="route-c">左爪闭合后，看新画面和夹爪开度，确认夹住再抬起。拿不准时，还能提前在仿真副本里试抓。</p>
+        <div class="tail"><b>外部反馈</b>把工具返回交给下一轮决策</div></article>
     </div>
+    <div class="handoff"><span><strong>当前进度</strong>　A、B 已有配对示范和单轮训练配置。RUA 多轮交互待接入。</span><button class="backref" data-figure="6">查看原版 A / B 架构图 ↗</button></div>
   </section>
 
   <section class="block" id="sec-sft">
     <div class="section-title"><span class="num">01</span><h2>哪些数据可以直接用？</h2></div>
-    <p class="lead">公开的推演示范（CoT）能教模型如何观察和拆任务。双臂坐标、抓取和接触结果要在本地重新验证。先用现有数据跑基线，再单独测引入公开数据能带来多少提升。</p>
+    <p class="lead">一次仿真可以同时生成 A、B 两版示范。若想教模型根据反馈改计划，还要记录每次工具调用、真实返回和下一步决定。</p>
     <div class="grid3">
       <div class="item a"><h3 class="ink">借用公开示范</h3><p>从 ECoT、Bridge-CoT 学习找物体、判断方位、拆分步骤。先试少量样本，检查使用条件，按原始轨迹去重，隔离评测任务。</p><div class="links"><a href="https://huggingface.co/datasets/Embodied-CoT/embodied_features_bridge">ECoT 数据 ↗</a><a href="https://huggingface.co/datasets/CliffKai/Bridge-CoT">Bridge-CoT ↗</a></div></div>
       <div class="item b"><h3 class="ink">用本地仿真造数据</h3><p>从同一初态回放成功分支，再改一个条件试错。把结果写成 A、B 两种答案。遇到未建模物体，保留真机动作，跳过未经验证的反事实标签。</p><div class="links"><a href="#examples">查看 A / B 样本 ↓</a></div></div>
-      <div class="item c"><h3 class="ink">收集工具交互</h3><p>先从 Fast-RUA 选双臂示范，学会看图、调工具、读返回。再用本地仿真补两种经验，动手前换方案，动手后发现偏差并纠正。</p><div class="links"><a href="#rua-data">查看 4 份公开数据和采集方案 ↓</a></div></div>
+      <div class="item c"><h3 class="ink">收集工具交互</h3><p>先用 Fast-RUA 双臂示范学会调工具、读结果。再用本地仿真练习两件事，动手前换方案，动手后发现偏差并纠正。</p><div class="links"><a href="#rua-data">查看 4 份公开数据和采集方案 ↓</a></div></div>
     </div>
     <div class="panel">
       <div class="spread"><h3>本地已生成 <code>bimanual_causal_v2</code></h3>
@@ -168,8 +191,9 @@ nav a{flex:none}
         <div class="legend"><span class="a"><i class="dot"></i>初始规划 <b id="start">800</b></span><span class="b"><i class="dot"></i>扰动后重做 <b id="replan">800</b></span><span class="c"><i class="dot"></i>直接续做 <b id="fast">400</b></span></div>
         <p class="note" id="count-text">800 个初始场景，每版 2,000 条记录。其中 1,600 条带推演，400 条是两版共用的快速动作。RL 另读 800 条任务清单。</p>
       </div>
+      <div class="facts"><button class="backref" data-figure="4">放大配对样本图 ↗</button><span>两版共用四张图和同一段动作。需要推演时，各自的系统提示和回答格式不同。</span></div>
       <details id="examples"><summary>看一条真实样本 · 蓝杆换手</summary>
-        <p>两版用相同的四张图、用户问题和动作答案。A、B 的系统指令不同，B 在文字中多写了 <code>&lt;sim&gt;</code> 预测。这里展示验证集首条记录，公开数据尚未混入。</p>
+        <p>这是本地验证集第一条记录。切到 B，可以看到嵌在文字中的 <code>&lt;sim&gt;</code>。它记录模型预计会发生什么。工具真正跑完后，才有可供模型读取的返回值。</p>
         <div class="tabs" id="example-choice" role="group" aria-label="样本字段"><button aria-pressed="true">共同输入</button><button aria-pressed="false">A · 文字推演</button><button aria-pressed="false">B · 结构化预测</button><button aria-pressed="false">RL 任务清单</button></div>
         <pre id="tab-user">&lt;image&gt;
 &lt;image&gt;
@@ -324,19 +348,23 @@ Execution horizon: All 3 stages are fully observable; emit the complete 15-step 
   </section>
 
   <section class="block" id="sec-rua">
-    <div class="section-title"><span class="num c">02</span><h2>RUA 怎样接入现有仿真？</h2><span class="pill c">设计示例 · 待接入</span></div>
-    <p class="lead">RUA（Robot-Use Agent）是能使用机器人的智能体。B 在回答里写“我预测会怎样”，C 能在做决定前拿到试算结果，执行后还能看新画面。</p>
+    <div class="section-title"><span class="num c">02</span><h2>拿到反馈后，怎么改计划？</h2><span class="pill c">RUA 设计示例 · 待接入</span></div>
+    <p class="lead">RUA（Robot-Use Agent）会调用工具，读完结果再做决定。试算看可能的结果，执行后看新画面。仿真反馈来自模拟器，现场反馈来自真机传感器。</p>
     <div class="grid2">
-      <div class="item"><h3>离线建模 · 先让仿真更像现场</h3><p>给建模助手一段视频、机器人参数和任务目标。让它写场景配置，估算桌高、相机位置和物体尺寸。回放对不上就调整，再换一条没参与校准的轨迹复查。</p></div>
-      <div class="item"><h3>在线决策 · 每次只做到检查点</h3><p>让策略调用测量、试算和短段执行工具。试算只改副本，动作由控制器执行。看不到目标就重新观察，超出工具预算就停下，不能靠读取裁判答案来纠错。</p></div>
+      <div class="item"><h3>离线建模 · 先让仿真更像现场</h3><p>用视频和机器人参数搭场景。回放对不上就调整桌高、相机位置或物体尺寸，再换一段没参与校准的记录复查。</p></div>
+      <div class="item"><h3>在线决策 · 做一段，再看一眼</h3><p>需要时先在副本里试抓。控制器执行一小段，模型看新画面再决定。目标被挡住就换个视角，仍看不清就停下。</p></div>
     </div>
-    <ol class="flow"><li><b>1　看现场</b>读相机和夹爪开度</li><li><b>2　建副本</b>估计抓点和误差</li><li><b>3　试方案</b>比较两种抓法</li><li><b>4　做一段</b>执行到夹爪闭合</li><li><b>5　看反馈</b>继续或回到第一步</li></ol>
-    <div class="panel branch">
-      <div><div class="tabs" id="branch-choice" role="group" aria-label="模拟工具返回"><button aria-pressed="true">夹住了</button><button aria-pressed="false">蓝杆滑落</button><button aria-pressed="false">看不清</button></div>
-      <p id="decision" aria-live="polite">画面与夹爪开度都支持抓取成功。先小幅抬升，确认蓝杆跟着移动，再开始换手。</p></div>
-      <pre id="receipt" aria-label="拟议工具交互示例">观察 → 蓝杆位于两指之间
-试算 → 左臂短距离抬升可行
-执行 → 抬升一小段，再取新图</pre>
+    <ol class="flow"><li><b>1　看现场</b>读相机和夹爪开度</li><li><b>2　做推演</b>用 A 或 B 选抓点</li><li><b>3　可选试算</b>在副本中比较抓法</li><li><b>4　做一段</b>执行到检查点</li><li><b>5　看反馈</b>更新判断，继续或重试</li></ol>
+    <div class="panel" id="feedback-demo">
+      <div class="switches">
+        <div><span class="sub">推演方式</span><div class="tabs" id="mode-choice" role="group" aria-label="选择推演方式"><button class="a" aria-pressed="true">A · 文字</button><button class="b" aria-pressed="false">B · 预测</button></div></div>
+        <div><span class="sub">抬起后的反馈</span><div class="tabs c" id="branch-choice" role="group" aria-label="模拟工具返回"><button aria-pressed="false">夹住了</button><button aria-pressed="true">蓝杆滑落</button><button aria-pressed="false">看不清</button></div></div>
+      </div>
+      <div class="feedback" aria-live="polite" aria-atomic="true">
+        <div id="reasoning" class="a"><b id="reasoning-label">A · 原先的计划</b><p id="expectation">左爪夹住蓝杆后先轻抬，确认抓稳再向右臂交接。</p></div>
+        <div class="c"><b>RUA · 新观测</b><p id="receipt">左爪已经抬起，蓝杆却落回桌面。</p></div>
+        <div class="gold"><b>下一步</b><p id="decision">暂停交接，重新定位蓝杆，换个抓点再试。</p></div>
+      </div>
     </div>
     <details id="rua-data"><summary>RUA 公开数据怎么选？本地还要补什么？</summary>
       <p>先选 Fast-RUA 的 RoboDojo、RoboTwin 双臂任务。一个任务可以有很多轮决策，每轮都可以直接调用工具，遇到不确定的情况再写一句判断。</p>
@@ -354,7 +382,7 @@ Execution horizon: All 3 stages are fully observable; emit the complete 15-step 
       <p><b>以蓝杆滑落为例</b>　记录试算预测、实际动作、新图和夹爪开度，让模型判断是否重抓。工具返回必须来自实际运行。失败动作只作上下文，回放确认正确的决策才用来示范。</p>
       <p><b>单独验证现场校准</b>　参考 <a href="https://dagroup-pku.github.io/PyRUA-Lean/DataFarm/">PyRUA-DataFarm ↗</a>，用一段真机记录调整相机或桌高，保存调整前后的预测误差。换一段没参与校准的真机记录复查，确认误差是否下降。</p>
     </details>
-    <details><summary>需要新增哪些接口？如何把交互经验教给 A 和 B？</summary>
+    <details><summary>接哪些工具？怎样把纠错经验教给 A 和 B？</summary>
       <p>复用现有快照、恢复和动作执行能力。第一版给模型五个受限工具。模型可以用代码组合这些调用（Code as Policies），也可以直接选择单个工具。下面是接口草案。工具调用仅在仿真中试跑，真实设备接入另行验证。</p>
       <pre>observe()              读取新图、时间戳、关节与夹爪状态
 estimate_scene(obs)    估计位姿，返回置信度和可见性
@@ -367,12 +395,12 @@ compare(pred, obs)     比较预测和实测，决定继续、重估或停止</p
   </section>
 
   <section class="block" id="sec-rlvr">
-    <div class="section-title"><span class="num b">03</span><h2>三路 RL 要一起跑吗？</h2></div>
-    <p class="lead">可以并行跑，首轮要分组。A、B 每题答一次，C 每做一段就能看新图。把它们放在一起算分，很难分清模型是学得更好，还是多看了几次。</p>
+    <div class="section-title"><span class="num b">03</span><h2>怎样分开测，再一起练？</h2></div>
+    <p class="lead">A 和 B 都在同一批任务上测三次。先让模型一次答完，再允许它执行一段后看新图，最后加上仿真试算。这样就能看出哪一步带来了提升。</p>
     <ol class="timeline">
-      <li class="a"><b>先学示范 · SFT</b>A、B 从同一份 9B 权重分别做监督微调。记录 RL 前的任务成功率。C 同时准备工具和示范。</li>
-      <li class="b"><b>再自己试 · 单轮 RL</b>修正评分后，模型自己出动作，仿真器判定成败。RL 无需标准推演答案，也可以从基座直接开始。</li>
-      <li class="c"><b>最后练纠错 · 多轮 RL</b>C 先学工具用法，能看反馈、暂停和纠错，再练多轮策略。给能试算和不能试算的两组相同时间。</li>
+      <li class="a"><b>先学示范 · SFT</b>从同一份 9B 权重分别学 A、B，保留各自的单轮基线。再用同一批工具示范，教两者读反馈和改计划。</li>
+      <li class="b"><b>分组比较 · RL</b>修正评分后，让模型自己出动作，环境按执行结果打分。每题无需配标准推演答案。单轮和多轮实验可以并行。</li>
+      <li class="c"><b>联合训练 · 待验证</b>分组效果稳定后，共享一套权重。保留单轮和多轮任务，分别采样和算分，练习何时直接执行、何时再观察或试算。</li>
     </ol>
     <div class="tablebox"><table>
       <thead><tr><th>实验组</th><th>从哪里开始</th><th>怎么练</th><th>要回答的问题</th></tr></thead>
@@ -381,21 +409,40 @@ compare(pred, obs)     比较预测和实测，决定继续、重估或停止</p
         <tr><td><span class="label a">A1</span>文字推演</td><td>Free-CoT 微调权重</td><td>同 A0，保留相同提示与预算</td><td>看示范能否提高任务成功率？</td></tr>
         <tr><td><span class="label b">B1</span>仅看结果</td><td>Sim-CoT 微调权重</td><td>保留预测格式，只按执行打分</td><td>学会写预测本身有帮助吗？</td></tr>
         <tr><td><span class="label b">B2</span>再查过程</td><td>与 B1 同一份权重</td><td>再核对预测位置、持有关系与动作</td><td>核对预测能否减少物理错误？</td></tr>
-        <tr><td><span class="label c">C0</span>观察纠错</td><td>工具调用微调权重</td><td>执行一段后看新图，不开放试算</td><td>只靠重看现场能恢复多少？</td></tr>
-        <tr><td><span class="label c">C1</span>试算纠错</td><td>与 C0 同一份权重</td><td>增加仿真副本试算，限制调用次数</td><td>试算的提升值得额外耗时吗？</td></tr>
+        <tr><td><span class="label c">C0</span>观察纠错</td><td>A、B 各自学过工具的权重</td><td>执行一段后看新图，不开放试算</td><td>重新观察能挽回多少次失败？</td></tr>
+        <tr><td><span class="label c">C1</span>试算纠错</td><td>分别沿用对应 C0 的起始权重</td><td>再开放仿真副本，限制调用次数</td><td>试算的提升值得额外耗时吗？</td></tr>
       </tbody>
     </table></div>
-    <div class="note b"><b>现有配置能跑到哪？</b> A0、A1 和 B2 有对应入口。B1 需保留 B2 的提示和长度，只切换评分。C0、C1 还需多轮工具接口和新配方。四份现有 RL 配置都只让模型回答一轮。</div>
+    <div class="note b"><b>现在能跑哪些？</b> A0、A1 和 B2 有<a href="#sec-configs">启动命令</a>。B1 需要沿用 B2 的提示和长度，只换评分方式。C0、C1 是 A 和 B 都能尝试的交互条件，需要补多轮接口和训练配置。</div>
+    <details id="reward-check"><summary>RLVR 怎么打分？看 8 组奖励对照</summary>
+      <p>从任务清单取一个初态，让模型尝试多种动作。仿真器逐条执行，按结果和进度打分。选择 Causal 时，还会从快照核对模型写的预测。训练程序比较同组得分并更新权重。当前单轮模型写完答案后才打分，无法在这次回答中看到执行结果。</p>
+      <p>下面是原手册在同一条蓝杆换手样本上的记录。Direct 看动作，Causal 还看预测。<button class="backref" data-figure="5">放大原始奖励图 ↗</button></p>
+      <div class="tablebox"><table class="scores" aria-label="原版蓝杆换手样本奖励对照">
+        <thead><tr><th>对照条件</th><th>旧版</th><th>Causal</th><th>Direct</th><th>怎么看</th></tr></thead>
+        <tbody>
+          <tr><td>动作成功，预测完整</td><td>1.000</td><td>1.000</td><td>1.000</td><td>动作和预测都通过核对。</td></tr>
+          <tr><td>动作成功，只用文字推演</td><td>0.450</td><td>0.600</td><td>1.000</td><td>保留完成任务的得分。</td></tr>
+          <tr><td>只写机械臂坐标</td><td>0.880</td><td>0.600</td><td>1.000</td><td>缺少物体位置，拿不到额外过程分。</td></tr>
+          <tr><td>预测只写“有进展”</td><td>0.835</td><td>0.600</td><td>1.000</td><td>没有可核对的目标状态。</td></tr>
+          <tr><td>只做 6 / 15 步，照抄预测</td><td>0.596</td><td>0.180</td><td>0.193</td><td>未完成任务，低于成功样本。</td></tr>
+          <tr><td>原地等待，照抄预测</td><td>0.450</td><td>0.000</td><td>0.000</td><td>没有实际进展。</td></tr>
+          <tr><td>夹爪越界或双臂碰撞</td><td>−0.200</td><td>−0.200</td><td>−0.200</td><td>违反动作约束会扣分。</td></tr>
+          <tr><td>预测超量或格式损坏</td><td>曾报错</td><td>−0.250</td><td>1.000 / −0.250</td><td>两类异常在 Direct 下得分不同。</td></tr>
+        </tbody>
+      </table></div>
+      <p>这组对照只覆盖一个场景。复查时，把预测位置故意写错 30 cm 仍能得到高分。<a href="#counterexamples">查看复查反例 ↓</a></p>
+    </details>
     <details><summary>如何公平比较？什么时候合并训练？</summary>
       <p>留出相同初态、目标变化和扰动。固定模型起点、后端、训练样本量和评测上限。现有 Direct 和 Causal 的回答上限分别为 1,536 和 2,048 token，对比时补一轮等预算测试。A1 与 B1 还改变系统提示，结果只解释为整套监督方式的差异。</p>
-      <p>各组独立保存模型、采样和奖励。先看合法动作率、组内奖励差异、任务成功率。若同组所有尝试几乎都失败且奖励相同，先从短任务或示范热启动。跨路线用同一外部裁判比较成功率、滑落恢复率、预测误差、调用次数和端到端耗时，单独报告暂停仿真与实时执行。</p>
-      <p>只有当 C 能稳定提升留出任务的成功率或恢复率，且耗时可接受时，才考虑保留在线工具。后续可按模式标签混合 SFT，分别采样单轮与多轮任务，分组算奖励再更新共享权重。单独保留三路评测，检查能力是否退化。</p>
+      <p>各组独立保存模型、采样和奖励。若所有尝试几乎都失败且得分接近，先练短任务或补示范。统一评测成功率、滑落恢复率、预测误差、调用次数和总耗时。仿真暂停等待模型与实时执行的结果分开报。</p>
+      <p>C0、C1 表示两种交互条件，每种都在 A 和 B 上各测一次。要单独衡量新观测的作用，用同一份学过工具的权重再做一次单轮评测。联合训练后重测全部组合，检查直接出动作的能力是否退化。</p>
+      <p>部署时，若单轮策略已足够，保留四路图像直接输出动作的方案。若重新观察能提高恢复率，就保留反馈循环。只有额外试算的收益值得等待，才需要在部署端运行仿真副本。</p>
     </details>
   </section>
 
   <section class="block" id="sec-accuracy">
     <div class="section-title"><span class="num gold">04</span><h2>现在验证到了哪一步？</h2></div>
-    <p class="lead">已在 CPU 上复查仿真、教师样本和启动参数。以下结果衡量环境和评分程序，三条路线训练后的任务成功率还要实测。</p>
+    <p class="lead">已在 CPU 上复查仿真、教师样本和启动参数。下列数字衡量环境和评分程序，模型训练后的成功率、纠错能力和真机表现仍需实测。</p>
     <div class="metrics">
       <div class="item c"><span class="sub">原始配置检查</span><strong class="val">15 / 15</strong><p>标准四任务、新增分拣和真机回放各通过 5 项。</p></div>
       <div class="item gold"><span class="sub">回归测试</span><strong class="val">21 / 22</strong><p>缺少物体预测时得 0.60，测试要求不高于 0.52。</p></div>
@@ -403,17 +450,27 @@ compare(pred, obs)     比较预测和实测，决定继续、重估或停止</p
       <div class="item b"><span class="sub">训练配置预检</span><strong class="val">6 / 6</strong><p>2 份 SFT、4 份单轮 RL，覆盖 A 和 B。</p></div>
     </div>
     <div class="note gold"><b>正式做 RL 前先修三处。</b> 让检查程序拒绝错误的机器人和空数据，分开判断“落进箱子”和“按要求释放”，让明显错误的物体预测失去相应过程分。</div>
-    <details><summary>查看反例与复现结果</summary>
+    <div class="facts"><button class="backref" data-figure="3">查看四视角投影图 ↗</button><span>俯视、右腕误差分别为 0.46、5.35 像素。低位和左腕缺有效测量。这里比较的是仿真投影和仿真分割。</span></div>
+    <details id="counterexamples"><summary>查看反例与复现结果</summary>
       <div class="tablebox"><table><thead><tr><th>做了什么改动</th><th>实际观察</th><th>下一步</th></tr></thead><tbody>
         <tr><td>填入 7 自由度、错误相机及控制器</td><td>真机示例 5 项仍通过。另测空 SFT 文件也通过第 1 项。</td><td>核对真正加载的资产、目标与数据内容。</td></tr>
         <tr><td>改用自动选帧</td><td>末端 P95 为 0.488 mm，黄块触底，但触发释放违规。</td><td>分别记录接触、释放和终态。</td></tr>
         <tr><td>把预测的物体 X 坐标改错 30 cm</td><td>4 条正确动作仍得 0.968～0.990 分。</td><td>目标位置严重偏差时，单独扣过程分。</td></tr>
         <tr><td>删掉第一个拒绝分支的探针</td><td>保留文字和动作，32 条教师答案仍全得满分。</td><td>用同一技能在不同初态下测成与败。</td></tr>
       </tbody></table></div>
-      <p>真机回放仍需人工设置桌高、物体和关键帧。相机误差比较的是仿真投影和仿真分割，真机标定需独立检验。抓取采用接触后辅助随动，适合任务级规划，精细力控和柔性物体需要另外验证。</p>
-      <p>复核记录与复现命令见仓库 <code>reports/headless_sim_cot_rlvr_review_20261214.md</code>。</p>
+      <p>真机回放仍需人工设置桌高、物体和关键帧。抓取接触后，仿真器会辅助物体跟着夹爪移动。可以用它练习任务规划，精细力控和柔性物体还要单独验证。</p>
+      <p><a href="headless_sim_cot_rlvr_review_20261214.md">查看完整复核记录与复现命令 ↗</a></p>
     </details>
-    <div id="sec-generalize" class="gallery">
+  </section>
+
+  <section class="block" id="sec-generalize">
+    <div class="section-title"><span class="num c">05</span><h2>换一个任务，换一段真机数据</h2></div>
+    <p class="lead">两个案例沿用同一套无头仿真工具。新任务要补判定规则，真机回放要校准场景、选对关键帧。</p>
+    <div class="grid2">
+      <div class="item c"><h3>新任务 · 双臂分拣</h3><p>双臂把蓝块和橙块分别放进同色箱。原测试有 8 个初态、24 个故意改错的分支。新增任务仍要编写建场、判分和恢复逻辑。</p><div class="links"><button class="backref" data-figure="1">查看分拣成败对照 ↗</button></div></div>
+      <div class="item b"><h3>真机回放 · FineART ep08691</h3><p>手选 20 帧能完成抓放。自动选帧后，黄块也碰到了箱底，但仿真器判定松爪违规。需要分开检查落点和释放动作。</p><div class="links"><button class="backref" data-figure="2">查看真机抓放回放 ↗</button></div></div>
+    </div>
+    <div class="gallery">
       <div class="tabs" id="gallery-choice" role="group" aria-label="原始仿真图和历史图表">
         <button aria-pressed="true">双臂分拣 · 动图</button><button aria-pressed="false">分拣成败对照</button><button aria-pressed="false">真机抓放回放</button><button aria-pressed="false">四视角投影</button><button aria-pressed="false">配对样本详解</button><button aria-pressed="false">原版奖励对照</button><button aria-pressed="false">原版双路架构</button>
       </div>
@@ -425,7 +482,7 @@ compare(pred, obs)     比较预测和实测，决定继续、重估或停止</p
   </section>
 
   <section class="block" id="sec-configs">
-    <div class="section-title"><span class="num">05</span><h2>选择一个实验，查看启动命令</h2></div>
+    <div class="section-title"><span class="num">06</span><h2>选择一个实验，查看启动命令</h2></div>
     <p class="lead">在仓库根目录使用。先预检，确认读到的模型和数据，再启动训练。每次只生成一组命令，页面不会执行训练。</p>
     <div class="opts">
       <label>实验<select id="job"><option value="free">A · Free-CoT 监督微调</option><option value="sim">B · Sim-CoT 监督微调</option><option value="a0">A0 · 原始 9B 直接 RL</option><option value="a1">A1 · 从 Free 权重做 RL</option><option value="b2">B2 · 从 Sim 权重做 RL</option></select></label>
@@ -434,13 +491,32 @@ compare(pred, obs)     比较预测和实测，决定继续、重估或停止</p
     </div>
     <p id="explain" class="sub"></p>
     <div class="codebox"><div class="spread"><span id="cmd-name">当前命令</span><button class="copy" data-target="command">复制命令</button></div><pre id="command" aria-live="polite"></pre></div>
-    <p class="note gold"><b>接续权重容易漏。</b> 四份 RL 配置默认都从原始 9B 启动。A1、B2 要分别指定导出的 Hugging Face 模型目录，不能只传训练日志或分片目录。A0 与 A1 共用 Direct 配方，运行时分开保存目录。</p>
-    <details><summary>六份现有训练配置与用途</summary>
-      <p>两份监督微调都使用 BF16、FSDP2、全参训练 3 轮。默认只读动作样本，独立的反事实预测问答和额外数字损失均未启用。Swift RL 使用 LoRA。AReaL RL 使用 4 卡采样、4 卡全参更新。比较策略时固定后端。</p>
+    <p class="note gold"><b>先确认从哪份模型开始。</b> 四份 RL 配置默认都从原始 9B 启动。A1、B2 需要指定微调后导出的 Hugging Face 模型目录。A0 与 A1 共用 Direct 配置，结果分开保存。</p>
+    <details id="recipes"><summary>六份训练配置怎么选？查看参数和文件名</summary>
+      <p>两份监督微调只读动作样本。独立的反事实预测问答和额外数字损失默认关闭。四份 RL 都从任务清单取初态，每组尝试 8 次，每次回答一轮。</p>
+      <div class="tablebox config-table"><table aria-label="六份双臂训练配置">
+        <thead><tr><th>实验</th><th>训练方式</th><th>训练量与学习率</th><th>输入或评分方式</th></tr></thead>
+        <tbody>
+          <tr><td>A · Free-CoT</td><td>FSDP2 全参 · BF16</td><td>3 轮，每批 32 条，1e−5</td><td>文字推演与动作</td></tr>
+          <tr><td>B · Sim-CoT</td><td>FSDP2 全参 · BF16</td><td>3 轮，每批 32 条，1e−5</td><td>推演中增加 <code>&lt;sim&gt;</code> 预测</td></tr>
+          <tr><td>Direct · Swift</td><td>LoRA · 秩 32</td><td>500 步，5e−6</td><td>看执行结果，最多 1,536 token</td></tr>
+          <tr><td>Causal · Swift</td><td>LoRA · 秩 32</td><td>500 步，5e−6</td><td>再查预测，最多 2,048 token</td></tr>
+          <tr><td>Direct · AReaL</td><td>4 卡采样，4 卡全参更新</td><td>3 轮，1e−6</td><td>看执行结果，最多 1,536 token</td></tr>
+          <tr><td>Causal · AReaL</td><td>4 卡采样，4 卡全参更新</td><td>3 轮，1e−6</td><td>再查预测，最多 2,048 token</td></tr>
+        </tbody>
+      </table></div>
+      <p>下列文件与表格逐行对应。做对照时固定训练后端。</p>
       <pre id="files"></pre>
     </details>
-    <details id="sec-verify"><summary>复跑 CPU 检查与回归测试</summary>
-      <p>在已配置本地 MuJoCo 和 Swift 环境的仓库中执行。第一组检查三份既有场景配置，第二组检查四个测试文件。当前有 1 项奖励断言失败。</p>
+  </section>
+
+  <section class="block" id="sec-verify">
+    <div class="section-title"><span class="num gold">07</span><h2>用 CPU 复查环境和评分</h2></div>
+    <p class="lead">在已配置 MuJoCo 和 Swift 环境的仓库根目录执行。先检查三个场景配置，再跑四个测试文件。上次复查有一项奖励断言失败，复跑时留意这一项。</p>
+    <details><summary>每个场景的五项检查，分别看什么？</summary>
+      <p>① 机器人和数据文件是否齐全。② 动作能否按预期的轨迹和时序回放。③ 相机投影和仿真画面是否对齐。④ 改错动作后，结果是否按预期变化。⑤ 数据与训练、评分接口能否接上。</p>
+      <p>三份配置的检查范围不同。标准四任务跑了六份训练配置的预检。真机示例的第 5 项借用了换手场景，尚未验证从这段真机记录直接生成训练数据的全过程。<a href="#counterexamples">看哪些问题仍可能漏掉 ↑</a></p>
+    </details>
       <div class="codebox"><div class="spread"><span>本地检查 · 不启动训练</span><button class="copy" data-target="verify">复制命令</button></div><pre class="cmd" id="verify">export CUDA_VISIBLE_DEVICES=""
 RT="${WM_RUNTIME:-$(realpath ../../wm_runtime)}"
 for spec in fineart_bimanual_v2 dual_bin_sort fineart_real_ep08691_replay
@@ -451,7 +527,6 @@ done
 "$RT/envs/swift-py311/bin/python" -m pytest -q \
   tests/test_headless_onboarding_and_gates.py tests/test_bimanual_causal.py \
   tests/test_num_loss_megatron.py tests/test_headless_fineart_alignment.py</pre></div>
-    </details>
     <details><summary>方案依据与延伸阅读</summary>
       <div class="resource">
         <div><a href="https://arxiv.org/abs/2611.18562">PEAR · 直接 RL ↗</a>从少数能获得成功反馈的任务入手，再逐步拉长任务。为 A0 提供参照。</div>
@@ -503,18 +578,26 @@ const counts=['start','replan','fast','count-text'];
 const values=[texts(counts),['200','200','100','200 个初始场景，每版 500 条记录。其中 400 条带推演，100 条是共用的快速动作。RL 另读 200 条验证任务。']];
 choice('split-choice',i=>fill(counts,values[i]));
 choice('example-choice',i=>document.querySelectorAll('#examples pre').forEach((x,k)=>x.hidden=i!==k));
-const branch=['decision','receipt'];
-const answers=[texts(branch),
- ['发现蓝杆又回到桌面。取消后续的交接动作，更新位置后再试抓。','观察 → 夹爪闭合，蓝杆仍在桌上\n重估 → 根据新画面更新抓点\n执行 → 暂停交接，重新试抓'],
- ['腕部视角被遮挡，无法确认抓取。先切换相机，仍不确定就停止本轮。','观察 → 蓝杆被夹爪遮住\n复查 → 切换到俯视相机\n执行 → 未确认前暂停移动']];
-choice('branch-choice',i=>fill(branch,answers[i]));
-const captions=[$('caption').textContent,'新增分拣任务还需要编写建场、成功判定和恢复逻辑。测试覆盖同一机器人上的 8 个种子。','手选关键帧复现了抓放。三种失败对照只能说明这三个例子被拒绝。','投影与分割均来自仿真。部分相机没有有效目标测量，不能据此推断真机像素误差。','配对记录的图像、用户问题和动作相同。慢思考的系统提示不同，额外数字损失默认关闭。','这是单个教师样例的分数。严重坐标误差和反事实覆盖仍需补测。','历史架构图只覆盖 A 和 B。零仿真部署是待验证的选择，C 将单独比较保留工具的收益。'];
+const plans=[texts(['reasoning-label','expectation']),
+  ['B · 预期状态','蓝杆由左爪夹持，离开桌面，随左爪升高。']];
+const observations=[
+  ['画面中蓝杆跟着左爪升高，夹爪开度保持稳定。','继续向交接点移动。等右爪接稳，左爪再松开。'],
+  texts(['receipt','decision']),
+  ['腕部画面被遮挡，只看夹爪开度无法确认蓝杆的位置。','先停住，换俯视相机确认。仍看不清就暂停交接。']];
+choice('mode-choice',i=>{
+  $('reasoning').className=i?'b':'a';
+  fill(['reasoning-label','expectation'],plans[i]);
+});
+choice('branch-choice',i=>fill(['receipt','decision'],observations[i]));
+const captions=[$('caption').textContent,'新增分拣任务还需要编写建场、成功判定和恢复逻辑。测试覆盖同一机器人上的 8 个种子。','手选关键帧复现了抓放。三种失败对照只能说明这三个例子被拒绝。','投影与分割均来自仿真。部分相机没有有效目标测量，不能据此推断真机像素误差。','配对记录的图像、用户问题和动作相同。慢思考的系统提示不同，额外数字损失默认关闭。','这是单个教师样例的分数。严重坐标误差和反事实覆盖仍需补测。','原版架构图只覆盖 A 和 B 的单轮方案。是否需要在部署时保留仿真工具，还要对照测试。'];
 choice('gallery-choice',(i,b)=>{$('figure').src=figures[i];$('figure').alt=b.textContent;$('caption').textContent=captions[i]});
-function enlarge(id){
-  $('big').src=$(id).src;$('big').alt=$(id).alt;$('modal-title').textContent=$(id).alt;
+function enlarge(id,index){
+  const alt=id?$(id).alt:$('gallery-choice').children[index].textContent+' · 历史图表';
+  $('big').src=id?$(id).src:figures[index];$('big').alt=alt;$('modal-title').textContent=alt;
   $('big').classList.remove('full');$('size').textContent='原始尺寸';$('zoom').showModal();$('zoom').scrollTop=0;$('zoom').scrollLeft=0;
 }
 $('zoom-fig').onclick=()=>enlarge('figure');$('camera').onclick=()=>enlarge('frame');
+document.querySelectorAll('button[data-figure]').forEach(b=>b.onclick=()=>enlarge(null,Number(b.dataset.figure)));
 $('size').onclick=$('big').onclick=()=>{const full=$('big').classList.toggle('full');$('size').textContent=full?'适应窗口':'原始尺寸';$('zoom').scrollLeft=0;$('zoom').scrollTop=0};
 $('close').onclick=()=>$('zoom').close();
 $('canvas').onclick=e=>{if(e.target===$('canvas'))$('zoom').close()};
@@ -561,7 +644,10 @@ function openHash(){
   const el=document.getElementById(location.hash.slice(1));
   if(el?.tagName==='DETAILS'){el.open=true;el.scrollIntoView({block:'start'})}
 }
-document.querySelectorAll('a[href="#examples"],a[href="#rua-data"]').forEach(a=>a.onclick=()=>$(a.hash.slice(1)).open=true);
+document.querySelectorAll('a[href^="#"]').forEach(a=>{
+  const dest=$(a.hash.slice(1));
+  if(dest?.tagName==='DETAILS')a.addEventListener('click',()=>dest.open=true);
+});
 window.addEventListener('hashchange',openHash);openHash();
 const links=Array.from(document.querySelectorAll('nav a'));
 let selected;
