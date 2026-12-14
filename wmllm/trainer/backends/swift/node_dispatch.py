@@ -2,11 +2,13 @@
 
 import os
 import traceback
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import timedelta
 from functools import lru_cache
 from itertools import islice
+from time import perf_counter
 
 import torch
 import torch.distributed as dist
@@ -32,9 +34,10 @@ def _data_group(world):
     return dist.new_group(backend="gloo", timeout=timedelta(days=1))
 
 
-def _scatter_rows(source, pending, width, group):
+def _scatter_rows(source, pending, width, group, times):
     chunks = None
     if dist.get_rank(group) == 0:
+        start = perf_counter()
         size = dist.get_world_size(group)
         try:
             pending.extend(islice(source, width * size - len(pending)))
@@ -44,8 +47,12 @@ def _scatter_rows(source, pending, width, group):
                 chunks = [pending[i:i + width] for i in range(0, len(pending), width)]
         except Exception as exc:
             chunks = [f"{type(exc).__name__}: {exc}"] * size
+        times["sample_wait_s"] += perf_counter() - start
     received = [None]
+    start = perf_counter()
     dist.scatter_object_list(received, chunks, src=0, group=group)
+    if chunks is not None:
+        times["dispatch_s"] += perf_counter() - start
     if isinstance(received[0], str):
         raise RuntimeError(f"Sampling failed: {received[0]}")
     return received[0]
@@ -57,6 +64,7 @@ class NodeDispatcher(DataLoaderDispatcher):
     def __init__(self, loader, local, depth):
         super().__init__(loader.base_dataloader, loader.device, loader.skip_batches)
         self.depth = depth
+        self.batch_times = Counter()
         self.cpu_group = _data_group(dist.group.WORLD)
         if self.rank == 0:
             print(f"[wm-data] node dispatch: {self.world_size // local} nodes x {local} ranks, "
@@ -74,7 +82,9 @@ class NodeDispatcher(DataLoaderDispatcher):
         window = reader.batch_size * self.world_size * self.depth
         source = enumerate(prefetch(raw, window)) if self.rank == 0 else None
         pending, cache = [], {}
-        while rows := _scatter_rows(source, pending, reader.batch_size, self.cpu_group):
+        times = Counter()
+        while rows := _scatter_rows(source, pending, reader.batch_size, self.cpu_group, times):
+            start = perf_counter()
             error, rejected = None, []
             try:
                 reads = [(i, submit_images(row, files)) for i, row in rows if i not in cache]
@@ -90,12 +100,14 @@ class NodeDispatcher(DataLoaderDispatcher):
             except Exception:
                 error = f"rank {self.rank} {traceback.format_exc()}"
 
+            times["encode_s"] += perf_counter() - start
             retry = torch.tensor(int(bool(rejected or error)), device="cpu")
             dist.all_reduce(retry, group=self.cpu_group)
             if not retry.item():
                 pending.clear()
                 cache.clear()
-                yield batch
+                yield batch, times
+                times = Counter()
                 continue
 
             reports = [None] * self.world_size
@@ -113,5 +125,6 @@ class NodeDispatcher(DataLoaderDispatcher):
         with ThreadPoolExecutor(max_workers=workers) as files:
             # Drain queued collectives before shutting down their image readers.
             with closing(prefetch(self._batches(files), self.depth)) as batches:
-                for batch in islice(batches, self.skip_batches, None):
+                for batch, times in islice(batches, self.skip_batches, None):
+                    self.batch_times.update(times)
                     yield to_device(batch, self.device) if self.device else batch

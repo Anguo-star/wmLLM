@@ -136,3 +136,18 @@ FSDP2 和 Megatron 共用 FineART 主预测头的损失计算。每条有监督�
 | 启用四项生成评测 | `eval/vqa_mmmu`、`eval/vqa_erqa`、`eval/vqa_cv_bench_2d`、`eval/vqa_cv_bench_3d` |
 
 步速是本次启动以来的平均秒数，包含评测等待。显存使用框架记录的峰值预留 GiB。启用 MTP 的 Megatron 作业还会报告 `train/mtp_1_loss` 和 `eval/mtp_1_loss`。当前 Transformers 的 Qwen3.5-9B 主模型只训练主预测头。
+
+### Swift 分步计时
+
+Swift SFT 在每次记录训练 loss 时报告当前更新步，包含该步全部梯度累积。控制台和 `logging.jsonl` 使用下表字段，SwanLab 加上 `train/` 前缀。设环境变量 `WM_STEP_TIMING=0` 可关闭。Megatron 沿用自身计时。
+
+| 指标 | 口径 |
+| --- | --- |
+| `step_time_s` | 从开始取数到训练日志回调，含本步指标同步，不含随后验证、保存和生成评测 |
+| `data_wait_s`、`data_wait_rank` | 训练器取齐本步批次的最长等待和对应全局 rank，含数据搬运与样本计数 |
+| `forward_backward_s` | 前后向、梯度同步和裁剪，到优化器更新前 |
+| `optimizer_s` | 优化器 step 调用，排除学习率更新和清梯度 |
+| `sample_wait_s`、`dispatch_s` | 多节点分发器在 rank 0 等待原始样本及准备分组、分发的耗时，分发包含序列化和等待接收端 |
+| `encode_s`、`encode_rank` | 多节点本地读图、编码和拼批的最长累计耗时及对应全局 rank |
+
+各阶段分别取跨卡最大值。后台三项按实际消费的批次归属，包含过滤补位，可能与上一步训练重叠，不能直接相加。排查慢步先看 `data_wait_s`。若等待升高，再对照后台三项。若前后向耗时升高，需进一步区分计算与通信。

@@ -561,6 +561,7 @@ def test_swift_dispatcher_prefetch(monkeypatch, rank, workers, explicit, accumul
     monkeypatch.setattr(DataLoaderDispatcher, "world_size", 4)
     monkeypatch.setattr(DataLoaderDispatcher, "rank", rank)
     monkeypatch.setattr("sys.argv", ["sft"] if explicit is None else ["sft", f"--dataloader-prefetch-factor={explicit}"])
+    monkeypatch.setenv("WM_STEP_TIMING", "0")
     monkeypatch.setattr(DataLoaderMixin, "get_train_dataloader", lambda self: loader)
     _configure_stream_prefetch()
     _configure_stream_prefetch()
@@ -656,6 +657,14 @@ def _check_node_dispatch(rank, rendezvous):
                 expected[i + start:i + start + batch] for i in range(skip * width, len(expected) - width + 1, width)
             ]
 
+            assert loader.batch_times["encode_s"] > 0
+            assert (loader.batch_times["dispatch_s"] > 0) == (rank == 0)
+
+        from wmllm.trainer.backends.swift.step_timing import _rank_metrics
+
+        result = _rank_metrics([rank, 4 - rank], "cpu")
+        assert result == (([3, 4], [3, 0]) if rank == 0 else None)
+
         def broken(row):
             if row["i"] == 2:
                 raise ValueError("bad annotation")
@@ -676,3 +685,37 @@ def test_node_dispatch_preserves_filtered_global_order_and_resume(tmp_path, monk
     monkeypatch.setenv("TRAIN_BACKEND", "swift")
     monkeypatch.delenv("WM_NODE_DISPATCH", raising=False)
     mp.start_processes(_check_node_dispatch, args=((tmp_path / "group").as_uri(),), nprocs=4, start_method="fork")
+
+
+def test_step_timing_tracks_consumed_rounds_and_rebuilt_loader(monkeypatch):
+    pytest.importorskip("swift")
+    from collections import Counter
+    from wmllm.trainer.backends.swift import step_timing
+
+    monkeypatch.delenv("WM_STEP_TIMING", raising=False)
+    ticks = iter([0, 1, 1, 4, 6, 7, 100, 101, 101, 104, 106, 107])
+    monkeypatch.setattr(step_timing, "perf_counter", lambda: next(ticks))
+    args = SimpleNamespace(device=SimpleNamespace(type="cpu"))
+    callbacks = []
+
+    def fetch():
+        for _ in range(2):
+            loader.batch_times.update(encode_s=2, sample_wait_s=1, dispatch_s=0.5)
+        return "samples"
+
+    trainer = SimpleNamespace(args=args, get_batch_samples=fetch, callback_handler=SimpleNamespace(callbacks=callbacks))
+    for _ in range(2):
+        loader = SimpleNamespace(batch_times=Counter(encode_s=99))
+        step_timing.attach_step_timing(trainer, loader)
+        timer, = callbacks
+        assert trainer.get_batch_samples() == "samples"
+        timer.on_step_begin(args, None, None)
+        timer.on_pre_optimizer_step(args, None, None)
+        timer.on_optimizer_step(args, None, None)
+        logs = {"loss": 1}
+        timer.on_log(args, None, None, logs)
+        assert logs == dict(loss=1, step_time_s=7, data_wait_s=1, forward_backward_s=3, optimizer_s=2,
+                            sample_wait_s=2, dispatch_s=1, encode_s=4, data_wait_rank=0, encode_rank=0)
+        validation = {"eval_loss": 1}
+        timer.on_log(args, None, None, validation)
+        assert validation == {"eval_loss": 1}

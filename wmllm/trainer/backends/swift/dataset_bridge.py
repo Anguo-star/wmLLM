@@ -14,6 +14,7 @@ from swift.utils import safe_ddp_context
 from wmllm.dataset import DatasetSpec, deserialize_dataset_specs
 from wmllm.dataset.materialize import materialize
 from wmllm.trainer.backends.swift.node_dispatch import NodeDispatcher, node_size
+from wmllm.trainer.backends.swift.step_timing import attach_step_timing
 from wmllm.trainer.sft import native_flags
 
 _REGISTERED_SPECS: dict[str, DatasetSpec] = {}
@@ -41,14 +42,15 @@ def _configure_stream_prefetch():
             local = node_size()
             # Sequence-parallel dispatchers share inputs across ranks and keep their own routing.
             if local and type(loader) is DataLoaderDispatcher and hasattr(reader.dataset, "_wm_stream"):
-                return NodeDispatcher(loader, local, depth)
-            if loader.rank != 0:
+                loader = NodeDispatcher(loader, local, depth)
+            elif loader.rank != 0:
                 # These ranks only receive batches. Starting workers would read and discard the same images.
                 reader.num_workers = 0
                 reader.prefetch_factor = None
             elif reader.num_workers and auto_depth:
                 # Prepare the next optimizer step while the current one runs on the GPUs.
                 reader.prefetch_factor = depth * loader.world_size
+        attach_step_timing(trainer, loader)
         return loader
 
     get_train_dataloader._wm_stream_prefetch = True
