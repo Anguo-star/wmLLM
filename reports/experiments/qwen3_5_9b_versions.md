@@ -51,6 +51,10 @@
 
 **纠错版验收**　本机 8 张 H800 完成 9B 全参训练 9 步，批量 32。第 3、6、9 步验证、保存、换权，含训练前评测共 4 轮，每轮 5 题仅验流程。普通步取批次含分发平均 0.30 秒，占步时 6.35%。32 / 64 路含解码、模板和标签核验各约 28.9 / 30.2 条每秒，不同片段单次测量，保留 32 路。详见 `$WM_RUNTIME/eval/runs/qwen3_5_9b_recovery_20261214/comparison.md`。
 
+**V4 / V5 步时**　同机四卡，历史闭环版 `f639afa` 为 3.69 秒/步，纠错版为 3.73 秒/步。云端六节点第 21–95 步为 9.29 和 14.51 秒/步，单机未复现差距。
+
+**验证分片**　云端第 100 步验证耗时从 68 秒增至 916 秒。两版原先每卡都编码 1,920 条。改用 Swift 延迟编码，Accelerate 先分配索引。48 路 CPU 回放每路 40 条，输入和标签逐条一致。四卡实训完成两轮全量验证，云端耗时待复测。
+
 **闭环口径**　使用 nanoAstra `place_empty_cup`、paused、三视角、种子 100000–100009，每局最多 45 轮。原始 9B 为 0/10，nanoAstra 权重为 3/10。有效动作要求解析通过且有手臂动作。典型平移取每轮最大单步单臂位移的中位数。跟踪误差取整轮执行通过且有下一帧的活动臂实际位移与指令位移之差的模长中位数。单任务结果不能代表整个 RoboTwin，现有对照也不足以判定数字损失或模型容量的独立作用。
 
 **复核**　[训练日志](training_log.jsonl) · [训练后端测速](qwen3_5_9b_fsdp2_megatron.md) · [数据构造](../../tools/data/README.md#起手与进度纠错)。`$DATA_DIR/processed/llm_wm/` 下的 `fineart_fast`、`fineart_semantic`、`fineart_closed_loop`、`fineart_recovery` 各有 `实验记录.md`。在 `$WM_RUNTIME/eval/runs/` 下查 `qwen3_5_9b_semantic_3000_20261213` 与 `qwen3_5_9b_closed_loop_1000_20261214` 的 `comparison.md` 及 `review.html`。

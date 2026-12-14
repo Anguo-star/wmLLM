@@ -570,6 +570,38 @@ def test_swift_dispatcher_prefetch(monkeypatch, rank, workers, explicit, accumul
     assert (reader.num_workers, reader.prefetch_factor) == expected
 
 
+def test_fixed_validation_shards_before_encoding(tmp_path, monkeypatch):
+    pytest.importorskip("swift")
+    from accelerate.data_loader import prepare_data_loader
+    from torch.utils.data import DataLoader
+    from wmllm.dataset import DatasetSpec
+    from wmllm.trainer.backends.swift import dataset_bridge as bridge
+
+    path = tmp_path / "validation.jsonl"
+    rows = [{"messages": [{"role": "user", "content": str(i)}], "images": [f"{i}.jpg"]} for i in range(9)]
+    path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+    spec = DatasetSpec(name="chat_files", path=str(path), split="validation", samples=8, read_workers=4)
+    monkeypatch.setenv("TRAIN_BACKEND", "swift")
+    monkeypatch.setattr(bridge, "_REGISTERED_SPECS", {"val": spec})
+    source = bridge.WmSwiftDatasetLoader(streaming=True, strict=True).load(None, SimpleNamespace(dataset_name="val"))
+    source = source.add_column("dataset", ["val"] * len(source))  # Swift routing tag
+    encoded = []
+
+    def encode(row, **kwargs):
+        assert row["images"][0]["bytes"] is None
+        index = int(row["messages"][0]["content"])
+        encoded.append(index)
+        return index
+
+    dataset = bridge._CoveragePreprocessor(SimpleNamespace(encode=encode))(source, strict=True)
+    assert len(dataset) == 8 and not encoded
+    for rank in range(4):
+        reader = DataLoader(dataset, batch_size=1)
+        loader = prepare_data_loader(reader, num_processes=4, process_index=rank, dispatch_batches=False)
+        encoded.clear()
+        assert [batch.item() for batch in loader] == encoded == [rank, rank + 4]
+
+
 def test_stream_prefetch_keeps_input_order_images_and_resume(tmp_path):
     pytest.importorskip("datasets")
     from wmllm.dataset import deserialize_dataset_specs, parse_datasets_config, serialize_dataset_specs

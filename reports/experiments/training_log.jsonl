@@ -14,3 +14,4 @@
 {"date": "2026-12-13", "experiment": "qwen3_5_9b_fsdp2_bf16_fineart_closed_loop_honey_vqa_num_loss", "step": 3, "note": "新数据引入微动过滤、坐标平移与仅供上下文的历史示范，本机八卡 9B 完成 3 次验证、保存和 SGLang 换权，含训练前共 4 轮小样本流程验收，闭环增益待测。"}
 {"date": "2026-12-14", "experiment": "qwen3_5_9b_fsdp2_bf16_fineart_closed_loop_honey_vqa_num_loss", "step": 1000, "note": "验证 loss 0.9920，放杯子 0/10，6 局持续误写回位。首轮 Place 误判 33/40，仅换 Put 降到 0/40，历史文字错误会延续。"}
 {"date": "2026-12-14", "experiment": "qwen3_5_9b_fsdp2_bf16_fineart_recovery_honey_vqa_num_loss", "step": 9, "note": "60 万条优先起手、排除回位目标、引入放置同义指令和掩码历史纠错。八卡 9B 九步三次保存换权通过，正式闭环表现待测。"}
+{"date": "2026-12-14", "experiment": "qwen3_5_9b_fsdp2_bf16_fineart_recovery_honey_vqa_num_loss", "step": 100, "note": "云端验证耗时 916 秒后恢复训练，改为先分片再编码，48 路回放从每卡编码 1920 条降至 40 条，四卡两轮全量验证通过。"}

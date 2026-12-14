@@ -7,7 +7,8 @@ import sys
 from dataclasses import replace
 from functools import partial, wraps
 
-from swift.dataset import DatasetMeta, EncodePreprocessor, register_dataset
+from datasets import Dataset
+from swift.dataset import DatasetMeta, EncodePreprocessor, LazyLLMDataset, register_dataset
 from swift.dataset.loader import DatasetLoader
 from swift.utils import safe_ddp_context
 
@@ -18,6 +19,11 @@ from wmllm.trainer.backends.swift.step_timing import attach_step_timing
 from wmllm.trainer.sft import native_flags
 
 _REGISTERED_SPECS: dict[str, DatasetSpec] = {}
+
+
+def _fixed_validation(spec: DatasetSpec | None) -> bool:
+    return (spec is not None and spec.split == "validation" and spec.name == "chat_files"
+            and spec.samples is not None and os.getenv("TRAIN_BACKEND", "swift") == "swift")
 
 
 def _configure_stream_prefetch():
@@ -61,6 +67,11 @@ class _CoveragePreprocessor(EncodePreprocessor):
     """Skip overlength Honey dialogues while encoding all other sources strictly."""
 
     def __call__(self, dataset, **kwargs):
+        if isinstance(dataset, Dataset) and len(dataset) and kwargs.get("strict"):
+            spec = _REGISTERED_SPECS.get(dataset[0].get("dataset"))
+            if _fixed_validation(spec):
+                # Accelerate shards map-style indices before Swift opens images and encodes.
+                return LazyLLMDataset(dataset, self.template.encode, strict=True, random_state=spec.seed)
         encoded = super().__call__(dataset, **kwargs)
         if node_size() and kwargs.get("strict") and not hasattr(dataset, "__len__"):
             workers = max((s.options.get("read_workers") or s.read_workers or 4
@@ -95,6 +106,11 @@ class WmSwiftDatasetLoader(DatasetLoader):
             raise ValueError(f"Dataset #{syntax_limit} sample_size for {swift_id!r} must be positive")
         limit = spec.samples if syntax_limit is None else syntax_limit
 
+        if self.streaming and self.strict and syntax_limit is None and _fixed_validation(spec):
+            # Keep just the bounded validation manifest in memory, never the image payloads.
+            rows = materialize(spec, limit=limit, streaming=True, prefetch_images=False)
+            return Dataset.from_list(list(rows), features=rows.features)
+
         local_reads = self.streaming and self.strict and spec.split == "train" and node_size()
         return materialize(spec, limit=limit, num_proc=self.num_proc, streaming=self.streaming,
                            sync=partial(safe_ddp_context, None, True),
@@ -118,7 +134,7 @@ def register_swift_dataset_specs(specs: list[DatasetSpec]) -> list[str]:
             exist_ok=True,
         )
         registered_ids.append(swift_id)
-    if node_size() or any(s.name == "honey_vqa" for s in specs):
+    if node_size() or any(s.name == "honey_vqa" or _fixed_validation(s) for s in specs):
         from swift.pipelines.train import sft
 
         sft.EncodePreprocessor = _CoveragePreprocessor

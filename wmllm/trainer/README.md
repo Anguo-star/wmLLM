@@ -93,7 +93,7 @@ python3 tools/data/curate_rollout_trajectories.py \
 也可以单次传入 `--BENCHMARK_ENABLED=true`。命令行的 `--BENCHMARK_INTERVAL`、
 `--VAL_BEFORE_TRAIN` 分别覆盖 `evaluation.interval`、`evaluation.before_train`。
 已有命令传入评测间隔或 `--VAL_BEFORE_TRAIN=true` 时仍会启用评测，显式传入 `--BENCHMARK_ENABLED=false` 可关闭。
-验证 loss 的样本来自 `datasets.validation`，间隔由 `eval_interval` 控制。Megatron 用 `eval_iters` 设置每轮验证的全局批次数，FSDP2 遍历配方指定的验证样本。
+验证 loss 的样本来自 `datasets.validation`，间隔由 `eval_interval` 控制。Megatron 用 `eval_iters` 设置每轮验证的全局批次数，FSDP2 遍历配方指定的验证样本。Swift 严格流式训练中，指定 `samples` 的 `chat_files` 验证集只在内存保留文本和图片路径。Accelerate 先分配索引，各卡沿用原生 DataLoader 预取并编码自己的样本。训练预取和生成式评测独立运行。
 
 `before_train` 在首次更新前评测当前权重。`interval` 按训练步数计，大于 0 时也评最后一步。
 间隔为 0 时只执行启用的训练前评测。每到评测步，训练器同步保存检查点。分片模式的 FSDP2 同时在 `checkpoint-N/hf/` 导出当前权重和处理器，可直接供推理服务使用；断点续训使用其上层 `checkpoint-N/`。训练组等待评分，
