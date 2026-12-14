@@ -1,0 +1,323 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>wmLLM · 双臂 Real2Sim 实例｜黄块入箱</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1120;--p:#111c31;--deep:#0c162a;--line:#2b3e59;--fg:#eff6ff;--muted:#adc0d8;--blue:#5cd1ff;--green:#50dfb6;--gold:#ffd37c;--red:#ffa99e;--violet:#cab0ff}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.65 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif;font-variant-numeric:tabular-nums}
+main,header,footer{width:min(1220px,94%);margin:auto}
+nav,header,.row,.spread,.controls,.badge{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header,.spread{justify-content:space-between}
+header{min-height:66px;border-bottom:1px solid var(--line)}
+header strong{font-size:20px;letter-spacing:-.4px}header .badge{border-radius:9px;border:1px solid #2f688b;background:#102d45;width:32px;height:32px;justify-content:center}
+nav{gap:25px}a{color:var(--blue);text-underline-offset:4px}nav a{text-decoration:none;color:var(--muted)}
+button,input,select{font:inherit;color:inherit;cursor:pointer}
+button,select{background:var(--deep);border:1px solid var(--line);padding:6px 13px;border-radius:8px;font-size:14px}
+button:hover,nav a:hover,summary:hover{color:white;border-color:var(--blue)}
+button:disabled{opacity:.42;cursor:default}button[aria-pressed=true]{background:#163951;color:var(--blue);border-color:#327598}
+button.primary{background:var(--blue);color:#081522;border-color:var(--blue);font-weight:700}
+:focus-visible{outline:3px solid var(--blue);outline-offset:3px}
+h1,h2,h3,p,figure,pre{margin:0}h1,h2,h3{line-height:1.35}h1{font-size:clamp(25px,3.2vw,40px);letter-spacing:-.04em}h2{font-size:24px}h3{font-size:17px}
+p,small,.muted,footer{color:var(--muted)}small{font-size:13px}b{color:var(--fg)}.blue,.badge{color:var(--blue)}.green{color:var(--green)}.gold{color:var(--gold)}.red{color:var(--red)}.violet{color:var(--violet)}
+section{margin:35px 0;scroll-margin-top:18px}section:first-of-type{margin-top:25px}section h2{margin-bottom:14px}h2 span{color:var(--blue);font-size:17px;margin-right:12px}
+.pill{padding:5px 11px;background:#302b24;color:var(--gold);border:1px solid #614c2e;border-radius:8px;font-size:13px}
+.panel,.card,details{border:1px solid var(--line);background:var(--p);border-radius:16px;padding:18px}
+.panel{margin-top:16px}p{margin-top:7px}#desk{padding:15px}
+.grid,.shots{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}.three{grid-template-columns:repeat(3,minmax(0,1fr))}
+.shots{margin:13px 0}.shots figure{position:relative;overflow:hidden;border-radius:10px;background:#040914;border:1px solid var(--line)}
+.shots img{display:block;width:100%;aspect-ratio:16/9;object-fit:contain}
+figcaption{display:flex;justify-content:space-between;padding:8px 13px;background:#0a1425;font-size:14px;gap:6px}
+figcaption span:last-child{color:#bfd0e9}#leftTitle{color:var(--blue)}#rightTitle{color:var(--green)}
+#tabs,#cams,#jumps{gap:6px}#jumps{justify-content:flex-end}
+.controls{gap:8px}#slider{flex:1;min-width:80px;accent-color:var(--blue);height:25px}#counter{min-width:100px;text-align:right;font-size:14px}
+#stepInfo{border-top:1px solid var(--line);margin-top:13px;padding-top:13px}
+#stepInfo p{margin-top:4px}#note{font-size:14px}#readout{font-size:14px;margin-top:10px;color:#c4d8f0}
+.card{border-top:2px solid var(--blue)}.card:nth-child(2){border-top-color:var(--green)}.card:nth-child(3){border-top-color:var(--gold)}
+.metric{font-weight:750;font-size:clamp(21px,2.4vw,29px);margin-top:4px;letter-spacing:-.02em}
+details{margin-top:12px;padding:0;overflow:hidden}summary{cursor:pointer;font-size:15px;font-weight:650;padding:13px 17px}summary::marker{color:var(--blue)}details>div{padding:0 17px 16px}
+code,pre{font-family:ui-monospace,Consolas,monospace;font-size:13px;color:#c9e8fa;overflow-wrap:anywhere}
+pre{background:var(--deep);border-radius:10px;padding:14px;white-space:pre-wrap;max-height:380px;overflow:auto;line-height:1.65}
+.box{margin-top:12px}.hint{border-left:3px solid var(--gold);padding:10px 14px;background:#221f24;margin-top:14px;border-radius:0 8px 8px 0}
+table{width:100%;border-collapse:collapse;font-size:14px}th,td{padding:10px 7px;text-align:left;border-bottom:1px solid var(--line)}th{color:var(--muted);font-weight:500}
+th:first-child,td:first-child{padding-left:0}tbody tr:last-child td{border:none}#trials td,#trials th{text-align:center}#trials td:first-child,#trials th:first-child{text-align:left}
+#trials td:not(:first-child){border:3px solid var(--p);background:#14322f}#trials td.red{background:#332531}
+#bars{display:grid;grid-template-columns:repeat(19,1fr);gap:4px;margin-top:16px}
+#bars button{border-radius:6px;position:relative;padding:4px 1px;font-size:12px;overflow:hidden}
+#bars div{height:85px;display:flex;justify-content:center;align-items:flex-end;gap:2px}
+#bars i{width:28%;min-height:1px;background:var(--gold)}#bars i+i{background:var(--green)}
+#bars span{display:block;color:var(--muted);font-size:11px}
+.arch{display:grid;grid-template-columns:minmax(300px,1fr) 1.35fr;gap:0 22px}
+.arch>p,.arch>code{padding:11px 0;border-bottom:1px solid var(--line);margin:0}.arch>code{align-self:stretch;display:flex;align-items:center;overflow-wrap:anywhere}
+#files{max-width:100%}footer{font-size:13px;padding:18px 0 30px;border-top:1px solid var(--line)}
+[hidden]{display:none!important}
+@media(max-width:900px){.three{grid-template-columns:1fr}.card{padding:14px}.card p{margin-top:4px}.metric{margin:0}#bars span{font-size:9px}#bars button{font-size:10px}#bars{gap:2px}.arch{grid-template-columns:1fr}.arch>code{border:0;padding-bottom:0}.arch>p{padding-top:3px}}
+@media(max-width:680px){
+body{font-size:14px}nav{gap:16px;font-size:13px}header{padding:10px 0;gap:8px}h2{font-size:20px}
+main,header,footer{width:94%}.panel,#desk{padding:11px}.grid,.shots{grid-template-columns:1fr;gap:10px}
+.shots{margin:10px 0}figcaption{padding:5px 9px;font-size:13px}section{margin:24px 0}
+button,select{font-size:13px;padding:5px 9px}.row,.spread{gap:8px}.controls{gap:5px}
+#tabs{display:grid;grid-template-columns:1fr 1fr;width:100%}#cams{margin-left:0}
+#counter{min-width:0}#jumps{justify-content:flex-start}#bars{gap:1px}#bars span{display:none}#bars button{font-size:9px}
+th,td{padding:7px 3px;font-size:12px}#trials th,#trials td{font-size:11px;padding:6px 1px}
+#trials td:not(:first-child){border-width:1px}#trials td:first-child{white-space:nowrap}
+#label{display:none}pre{font-size:12px;padding:10px}#files{max-width:65%}details>div{padding:0 11px 11px}}
+</style>
+</head>
+<body>
+<header>
+  <div class="row"><strong class="badge">W</strong><strong>wmLLM</strong><small>Real2Sim 实例</small></div>
+  <nav><a href="#player">回放</a><a href="#check">精度</a><a href="#build">建模过程</a><a href="#map">目录</a><a href="#run">复跑</a></nav>
+</header>
+<main>
+<section id="player">
+  <div class="spread"><h1>右臂抓黄块，放进右侧箱子</h1><span class="pill">单条示范复现 · 真机泛化待验</span></div>
+  <p id="intro">FineART 第 8691 段 · Trossen 双臂 · 20 个画面，19 步动作。切换视角，看清抓取和松爪。</p>
+  <div class="panel" id="desk">
+    <div class="spread">
+      <div class="row" id="tabs">
+        <button data-mode="real">真机与仿真</button><button data-mode="old">校正前后</button>
+        <button data-mode="shift">黄块挪 5 mm</button><button data-mode="variant">改物体属性</button>
+      </div>
+      <div class="row" id="cams"><button data-cam="cam_high">看全桌</button><button data-cam="cam_right_wrist">看右腕</button></div>
+    </div>
+    <div class="shots">
+      <figure><figcaption><b id="leftTitle"></b><span id="leftTime"></span></figcaption><img id="leftImage" alt="左侧对照画面" width="640" style="height:auto"></figure>
+      <figure><figcaption><b id="rightTitle"></b><span id="rightTime"></span></figcaption><img id="rightImage" alt="右侧对照画面" width="640" style="height:auto"></figure>
+    </div>
+    <div class="controls">
+      <button class="primary" id="play">▶ 播放</button><button id="prev" aria-label="上一步">‹</button><button id="next" aria-label="下一步">›</button>
+      <input type="range" id="slider" min="0" max="19" value="0" step="1" aria-label="选择动作步骤">
+      <span id="counter"></span>
+    </div>
+    <div id="stepInfo">
+      <div class="spread"><h3 id="stage"></h3><div class="row" id="jumps">
+        <button data-i="0">初态</button><button data-i="5">下探</button><button data-i="6">夹取</button><button data-i="9">搬运</button><button data-i="16">松爪</button><button data-i="19">终态</button>
+      </div></div>
+      <p id="note"></p><div class="spread"><div id="readout"></div><div class="row" id="clocks"><button data-clock="timed">实录时钟</button><button data-clock="base">默认节奏</button></div></div>
+    </div>
+    <details><summary>这一步发了哪些指令？</summary><div>
+      <pre id="commands"></pre>
+      <p>每步同时给两只手下指令。move 用厘米，rotate 用度，grip 是单侧滑块位移，单位毫米。正值张开，负值合拢。初态用 14 维关节记录。</p>
+    </div></details>
+  </div>
+  <p><small>页面播放预先保存的关键帧，按动作步对照，每步停留约 0.7 秒。可在真机对照中切换实录时钟和默认节奏。桌高和箱子由人工指定，其他散落积木没有建模。</small></p>
+</section>
+<section id="check">
+  <h2><span>01</span>怎样判断这次回放靠不靠谱？</h2>
+  <div id="quality">
+    <div class="grid three">
+      <div class="card"><small>右臂末端 · 位置误差 P95</small><div class="metric green" id="pos"></div><p>同一套手选动作，按每步结束位置与真机关节换算的末端位置比。门槛为 2 mm。</p></div>
+      <div class="card"><small>黄块压进桌面 · 航点最大值</small><div class="metric green" id="penetration"></div><p>旧布局让一侧指尖提前顶住黄块。校正后，两种选帧都能抓起并放入箱内。</p></div>
+      <div class="card"><small>右夹爪滑块 · 位移误差 P95</small><div class="metric gold" id="jaw"></div><p id="vision"></p></div>
+    </div>
+    <div class="panel">
+      <div class="spread"><h3>哪一步偏得最多？</h3><small><span class="gold">■ 校正前</span>　<span class="green">■ 校正后</span>　右臂位置差 / mm</small></div>
+      <div id="bars"></div>
+      <p id="barDetail"></p><small>点柱子查看对应的右腕画面。横轴是动作序号，柱高使用同一线性刻度。</small>
+    </div>
+    <details open><summary>同一段示范，换种选帧方式再跑一次</summary><div>
+      <table><thead><tr><th>回放方式</th><th>位置 P95</th><th>角度 P95</th><th>抓放</th></tr></thead><tbody id="timed"></tbody></table>
+      <p>上表均按右臂航点计算。默认每步有固定执行时间。离线还用真机时间戳分配物理步数，检查回放过快造成的偏差。自动选帧保留夹爪由闭合转向张开、首次达到 24 mm 的第 586 帧。</p>
+      <p id="clock"></p>
+    </div></details>
+    <details><summary>再跑 42 组对照，哪些改动影响结果？</summary><div>
+      <table id="trials"><thead><tr><th>变化 / mm</th><th>−20</th><th>−10</th><th>−5</th><th>+5</th><th>+10</th><th>+20</th></tr></thead><tbody></tbody></table>
+      <p>每组选帧都跑原样、等待、前 9 步和 18 次扰动。移动桌面时所有物体同升同降。每格只跑一次，不能据此推断真机成功率。</p>
+    </div></details>
+  </div>
+  <div class="hint" id="boundary"></div>
+</section>
+<section id="build">
+  <h2><span>02</span>从真机记录到可复用环境</h2>
+  <div class="grid three">
+    <div class="card"><h3 class="blue">① 读取真机记录</h3><p>从 file-044.parquet 读第 443 到 624 帧，共 182 条关节状态和时间戳。URDF 提供机械臂和相机的几何关系。右腕照片用于估算黄块。</p></div>
+    <div class="card"><h3 class="green">② 离线建模</h3><p>假定黄块是平放的正方体，拟合边长、中心和方向。桌面、箱子、质量与摩擦来自配置。代码把这些参数变成 MuJoCo 碰撞体和关节。</p></div>
+    <div class="card"><h3 class="gold">③ 绑定现场初态</h3><p>用第 443 帧关节和估算的黄块位姿重置环境。参考动作单独保存。换布局可以只改观测，改质量等属性则生成新版本。</p></div>
+  </div>
+  <div class="panel">
+    <h3>逐项查看模型里填了什么</h3>
+    <table><thead><tr><th>项目</th><th>旧版</th><th>当前</th><th>属性变体</th></tr></thead><tbody id="attributes"></tbody></table>
+    <p>这里显示 MuJoCo 实际加载的完整尺寸，模型文件里的 size_m 存半长。变体同时修改多项属性，只验证参数是否生效。80 克仍是人工假设。</p>
+    <p id="fit"></p>
+  </div>
+  <details open><summary>动作怎样生成，又怎样判定成功？</summary><div>
+    <p><b>动作。</b> 对选出的关节状态做正运动学，分别算两只手相邻位置、旋转、夹爪开度的变化。用这些增量驱动仿真里的逆运动学和伺服控制。执行时不会把每一帧的真机关节写回仿真。</p>
+    <p><b>判定。</b> 检查黄块是否已脱手、处于右箱内部、接触箱底，并排除违规释放和执行错误。夹取要求两侧手指有接触。夹住以后仍有程序辅助搬运，不能用这套结果估计真实握力或滑落概率。</p>
+    <p><b>重放。</b> 先存快照，执行等待，再恢复快照并逐步执行。随后重置，不渲染，默认节奏组整段执行一遍。实录时钟组按原时间间隔再执行一次。每组的最终位置、速度、仿真时间和判定都必须一致，否则停止导出。</p>
+  </div></details>
+  <details><summary>查看实际输入、模型版本、原始指令和逐步结果</summary><div>
+    <div class="spread"><select id="files" aria-label="选择查看文件"></select><button id="save">保存所选文件</button></div>
+    <pre class="box" id="source"></pre><p id="version"></p>
+  </div></details>
+</section>
+<section id="map">
+  <h2><span>03</span>目录和调用关系</h2>
+  <div class="panel">
+    <h3>从仓库根目录 wmLLM 开始</h3>
+    <div class="arch">
+      <code>configs/headless/<br>fineart_real_ep08691_replay.yaml</code><p><b>场景配方</b>　数据范围、双臂型号、桌面与物体、成功条件。</p>
+      <code>wmllm/real2sim.py</code><p><b>统一入口</b>　按子命令启动隔离的 MuJoCo 进程。</p>
+      <code>wmllm/env/bimanual_code/<br>onboarding.py → model.py</code><p><b>离线准备</b>　选帧、转换动作、拆分环境和观测、校验版本、生成变体。</p>
+      <code>examples/real2sim/fineart_yellow_bin/</code><p><b>离线环境包</b>　model.json 保存共享配置，observation.json 保存本次现场，task.jsonl 可直接重置。示范存在单独的 replay_twin_episode.json。</p>
+      <code>wmllm/env/bimanual_code/<br>env.py → replay.py → engine.py</code><p><b>运行</b>　env.py 提供独立进程接口。replay.py 负责重置、快照、动作和判定。engine.py 组装场景、求解接触并按需渲染。示例直接调用同一个回放器。</p>
+      <code>tools/sim/<br>fit_wrist_cube.py · audit_real2sim.py<br>benchmark_real2sim.py · demo_real2sim.py</code><p><b>校核和展示</b>　腕部轮廓拟合、真机回放对照、速度测量和当前页面。数值与图片都来自实际运行。</p>
+      <code>$WM_RUNTIME/assets/<br>$WM_RUNTIME/envs/fineart-mujoco-py310/</code><p><b>外部共享依赖</b>　机器人 URDF、相机参考参数和 MuJoCo 环境。换工位可以复用，在其他机器运行时需要配好这些依赖。</p>
+    </div>
+  </div>
+</section>
+<section id="run">
+  <h2><span>04</span>自己复跑一次</h2>
+  <p>在仓库根目录执行。先确认已安装 MuJoCo 子环境和 Trossen 资产。每次输出到新的临时目录，打开打印出来的 index.html 即可查看。</p>
+  <div class="panel">
+    <div class="spread"><h3>直接使用现成模型</h3><button data-copy="ready">复制命令</button></div>
+    <pre class="box" id="ready">OUT=$(mktemp -d)
+python3 -m wmllm.real2sim demo --out-dir "$OUT/demo"</pre>
+    <p>不读取原始 Parquet 或真机照片。会生成四次仿真的画面和 run.json。这次只能检验模型能否重放。</p>
+  </div>
+  <div class="panel">
+    <div class="spread"><h3>从真机数据重新建模并对照</h3><button data-copy="rebuild">复制命令</button></div>
+    <pre class="box" id="rebuild">OUT=$(mktemp -d)
+python3 -m wmllm.real2sim demo --rebuild --out-dir "$OUT/rebuilt"</pre>
+    <p>需要 FineART 第 8691 段 Parquet 和对应的腕部、顶视照片。用 --images 指定图像目录。重新拟合后核对配置，再重建手选和自动选帧两组任务。四个样例文件必须逐字节一致。</p>
+  </div>
+  <details><summary>拆开复跑，单独验收或替换输入</summary><div>
+    <pre id="full">OUT=$(mktemp -d)
+S=configs/headless/fineart_real_ep08691_replay.yaml
+P=examples/real2sim/fineart_yellow_bin
+python3 -m wmllm.real2sim build --spec "$S" --out-dir "$OUT/model"
+python3 -m wmllm.real2sim variant --model "$P/model.json" --properties "$P/properties.json" --out-dir "$OUT/change"
+python3 -m wmllm.real2sim observe --model "$OUT/change/model.json" --observation "$P/observation.json" --out-dir "$OUT/current"
+python3 -m wmllm.real2sim audit --spec "$S" --out-dir "$OUT/qa" --strict</pre>
+    <p>严格模式检查手选、自动、实录时钟的末端误差和任务结果。未通过会返回非零退出码。通过也只表示单例回放达到现有门槛。</p>
+  </div></details>
+</section>
+</main>
+<footer class="spread"><span id="stamp"></span><span>离线页面 · 原始图像与 MuJoCo 渲染</span></footer>
+<script id="data" type="application/json">__DATA__</script>
+<script>
+'use strict';
+const $=id=>document.getElementById(id), all=s=>Array.from(document.querySelectorAll(s));
+const {files,pictures}=JSON.parse($('data').textContent);
+const log=files['run.json'], runs=log.runs, demo=files['replay_twin_episode.json'], audit=files['audit.json'];
+const base=runs.base, times=demo.timestamps, last=log.steps.length;
+let i=9, cam='cam_right_wrist', mode=audit?'real':'old', timer=null;
+const names={real:'真机实拍',timed:'仿真 · 实录时钟',base:'当前仿真',old:'旧版仿真',shift:'黄块 X −5 mm',variant:'物体属性变体'};
+const pairs={real:['real','timed'],old:['old','base'],shift:['base','shift'],variant:['base','variant']};
+const fmt=n=>Number(n).toFixed(2), end=name=>runs[name].rows[last].task_success?'入箱成功':'未完成';
+function pause(){clearInterval(timer);timer=null;$('play').textContent='▶ 播放'}
+function status(row){return row.release_rule_violated?'释放违规':row.task_success?'入箱成功':row.held?'右手持有':row.floor_contact?'触底':'未持有'}
+function show(){
+  $('clocks').hidden=mode!=='real';
+  for(const b of all('[data-clock]'))b.setAttribute('aria-pressed',b.dataset.clock===pairs.real[1]);
+  const frame=log.frame_ids[i], pair=pairs[mode], right=pair[1], row=runs[right].rows[i];
+  for(const [idx,side] of ['left','right'].entries()){
+    const id=pair[idx], real=id==='real', t=real?times[i]-times[0]:runs[id].rows[i].time_s;
+    $(side+'Title').textContent=names[id];
+    $(side+'Time').textContent=fmt(t)+' s · '+(real?'第 '+frame+' 帧':status(runs[id].rows[i]));
+    const image=$(side+'Image');
+    image.alt=names[id]+' · '+(cam==='cam_high'?'全桌':'右腕')+' · 步骤 '+i;
+    image.src='data:image/jpeg;base64,'+pictures[id][i][cam];
+  }
+  for(const b of all('[data-mode]'))b.setAttribute('aria-pressed',b.dataset.mode===mode);
+  for(const b of all('[data-cam]'))b.setAttribute('aria-pressed',b.dataset.cam===cam);
+  for(const b of all('[data-i]'))b.setAttribute('aria-pressed',Number(b.dataset.i)===i);
+  $('slider').value=i;$('prev').disabled=!i;$('next').disabled=i===last;
+  $('counter').textContent='第 '+i+' / '+last+' 步';
+  $('stage').textContent=(i===0?'初始化':i<=3?'靠近目标':i<=5?'张开夹爪下探':i===6?'合拢夹爪':i<=12?'向右箱移动':i<=15?'下降并逐步张开':i===16?'放开黄块':'机械臂撤回')+' · '+frame+' 帧';
+  const notes={
+    real: i===5?'旧版在这里偏差最大。切到「校正前后」，看指尖与黄块是否重叠。':i===15?'实拍中黄块已经开始脱离手指，仿真仍有辅助夹持。再走一步检查释放。':i===16?'真机右腕能看到黄块与手指分开。仿真还检查是否接触箱底、释放是否合规。':'看右腕检查夹持，看全桌检查去向。两边对照同一动作，可在下方切换时钟。',
+    old:'旧版用人工估计的 34 mm 方块，新版用四帧右腕图拟合为 26 mm，并修正了控制与接触。两边都能入箱，过程偏差不同。',
+    shift:'只把起始位置沿 X 轴移 −5 mm，19 步动作保持不变。左侧'+end('base')+'，右侧'+end('shift')+'。切到全桌视角看黄块留在哪里。',
+    variant:'保持动作不变，改变黄块宽度、质量、摩擦、颜色和箱壁、箱底厚度。左侧'+end('base')+'，右侧'+end('variant')+'。'
+  };
+  $('note').textContent=notes[mode];
+  let values='右图黄块中心 XYZ　'+row.center_mm.map(n=>n.toFixed(1)).join(' / ')+' mm';
+  if(audit&&['base','timed'].includes(right)&&i){
+    const check=right==='timed'?audit.selected.recorded_clock:audit.selected;
+    values+='　　右臂末端差　'+fmt(check.waypoints[i].right.waypoint_mm)+' mm';
+  }
+  $('readout').textContent=values;
+  $('commands').textContent=i?'右臂　'+log.steps[i-1].right.join('  ·  ')+'\n左臂　'+log.steps[i-1].left.join('  ·  '):'q14 = '+JSON.stringify(files['observation.json'].q14);
+}
+function jump(k){pause();i=Math.max(0,Math.min(last,k));show()}
+$('play').onclick=()=>{if(timer){pause();return}if(i===last)i=0;show();$('play').textContent='Ⅱ 暂停';timer=setInterval(()=>{i++;show();if(i===last)pause()},700)};
+$('slider').oninput=e=>jump(Number(e.target.value));
+$('prev').onclick=()=>jump(i-1);$('next').onclick=()=>jump(i+1);
+all('#jumps button').forEach(b=>b.onclick=()=>jump(+b.dataset.i));
+all('[data-clock]').forEach(b=>b.onclick=()=>{pairs.real[1]=b.dataset.clock;show()});
+all('[data-cam]').forEach(b=>b.onclick=()=>{cam=b.dataset.cam;show()});
+all('[data-mode]').forEach(b=>b.onclick=()=>{mode=b.dataset.mode;pause();show()});
+document.addEventListener('keydown',e=>{
+  if(e.target.matches('input,select,button,summary,pre')||e.altKey||e.metaKey||e.ctrlKey)return;
+  if(e.key==='ArrowRight'||e.key==='ArrowLeft'){e.preventDefault();jump(i+(e.key==='ArrowRight'?1:-1))}
+});
+function tr(parent,values){
+  const row=parent.insertRow();
+  values.forEach(value=>{const cell=row.insertCell();cell.textContent=value;
+    if(value==='成功'||value==='失败')cell.className=value==='成功'?'green':'red'});
+}
+if(!audit){
+  $('quality').hidden=true;document.querySelector('[data-mode="real"]').hidden=true;
+  $('intro').textContent='使用离线环境包 · 仅有仿真画面。要核对真机和误差，请从源数据重新生成。';
+  $('boundary').textContent='本次只核对了快照、逐步动作和整段回放。没有读取真机数据，无法判断真机精度。';
+}else{
+  const cur=audit.selected, old=audit.old, auto=audit.automatic;
+  const peak=a=>Math.max(...a.contacts.map(c=>c.penetration_mm.table_top||0));
+  const right=a=>a.summary.right;
+  $('pos').textContent=fmt(right(old).waypoint_mm.p95)+' → '+fmt(right(cur).waypoint_mm.p95)+' mm';
+  $('penetration').textContent=fmt(peak(old))+' → '+fmt(peak(cur))+' mm';
+  $('jaw').textContent=fmt(right(cur).carriage_mm.p95)+' mm';
+  const vision=cur.summary.right_wrist['50'];
+  $('vision').textContent='默认节奏的右腕画面中，黄色区域中心距离的中位数仍有 '+fmt(vision.median)+' 像素（可用 '+vision.n+' 帧）。手臂走准了，夹爪和黄块还没完全对上。';
+  const verdict=Object.values(cur.checks).every(Boolean)&&Object.values(auto.checks).every(Boolean);
+  $('boundary').textContent=(verdict?'本例通过末端航点和动作对照检查。':'本例未通过全部回放检查。')+'两种选帧来自同一条记录，控制参数也用该片段调过。没有独立测量的三维物体轨迹和接触力。可用来调试和找反例，尚不能预测真机成功率。';
+  let peakStep=1;
+  for(let j=1;j<=last;j++){
+    const before=old.waypoints[j].right.waypoint_mm, after=cur.waypoints[j].right.waypoint_mm;
+    if(before>old.waypoints[peakStep].right.waypoint_mm)peakStep=j;
+    const b=document.createElement('button');
+    b.title='第 '+j+' 步　'+fmt(before)+' → '+fmt(after)+' mm';
+    b.setAttribute('aria-label',b.title);b.dataset.i=j;
+    b.innerHTML='<div><i style="height:'+before*4.5+'px"></i><i style="height:'+after*4.5+'px"></i></div>'+j+'<span>'+fmt(after)+'</span>';
+    b.onclick=()=>{mode='old';cam='cam_right_wrist';jump(j);$('desk').scrollIntoView({block:'start'})};
+    $('bars').append(b);
+  }
+  $('barDetail').textContent='校正前的最大偏差出现在第 '+old.waypoints[peakStep].frame+' 帧。该帧右臂末端差从 '+fmt(old.waypoints[peakStep].right.waypoint_mm)+' 降到 '+fmt(cur.waypoints[peakStep].right.waypoint_mm)+' mm。';
+  for(const [label,a] of [['手选',cur],['自动',auto]]){
+    for(const [clock,r] of [['默认节奏',a],['实录时钟',a.recorded_clock]]){
+      tr($('timed'),[label+' · '+clock,fmt(right(r).waypoint_mm.p95)+' mm',fmt(right(r).angle_deg.p95)+'°',r.task_success?'成功':'失败']);
+    }
+    for(const [name,key] of [['黄块 X','x'],['黄块 Y','y'],['桌面 Z','table']]){
+      tr($('trials').tBodies[0],[label+' '+name,...['-20','-10','-5','+5','+10','+20'].map(v=>a.trials.find(t=>t.test===key+v+'mm').success?'成功':'失败')]);
+    }
+  }
+  $('clock').textContent='如果按相同时刻比较，手选轨迹右臂位置差 P95 从默认节奏的 '+fmt(right(cur).same_clock_mm.p95)+' mm 降到实录时钟的 '+fmt(right(cur.recorded_clock).same_clock_mm.p95)+' mm。后者只比较实录时间范围内的 '+right(cur.recorded_clock).same_clock_mm.n+' 个时刻。';
+  const m=audit.fit, mean=arr=>fmt(arr.slice(-m.holdout.length).reduce((a,b)=>a+b,0)/m.holdout.length);
+  $('fit').textContent='抓取前用第 443、455、464、473 帧的黄色轮廓拟合。另留第 '+m.holdout.join('、')+' 帧检查，24 个方向的平均轮廓投影偏差从 '+mean(m.prior_outline_error_px)+' 降到 '+mean(m.fit_outline_error_px)+' 像素。这四帧仍属于同一场景。';
+}
+for(const [title,get] of [
+  ['中心 XY / mm',a=>a.rows[0].center_mm.slice(0,2).join(', ')],
+  ['边长 / mm',a=>a.physics.size_mm.join('×')],
+  ['质量 / g',a=>a.physics.mass_g],['滑动摩擦',a=>a.physics.friction[0]],
+  ['壁厚 / mm',a=>a.physics.wall_mm],['底厚 / mm',a=>a.physics.floor_mm]]){
+  tr($('attributes'),[title,...[runs.old,runs.base,runs.variant].map(get)]);
+}
+for(const name of Object.keys(files))$('files').add(new Option(name,name));
+$('files').onchange=()=>{const name=$('files').value,v=files[name];$('source').textContent=typeof v==='string'?v:JSON.stringify(v,null,name.endsWith('jsonl')?0:2);$('source').scrollTop=0};
+$('files').onchange();
+$('save').onclick=()=>{const link=document.createElement('a');link.download=$('files').value;link.href=URL.createObjectURL(new Blob([$('source').textContent+'\n'],{type:'text/plain'}));link.click();setTimeout(()=>URL.revokeObjectURL(link.href),2000)};
+$('version').textContent='当前模型 '+base.version.slice(0,16)+'　·　属性变体 '+runs.variant.version.slice(0,16)+'　·　run.json 保存每步仿真结果。';
+$('stamp').textContent='wmLLM　/　FineART ep08691　/　MuJoCo '+log.mujoco+'　/　'+(audit?'源数据重建':'环境包重放');
+all('[data-copy]').forEach(b=>b.onclick=async()=>{
+  const el=$(b.dataset.copy);
+  try{await navigator.clipboard.writeText(el.textContent);b.textContent='已复制'}
+  catch{const r=document.createRange();r.selectNodeContents(el);getSelection().removeAllRanges();getSelection().addRange(r);b.textContent=document.execCommand('copy')?'已复制':'请复制选中文本'}
+  setTimeout(()=>b.textContent='复制命令',1800);
+});
+show();
+</script>
+</body>
+</html>

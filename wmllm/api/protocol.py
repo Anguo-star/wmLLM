@@ -250,6 +250,7 @@ class FineARTEeDeltaProtocol:
         max_move_mm: float = 300.0,
         max_rotate_deg: float = 90.0,
         max_grip_delta_mm: float = 80.0,
+        dynamic_views: bool = False,
     ) -> None:
         if position_unit not in {"mm", "cm"}:
             raise ValueError(f"position_unit must be 'mm' or 'cm', got {position_unit!r}")
@@ -258,6 +259,7 @@ class FineARTEeDeltaProtocol:
         self.position_unit = position_unit
         self.allow_null_progress = allow_null_progress
         self.robot_prompt = robot_prompt
+        self.dynamic_views = dynamic_views
         self.arms = arms
         self.max_steps_per_turn = max_steps_per_turn
         self.max_move_mm = max_move_mm
@@ -290,6 +292,8 @@ class FineARTEeDeltaProtocol:
                     + '\n{"progress":"<current subtask>","steps":[{"left":["<command>"],"right":["<command>"]}]}',
                 )
             )
+        if self.dynamic_views:
+            base = re.sub(r"IMAGES\n.*?(?=\n\n)", "IMAGES\nUse only the views listed for this turn.", base, flags=re.S)
         if think_mode != ThinkMode.FAST:
             base = base.replace(
                 "Return one JSON object without reasoning text. ",
@@ -317,7 +321,8 @@ class FineARTEeDeltaProtocol:
         feedback: str | None = None,
     ) -> str:
         state_payload = observation.to_state_payload(position_unit=self.position_unit)
-        if len(observation.frames) == len(CAMERAS) or len(observation.frames) == 0:
+        variable = self.dynamic_views or task.env_name == "fineart_replay"
+        if not variable and len(observation.frames) in (0, len(CAMERAS)):
             payload: dict = {
                 "task": task.instruction,
                 "state": state_payload,
@@ -349,7 +354,7 @@ class FineARTEeDeltaProtocol:
         sections.append("CURRENT STATE\n" + "\n".join(state_lines))
         if observation.control is not None:
             sections.append("CONTROL\n" + json.dumps(observation.control, ensure_ascii=False))
-        sections.append("CAMERA ORDER\n" + ", ".join(f.camera for f in observation.frames))
+        sections.append("CAMERA ORDER\n" + (", ".join(f.camera for f in observation.frames) or "No images this turn"))
         sections.append(
             "Return one JSON object with the current progress and the next action steps."
         )

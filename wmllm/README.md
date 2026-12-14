@@ -29,6 +29,8 @@ dataset/ + api/ ┼──► agent/   (快直出 | 慢纠偏 | 显式未来预�
 
 ## 3. 我该看哪份文档？
 
+- **离线建模、换资产参数、从当前观测恢复环境** 👉 [Real2Sim 使用示例](../examples/real2sim/README.md)
+
 - **用 Agent 跑任务、开未来预演或挂标准策略服务** 👉 [agent/README.md](agent/README.md)
 - **接入 RoboTwin 2.0 仿真或远程真机环境** 👉 [env/README.md](env/README.md)
 - **跑 SFT / RL 训练** 👉 [trainer/README.md](trainer/README.md)

@@ -27,16 +27,16 @@ def _ensure_mujoco_interpreter(argv: list[str] | None = None) -> int | None:
 
     if importlib.util.find_spec("mujoco") is not None:
         return None
-    from wmllm.env.bimanual_code import discover_mujoco_python
+    from wmllm.real2sim import discover_mujoco_python, mujoco_environment
 
     mj_py = discover_mujoco_python()
-    if mj_py is None:
+    if mj_py is None or os.path.abspath(sys.executable) == os.path.abspath(mj_py):
         print("ERROR: Headless MuJoCo runtime (`$WM_RUNTIME/envs/fineart-mujoco-py310`) not found.", file=sys.stderr)
         return 2
     cli_args = list(argv) if argv is not None else sys.argv[1:]
     proc = subprocess.run(
         [str(mj_py), str(Path(__file__).resolve()), *cli_args],
-        env={**os.environ, "CUDA_VISIBLE_DEVICES": "", "MUJOCO_GL": os.environ.get("MUJOCO_GL", "osmesa")},
+        env={**mujoco_environment(mj_py), "CUDA_VISIBLE_DEVICES": ""},
         check=False,
     )
     return int(proc.returncode)

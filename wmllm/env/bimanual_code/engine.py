@@ -108,6 +108,7 @@ from wmllm.api.types import (
 )
 
 CAMERA_ORDER: tuple[str, ...] = ("cam_high", "cam_low", "cam_left_wrist", "cam_right_wrist")
+RELEASE_MM = 24.0
 CAMERA_FOVY_DEG: dict[str, str] = {
     "cam_high": "57.99",
     "cam_low": "57.90",
@@ -253,6 +254,8 @@ class SceneObjectSpec:
     hinge_travel_m: float = 0.11
     hinge_damping: float = 18.0
     tip_rgba: tuple[float, float, float, float] | None = None
+    wall_thickness_m: float = 0.016
+    floor_thickness_m: float = 0.008
 
 
 @dataclass
@@ -687,15 +690,16 @@ def build_trossen_scene_mjcf(
             )
         elif obj.shape == "socket":
             # Open-top U/box socket receptacle with floor + 4 walls so peg/block physically settles inside.
-            wall = 0.008
+            wall = obj.wall_thickness_m / 2
+            floor = obj.floor_thickness_m / 2
             ET.SubElement(
                 o_body,
                 "geom",
                 {
                     "name": f"geom_{obj.name}_floor",
                     "type": "box",
-                    "pos": f"0 0 {-hz + 0.004:.4f}",
-                    "size": f"{hx:.4f} {hy:.4f} 0.004",
+                    "pos": f"0 0 {-hz + floor:.4f}",
+                    "size": f"{hx:.4f} {hy:.4f} {floor:.4f}",
                     "rgba": c_str,
                     "friction": f_str,
                     "solimp": "0.95 0.99 0.001",
@@ -851,6 +855,9 @@ class HeadlessTrossenEngine:
             self.model = copy.copy(_compile_cached_mjmodel(self.xml))
         except Exception:
             self.model = mujoco.MjModel.from_xml_string(self.xml)
+        if self.physics_profile == "assisted_v2":
+            # The procedural handover marker is not present in the recorded workcell.
+            self.model.geom("transfer_zone_marker").rgba[3] = 0
         self.data = mujoco.MjData(self.model)
         self.render_width = render_width
         self.render_height = render_height
@@ -1209,12 +1216,16 @@ class HeadlessTrossenEngine:
             )
         return out
 
-    def render_cameras(self) -> tuple[CameraFrame, ...]:
-        """Render the 4 FineART camera views (`cam_high`, `cam_low`, `cam_left_wrist`, `cam_right_wrist`) on CPU."""
+    def render_cameras(self, cameras: tuple[str, ...] = CAMERA_ORDER) -> tuple[CameraFrame, ...]:
+        """Render only the requested views, in the specified order."""
+        if not cameras:
+            return ()
+        if len(set(cameras)) != len(cameras) or not set(cameras).issubset(CAMERA_ORDER):
+            raise ValueError(f"Invalid camera selection: {cameras!r}")
         if self._renderer is None:
             self._renderer = mujoco.Renderer(self.model, height=self.render_height, width=self.render_width)
         frames: list[CameraFrame] = []
-        for cam in CAMERA_ORDER:
+        for cam in cameras:
             self._renderer.update_scene(self.data, camera=cam)
             rgb = self._renderer.render()
             buf = io.BytesIO()
@@ -1699,6 +1710,9 @@ class HeadlessTrossenEngine:
 
     def _set_servo_profile(self, *, high_precision: bool) -> None:
         arm_kp, arm_kv = (380.0, 14.0) if high_precision else (160.0, 18.0)
+        if high_precision and self.physics_profile == "assisted_v2":
+            # Short recorded intervals need faster settling. Double stiffness at similar damping ratio.
+            arm_kp, arm_kv = 760.0, 20.0
         car_kp, car_kv = (620.0, 14.0) if high_precision else (360.0, 16.0)
         for side in ("left", "right"):
             for aid in self._arm_act_idx[side]:
@@ -1796,7 +1810,8 @@ class HeadlessTrossenEngine:
             if self._held[s_hold] is not None and self._held[s_hold]["obj"] != "drawer_handle":
                 rq, lq = self._carriage_qpos_idx[s_hold]
                 ra, _ = self._carriage_act_idx[s_hold]
-                if float(self.data.ctrl[ra]) <= 0.022:
+                # v2 keeps grasp assistance but lets contact stop the fingers at the object's surface.
+                if self.physics_profile != "assisted_v2" and float(self.data.ctrl[ra]) <= 0.022:
                     target_c = float(np.clip(self.data.ctrl[ra], 0.0, 0.020))
                     self.data.qpos[rq] = target_c
                     self.data.qpos[lq] = target_c
@@ -2070,7 +2085,7 @@ class HeadlessTrossenEngine:
                         held_side == "none"
                         and dx <= sock.size_m[0] - 0.004
                         and dy <= sock.size_m[1] - 0.004
-                        and p_m[2] <= (sp_m[2] - sock.size_m[2] + 0.008) + spec.size_m[2] + 0.010
+                        and p_m[2] <= (sp_m[2] - sock.size_m[2] + sock.floor_thickness_m) + spec.size_m[2] + 0.010
                         and self.has_socket_floor_contact(name, sock.name)
                     ):
                         relations.append((name, "inside", sock.name))
@@ -2914,8 +2929,12 @@ class HeadlessTrossenEngine:
         batch: ActionBatch,
         *,
         track_orientation: bool | None = None,
+        waypoint_ticks: int | None = None,
     ) -> tuple[int, str | None]:
-        """Execute `ee_delta_mm_deg_v3` `ActionBatch` (1..24 steps) with prefix- & chunk-invariant controller semantics."""
+        """Recorded timestamps already include settling time. Autonomous actions retain the standard dwell."""
+        if waypoint_ticks is not None and (waypoint_ticks < 1 or len(batch.steps) != 1):
+            raise ValueError("Recorded timing requires one waypoint with a positive tick count")
+        settle_ticks = 95 if waypoint_ticks is None else 0
         if not self._commanded_arms:
             self._commanded_arms = self.arm_states()
         arms = dict(self._commanded_arms)
@@ -3083,7 +3102,7 @@ class HeadlessTrossenEngine:
                 col = self._drive_arms_and_step(
                     targets_q,
                     carr_m,
-                    n_steps=140,
+                    n_steps=140 if waypoint_ticks is None else waypoint_ticks,
                     ramp_fraction=0.35,
                     downward_press_arm=press_info,
                 )
@@ -3103,12 +3122,13 @@ class HeadlessTrossenEngine:
                 other = "right" if side == "left" else "left"
 
                 # (a) Release held object when gripper opens >= 24.0 mm (NEVER teleport downward or snap XY!)
-                if self._held[side] is not None and c_mm >= 24.0:
+                if self._held[side] is not None and c_mm >= RELEASE_MM:
                     released = self._held[side]
                     self._held[side] = None
-                    rq_rel, lq_rel = self._carriage_qpos_idx[side]
-                    self.data.qpos[rq_rel] = carr_m[side]
-                    self.data.qpos[lq_rel] = carr_m[side]
+                    if self.physics_profile != "assisted_v2":
+                        rq_rel, lq_rel = self._carriage_qpos_idx[side]
+                        self.data.qpos[rq_rel] = carr_m[side]
+                        self.data.qpos[lq_rel] = carr_m[side]
                     mujoco.mj_forward(self.model, self.data)
                     assert released is not None
                     r_obj = str(released["obj"])
@@ -3154,7 +3174,7 @@ class HeadlessTrossenEngine:
                                 # Uncontrolled high-altitude drop or tip-blocked release: ZERO pose teleport and ZERO synthetic angular impulse; settle purely under MuJoCo gravity!
                                 self._invalid_socket_releases.add((r_obj, s_name))
                                 self._zero_free_object_vel(r_obj)
-                                for _ in range(95):
+                                for _ in range(settle_ticks):
                                     self.data.qfrc_applied[:] = 0.0
                                     for s_a in ("left", "right"):
                                         for d_i in self._arm_dof_idx[s_a]:
@@ -3168,7 +3188,7 @@ class HeadlessTrossenEngine:
                                 else:
                                     self._invalid_socket_releases.discard((r_obj, s_name))
                                 self._zero_free_object_vel(r_obj)
-                                for _ in range(95):
+                                for _ in range(settle_ticks):
                                     self.data.qfrc_applied[:] = 0.0
                                     for s_a in ("left", "right"):
                                         for d_i in self._arm_dof_idx[s_a]:
@@ -3177,7 +3197,7 @@ class HeadlessTrossenEngine:
                                 self.data.qfrc_applied[:] = 0.0
                         else:
                             self._zero_free_object_vel(r_obj)
-                            for _ in range(95):
+                            for _ in range(settle_ticks):
                                 self.data.qfrc_applied[:] = 0.0
                                 for s_a in ("left", "right"):
                                     for d_i in self._arm_dof_idx[s_a]:

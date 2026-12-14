@@ -108,6 +108,7 @@ class WmVlmRolloutWorkflow(_RolloutWorkflowBase):
         self.protocol = FineARTEeDeltaProtocol(
             position_unit=position_unit,
             robot_prompt=robot_prompt,
+            dynamic_views=env_backend == "fineart_replay",
         )
         self.budget = ContextBudget(
             max_turns=max_turns,
@@ -208,6 +209,8 @@ class WmVlmRolloutWorkflow(_RolloutWorkflowBase):
         from areal.utils.sglang_image import image_prompt_metadata
 
         task = TaskSpec.from_dict(data)
+        if "fineart_replay" in (task.env_name, self.env_backend_name) and task.env_name != self.env_backend_name:
+            raise ValueError("Replay tasks require matching fineart_replay environment and manifest")
         if (
             self.budget.think_mode in {ThinkMode.FAST, ThinkMode.SLOW_FREE}
             and isinstance(task.init_kwargs, dict)

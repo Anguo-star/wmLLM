@@ -63,6 +63,8 @@ class BimanualCodeWorkerBackend:
     def reset(self, task: TaskSpec) -> Observation:
         self.close()
         kw = dict(task.init_kwargs or {})
+        if task.env_name == "fineart_replay" or "q14_start" in kw:
+            raise ValueError("Recorded scenes require create_env('fineart_replay')")
         scenario_name = str(kw.get("scenario_name") or kw.get("task_name") or "handover_reorient")
         self._seed = int(kw.get("seed", task.seed))
         render_init = bool(kw.get("render_init", True))

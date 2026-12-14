@@ -6,16 +6,15 @@ Automatically resolves `$WM_RUNTIME/envs/fineart-mujoco-py310/bin/python`.
 
 from __future__ import annotations
 
-import os
-from pathlib import Path
 from typing import Any
 
 from wmllm.api.causal import CausalTrace
+from wmllm.real2sim import discover_mujoco_native_libdir as discover_mujoco_native_libdir
+from wmllm.real2sim import discover_mujoco_python as discover_mujoco_python
+from wmllm.real2sim import mujoco_environment
 
 from ..registry import register_env_backend
 from ..rpc.client import SubprocessRpcEnvBackend
-
-_WM_ROOT = Path(__file__).resolve().parents[3]
 
 SCENARIO_NAMES: tuple[str, ...] = (
     "handover_reorient",
@@ -27,83 +26,40 @@ SCENARIO_NAMES: tuple[str, ...] = (
 ALL_SCENARIO_NAMES: tuple[str, ...] = SCENARIO_NAMES + ("dual_bin_sort",)
 
 
-def discover_mujoco_python() -> str | None:
-    """Resolve the isolated headless MuJoCo Python interpreter under `$WM_RUNTIME`."""
-    explicit = os.environ.get("MUJOCO_PY_EXECUTABLE")
-    if explicit:
-        # Preserve symlink path (`.../venv/bin/python`) so Python resolves `pyvenv.cfg` instead of system `/usr/bin/python`!
-        return os.path.abspath(os.path.expanduser(explicit))
-    wm_ag_data = Path(os.environ.get("WM_AG_DATA") or _WM_ROOT.parent.parent).resolve()
-    wm_runtime = Path(os.environ.get("WM_RUNTIME") or (wm_ag_data / "wm_runtime")).resolve()
-    candidate = wm_runtime / "envs" / "fineart-mujoco-py310" / "bin" / "python"
-    if candidate.is_file() and os.access(candidate, os.X_OK):
-        return os.path.abspath(str(candidate))
-    return None
+class _TrossenRpcBackend(SubprocessRpcEnvBackend):
+    """One isolated resident simulator process per environment."""
 
-
-def discover_mujoco_native_libdir(py_executable: str | Path) -> str | None:
-    """Locate persistent bundled OSMesa/OpenGL shared libraries inside the MuJoCo venv."""
-    p = Path(py_executable)
-    # Important: inspect symlink parent (`.../fineart-mujoco-py310/bin/python`) before resolving target CPython!
-    venv_root = p.parent.parent if p.parent.name == "bin" else p.resolve().parent.parent
-    native_lib = venv_root / "native" / "usr" / "lib" / "x86_64-linux-gnu"
-    if native_lib.is_dir():
-        return str(native_lib)
-    wm_ag_data = Path(os.environ.get("WM_AG_DATA") or _WM_ROOT.parent.parent).resolve()
-    wm_runtime = Path(os.environ.get("WM_RUNTIME") or (wm_ag_data / "wm_runtime")).resolve()
-    fallback = wm_runtime / "envs" / "fineart-mujoco-py310" / "native" / "usr" / "lib" / "x86_64-linux-gnu"
-    if fallback.is_dir():
-        return str(fallback)
-    return None
-
-
-_SINGLE_THREAD_DEFAULTS: tuple[tuple[str, str], ...] = (
-    ("OMP_NUM_THREADS", "1"),
-    ("OPENBLAS_NUM_THREADS", "1"),
-    ("MKL_NUM_THREADS", "1"),
-    ("VECLIB_MAXIMUM_THREADS", "1"),
-    ("NUMEXPR_NUM_THREADS", "1"),
-    ("LP_NUM_THREADS", "1"),
-)
-
-
-class BimanualCodeEnvBackend(SubprocessRpcEnvBackend):
-    """Launches `wmllm.env.bimanual_code.worker` inside `$WM_RUNTIME/envs/fineart-mujoco-py310`."""
-
-    name = "bimanual_code"
+    worker_module: str
 
     def __init__(
         self,
         *,
         python_executable: str | None = None,
-        worker_module: str = "wmllm.env.bimanual_code.worker",
+        worker_module: str | None = None,
         timeout_s: float = 60.0,
         extra_env: dict[str, str] | None = None,
     ) -> None:
         py = python_executable or discover_mujoco_python()
         if not py:
-            raise RuntimeError(
-                "BimanualCodeEnvBackend requires MUJOCO_PY_EXECUTABLE or `$WM_RUNTIME/envs/fineart-mujoco-py310`. "
-                "Run `bash scripts/env/setup_mujoco_env.sh` first."
-            )
-        env = os.environ.copy()
-        wm_root = str(Path(env.get("WM_ROOT") or _WM_ROOT).resolve())
-        existing_pp = env.get("PYTHONPATH", "")
-        env["PYTHONPATH"] = f"{wm_root}{os.pathsep}{existing_pp}" if existing_pp else wm_root
-        env["WM_ROOT"] = wm_root
-        native_lib = discover_mujoco_native_libdir(py)
-        if native_lib:
-            existing_ld = env.get("LD_LIBRARY_PATH", "")
-            ld_parts = [native_lib] + ([existing_ld] if existing_ld else [])
-            env["LD_LIBRARY_PATH"] = os.pathsep.join(ld_parts)
-        env.setdefault("MUJOCO_GL", "osmesa")
-        # Explicitly cap BLAS / OpenMP / Mesa llvmpipe threads per worker (overriding inherited parent OMP_NUM_THREADS=8)
-        # to prevent thread storms on 100+ core nodes unless explicitly overridden via `extra_env`.
-        for k, v in _SINGLE_THREAD_DEFAULTS:
-            env[k] = v
+            raise RuntimeError("Set MUJOCO_PY_EXECUTABLE or run bash scripts/env/setup_mujoco_env.sh")
+        env = mujoco_environment(py)
         if extra_env:
             env.update(extra_env)
-        super().__init__([py, "-m", worker_module], cwd=wm_root, env=env, timeout_s=timeout_s)
+        super().__init__([py, "-m", worker_module or self.worker_module], cwd=env["WM_ROOT"], env=env, timeout_s=timeout_s)
+
+
+class FineARTReplayEnvBackend(_TrossenRpcBackend):
+    """Reset from a recorded scene without loading the reference actions."""
+
+    name = "fineart_replay"
+    worker_module = "wmllm.env.bimanual_code.replay"
+
+
+class BimanualCodeEnvBackend(_TrossenRpcBackend):
+    """Procedural bimanual tasks and causal trace scoring."""
+
+    name = "bimanual_code"
+    worker_module = "wmllm.env.bimanual_code.worker"
 
     def eval_trace(
         self,
@@ -195,3 +151,4 @@ def _create_bimanual_code(**kwargs: Any) -> BimanualCodeEnvBackend:
 
 
 register_env_backend("bimanual_code", _create_bimanual_code)
+register_env_backend("fineart_replay", FineARTReplayEnvBackend)

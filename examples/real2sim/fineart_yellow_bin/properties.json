@@ -1,0 +1,12 @@
+{
+  "yellow_cube": {
+    "size_m": [0.012, 0.013, 0.013],
+    "mass_kg": 0.11,
+    "friction": [0.6, 0.01, 0.002],
+    "rgba": [1.0, 0.8, 0.0, 1.0]
+  },
+  "right_bin": {
+    "wall_thickness_m": 0.012,
+    "floor_thickness_m": 0.006
+  }
+}

@@ -3,6 +3,7 @@ dataset:
   mode: real_lerobot_replay
   parquet_path: ${DATA_DIR}/lerobot/FineART/data/chunk-000/file-044.parquet
   episode_index: 8691
+  layout_source: right_wrist_cube_fit_443_455_464_473_and_manual_bins
   frame_start: 443
   frame_end: 624
   frame_indices: [443, 455, 464, 473, 486, 489, 517, 528, 539, 548, 554, 560, 564, 578, 580, 585, 589, 601, 612, 624]
@@ -19,7 +20,7 @@ robot:
   intrinsics_sha256: ffe3deb587721093ee66ef9fbdb237e9289ba85209ff8569da85fa36e1dff230
   geometry_lock_path: configs/protocols/action/ee_delta_mm_deg_v3/fineart_trossen/geometry.lock.json
   controller_mode: pose_6dof
-  physics_profile: assisted_v1
+  physics_profile: assisted_v2
   dof: 14
   gripper_range_mm: [0.0, 44.0]
 
@@ -31,8 +32,11 @@ scene:
   objects:
     - name: yellow_cube
       shape: box
-      pos_m: [-0.071, 0.172, -0.028]
-      size_m: [0.017, 0.017, 0.017]
+      # Estimated from f443/455/464/473 wrist silhouettes under a tabletop cube prior.
+      # The mass, surface properties, table, and bin geometry remain assumptions.
+      pos_m: [-0.0645, 0.1393, -0.033]
+      size_m: [0.013, 0.013, 0.013]
+      yaw_rad: 0.745
       rgba: [0.92, 0.78, 0.16, 1.0]
       mass_kg: 0.08
       static: false

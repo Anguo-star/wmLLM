@@ -268,6 +268,8 @@ def prepare_swift_grpo_dataset(
     if not specs:
         raise ValueError(f"Task manifest is empty: {src}")
 
+    if any(s.env_name == "fineart_replay" for s in specs):
+        raise ValueError("Use the interactive AReaL fineart_replay backend for recorded scenes")
     has_trossen = any(s.env_name in {"offline_fineart", "bimanual_code"} for s in specs)
     has_bimanual = any(s.env_name == "bimanual_code" for s in specs)
     robot_prompt = (

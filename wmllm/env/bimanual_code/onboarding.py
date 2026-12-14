@@ -11,13 +11,13 @@ acceptance gates covering:
 
 from __future__ import annotations
 
-import hashlib
 import json
 import math
 import os
 import re
 import subprocess
 import sys
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -38,11 +38,14 @@ from wmllm.env.bimanual_code.engine import (
     CAMERA_ORDER,
     DEFAULT_HOME_Q_BY_SIDE,
     HeadlessTrossenEngine,
-    SceneObjectSpec,
+    RELEASE_MM,
+    discover_trossen_urdf,
     _quat_xyzw_to_rotmat,
     _so3_world_error,
     mujoco,
 )
+from wmllm.env.bimanual_code.model import observe, split_initial_state
+from wmllm.env.bimanual_code.replay import FineARTReplayWorker, _scene_objects_from_spec, _sha256_file, validate_scene
 from wmllm.env.bimanual_code.scenarios import (
     build_scenario_instance,
     evaluate_scenario_goal,
@@ -94,14 +97,6 @@ def load_onboarding_spec(spec_path: str | Path) -> dict[str, Any]:
     return spec
 
 
-def _sha256_file(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as f:
-        for chunk in iter(lambda: f.read(1024 * 1024), b""):
-            h.update(chunk)
-    return h.hexdigest()
-
-
 def _resolve_path(raw: str | Path) -> Path:
     p = Path(str(raw)).expanduser()
     return p.resolve() if p.is_absolute() else (_WM_ROOT / p).resolve()
@@ -142,6 +137,40 @@ def _encode_step_cm_from_arms(a_prev: ArmState, a_next: ArmState) -> list[str]:
     return cmds or ["wait"]
 
 
+@lru_cache(maxsize=1)
+def _episode_rows(
+    path: Path, episode: int, start: int, end: int, revision: tuple[int, int],
+) -> list[dict[str, Any]]:
+    """Project and filter in Arrow. Reuse one frame window across gates and sampling modes."""
+    options = {
+        "columns": ["frame_index", "timestamp", "observation.state"],
+        "filters": [("episode_index", "=", episode), ("frame_index", ">=", start), ("frame_index", "<=", end)],
+    }
+    if int(np.__version__.split(".")[0]) < 2:
+        try:
+            import pyarrow.parquet as pq
+        except ImportError:
+            pass
+        else:
+            rows = pq.read_table(path, **options).to_pylist()
+            return sorted(rows, key=lambda r: r["frame_index"])
+    # The isolated simulator can use NumPy 2 with a system Arrow built against NumPy 1.
+    py = _discover_swift_python()
+    if py is None:
+        raise RuntimeError("Missing compatible PyArrow reader for FineART")
+    helper = (
+        "import json,sys,pyarrow.parquet as pq\n"
+        "opts=json.loads(sys.argv[2])\n"
+        "opts['filters']=list(map(tuple,opts['filters']))\n"
+        "print(json.dumps(pq.read_table(sys.argv[1],**opts).to_pylist()))"
+    )
+    proc = subprocess.run(
+        [str(py), "-c", helper, str(path), json.dumps(options)],
+        capture_output=True, text=True, check=True, env={**os.environ, "CUDA_VISIBLE_DEVICES": ""},
+    )
+    return sorted(json.loads(proc.stdout), key=lambda r: r["frame_index"])
+
+
 def _read_lerobot_episode_q14(spec: dict[str, Any]) -> tuple[list[int], list[list[float]], list[float]]:
     ds_cfg = spec["dataset"]
     pq_path = _resolve_path(ds_cfg["parquet_path"])
@@ -152,44 +181,10 @@ def _read_lerobot_episode_q14(spec: dict[str, Any]) -> tuple[list[int], list[lis
     f_end = int(ds_cfg.get("frame_end", 999999))
     max_waypoints = int(ds_cfg.get("max_waypoints", 20))
 
-    # Prefer swift-py311 pyarrow helper when running under NumPy 2.x in fineart-mujoco-py310
-    swift_py = _discover_swift_python()
-    rows: list[dict[str, Any]] | None = None
-    if int(np.__version__.split(".")[0]) < 2:
-        try:
-            import pyarrow.parquet as pq  # type: ignore[import-not-found]
-
-            tbl = pq.read_table(
-                pq_path,
-                columns=["episode_index", "frame_index", "timestamp", "observation.state"],
-            )
-            rows = [
-                r
-                for r in tbl.to_pylist()
-                if int(r["episode_index"]) == ep_idx and f_start <= int(r["frame_index"]) <= f_end
-            ]
-        except (ImportError, AttributeError):
-            rows = None
-    if rows is None:
-        if swift_py is None:
-            raise RuntimeError("pyarrow not available to read LeRobot parquet")
-        helper = (
-            "import json, sys, pyarrow.parquet as pq\n"
-            "t = pq.read_table(sys.argv[1], columns=['episode_index','frame_index','timestamp','observation.state'])\n"
-            "ep, fs, fe = int(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4])\n"
-            "rows = [r for r in t.to_pylist() if int(r['episode_index'])==ep and fs<=int(r['frame_index'])<=fe]\n"
-            "print(json.dumps(rows))\n"
-        )
-        proc = subprocess.run(
-            [str(swift_py), "-c", helper, str(pq_path), str(ep_idx), str(f_start), str(f_end)],
-            capture_output=True,
-            text=True,
-            check=True,
-            env={**os.environ, "CUDA_VISIBLE_DEVICES": ""},
-        )
-        rows = json.loads(proc.stdout)
-
-    rows.sort(key=lambda r: int(r["frame_index"]))
+    if max_waypoints < 2:
+        raise ValueError("Need at least two waypoints")
+    stat = pq_path.stat()
+    rows = _episode_rows(pq_path, ep_idx, f_start, f_end, (stat.st_mtime_ns, stat.st_size))
     if len(rows) < 2:
         raise ValueError(f"Episode {ep_idx} [{f_start}..{f_end}] in {pq_path} has < 2 frames")
     explicit_frames = ds_cfg.get("frame_indices")
@@ -209,29 +204,72 @@ def _read_lerobot_episode_q14(spec: dict[str, Any]) -> tuple[list[int], list[lis
             # Drop interior point with smallest delta
             mid_k = len(sorted_idxs) // 2
             sorted_idxs.pop(mid_k)
+        if spec["robot"]["physics_profile"] == "assisted_v2":
+            sorted_idxs = _retain_releases(rows, sorted_idxs)
         rows = [rows[i] for i in sorted_idxs]
     frames = [int(r["frame_index"]) for r in rows]
+    if explicit_frames is not None and frames != explicit_frames:
+        raise ValueError("Missing, duplicate or unordered requested frames")
+    if len(frames) < 2 or len(set(frames)) != len(frames):
+        raise ValueError("Need at least two distinct frames")
     q14s = [[float(x) for x in r["observation.state"]] for r in rows]
     timestamps = [float(r["timestamp"]) for r in rows]
+    if not all(len(q) == 14 and all(math.isfinite(v) for v in q) for q in q14s):
+        raise ValueError("Expected finite 14-D joint states")
+    if not np.isfinite(timestamps).all() or not (np.diff(timestamps) > 0).all():
+        raise ValueError("Expected increasing finite timestamps")
     return frames, q14s, timestamps
 
 
-def _scene_objects_from_spec(spec: dict[str, Any]) -> list[SceneObjectSpec]:
-    objs: list[SceneObjectSpec] = []
-    for raw in spec["scene"].get("objects") or []:
-        objs.append(
-            SceneObjectSpec(
-                name=str(raw["name"]),
-                shape=str(raw["shape"]),
-                pos_m=tuple(float(v) for v in raw["pos_m"]),  # type: ignore[arg-type]
-                size_m=tuple(float(v) for v in raw["size_m"]),  # type: ignore[arg-type]
-                rgba=tuple(float(v) for v in raw.get("rgba", [0.8, 0.8, 0.8, 1.0])),  # type: ignore[arg-type]
-                mass_kg=float(raw.get("mass_kg", 0.12)),
-                static=bool(raw.get("static", False)),
-                yaw_rad=float(raw.get("yaw_rad", 0.0)),
-            )
-        )
-    return objs
+def _retain_releases(rows, indices):
+    """Keep the first open sample after closing, before the arm retreats from the bin."""
+    chosen = set(indices)
+    keep = {indices[0], indices[-1]}
+    for side in (6, 13):
+        opening = np.array([r["observation.state"][side] * 1000 for r in rows])
+        closed = False
+        for i, mm in enumerate(opening):
+            if mm <= 20.0:
+                closed = True
+            elif closed and mm >= RELEASE_MM:
+                closed = False
+                # Replace the closest redundant waypoint, preserving endpoints and budget.
+                keep.add(i)
+                if i not in chosen and chosen - keep:
+                    chosen.remove(min(chosen - keep, key=lambda j: (abs(j - i), j)))
+                    chosen.add(i)
+    return sorted(chosen)
+
+
+def validate_replay_spec(spec: dict[str, Any]) -> None:
+    robot = spec["robot"]
+    if _resolve_path(robot["urdf_path"]).resolve() != discover_trossen_urdf().resolve():
+        raise ValueError("Engine and spec must reference the same robot asset")
+    if _sha256_file(_resolve_path(robot["intrinsics_path"])) != robot["intrinsics_sha256"]:
+        raise ValueError("Camera reference hash mismatch")
+    if spec["dataset"]["position_unit"] != "cm":
+        raise ValueError("Expected cm actions")
+    validate_scene(robot, spec["scene"], spec["task"]["goal"])
+
+
+def _replay_task(spec: dict[str, Any], start_frame: int, q14: list[float]) -> TaskSpec:
+    """Package only reset inputs and asset identities. Keep the reference rollout offline."""
+    episode = int(spec["dataset"]["episode_index"])
+    robot_keys = ("profile_id", "dof", "controller_mode", "physics_profile", "gripper_range_mm",
+                  "urdf_sha256", "intrinsics_sha256")
+    return TaskSpec(
+        task_id=f"fineart_{episode:05d}_{start_frame}",
+        env_name=FineARTReplayWorker.name,
+        instruction=spec["task"]["instruction"],
+        init_kwargs={
+            "schema": 1,
+            "robot": {key: spec["robot"][key] for key in robot_keys},
+            "scene": spec["scene"],
+            "goal": spec["task"]["goal"],
+            "q14_start": q14,
+        },
+        metadata={"start_frame": start_frame, "episode_index": episode, "real_fidelity": "unverified"},
+    )
 
 
 def build_from_onboarding_spec(spec: dict[str, Any], *, out_dir_override: Path | None = None) -> dict[str, Any]:
@@ -295,10 +333,14 @@ def build_from_onboarding_spec(spec: dict[str, Any], *, out_dir_override: Path |
         return manifest
 
     if mode == "real_lerobot_replay":
+        validate_replay_spec(spec)
         frames, q14s, timestamps = _read_lerobot_episode_q14(spec)
-        table_z = float(spec["scene"].get("table_z_m", -0.046))
-        table_rgba = tuple(float(v) for v in spec["scene"].get("table_rgba", [0.77, 0.64, 0.48, 1.0]))
-        objs = _scene_objects_from_spec(spec)
+        template = _replay_task(spec, frames[0], q14s[0])
+        model, observation = split_initial_state(template)
+        if ds_cfg.get("layout_source"):
+            observation["source"] = ds_cfg["layout_source"]
+        task = observe(model, observation)
+        table_z = float(spec["scene"]["table_z_m"])
         prompt_path = _resolve_path(ds_cfg["system_prompt_file"]) if ds_cfg.get("system_prompt_file") else None
         robot_prompt = prompt_path.read_text(encoding="utf-8") if (prompt_path and prompt_path.is_file()) else None
         proto = FineARTEeDeltaProtocol(position_unit="cm", robot_prompt=robot_prompt)
@@ -328,13 +370,15 @@ def build_from_onboarding_spec(spec: dict[str, Any], *, out_dir_override: Path |
         payload = {"progress": instruction, "steps": steps_cm}
         batch = proto.parse_response(json.dumps(payload), think_mode=ThinkMode.FAST)
 
-        eng = HeadlessTrossenEngine(objs, table_rgba=table_rgba, table_z_m=table_z, controller_mode="pose_6dof")  # type: ignore[arg-type]
+        worker = FineARTReplayWorker()
         try:
-            eng.set_joint_state_14d(q14s[0])
-            n_exec, err_exec = eng.execute_ee_delta_batch(batch)
-            ws_after = eng.build_world_state().to_dict()
+            worker.reset(task)
+            outcome = worker.step(batch)
+            n_exec, err_exec = outcome.executed_steps, outcome.execution_error
+            verdict = worker.privileged_state()
+            ws_after = verdict["world_state"]
         finally:
-            eng.close()
+            worker.close()
 
         record = {
             "episode_index": int(ds_cfg["episode_index"]),
@@ -347,8 +391,14 @@ def build_from_onboarding_spec(spec: dict[str, Any], *, out_dir_override: Path |
             "execution_error": err_exec,
             "world_state_after": ws_after,
         }
-        (out_root / "replay_twin_episode.json").write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
-        return {"mode": mode, "out_dir": str(out_root), "executed_steps": n_exec, "execution_error": err_exec}
+        record["task_success"] = verdict["task_success"]
+        record["model_version"] = model["version"]
+        for name, value in (("model", model), ("observation", observation)):
+            (out_root / f"{name}.json").write_text(json.dumps(value, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+        (out_root / "replay_twin_episode.json").write_text(json.dumps(record, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+        (out_root / "task.jsonl").write_text(json.dumps(task.to_dict(), allow_nan=False) + "\n", encoding="utf-8")
+        return {"mode": mode, "out_dir": str(out_root), "executed_steps": n_exec, "execution_error": err_exec,
+                "task_success": verdict["task_success"], "real_fidelity": "unverified", "env_name": task.env_name}
 
     raise ValueError(f"Unsupported dataset.mode: {mode!r}")
 
@@ -404,9 +454,8 @@ def run_gate1_asset_and_dataset_integrity(spec: dict[str, Any]) -> dict[str, Any
         )
         tr_manifest = out_root / "train" / "rlvr_manifest.jsonl"
         va_manifest = out_root / "val" / "rlvr_manifest.jsonl"
-        all_req_present = all(
-            (out_root / sub_n / rf).is_file() for sub_n in ("train", "val") for rf in req_files
-        )
+        required = (out_root / part / name for part in ("train", "val") for name in req_files)
+        all_req_present = all(path.is_file() and path.stat().st_size > 0 for path in required)
         checks["dataset_dir_exists"] = tr_manifest.is_file() and va_manifest.is_file()
         checks["required_artifacts_present"] = all_req_present
         if not (checks["dataset_dir_exists"] and all_req_present):
@@ -432,6 +481,9 @@ def run_gate1_asset_and_dataset_integrity(spec: dict[str, Any]) -> dict[str, Any
                     if not jp.is_file():
                         continue
                     txt = jp.read_text(encoding="utf-8")
+                    if not txt.strip():
+                        checks.setdefault("empty_artifacts", []).append(f"{sub_name}/{jf}")
+                        ok = False
                     if "np.float" in txt:
                         numpy_leaks += 1
                     for line in txt.splitlines()[:40]:
@@ -447,6 +499,7 @@ def run_gate1_asset_and_dataset_integrity(spec: dict[str, Any]) -> dict[str, Any
             if numpy_leaks > 0 or missing_imgs > 0:
                 ok = False
     elif mode == "real_lerobot_replay":
+        validate_replay_spec(spec)
         frames, q14s, timestamps = _read_lerobot_episode_q14(spec)
         checks["episode_waypoints"] = len(frames)
         checks["q14_dim_valid"] = all(len(q) == 14 for q in q14s)
@@ -459,7 +512,8 @@ def run_gate1_asset_and_dataset_integrity(spec: dict[str, Any]) -> dict[str, Any
 
 def run_gate2_kinematics_timing_and_invariance(spec: dict[str, Any]) -> dict[str, Any]:
     table_z = float(spec["scene"].get("table_z_m", 0.0))
-    eng = HeadlessTrossenEngine([], table_z_m=table_z, controller_mode="pose_6dof")
+    eng = HeadlessTrossenEngine([], table_z_m=table_z, controller_mode="pose_6dof",
+                               physics_profile=spec["robot"].get("physics_profile", "assisted_v1"))
     ok = True
     metrics: dict[str, Any] = {}
     try:
@@ -645,9 +699,10 @@ def run_gate3_observation_geometry_and_cameras(spec: dict[str, Any]) -> dict[str
         objs = _scene_objects_from_spec(spec)
         table_z = float(spec["scene"].get("table_z_m", -0.046))
         table_rgba = tuple(float(v) for v in spec["scene"].get("table_rgba", [0.77, 0.64, 0.48, 1.0]))
-        eng = HeadlessTrossenEngine(objs, table_rgba=table_rgba, table_z_m=table_z, render_width=w, render_height=h)  # type: ignore[arg-type]
+        eng = HeadlessTrossenEngine(objs, table_rgba=table_rgba, table_z_m=table_z, render_width=w,
+                                   render_height=h, physics_profile=spec["robot"]["physics_profile"])
         eng.set_joint_state_14d(q14s[0])
-        target_obj_name = objs[0].name
+        target_obj_name = spec["task"]["goal"]["object"]
     else:
         sc0 = str(spec["task"]["scenarios"][0])
         inst = build_scenario_instance(sc0, seed=100)
@@ -763,16 +818,22 @@ def run_gate4_dynamics_causality_and_determinism(spec: dict[str, Any]) -> dict[s
                 cur_cmd[s] = compose_arm_step(cur_cmd[s], b1.steps[0][s])
             steps_cm.append(st_obj)
 
-        eng = HeadlessTrossenEngine(objs, table_rgba=table_rgba, table_z_m=table_z, controller_mode="pose_6dof")  # type: ignore[arg-type]
+        eng = HeadlessTrossenEngine(objs, table_rgba=table_rgba, table_z_m=table_z, controller_mode="pose_6dof",
+                                   physics_profile=spec["robot"]["physics_profile"])
         try:
             eng.set_joint_state_14d(q14s[0])
             snap0 = eng.snapshot()
 
             # Positive control: full 19-step real replay physically grasps, transports, and seats yellow_cube in right_bin!
             b_nom = proto.parse_response(json.dumps({"progress": "nom", "steps": steps_cm}))
-            _, err_nom = eng.execute_ee_delta_batch(b_nom)
+            count, err_nom = eng.execute_ee_delta_batch(b_nom)
             ws1 = eng.build_world_state()
-            pos_ok = (err_nom is None) and ((dyn_obj, "inside", dst_sock) in set(ws1.relations)) and eng.has_socket_floor_contact(dyn_obj, dst_sock)
+            pos_ok = (
+                err_nom is None and count == len(steps_cm)
+                and (dyn_obj, "inside", dst_sock) in ws1.relations
+                and (dyn_obj, dst_sock) not in eng._invalid_socket_releases
+                and eng.has_socket_floor_contact(dyn_obj, dst_sock)
+            )
 
             # Determinism check via snapshot/restore
             eng.restore(snap0)
@@ -1124,6 +1185,8 @@ def verify_onboarding_spec(
             if g not in GATE_RUNNERS:
                 raise ValueError(f"Unknown gate {g!r}; expected 'all' or subset of 1,2,3,4,5")
 
+    if not selected:
+        raise ValueError("Select at least one gate")
     results: dict[str, Any] = {}
     all_passed = True
     for g in selected:
@@ -1142,6 +1205,9 @@ def verify_onboarding_spec(
         "all_passed": all_passed,
         "gates": results,
     }
+    if spec["dataset"].get("mode") == "real_lerobot_replay":
+        report["real_fidelity"] = "unverified"
+        report["scope"] = "Engineering checks only. Use audit for object-loaded tracking and timing."
     if out_json is not None:
         out_json.parent.mkdir(parents=True, exist_ok=True)
         out_json.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")

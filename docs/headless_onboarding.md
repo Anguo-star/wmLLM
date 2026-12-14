@@ -1,5 +1,7 @@
 # 无头物理仿真构建与新数据/新任务准入方法论（Headless Sim Onboarding SOP）
 
+> **真机回放请先看 [Real2Sim 入口与离线环境包](../examples/real2sim/README.md)。** 原有五项检查用于验证工程链路。空场景误差、仿真内投影误差不能证明真机精度。第 8691 段已通过单例带物体回放，夹爪和视觉仍有偏差，详见[交互示例](../reports/real2sim_ep08691.html)和[配对实测](../reports/real2sim_ep08691_audit.md)。
+
 本文档沉淀 `wmLLM` 从**真机离线数据（LeRobot Parquet / FineART）或新操控任务定义**构建同构无头 MuJoCo 仿真底座（用于 **反事实 CoT 造数** 与 **在线 RLVR 训练**）的标准化工程方法论、四段式声明配置与五道自动化验收门禁。
 
 ---

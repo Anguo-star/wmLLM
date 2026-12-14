@@ -501,6 +501,7 @@ def _finalize_success_first_reward(
     has_motion: bool,
     mean_world_score: float,
     has_valid_commits: bool,
+    submitted_commit: bool,
     plan_goal_ok: bool,
     plan_prog: float,
     correspondence: float,
@@ -515,7 +516,9 @@ def _finalize_success_first_reward(
     plan_prog_c = max(0.0, min(1.0, float(plan_prog)))
 
     if exec_ok:
-        if has_valid_commits and not plan_goal_ok:
+        # Plan completion and prediction quality are independent. A complete ungrounded
+        # chain earns only task credit. A truncated chain still counts as a submitted plan.
+        if submitted_commit and not plan_goal_ok:
             # Incomplete `<sim>` / `CausalTrace` plan that fails to solve the task goal (e.g., 1-stage stripped probe
             # on a 3-stage task): stays >= 0.50 (above any failed execution <= 0.45) but <= 0.52 (< 0.60 probe-free).
             r_task = round(max(0.50, 0.50 * efficiency), 4)
@@ -672,6 +675,7 @@ def compute_causal_scores(
         has_motion=has_motion,
         mean_world_score=mean_world,
         has_valid_commits=bool(committed_skills and hallucinated_steps == 0),
+        submitted_commit=bool(committed_skills),
         plan_goal_ok=plan_goal_ok,
         plan_prog=plan_prog,
         correspondence=correspondence,
@@ -865,6 +869,7 @@ def compute_response_scores(
 
     probe_results = sim_out.get("probe_results") or []
     has_motion = any(c.kind != "wait" for st in batch.steps for cmds in st.values() for c in cmds)
+    submitted_commit = any(probe.verdict == "commit" for probe in probes or ())
     if not probes or not probe_results:
         return _finalize_success_first_reward(
             exec_ok=exec_ok,
@@ -874,6 +879,7 @@ def compute_response_scores(
             has_motion=has_motion,
             mean_world_score=0.0,
             has_valid_commits=False,
+            submitted_commit=submitted_commit,
             plan_goal_ok=False,
             plan_prog=0.0,
             correspondence=0.0,
@@ -925,6 +931,7 @@ def compute_response_scores(
         has_motion=has_motion,
         mean_world_score=mean_probe_score,
         has_valid_commits=bool(valid_commits),
+        submitted_commit=submitted_commit,
         plan_goal_ok=probe_chain_ok,
         plan_prog=probe_chain_prog,
         correspondence=correspondence,
