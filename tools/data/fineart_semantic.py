@@ -130,9 +130,10 @@ def _encode(poses, grip, knots, openings, pose_filter=None):
     return knots, steps, worst
 
 
-def candidates(frames, boundaries, poses, grip, quota, rng):
+def candidates(frames, boundaries, poses, grip, quota, rng, *, prefer_starts=False):
     """Spread starts across the episode, mixing reaches, gripper changes and fine motion."""
-    stops = np.minimum(frames + HORIZON, boundaries[np.searchsorted(boundaries, frames, side="right")])
+    segment = np.searchsorted(boundaries, frames, side="right")
+    stops = np.minimum(frames + HORIZON, boundaries[segment])
     # Ask for a new observation when an opening or closing operation settles.
     for g in grip.values():
         if len(g) < 13:
@@ -153,9 +154,13 @@ def candidates(frames, boundaries, poses, grip, quota, rng):
     scores = (distance, change, rng.random(len(frames)))
     bins = np.array_split(valid, min(len(valid), quota))
     shift = int(rng.integers(len(scores)))
+    if prefer_starts:
+        onset = (frames - boundaries[segment - 1] < HORIZON) & (distance >= 0.004)
     for i, group in enumerate(bins):
         score = scores[(i + shift) % len(scores)]
-        for j in group[np.argsort(-score[group])[:5]]:
+        rank = (np.lexsort((-score[group], ~onset[group])) if prefer_starts
+                else np.argsort(-score[group]))
+        for j in group[rank[:5]]:
             yield i, int(frames[j]), int(stops[j])
 
 

@@ -90,6 +90,16 @@ PYTHONPATH=.:../nanoAstra OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 \
 
 共享数据的逐任务数量见 `audit/records.json`。在发布目录内用 `sha256sum -c audit/SHA256SUMS` 复核文件。对比不同标签版本时，使用固定输入和闭环指标。
 
+### 起手与进度纠错
+
+[9B 配方](../../configs/training/sft/qwen3_5_9b_fsdp2_bf16_fineart_recovery_honey_vqa_num_loss.yaml) 读取 `fineart_recovery`。沿用 Semantic 构造命令，将输出设为新目录并加 `--recovery`。它包含闭环适配，以下变化只用于训练。验证集与闭环版逐字节一致。
+
+- 同一时间段优先选子任务前 45 帧内已有平移的起点。排除收尾回位目标，保留真实夹爪过渡和关键帧。
+- 对约一半符合条件的 Pick and Place 或 Pick & Place 任务，从任务名生成 Place、Put 或 Set 指令。两轮用同一指令，原任务名仍用于分层。指令不读取答案。
+- 上下轮进度相同时，约一半样本将上轮进度替换为更早的子任务或回位文字。上轮只作上下文，保留原动作和状态。这项增强训练模型纠正文字误判，不提供物理执行失败后的恢复轨迹。
+
+`audit/train.jsonl` 逐行记录子任务内帧偏移 `subtask_offset`，改写时另存 `instruction` 或 `original_progress`。训练沿用有序预取，无需加载审计索引。每版数据目录的 `实验记录.md` 可与[版本表](../../reports/experiments/qwen3_5_9b_versions.md)对照。
+
 ## FineART 数据处理管线
 
 日常从仓库根目录运行 [`scripts/data/build_fineart_fast_batch.sh`](../../scripts/data/build_fineart_fast_batch.sh)。同一个入口提供分组、按组处理、续跑、长度汇总和固定窗口对照。批处理按 Parquet 生成 FAST 样本，100 个固定窗口用于早期对照。方案和真实示例见[统一方案](../../reports/nanoastra_fineart_semantic_world_model_roadmap.html#data-plan)。

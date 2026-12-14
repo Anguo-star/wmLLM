@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools/data"))
-from build_fineart_semantic import order
+from build_fineart_semantic import RESET, order, placement_instruction, stale_progress
 from fineart_semantic import CAMERAS, candidates, chat, commands
 
 
@@ -32,6 +32,34 @@ class SemanticTests(unittest.TestCase):
         spans = list(candidates(np.array([0, 15]), np.array([15, 30]), self.poses, self.grip,
                                 2, np.random.default_rng(42)))
         self.assertEqual(spans, [(0, 0, 15), (1, 15, 30)])
+
+    def test_recovery_prefers_a_moving_start_in_the_same_bin(self):
+        poses = {arm: np.repeat(np.eye(4)[None], 91, axis=0) for arm in self.poses}
+        poses["left"][:, 0, 3] = np.linspace(0, .3, 91) ** 2
+        grip = {arm: np.zeros(91) for arm in poses}
+        args = np.array([0, 20, 60]), np.array([0, 90]), poses, grip, 1
+        normal = list(candidates(*args, np.random.default_rng(11)))
+        recovery = list(candidates(*args, np.random.default_rng(11), prefer_starts=True))
+        self.assertCountEqual(normal, recovery)
+        self.assertEqual(normal[0][1], 60)
+        self.assertEqual(recovery[0][1], 20)
+
+    def test_stale_progress_never_uses_future_subtasks(self):
+        timeline = [dict(style="subtask", timestamp=i, content=s)
+                    for i, s in enumerate(["reach", "lift", "release"])]
+        rng = np.random.default_rng(42)
+        texts = {stale_progress(timeline, 1, "lift", rng) for _ in range(64)}
+        self.assertEqual(texts, {"reach", "lift", "Return to Home Position"})
+        self.assertTrue(RESET.search("Return To home Position"))
+        self.assertFalse(RESET.search("Fold the homemade towel"))
+
+    def test_placement_wording_keeps_objects_destination_and_qualifier(self):
+        rng = np.random.default_rng(42)
+        task = "Pick & place bottles onto shelf by color"
+        variants = {placement_instruction(task, rng) for _ in range(64)}
+        self.assertEqual(variants, {task, "Place the bottles onto shelf by color",
+                                    "Put the bottles onto shelf by color", "Set the bottles onto shelf by color"})
+        self.assertEqual(placement_instruction("Set up tray", rng), "Set up tray")
 
     @unittest.skipUnless(importlib.util.find_spec("nanoastra"), "requires nanoAstra prompt")
     def test_history_is_context_only_and_origin_does_not_change_actions(self):
