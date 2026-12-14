@@ -13,6 +13,7 @@ from swift.utils import safe_ddp_context
 
 from wmllm.dataset import DatasetSpec, deserialize_dataset_specs
 from wmllm.dataset.materialize import materialize
+from wmllm.trainer.backends.swift.node_dispatch import NodeDispatcher, node_size
 from wmllm.trainer.sft import native_flags
 
 _REGISTERED_SPECS: dict[str, DatasetSpec] = {}
@@ -34,14 +35,20 @@ def _configure_stream_prefetch():
         loader = build(trainer, *args, **kwargs)
         if isinstance(loader, DataLoaderDispatcher):
             reader = loader.base_dataloader
+            depth = trainer.args.dataloader_prefetch_factor or 2
+            if auto_depth:
+                depth = max(depth, trainer.args.gradient_accumulation_steps)
+            local = node_size()
+            # Sequence-parallel dispatchers share inputs across ranks and keep their own routing.
+            if local and type(loader) is DataLoaderDispatcher and hasattr(reader.dataset, "_wm_stream"):
+                return NodeDispatcher(loader, local, depth)
             if loader.rank != 0:
                 # These ranks only receive batches. Starting workers would read and discard the same images.
                 reader.num_workers = 0
                 reader.prefetch_factor = None
             elif reader.num_workers and auto_depth:
                 # Prepare the next optimizer step while the current one runs on the GPUs.
-                rounds = max(trainer.args.dataloader_prefetch_factor or 2, trainer.args.gradient_accumulation_steps)
-                reader.prefetch_factor = rounds * loader.world_size
+                reader.prefetch_factor = depth * loader.world_size
         return loader
 
     get_train_dataloader._wm_stream_prefetch = True
@@ -50,6 +57,14 @@ def _configure_stream_prefetch():
 
 class _CoveragePreprocessor(EncodePreprocessor):
     """Skip overlength Honey dialogues while encoding all other sources strictly."""
+
+    def __call__(self, dataset, **kwargs):
+        encoded = super().__call__(dataset, **kwargs)
+        if node_size() and kwargs.get("strict") and not hasattr(dataset, "__len__"):
+            workers = max((s.options.get("read_workers") or s.read_workers or 4
+                           for s in _REGISTERED_SPECS.values() if s.split == "train"), default=4)
+            encoded._wm_stream = dataset, self.preprocess, workers
+        return encoded
 
     def preprocess(self, row):
         from swift.template import MaxLengthError
@@ -78,8 +93,10 @@ class WmSwiftDatasetLoader(DatasetLoader):
             raise ValueError(f"Dataset #{syntax_limit} sample_size for {swift_id!r} must be positive")
         limit = spec.samples if syntax_limit is None else syntax_limit
 
+        local_reads = self.streaming and self.strict and spec.split == "train" and node_size()
         return materialize(spec, limit=limit, num_proc=self.num_proc, streaming=self.streaming,
-                           sync=partial(safe_ddp_context, None, True))
+                           sync=partial(safe_ddp_context, None, True),
+                           prefetch_images=not local_reads)
 
 
 def register_swift_dataset_specs(specs: list[DatasetSpec]) -> list[str]:
@@ -99,7 +116,7 @@ def register_swift_dataset_specs(specs: list[DatasetSpec]) -> list[str]:
             exist_ok=True,
         )
         registered_ids.append(swift_id)
-    if any(s.name == "honey_vqa" for s in specs):
+    if node_size() or any(s.name == "honey_vqa" for s in specs):
         from swift.pipelines.train import sft
 
         sft.EncodePreprocessor = _CoveragePreprocessor

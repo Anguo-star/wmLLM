@@ -599,3 +599,80 @@ def test_stream_prefetch_keeps_input_order_images_and_resume(tmp_path):
         assert list(dataset) == full[3:]
     with pytest.raises(ValueError, match="positive integer"):
         parse_datasets_config({"read_workers": 0, "train": [entry]}, {})
+
+
+def test_node_dispatch_selection(monkeypatch):
+    pytest.importorskip("swift")
+    from wmllm.trainer.backends.swift.node_dispatch import node_size
+
+    monkeypatch.setenv("TRAIN_BACKEND", "swift")
+    monkeypatch.setenv("LOCAL_WORLD_SIZE", "8")
+    monkeypatch.setenv("WORLD_SIZE", "8")
+    monkeypatch.delenv("WM_NODE_DISPATCH", raising=False)
+    assert node_size() is None
+    monkeypatch.setenv("WORLD_SIZE", "48")
+    assert node_size() == 8
+    monkeypatch.setenv("WM_NODE_DISPATCH", "false")
+    assert node_size() is None
+    monkeypatch.setenv("WM_NODE_DISPATCH", "1")
+    monkeypatch.setenv("TRAIN_BACKEND", "megatron")
+    assert node_size() is None
+
+
+def _check_node_dispatch(rank, rendezvous):
+    import os
+    from datetime import timedelta
+
+    import torch.distributed as dist
+    from swift.dataloader import DataLoaderDispatcher
+
+    from wmllm.trainer.backends.swift.node_dispatch import NodeDispatcher, node_size
+
+    os.environ["LOCAL_WORLD_SIZE"] = "2"
+    dist.init_process_group("gloo", rank=rank, world_size=4, init_method=rendezvous, timeout=timedelta(seconds=60))
+    try:
+        assert node_size() == 2
+        excluded = {0, 5, 6, 8, 18, 24}
+        expected = [i for i in range(33) if i not in excluded]
+
+        def rows():
+            assert rank == 0  # Only one global sampler.
+            for i in range(33):
+                yield {"i": i, "images": []}
+
+        def encode(row):
+            return None if row["i"] in excluded else {"image": row["i"]}
+
+        def collate(samples):
+            return [sample.pop("image") for sample in samples]  # Swift consumes these fields.
+
+        for batch, skip in ((1, 0), (2, 0), (2, 1)):
+            dataset = SimpleNamespace(_wm_stream=(rows(), encode, 2))
+            reader = SimpleNamespace(dataset=dataset, batch_size=batch, collate_fn=collate)
+            loader = NodeDispatcher(DataLoaderDispatcher(reader, skip_batches=skip), 2, 2)
+            width = batch * 4
+            start = rank * batch
+            assert list(loader) == [
+                expected[i + start:i + start + batch] for i in range(skip * width, len(expected) - width + 1, width)
+            ]
+
+        def broken(row):
+            if row["i"] == 2:
+                raise ValueError("bad annotation")
+            return {"image": row["i"]}
+
+        dataset._wm_stream = rows(), broken, 2
+        with pytest.raises(RuntimeError, match="bad annotation"):
+            list(NodeDispatcher(DataLoaderDispatcher(reader), 2, 2))
+    finally:
+        dist.destroy_process_group()
+
+
+def test_node_dispatch_preserves_filtered_global_order_and_resume(tmp_path, monkeypatch):
+    pytest.importorskip("swift")
+    import torch.multiprocessing as mp
+
+    monkeypatch.setenv("GLOO_SOCKET_IFNAME", "lo")
+    monkeypatch.setenv("TRAIN_BACKEND", "swift")
+    monkeypatch.delenv("WM_NODE_DISPATCH", raising=False)
+    mp.start_processes(_check_node_dispatch, args=((tmp_path / "group").as_uri(),), nprocs=4, start_method="fork")

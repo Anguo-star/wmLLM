@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import random
+from collections import deque
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
@@ -115,19 +116,20 @@ def iter_shuffled_honey_records(shards, limit, seed, read_workers=4):
             return {"messages": messages, "images": images}
 
     locations = shuffled_locations(shards, _dialogue_locations, seed, index_workers=16)
-    # Bound in-flight Parquet reads and yield results in the original global order.
+    # Refill one slot per result. A slow Parquet read must not hold up the next window.
     with ThreadPoolExecutor(max_workers=read_workers) as pool:
-        read = pool.map if read_workers > 1 else map
+        pending = deque()
         while limit != 0:
             window = read_workers * 2 if limit is None else min(read_workers * 2, limit)
-            batch = list(islice(locations, window))
-            if not batch:
+            for location in islice(locations, window - len(pending)):
+                pending.append(pool.submit(read_dialogue, location))
+            if not pending:
                 return
-            for record in read(read_dialogue, batch):
-                if record is not None:
-                    yield record
-                    if limit is not None:
-                        limit -= 1
+            record = pending.popleft().result()
+            if record is not None:
+                yield record
+                if limit is not None:
+                    limit -= 1
 
 
 @register_dataset_class("honey_vqa")
