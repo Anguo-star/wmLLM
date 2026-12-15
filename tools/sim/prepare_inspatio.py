@@ -9,6 +9,7 @@ from hashlib import sha256
 from pathlib import Path
 
 from wmllm.env.inspatio import DEFAULT_SCENE, case_tasks, scene_config
+from wmllm.env.inspatio.judges import PLACE
 from wmllm.env.inspatio.layouts import batch_path, digest, encode, layouts
 
 VARIANTS = ("reference", "dt0.5", "mass80", "mass120", "open")
@@ -62,6 +63,8 @@ def check_bounds(manifest, contract):
 def prepare(cfg, out, workers):
     from wmllm.env.inspatio.physics import STEP_MS, package
 
+    if cfg["task"]["judge_ref"] != PLACE:
+        raise ValueError("Prepare placement layouts first, then derive hold tasks with lift_task")
     if "batch" not in cfg:
         raise ValueError("Add the batch parameters to the PiPER scene YAML before preparing layouts")
     root, contract, public = package(cfg)

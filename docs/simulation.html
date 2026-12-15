@@ -1075,7 +1075,7 @@ MUJOCO_GL=osmesa OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 LP_NUM_THREADS=1 \
   "$WM_RUNTIME/envs/inspatio-py312/bin/python" -m examples.real2sim.check_inspatio \
   --batch "$BATCH" --out "$BATCH/replay"</pre></div>
       <p><code>train.jsonl</code> 给训练和打标，<code>validation.jsonl</code> 单独评测。上游的四个开发样例另走 <code>tasks</code> 命令。<code>summary.json</code> 查看覆盖，<code>audit.jsonl</code> 追查淘汰原因，<code>traces/</code> 保存参考关节指令。跨机器运行要同步配置、任务包与批次索引。</p>
-      <p>模型只看任务、相机画面和本体状态。把执行结果交给 Agent 核对推演，裁判的隐藏状态只用于复核。已有<a href="#piper-agent">抓取阶段的成对标注</a>。还没用这批任务做 RL 或真机迁移。</p>
+      <p>模型只看任务、相机画面和本体状态。把执行结果交给 Agent 核对推演，裁判的隐藏状态只用于复核。已有<a href="#piper-agent">抓取阶段的成对标注</a>。已在这个工位做<a href="rl.html#piper-rl">小规模 RL 验证</a>。全程自主入篮和真机迁移待验证。</p>
     </details>
   </div>
   <details id="piper-yaml"><summary>一份场景配置，怎么给造数、CoT 和 RL 共用？</summary>
@@ -1133,7 +1133,7 @@ MUJOCO_GL=osmesa OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 LP_NUM_THREADS=1 \
     </div>
     <div class="note gold"><b>为什么不能让模型单独判分？</b>　给模型看 4 组都抓稳、4 组都失败的结果，交换顺序再看。16 次它都选了一边。先由仿真确认一成一败，再让模型核对。两边结果相同、判错或换步长后结论改变，都不采纳。</div>
     <details><summary>怎样判断抓稳？这 15 组标注怎么来？</summary>
-      <p><b>看全过程。</b> 商品底部比起点高至少 80 毫米，由目标手的指垫接触支撑、不碰桌和篮，连续满足至少 0.5 秒。保持最后指令 1 秒，结算时仍要满足这些条件。违规或商品与碰撞体重叠超过 2 毫米的分支舍弃。</p>
+      <p><b>看全过程。</b> 商品底部比起点高至少 80 毫米，由目标手的指垫接触支撑、不碰桌和篮，保持最后指令 1 秒，结束前至少连续 0.5 秒满足这些条件。中途掉落又短暂碰到商品不算抓稳。违规或商品与碰撞体重叠超过 2 毫米的分支舍弃。</p>
       <p><b>只改一个选择。</b> 每题除模型两次提案外，补试三种固定动作，相同方案复用。23 个布局共执行 109 条不同分支，每组只改变收拢量或提起方式。模型只看起点、结果图和开度差，交换顺序后仍须认对商品和成功方。</p>
       <p><b>复跑全部动作。</b> 从闭爪前开始将步长减半，控制仍为 50 Hz。第 10005 题有一次最终高度从 78.99 变成 80.99 毫米，跨过 80 毫米门槛。第 10021 题有两次从滑落变成抓稳。三条动作均未导出。入选对照的 46 条里，只有第 10021 题的一条改变判定。</p>
       <p><b>只导出训练集。</b> 7 组滑落、8 组抓空。用已核实的动作和结果生成两种短解释。<code>free</code> 用自然语言比较，<code>sim</code> 另带两次模拟的动作和结果。两份共用 15 个起点和同一组仿真成功动作，输入只有任务、闭爪前画面和当时的本体状态。结果图及判分留在审计记录里。</p>
@@ -1202,7 +1202,7 @@ MUJOCO_GL=osmesa OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 LP_NUM_THREADS=1 \
   "$WM_RUNTIME/envs/inspatio-py312/bin/python" -m examples.real2sim.check_inspatio --out /tmp/wmllm-piper</pre></div>
     <p>查看输出的 <code>results.json</code> 和 12 张相机原图。此次逐步调用约 178 步/秒，每批 32 步约 764 步/秒。用同一组参考动作，单进程、无图，含进程通信，不计模型推理、复位与训练。</p>
   </details>
-  <div class="links"><a href="rl.html#inspatio-plan">怎么交给 RL ↗</a><a href="../examples/real2sim/check_inspatio.py">回放脚本 ↗</a><a href="../examples/real2sim/audit_inspatio.py">精度复核 ↗</a><a href="../scripts/env/setup_inspatio_env.sh">安装脚本 ↗</a></div>
+  <div class="links"><a href="rl.html#piper-rl">RL 实测与奖励 ↗</a><a href="rl.html#inspatio-plan">怎么交给 RL ↗</a><a href="../examples/real2sim/check_inspatio.py">回放脚本 ↗</a><a href="../examples/real2sim/audit_inspatio.py">精度复核 ↗</a><a href="../scripts/env/setup_inspatio_env.sh">安装脚本 ↗</a></div>
 </section>
 <div class="pane-end"><a href="index.html">← 返回总规划</a><a href="rl.html">RL 设计 →</a></div>
 </main>

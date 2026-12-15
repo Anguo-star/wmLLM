@@ -8,13 +8,9 @@ from concurrent.futures import ProcessPoolExecutor
 from dataclasses import replace
 from pathlib import Path
 
-import numpy as np
-
 from wmllm.agent.backends.openai_api import OpenAICompatiblePolicyClient
 from wmllm.api import (
-    ActionChunk,
     BimanualSkill,
-    FineARTEeDeltaProtocol,
     SimProbe,
     TaskSpec,
     ThinkMode,
@@ -22,9 +18,9 @@ from wmllm.api import (
     parse_causal_response,
     render_causal_response,
 )
+from wmllm.env.inspatio.grasp import PROTO, payload, prefix
+from wmllm.env.inspatio.judges import lift_task
 
-PROTO = FineARTEeDeltaProtocol(position_unit="mm", dynamic_views=True)
-SIDES = ("left", "right")
 GOAL = "本轮目标是把已对准的商品抓起并保持，暂不移向篮子。"
 PROPOSE = """你在操作双臂仿真机器人。根据眼前画面和本体状态，给出一次抓取提案。
 arm 选 left 或 right。close_mm 是夹爪从当前开度收拢的毫米数，取 5 到 80 的整数，越大收得越多。
@@ -51,38 +47,6 @@ def ask(client, system, user, frames):
     return reply if isinstance(reply, dict) else {"invalid": raw}
 
 
-def prefix(batch, task):
-    # Stop before the first closing command. Do not pass the continuation to the agent.
-    with np.load(batch / "traces" / f"{task.seed}.npz") as trace:
-        rows = trace["commands"]
-    grips = rows.reshape(len(rows), len(SIDES), -1)[:, :, -1]
-    closing = np.argwhere(grips < grips[0] - 1)
-    if not len(closing) or closing[0, 0] == 0:
-        raise ValueError("No pre-grasp checkpoint")
-    i, side = closing[0]
-    return ActionChunk.from_vectors(rows[:i]), SIDES[side]
-
-
-def payload(arm, close, lift):
-    if (
-        arm not in SIDES
-        or type(close) is not int
-        or not 5 <= close <= 80
-        or lift not in ("vertical", "tilt")
-    ):
-        raise ValueError("Invalid lift proposal")
-    move = ["move z +140"]
-    if lift == "tilt":
-        # Mirrored PiPER workcell. The right base is offset and yawed.
-        offset = ["rotate pitch +4", "move x -8"] if arm == "right" else []
-        move = ["rotate roll +20", *offset, "move y +44", *move]
-
-    def step(commands):
-        return {"left": ["wait"], "right": ["wait"], arm: commands}
-
-    return {"progress": "抓起并保持", "steps": [step([f"grip -{close}"]), step(move)]}
-
-
 def outcome(peak, final, sustained):
     if sustained and final >= 80:
         return "progressed"
@@ -103,11 +67,9 @@ def branch(worker, action, side, *, render=True):
         phase[0] = "lift"
         worker.step(PROTO.parse_response(json.dumps(action)))
         grade = worker.rpc_finalize()
-    # Native lift_ok remembers the best window. Require continued support after settling.
-    final = 1000 * (env._bundle.item_aabb()[0][2] - env._item_z0)
+    final = grade["metrics"]["final_lift_mm"]
     peak = grade["metrics"]["max_lift_mm"]
-    held = grade["metrics"]["lift_ok"] and env._lift_run > 0
-    result = outcome(peak, final, held)
+    result = outcome(peak, final, grade["task_success"])
     observed = env._make_obs()
     depth = abs(min(contact["contact_mm"].values()))
     if not grade["safety_passed"] or depth > 2:
@@ -119,6 +81,7 @@ def branch(worker, action, side, *, render=True):
         "peak_mm": peak,
         "final_mm": round(float(final), 2),
         "hold_s": grade["metrics"]["lift_hold_s"],
+        "end_hold_s": grade["metrics"]["end_hold_s"],
         "penetration_mm": depth,
         "violations": grade["violations"],
     }, _frame(observed, "front") if render else None
@@ -149,7 +112,7 @@ def episode(worker, client, batch, folder, task):
     commands, side = prefix(batch, task)
 
     def reset():
-        worker.reset(replace(task, init_kwargs={**task.init_kwargs, "views": []}))
+        worker.reset(lift_task(replace(task, init_kwargs={**task.init_kwargs, "views": []})))
         worker.views = ["front"]
         return worker.step(commands).observation
 
@@ -251,7 +214,7 @@ def verify_trials(worker, batch, task, record):
     """Recheck proposals and controls. Only the chosen pair determines whether to export."""
     commands, side = prefix(batch, task)
     for index, trial in enumerate(record["trials"]):
-        worker.reset(replace(task, init_kwargs={**task.init_kwargs, "views": []}))
+        worker.reset(lift_task(replace(task, init_kwargs={**task.init_kwargs, "views": []})))
         worker.step(commands)
         worker.env._bundle.model.opt.timestep *= 0.5
         check, _ = branch(worker, trial["action"], side, render=False)

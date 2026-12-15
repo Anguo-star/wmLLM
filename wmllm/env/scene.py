@@ -103,10 +103,11 @@ def read_scene(path: Path):
         _fields(config["task"], {"instruction", "goal", "judge_ref"})
         if config["split"] != "dev" or config["scene_ref"].partition("@")[0] != path.stem:
             raise ValueError("Expected the public dev split and a scene_ref matching the YAML filename")
-        if config["task"]["goal"] != {"object": "active_product", "container": "basket"}:
-            raise ValueError("The PiPER judge only supports placing the active product in the basket")
-        if config["task"]["judge_ref"] != "retail_lift_release_park@v1":
-            raise ValueError("Unsupported PiPER judge")
+        from .inspatio.judges import RULES
+
+        task = config["task"]
+        if task["judge_ref"] not in RULES or task["goal"] != RULES[task["judge_ref"]][0]:
+            raise ValueError("Unsupported PiPER judge or mismatched goal")
         return config
     if config.get("program") == kinematics.PROGRAM:
         _fields(config, {"program", "robot", "fps"})

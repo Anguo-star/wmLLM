@@ -27,8 +27,9 @@ from wmllm.api.types import (
 from wmllm.env.rpc import StdioJsonRpcServer
 
 from . import NAME, SCENES, case_tasks, scene_config
+from .judges import HOLD, PLACE, lift_task, task_success
 from .layouts import batch_path
-from .physics import package, reset_case, settled, stable, task_success
+from .physics import package, reset_case, settled, stable
 
 
 def _frame(obs, role):
@@ -103,6 +104,8 @@ class PiperWorker:
         views = opts.pop("views", ["front"])
         if not expected or task.seed not in self.regimes.get(opts.get("regime"), []):
             raise ValueError("Unknown InSpatio environment, regime or seed")
+        if opts.get("judge_ref") == HOLD and expected.init_kwargs["judge_ref"] == PLACE:
+            expected = lift_task(expected)
         if (task.instruction, task.task_id, task.layout_index) != (
             expected.instruction,
             expected.task_id,
@@ -113,6 +116,7 @@ class PiperWorker:
             raise ValueError("Incorrect scene, split, goal or judge for this layout")
         if not isinstance(views, list) or len(set(views)) != len(views) or not set(views) <= self.roles:
             raise ValueError(f"Expected unique camera roles from {sorted(self.roles)}")
+        self.judge = opts["judge_ref"]
         self.views = views
         self.command = dict.fromkeys(self.sides, self.startup)
         self.obs = (
@@ -144,7 +148,11 @@ class PiperWorker:
                 "control_hz": self.hz,
                 "opening_mm": [0, self.opening],
                 "commands": "Signed deltas, e.g. move z +1 or grip -5. Positive grip opens.",
-                "finish": "Set progress to done after release and returning both arms to rest.",
+                "finish": (
+                    "Set progress to done while holding the item above the table."
+                    if self.judge == HOLD
+                    else "Set progress to done after release and returning both arms to rest."
+                ),
             },
             extra={"qvel": {s: v.tolist() for s, v in obs.q_vel.items()}},
         )
@@ -295,19 +303,25 @@ class PiperWorker:
             raise RuntimeError("No active episode")
         if self.result is None:
             grade = self.env.grade()
-            # Native success checks containment and safety. Our instruction also
-            # calls for a lift, opening both grippers and returning to rest.
-            complete = task_success(grade)
+            env = self.env
+            grade.metrics.update(
+                final_lift_mm=float(1000 * (env._bundle.item_aabb()[0][2] - env._item_z0)),
+                end_hold_s=env._lift_run * env._dt,
+            )
+            complete = task_success(grade, self.judge)
             reason = grade.failure_reason
-            if complete and self.scene_ref[1] and not stable(*settled(self.env._bundle)):
+            if self.judge == HOLD:
+                reason = "" if complete else "unsafe" if not grade.safety_passed else "not_held"
+            elif complete and self.scene_ref[1] and not stable(*settled(env._bundle)):
                 complete, reason = False, "unstable_or_outside_basket"
             self.result = {
                 "evaluated": True,
                 "task_success": complete,
+                "judge_ref": self.judge,
                 "upstream_success": grade.success,
                 "safety_passed": grade.safety_passed,
                 "violations": grade.safety_violations,
-                "subgoals": grade.subgoals_completed,
+                "subgoals": int(complete) if self.judge == HOLD else grade.subgoals_completed,
                 "failure_reason": reason,
                 "steps": self.obs.step,
                 "metrics": grade.metrics,

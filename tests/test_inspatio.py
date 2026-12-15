@@ -80,6 +80,14 @@ def test_piper_rpc():
         ):
             with pytest.raises(RpcProtocolError):
                 guard.reset(bad)
+        from wmllm.env.inspatio.judges import HOLD, lift_task
+
+        hold = lift_task(task)
+        with pytest.raises(RpcProtocolError):
+            guard.reset(replace(task, init_kwargs=hold.init_kwargs))
+        guard.reset(hold)
+        result = env.finalize()
+        assert result["judge_ref"] == HOLD and not result["task_success"]
         start = guard.reset(task)
         assert not start.frames and not env.privileged_state()["evaluated"]
         left = start.arms["left"]
@@ -223,3 +231,49 @@ def test_piper_release_filters_and_split_coverage(tmp_path, monkeypatch):
     assert json.loads(batch_path(key).read_text())["cases"] == cases[1:]
     with pytest.raises(RuntimeError, match="No release"):
         publish(cfg, {"cases": [cases[0], cases[2]]}, tmp_path)
+
+
+def test_judges_distinguish_grasp_from_placement():
+    from types import SimpleNamespace
+
+    from wmllm.env.inspatio.judges import HOLD, PLACE, task_success
+
+    metrics = {"lift_ok": 1, "placed_in_bin": 1, "park_ok": 1, "end_hold_s": 0, "final_lift_mm": 0}
+    grade = SimpleNamespace(success=True, metrics=metrics, safety_passed=True, safety_violations=[])
+    assert task_success(grade, PLACE) and not task_success(grade, HOLD)
+    for key in ("lift_ok", "park_ok", "placed_in_bin"):
+        metrics[key] = 0
+        assert not task_success(grade, PLACE)
+        metrics[key] = 1
+    grade.success = False
+    metrics.update(placed_in_bin=0, park_ok=0, final_lift_mm=80, end_hold_s=0.5)
+    assert task_success(grade, HOLD) and not task_success(grade, PLACE)
+    metrics["end_hold_s"] = 0.02
+    assert not task_success(grade, HOLD)  # contact returned after a previous stable window
+    metrics.update(end_hold_s=0.5, final_lift_mm=79.99)
+    assert not task_success(grade, HOLD)
+    metrics.update(final_lift_mm=85)
+    grade.safety_violations.append("collision")
+    assert not task_success(grade, HOLD)
+    with pytest.raises(KeyError):
+        task_success(grade, "unknown")
+
+
+def test_policy_update_skips_ambiguous_and_flat_groups():
+    torch = pytest.importorskip("torch")
+    from examples.real2sim.check_inspatio_rl import summarize, train_head, update
+
+    x = torch.eye(2)
+    logit = torch.zeros(2, 4)
+    picks = torch.tensor([[0, 1, 2, 3], [0, 1, 2, 3]])
+    scores = [[[1, 1], [0, 0], [0, 1], [None, None]], [[0, 0]] * 4]
+    delta, count = update(x, logit, picks, scores)
+    assert count == 1 and delta[0, 0] > 0 > delta[0, 1]
+    assert not delta[1].any() and not delta[:, 2:].any()
+    zero, count = update(x, logit, picks, [scores[1], scores[1]])
+    assert not count and not zero.any()
+    table = [[[1, 1], [0, 0], [0, 0], [0, 0]], [[0, 0], [1, 1], [0, 0], [0, 0]]]
+    _, weights, rounds = train_head(x, logit, table)
+    assert len(rounds) == 16
+    assert summarize(x, logit, weights, table)["stable_success"] == 2
+    assert summarize(x.flip(0), logit, weights, table)["stable_success"] == 0

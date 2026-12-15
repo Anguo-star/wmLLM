@@ -57,12 +57,6 @@ def settled(b):
     return first, later, drift
 
 
-def task_success(grade):
-    return bool(
-        grade.success and grade.safety_passed and grade.metrics["lift_ok"] and grade.metrics["park_ok"]
-    )
-
-
 def stable(first, later, drift):
     return first["inside"] and later["inside"] and drift <= 2
 

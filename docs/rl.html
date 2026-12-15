@@ -249,6 +249,25 @@ a:hover{color:white}.reference pre{white-space:pre-wrap;overflow-wrap:anywhere}
 @media(max-width:365px){.top #chapters a{font-size:12px;padding:6px 4px}.home-cover h1{font-size:21px}}
 
 </style>
+<style>
+#piper-rl{scroll-margin-top:104px}
+#policy-switch{display:flex;flex-wrap:wrap;margin:15px 0;gap:8px}
+#policy-switch button{flex:1 0 130px}
+.policy-grid{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:24px;align-items:start}
+.policy-row{display:grid;grid-template-columns:92px minmax(0,1fr) 45px;align-items:center;gap:9px;margin:9px 0;font-size:14px}
+.policy-row span{display:grid;grid-template-columns:repeat(8,1fr);gap:4px}
+.policy-row i{font:normal 600 12px/25px system-ui;text-align:center;border-radius:5px;background:#22324d;color:#adbbd2}
+.policy-row .hit{background:#19473f;color:#65efc6}
+.policy-row .uncertain{background:#493824;color:#ffcd79}
+.policy-row b{text-align:right;font-variant-numeric:tabular-nums}
+.policy-grid .sub{margin-top:10px;display:block}
+#policy-story{font-size:14px;color:#d9e5f5}
+#policy-story h3{color:var(--a);margin-bottom:8px}
+#piper-rl .timeline{margin-top:14px}
+#piper-rl pre{overflow-wrap:anywhere}
+@media(max-width:820px){.policy-grid{grid-template-columns:minmax(0,1fr);gap:14px}}
+@media(max-width:550px){.policy-row{grid-template-columns:72px minmax(0,1fr) 32px;gap:4px;font-size:12px}.policy-row span{gap:2px}.policy-row i{font-size:11px}}
+</style>
 </head>
 <body id="top">
 <header class="top"><div class="wrap">
@@ -263,7 +282,7 @@ a:hover{color:white}.reference pre{white-space:pre-wrap;overflow-wrap:anywhere}
   <a href="experiments.html">实验记录</a>
 </nav></div></header>
 <main>
-<div class="toolbar-nav"><a href="#sec-arch">思路</a><a href="#sec-sft">数据准备</a><a href="#sec-rua">RUA 交互</a><a href="#sec-rlvr">RL 与判分</a><a href="#inspatio-plan">InSpatio 接入</a><a href="#sec-configs">训练命令</a><a href="#sec-verify">CPU 自查</a></div>
+<div class="toolbar-nav"><a href="#sec-arch">思路</a><a href="#sec-sft">数据准备</a><a href="#sec-rua">RUA 交互</a><a href="#sec-rlvr">RL 与判分</a><a href="#piper-rl">RL 实测</a><a href="#inspatio-plan">InSpatio 接入</a><a href="#sec-configs">训练命令</a><a href="#sec-verify">CPU 自查</a></div>
   <section class="hero" id="sec-arch">
     <div class="intro">
       <div>
@@ -591,7 +610,59 @@ compare(pred, obs)     比较预测和实测，决定继续、重估或停止</p
 }</pre>
       <p>场景版本锁定机器人、资产清单和控制参数，布局表把种子映射到具体商品。目标、指令或裁判版本对不上就拒绝加载。任意真机照片还需要单独估计初态并验证复位。</p>
     </details>
-    <details id="inspatio-plan"><summary>PiPER 环境已接入，离 RL 训练还有多远？</summary>
+    <div id="piper-rl" class="panel">
+      <div class="spread"><h2>模型学会看图选动作了吗？</h2><span class="pill c">PiPER · RL 实测</span></div>
+      <p class="lead">参考程序先把夹爪送到商品旁，模型从四个动作中选一个。训练用 4 个布局，验证用另外 8 个。这里只要求抓起并保持，完整入篮另测。</p>
+      <div class="tabs" id="policy-switch" role="group" aria-label="选择抓取实验"><button aria-pressed="true">看图选左右手</button><button aria-pressed="false">指定手选动作</button></div>
+      <div class="policy-grid">
+        <div>
+          <div id="policy-bars" aria-live="polite"></div>
+          <p class="sub">每格是一个验证布局。✓ 两种步长都抓稳　× 都失败　? 结果不一致，按未通过计。</p>
+        </div>
+        <div id="policy-story" aria-live="polite"><h3 id="policy-title"></h3><p id="policy-text"></p><p class="sub" id="policy-groups"></p></div>
+      </div>
+      <div class="note gold"><b>能说明什么</b>　已跑通从仿真反馈到策略更新。两件商品、同一工位的结果不足以验证跨场景泛化，真机成功率未知。</div>
+      <details><summary>这次究竟训练了什么？</summary>
+        <p>冻结 Qwen3.5-9B。只用闭爪前的正面图和任务提示，读取模型对 A 到 D 的打分，在冻结的模型输出上加一个可训练的线性层，共 16,384 个参数。选手实验的指令完全相同，视觉特征减去训练集均值后归一化。没有更新大模型本体。</p>
+        <p>每个布局对应 4 条确定的动作。每条都回到同一起点，核对输入图片，分别用 1 和 0.5 毫秒步长执行。每个实验共 96 次动作复验。训练时复用这些结果，按当前策略每题抽 4 次，16 轮合计 256 次抽样。不会把 256 次抽样算成不同的环境。</p>
+        <p>模拟结果不一致或商品穿入超过 2 毫米的动作不参与更新。同组奖励没有差异就跳过。其余动作按相对组均值的得分做策略梯度更新。验证时取概率最高的动作。固定基线取四个固定动作里表现最好的一种。错图对照把 8 张图循环错开一位，任务判分保持原样。</p>
+      </details>
+      <details id="piper-rewards"><summary>换工位、换任务，哪些判分代码还能用？</summary>
+        <ol class="timeline">
+          <li class="a"><b>仿真器提供事实</b>上游 <code>grade()</code> 记录指垫接触、抬升、入篮、归位和违规。公开入篮任务原始成功条件是入篮且无违规。</li>
+          <li class="b"><b>目标决定成败</b>场景配置绑定 <code>goal</code> 与 <code>judge_ref</code>。<a href="../wmllm/env/inspatio/judges.py">任务规则</a>把物理事实变成成功或失败。</li>
+          <li class="c"><b>统一折算奖励</b><a href="../wmllm/reward/verifier.py">终局核验</a>读任务结果，<a href="../wmllm/reward/reward.py">奖励计算</a>处理成功分和错误扣分。训练器接收每轮奖励与回合总分。</li>
+        </ol>
+        <p><b>抓稳</b>　商品底部抬高至少 80 毫米，目标手持续接触支撑，不碰桌和篮。保持指令 1 秒后，结束前至少连续 0.5 秒都要达标。曾经抬起又掉落算失败。</p>
+        <p><b>入篮</b>　还要求完成抬升、入篮、松爪和归位，批量布局再核对碰撞网格是否留在篮内，额外静置一秒时位移不超过 2 毫米。两种任务有违规均不给成功分。</p>
+        <p><b>奖励实测</b>　4 个训练起点结果一致。完整参考回放中途 0、成功结束 +1，等待耗尽轮次和提前结束均为 0，夹爪越界 −0.2，完全无法解析 −0.5。部分格式正确时扣分可减轻。这是默认终局奖励，中途抓起不额外加分。</p>
+        <p><b>怎么扩展</b>　换尺寸、质量、摆放，目标和传感量不变时沿用原规则，重新验收物理参数。只改同一工位的目标可用 <code>lift_task(task)</code> 派生抓稳任务。换成抽屉等新任务，需要接入关节行程等新观测，定义目标和成功条件，用成功、失败及临界动作复验。奖励计算仍可复用。</p>
+      </details>
+      <details id="piper-run"><summary>怎样复现小实验？怎样接正式 RL 训练？</summary>
+        <p>从仓库根目录运行。先准备 <a href="simulation.html#piper-prepare">场景与参考轨迹</a> 和 <a href="simulation.html#agent-use">闭爪前图片</a>。首批任务已保存在本机。脚本只读取起始帧，重新执行候选动作。需要本地模型、AReaL 的 Python 环境和独立仿真环境。</p>
+        <div class="codebox"><div class="spread"><a href="../examples/real2sim/check_inspatio_rl.py">CPU 小实验 · 选手</a><button class="copy" data-target="piper-rl-call">复制命令</button></div><pre id="piper-rl-call">export WM_RUNTIME="${WM_RUNTIME:-$(realpath ../../wm_runtime)}"
+export OMP_NUM_THREADS=12 MKL_NUM_THREADS=12 OPENBLAS_NUM_THREADS=1
+ROOT="$WM_RUNTIME/offline/inspatio"
+OUT="$(mktemp -d)"
+"$WM_RUNTIME/envs/areal-py312/bin/python" -m examples.real2sim.check_inspatio_rl \
+  --model "$(realpath ../../models/Qwen/Qwen3.5-9B)" \
+  --batch "$ROOT/piper_retail_v1" --images "$ROOT/piper_lift_v1" \
+  --mode arm --out "$OUT/arm"
+echo "$OUT"</pre></div>
+        <p>将 <code>--mode arm</code> 换为 <code>--mode grip</code> 可复现指定手实验。输出含动作层参数、每个动作两次复验的分数和 <code>summary.json</code>。</p>
+        <div class="codebox"><div class="spread">完整入篮 · 预检配置<button class="copy" data-target="piper-rl-dry">复制命令</button></div><pre id="piper-rl-dry">export WM_RUNTIME="${WM_RUNTIME:-$(realpath ../../wm_runtime)}"
+BATCH="$WM_RUNTIME/offline/inspatio/piper_retail_v1"
+python3 -m wmllm.trainer.rl --RL_BACKEND=areal --dry-run \
+  --MODEL_DIR="$(realpath ../../models/Qwen/Qwen3.5-9B)" \
+  --WM_ENV_BACKEND=inspatio_mujoco --WM_POSITION_UNIT=mm \
+  --WM_VERIFIER=terminal_binary --WM_REWARD_MODE=terminal_binary \
+  --WM_TASK_MANIFEST="$BATCH/train.jsonl" \
+  --WM_VALID_TASK_MANIFEST="$BATCH/validation.jsonl" \
+  --SAVE_DIR="$(mktemp -d)"</pre></div>
+        <p>预检通过说明 AReaL 入口能解析环境、清单路径和奖励选项。正式训练仍需按资源配置推理与训练进程，检查全程多轮探索能否产生有差异的奖励。没有启动多卡训练。</p>
+      </details>
+    </div>
+    <details id="inspatio-plan"><summary>完整入篮任务怎样接入训练？</summary>
       <p><a href="simulation.html#inspatio">看四次实测、安装和调用 ↗</a>　上方是判分示意。<a href="simulation.html#piper-batch">新生成的 24 题</a>中，23 题通过验收并由 wmLLM 重放成功。<a href="simulation.html#piper-agent">模型抓稳与滑落对照 ↗</a>　在 8 个验证起点，物理步长为 1 毫秒时首次抓稳 4 个，反馈后抓稳 5 个。步长减半后两次都是 5 个。全程自主入篮还没测。</p>
       <div class="tablebox"><table aria-label="InSpatio 与 wmLLM 的接口分工">
         <thead><tr><th>环节</th><th>InSpatio 提供</th><th>wmLLM 负责</th></tr></thead>
@@ -604,7 +675,7 @@ compare(pred, obs)     比较预测和实测，决定继续、重估或停止</p
       </table></div>
       <p><b>两条链路要分清。</b> <a href="https://arxiv.org/abs/2612.21930">上游报告</a>的 4,400 条成功示范来自 Isaac Sim 的特权专家。这里接入的是 PiPER 的 MuJoCo 交互环境。wmLLM 让通用视觉语言模型输出语言动作原语，再由控制器执行。CoT 与 RL 是我们的训练设计。</p>
       <p><a href="simulation.html#piper-yaml">同一 YAML 生成任务清单 ↗</a>　<a href="simulation.html#piper-accuracy">为什么入篮不代表落点准确 ↗</a></p>
-      <p><b>下一步测完整任务。</b> 抓取阶段已生成 15 组成对标注。接下来从初始画面开始多轮采样，检查提前停止、放手后滑落和错误奖励，再决定是否启动 RL。训练与验证的起点已经分开。两组都用过相同的商品和工位，评估跨商品、跨工位泛化需要另外留出测试集。</p>
+      <p><b>下一步测完整任务。</b> 抓取阶段已生成 15 组成对标注。接下来从初始画面开始多轮采样，检查提前停止、放手后滑落和错误奖励，再决定是否扩大训练。训练与验证的起点已经分开。两组都用过相同的商品和工位，评估跨商品、跨工位泛化需要另外留出测试集。</p>
       <div class="links"><a href="../wmllm/env/README.md">wmLLM 接口说明 ↗</a><a href="https://github.com/inspatio/InSpatio-R2S2R/tree/main/examples/02_piper_workcell/code_policy_piper_retail">PiPER 示例 ↗</a><a href="https://github.com/inspatio/InSpatio-R2S2R/blob/main/src/r2s2r/policies/code_policy/interfaces.py#L156">交互接口 ↗</a><a href="https://github.com/inspatio/InSpatio-R2S2R/blob/main/examples/02_piper_workcell/code_policy_piper_retail/backend.py#L946">终局裁判 ↗</a><a href="https://github.com/inspatio/InSpatio-R2S2R/tree/main/src/r2s2r/collect/pipeline">专家采集 ↗</a></div>
     </details>
     <h3 style="margin:24px 0 8px">怎样分开测，再一起练？</h3>
@@ -757,6 +828,29 @@ function choice(id,fn){
 }
 function texts(ids){return ids.map(id=>$(id).textContent)}
 function fill(ids,values){ids.forEach((id,k)=>$(id).textContent=values[k])}
+const policyCases=[{"rows": [["更新前", "×××✓××✓✓"], ["第 1 轮", "×××✓××✓✓"], ["第 16 轮", "×✓✓✓?✓✓✓"], ["最佳固定动作", "✓×✓×✓×✓×"], ["错位图片", "××××××××"]], "groups": 46, "updates": 16, "seeds": [10009, 10010, 10011, 10012, 10021, 10022, 10023, 10024]}, {"rows": [["更新前", "××××××××"], ["第 1 轮", "××××××××"], ["第 16 轮", "✓✓✓✓✓✓✓✓"], ["最佳固定动作", "✓✓✓✓✓✓✓✓"]], "groups": 47, "updates": 16, "seeds": [10009, 10010, 10011, 10012, 10021, 10022, 10023, 10024]}];
+choice('policy-switch',i=>{
+  const test=policyCases[i];
+  const rows=test.rows.map(([label,states])=>{
+    const row=document.createElement('div'); row.className='policy-row';
+    const title=document.createElement('div'); title.textContent=label;
+    const cells=document.createElement('span');
+    const total=document.createElement('b');total.textContent=states.split('✓').length-1+'/8';
+    [...states].forEach((mark,j)=>{
+      const cell=document.createElement('i');
+      cell.className=mark==='✓'?'hit':mark==='?'?'uncertain':'';
+      cell.textContent=mark;
+      cell.title='任务 '+test.seeds[j]+' · '+(mark==='✓'?'抓稳':mark==='?'?'步长敏感':'未抓稳');
+      cells.append(cell);
+    });
+    row.append(title,cells,total);return row;
+  });
+  $('policy-bars').replaceChildren(...rows);
+  $('policy-title').textContent=i?'固定动作也能通过全部 8 题':'8 次选对手，6 次稳定抓住';
+  $('policy-text').textContent=i?'参考程序已选好手，模型只选收拢量和提起方式。第 16 轮后，每题都选收拢 75 毫米、向前斜提。固定这么做也能全部通过，单看这个结果无法判断模型是否用到了画面。':'文字不提示左右。模型看图选手和提起方式，统一收拢 75 毫米。两次没通过的都是左侧红罐直提。第 10009 题滑落，第 10021 题换步长后结论改变。图片错开一位后，8 次都没抓住。';
+  $('policy-groups').textContent='64 组采样中，'+test.groups+' 组有奖励差异，实际更新 '+test.updates+' 次。';
+});
+$('policy-switch').querySelector('button').click();
 const routes=['question','route-a','route-b','route-c'];
 const examples=[texts(routes),
   ['右臂已经接稳，还需要重新推演吗？','这条示范已确认交接成功，直接用右臂把蓝杆送入目标槽。','这条快速续接与 A 共用同一份动作答案。此时不用再写预测，直接完成剩下 4 步。','检查蓝杆是否随右爪移动。状态一致就继续放置，偏差过大时再测量抓点。'],

@@ -7,7 +7,8 @@ import mujoco as mj
 import numpy as np
 from r2s2r.code_policy.evaluate import load_policy
 
-from .physics import reset_case, settled, stable, surface, task_success
+from .judges import PLACE, task_success
+from .physics import reset_case, settled, stable, surface
 
 
 @contextmanager
@@ -132,7 +133,7 @@ def trial(root, contract, env, c, variant, actions):
             policy.close()
     test, later, drift = settled(b)
     return {
-        "completed": task_success(grade) and stable(test, later, drift),
+        "completed": task_success(grade, PLACE) and stable(test, later, drift),
         "failure": grade.failure_reason,
         "violations": grade.safety_violations,
         "steps": obs.step,
