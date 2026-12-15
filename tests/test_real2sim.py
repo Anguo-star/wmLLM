@@ -78,15 +78,19 @@ def test_review_keeps_check_frames_out_of_reset(tmp_path):
         assert point["trials"]["reference"]["task_success"]
 
 
+def require_station_episode(shard):
+    data = Path(os.getenv("DATA_DIR", ROOT.parent.parent / "data"))
+    assets = Path(os.getenv("WM_RUNTIME", ROOT.parent.parent / "wm_runtime")) / "assets"
+    model = Path(os.getenv("WM_TROSSEN_MJCF", assets / "fineart_trossen_mujoco_20261207/stationary_ai/stationary_ai.xml"))
+    if not model.is_file() or not (data / f"lerobot/FineART/data/chunk-000/file-{shard:03}.parquet").is_file():
+        pytest.skip("Requires Stationary AI MJCF and FineART")
+
+
 @pytest.mark.skipif(not discover_mujoco_python(), reason="Requires Trossen assets and MuJoCo")
 def test_station_gripper_releases_below_legacy_threshold(tmp_path):
     import yaml
 
-    data = Path(os.getenv("DATA_DIR", ROOT.parent.parent / "data"))
-    assets = Path(os.getenv("WM_RUNTIME", ROOT.parent.parent / "wm_runtime")) / "assets"
-    model = Path(os.getenv("WM_TROSSEN_MJCF", assets / "fineart_trossen_mujoco_20261207/stationary_ai/stationary_ai.xml"))
-    if not model.is_file() or not (data / "lerobot/FineART/data/chunk-000/file-042.parquet").is_file():
-        pytest.skip("Requires Stationary AI MJCF and FineART")
+    require_station_episode(42)
     batch = ROOT / "examples/real2sim/batch_01"
     spec = yaml.safe_load((batch / "review.yaml").read_text())[8185]
     review = tmp_path / "review.yaml"
@@ -124,6 +128,61 @@ def test_station_gripper_releases_below_legacy_threshold(tmp_path):
     bad.write_text(yaml.safe_dump(invalid))
     result = cli("review", "--review", review, "--calibration", bad, "--out-dir", tmp_path / "bad", ok=False)
     assert "future frames" in result.stderr
+
+
+def test_transfer_cohort_keeps_episodes_separate():
+    from collections import Counter
+
+    import yaml
+
+    root = ROOT / "examples/real2sim"
+    cases = yaml.safe_load((root / "transfer/review.yaml").read_text())
+    original = yaml.safe_load((root / "batch_01/review.yaml").read_text())
+    marks = yaml.safe_load((root / "transfer/calibration.yaml").read_text())["episodes"]
+    assert set(cases).isdisjoint({*original, 8691})
+    assert set(marks) == {n for n, spec in cases.items() if "silhouettes" in spec}
+    assert len(marks) == 12
+    for task in (26, 67, 96, 104):
+        arms = Counter(r["arm"] for r in cases.values() if r["task"] == task)
+        assert arms == {"left": 3, "right": 3, "both": 2}
+    for n, m in marks.items():
+        r = cases[n]
+        assert m["image_frame"] <= r["silhouettes"][r["fit"] - 1] < r["decisions"][0]
+        assert "floor_frame" not in m
+
+
+@pytest.mark.skipif(not discover_mujoco_python(), reason="Requires Trossen assets and MuJoCo")
+def test_transfer_history_uses_only_earlier_frames(tmp_path):
+    import yaml
+
+    require_station_episode(98)
+    batch = ROOT / "examples/real2sim/transfer"
+    spec = yaml.safe_load((batch / "review.yaml").read_text())[19926]
+    review = tmp_path / "review.yaml"
+    review.write_text(yaml.safe_dump({19926: spec}))
+    mask = "mask_19926.png"
+    (tmp_path / mask).write_bytes((batch / mask).read_bytes())
+    args = ("review", "--review", review, "--calibration")
+    cal = batch / "calibration.yaml"
+    cli(*args, cal, "--use-history", "--out-dir", tmp_path / "run")
+    scene = tmp_path / "run/19926"
+    layout = json.loads((scene / "layout.json").read_text())
+    assert 0 <= layout["floor_frame"] < spec["window"][0]
+    config = yaml.safe_load((scene / "scene.yaml").read_text())
+    assert config["task"]["instruction"] == spec["instruction"]
+    assert config["scene"]["objects"][1]["dimensions_mm"] == layout["bin_size"]
+    steps = json.loads((scene / "loaded.json").read_text())["contacts"]
+    assert any("right" in step["held"] for step in steps)
+    assert not steps[-1]["held"]
+    gap = json.loads((scene / "clearance.json").read_text())
+    assert gap["nearest_frame"] < spec["decisions"][1] and gap["nearest_mm"] == 0
+    invalid = yaml.safe_load(cal.read_text())
+    invalid["table_z_mm"] = 200
+    bad = tmp_path / "bad.yaml"
+    bad.write_text(yaml.safe_dump(invalid))
+    err = cli(*args, bad, "--out-dir", tmp_path / "bad", ok=False)
+    assert "below the table" in err.stderr
+    assert not (tmp_path / "bad/19926/task.jsonl").exists()
 
 
 @pytest.mark.skipif(not discover_mujoco_python(), reason="Requires Trossen assets and MuJoCo")

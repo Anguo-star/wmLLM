@@ -9,6 +9,8 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+import mujoco
+
 from wmllm.api.types import ActionBatch, ActionChunk, Observation, StepOutcome, TaskSpec
 from wmllm.env.rpc.server import StdioJsonRpcServer
 
@@ -254,7 +256,12 @@ class FineARTReplayWorker:
         batch = action.batch if isinstance(action, ActionChunk) else action
         if batch is None or batch.position_unit != "cm" or not batch.steps:
             raise ValueError("Expected nonempty FineART ee_delta actions in cm")
+        start = self.engine.data.time
+        warnings = self.engine.data.warning.number[mujoco.mjtWarning.mjWARN_BADQPOS :]
+        before = warnings.copy()
         n, self._error = self.engine.execute_ee_delta_batch(batch, waypoint_ticks=waypoint_ticks)
+        if not self._error and ((warnings != before).any() or (n and not self.engine.data.time > start)):
+            self._error = "Numerical instability or simulator clock reset during replay"
         success = self.privileged_state()["task_success"]
         return StepOutcome(
             observation=self._observe(self.render_steps),

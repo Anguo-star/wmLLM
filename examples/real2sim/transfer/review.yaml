@@ -1,0 +1,166 @@
+# FineART Recovery holdout. Inclusive frame indices. Arm groups use at least 8 mm of carriage travel.
+# One window per episode. The last two silhouettes are checks only.
+8073: {task: 96, shard: 41, window: [1512, 1673], arm: both, instruction: "Put the orange game piece into the orange bin"}
+8213:
+  task: 96
+  shard: 42
+  window: [1314, 1502]
+  arm: left
+  instruction: Put the bottom blue block into the black bin
+  target_rgba: [0.04, 0.34, 0.76, 1]
+  bin_rgba: [0.19, 0.21, 0.24, 1]
+  silhouettes: [1347, 1353, 1359, 1365, 1371]
+  fit: 3
+  aspect: 1
+  decisions: [1440, 1494]
+8261: {task: 96, shard: 42, window: [372, 632], arm: left, instruction: "Put the red block into the white bin"}
+8439: {task: 96, shard: 43, window: [759, 1202], arm: both, instruction: "Put the left orange game piece into the yellow bin"}
+8487:
+  task: 96
+  shard: 43
+  window: [1344, 1634]
+  arm: right
+  instruction: Put the light green block into the gray bin
+  target_rgba: [0.62, 0.83, 0.31, 1]
+  bin_rgba: [0.54, 0.6, 0.64, 1]
+  silhouettes: [1461, 1464, 1467, 1470, 1473]
+  fit: 3
+  aspect: 2
+  decisions: [1502, 1624]
+8490:
+  task: 96
+  shard: 43
+  window: [342, 578]
+  arm: right
+  instruction: Put the orange block into the black bin
+  target_rgba: [0.95, 0.5, 0.12, 1]
+  bin_rgba: [0.19, 0.21, 0.24, 1]
+  silhouettes: [432, 438, 444, 450, 456]
+  fit: 3
+  aspect: 1
+  decisions: [509, 572]
+8586: {task: 96, shard: 43, window: [246, 536], arm: right, instruction: "Put the bottom red block into the light blue bin"}
+8667:
+  task: 96
+  shard: 43
+  window: [258, 356]
+  arm: left
+  instruction: Put the red block into the black bin
+  target_rgba: [0.85, 0.06, 0.09, 1]
+  bin_rgba: [0.19, 0.21, 0.24, 1]
+  silhouettes: [282, 285, 288, 291, 294]
+  fit: 3
+  aspect: 2
+  decisions: [308, 350]
+13506: {task: 67, shard: 63, window: [462, 617], arm: left, instruction: "Put the white stevia packet into the left transparent bin"}
+13585: {task: 67, shard: 63, window: [528, 743], arm: both, instruction: "Put the red rubber band into the transparent bin"}
+13610: {task: 67, shard: 63, window: [276, 368], arm: right, instruction: "Put the green stevia packet into the top transparent bin"}
+13722: {task: 67, shard: 64, window: [708, 836], arm: right, instruction: "Put the stevia packet into the left transparent bin"}
+13758: {task: 67, shard: 64, window: [1362, 1634], arm: left, instruction: "Put the top white card reader box into the yellow bin"}
+14078: {task: 67, shard: 65, window: [237, 332], arm: left, instruction: "Put the white stevia packet into the left transparent bin"}
+14097: {task: 67, shard: 65, window: [360, 482], arm: both, instruction: "Put the green stevia packet into the red bin"}
+14121: {task: 67, shard: 65, window: [264, 368], arm: right, instruction: "Put the stevia packet into the top transparent bin"}
+19914:
+  task: 104
+  shard: 98
+  window: [684, 836]
+  arm: right
+  instruction: Put the blue square block into the black bin
+  target_rgba: [0.04, 0.34, 0.76, 1]
+  bin_rgba: [0.19, 0.21, 0.24, 1]
+  silhouettes: [705, 708, 711, 714, 717]
+  fit: 3
+  aspect: 1
+  decisions: [749, 830]
+19917: {task: 104, shard: 98, window: [249, 473], arm: both, instruction: "Put the green half cylindrical block into the orange bin"}
+19926:
+  task: 104
+  shard: 98
+  window: [261, 416]
+  arm: right
+  instruction: Put the yellow square block into the top right transparent bin
+  target_rgba: [0.97, 0.76, 0.07, 1]
+  bin_rgba: [0.74, 0.83, 0.9, 0.5]
+  silhouettes: [294, 297, 300, 303, 306]
+  fit: 3
+  aspect: 1
+  decisions: [337, 410]
+19930: {task: 104, shard: 98, window: [3753, 3965], arm: right, instruction: "Put the small blue wooden block into the orange bin"}
+19960:
+  task: 104
+  shard: 98
+  window: [2613, 2735]
+  arm: left
+  instruction: Put the small red block into the transparent bin
+  target_rgba: [0.85, 0.06, 0.09, 1]
+  bin_rgba: [0.74, 0.83, 0.9, 0.5]
+  silhouettes: [2646, 2649, 2652, 2655, 2658]
+  fit: 3
+  aspect: 1
+  decisions: [2693, 2729]
+20004: {task: 104, shard: 98, window: [249, 428], arm: left, instruction: "Put the yellow rectangle block into the top left transparent bin"}
+20056: {task: 104, shard: 99, window: [807, 1181], arm: both, instruction: "Put the top red 2 stud game piece into the transparent bin"}
+20086:
+  task: 104
+  shard: 99
+  window: [2166, 2369]
+  arm: left
+  instruction: Put the dark blue rectangle block into the blue bin
+  target_rgba: [0.04, 0.34, 0.76, 1]
+  bin_rgba: [0.04, 0.36, 0.43, 1]
+  silhouettes: [2247, 2250, 2253, 2256, 2259]
+  fit: 3
+  aspect: 2
+  decisions: [2281, 2360]
+36766:
+  task: 26
+  shard: 189
+  window: [630, 869]
+  arm: left
+  instruction: Put the small blue die into the orange bin
+  target_rgba: [0.04, 0.34, 0.76, 1]
+  bin_rgba: [0.95, 0.5, 0.12, 1]
+  silhouettes: [765, 771, 777, 783, 789]
+  fit: 3
+  aspect: 1
+  decisions: [816, 863]
+36782:
+  task: 26
+  shard: 189
+  window: [4023, 4358]
+  arm: right
+  instruction: Put the small orange die into the blue bin
+  target_rgba: [0.95, 0.5, 0.12, 1]
+  bin_rgba: [0.04, 0.36, 0.43, 1]
+  silhouettes: [4236, 4239, 4242, 4245, 4248]
+  fit: 3
+  aspect: 1
+  decisions: [4272, 4343]
+36786: {task: 26, shard: 189, window: [3870, 4145], arm: left, instruction: "Put the small purple dice into the transparent bin"}
+36795:
+  task: 26
+  shard: 189
+  window: [786, 1145]
+  arm: left
+  instruction: Put the small red dice into the pink bin
+  target_rgba: [0.85, 0.06, 0.09, 1]
+  bin_rgba: [0.97, 0.18, 0.39, 1]
+  silhouettes: [951, 957, 963, 969, 975]
+  fit: 3
+  aspect: 1
+  decisions: [1030, 1120]
+36806: {task: 26, shard: 189, window: [807, 1226], arm: both, instruction: "Put the small violet die into the yellow bin"}
+36817:
+  task: 26
+  shard: 189
+  window: [2598, 2927]
+  arm: right
+  instruction: Put the small red dice into the green bin
+  target_rgba: [0.85, 0.06, 0.09, 1]
+  bin_rgba: [0.62, 0.83, 0.31, 1]
+  silhouettes: [2751, 2757, 2763, 2769, 2775]
+  fit: 3
+  aspect: 1
+  decisions: [2794, 2900]
+36821: {task: 26, shard: 189, window: [1902, 2255], arm: both, instruction: "Put the small orange die into the container"}
+36841: {task: 26, shard: 189, window: [1755, 1973], arm: right, instruction: "Put the large red dice into the transparent bin"}

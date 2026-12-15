@@ -65,13 +65,49 @@ def direct_contacts(engine, frames, states):
     }
 
 
-def align_bin(engine, floor_state, anchors, marks):
-    """Correct nominal high-camera rotation using two table landmarks, keeping its origin fixed."""
+def fingertip_height(engine, floor_state):
     engine.set_joint_state_14d(floor_state)
     tips = [i for pair in engine._finger_geom_ids.values() for i in pair]
     vertical = np.abs(engine.data.geom_xmat[tips].reshape(-1, 3, 3)[:, 2])
     lower = engine.data.geom_xpos[tips, 2] - (vertical * engine.model.geom_size[tips]).sum(axis=1)
-    table = round(float(lower.min()) * 1000, 1)
+    desk = engine.model.geom("table_top")
+    xy = engine.data.geom_xpos[tips, :2]
+    on_table = np.all(np.abs(xy - desk.pos[:2]) <= desk.size[:2], axis=1)
+    return round(float(lower[on_table].min()) * 1000, 1) if on_table.any() else np.inf
+
+
+def grasp_clearance(worker, task, segment, side, release):
+    """Lower bound on finger clearance against the fixed initial box, along its three axes."""
+    worker.reset(task)
+    e = worker.engine
+    g = e.model.geom("geom_" + worker.goal["object"])
+    rotation = e.data.geom_xmat[g.id].reshape(3, 3).copy()
+    center = e.data.geom_xpos[g.id].copy()
+    pads = {jaw: [] for jaw in ("left", "right")}
+    for gid, (arm, jaw) in e._finger_geom_to_side_jaw.items():
+        if arm == side:
+            pads[jaw].append(gid)
+    ids = np.array(list(pads.values()))
+    closest = simultaneous = (float("inf"), None)
+    for frame, state in zip(*segment[:2]):
+        if frame >= release:
+            break
+        e.set_joint_state_14d(state)
+        delta = np.abs((e.data.geom_xpos[ids] - center) @ rotation)
+        axes = e.data.geom_xmat[ids].reshape(*ids.shape, 3, 3)
+        radii = (np.abs(rotation.T @ axes) @ e.model.geom_size[ids, :, None]).squeeze(-1)
+        gaps = (delta - radii - g.size).max(axis=-1).min(axis=1)
+        closest = min(closest, (min(gaps), frame))
+        simultaneous = min(simultaneous, (max(gaps), frame))
+    return {
+        "nearest_mm": round(float(max(0, closest[0])) * 1000, 2),
+        "nearest_frame": closest[1],
+        "both_mm": round(float(max(0, simultaneous[0])) * 1000, 2),
+        "both_frame": simultaneous[1],
+    }
+
+def align_bin(engine, table, anchors, marks, bin_height=None):
+    """Correct nominal high-camera rotation using two table landmarks, keeping its origin fixed."""
     camera = engine.data.cam("cam_high")
     eye = camera.xpos * 1000
     rotation = camera.xmat.reshape(3, 3) @ np.diag([1, -1, -1])
@@ -94,14 +130,31 @@ def align_bin(engine, floor_state, anchors, marks):
     rim = np.asarray(marks["rim_px"])
     if rim.shape != (4, 2) or not np.isfinite(rim).all() or len(np.unique(rim, axis=0)) != 4:
         raise ValueError("Expected four finite bin corners")
-    size = np.asarray(marks["bin_size"])
-    if size.shape != (3,) or not np.isfinite(size).all() or np.any(size <= 0):
-        raise ValueError("Expected three positive bin dimensions in mm")
-    corners = _centers(rim, table + size[2], eye, corrected, k)
+    size = marks.get("bin_size")
+    if size is not None:
+        if np.shape(size) != (3,) or not np.isfinite(size).all() or min(size) <= 0:
+            raise ValueError("Expected three positive bin dimensions in mm")
+        bin_height = size[2]
+    if not isinstance(bin_height, (int, float)) or not np.isfinite(bin_height) or bin_height <= 0:
+        raise ValueError("Missing or invalid bin height in mm")
+    corners = _centers(rim, table + bin_height, eye, corrected, k)
+    edges = corners - np.roll(corners, 1, axis=0)
+    lengths = np.linalg.norm(edges, axis=1)
+    if size is None:
+        # Approximate an upright, axis-aligned bin from opposite pairs of rim edges.
+        x, y = edges[:, :2].T
+        cross = x * np.roll(y, 1) - y * np.roll(x, 1)
+        if not (np.all(cross > 0) or np.all(cross < 0)):
+            raise ValueError("Expected bin corners in perimeter order")
+        xy = lengths.reshape(2, 2).mean(axis=0)
+        if abs(x[0]) < abs(y[0]):
+            xy = xy[::-1]
+        size = [*xy.round().astype(int).tolist(), bin_height]
     return {
         "table_z_mm": table,
         "bin_xy": corners.mean(axis=0)[:2].round().astype(int).tolist(),
-        "rim_edges_mm": np.linalg.norm(corners - np.roll(corners, 1, axis=0), axis=1).round(1).tolist(),
+        "bin_size": size,
+        "rim_edges_mm": lengths.round(1).tolist(),
         "anchor_residual_px": np.linalg.norm(project((xyz - eye) @ corrected, k) - pixels, axis=1).round(2).tolist(),
     }
 
@@ -152,16 +205,21 @@ def build_scene(out, spec, fit, q):
     goal = config["task"]["goal"]
     target, tray = assets[goal["object"]], assets[goal["socket"]]
     edge = fit["edge_mm"]
-    target.update(name="yellow_block", dimensions_mm=[round(edge * spec["aspect"], 1), edge, edge])
+    if "instruction" in spec:
+        target.update(name="target", rgba=spec["target_rgba"])
+        tray.update(name="bin", rgba=spec["bin_rgba"])
+    else:
+        target.update(name="yellow_block")
+        tray.update(name="gray_bin")
+    target["dimensions_mm"] = [round(edge * spec["aspect"], 1), edge, edge]
     size = spec.get("bin_size", tray["dimensions_mm"])
     tray.update(
-        name="gray_bin",
         dimensions_mm=size,
         center_mm=[*spec["bin_xy"], round(scene["table_z_mm"] + size[2] / 2, 4)],
     )
     scene["objects"] = [target, tray]
     goal.update(object=target["name"], socket=tray["name"])
-    config["task"]["instruction"] = "Place the yellow block in the gray bin."
+    config["task"]["instruction"] = spec.get("instruction", "Place the yellow block in the gray bin.")
     path = out / "scene.yaml"
     path.write_text(yaml.safe_dump(config, sort_keys=False, default_flow_style=None, width=110))
     start = fit["fit_frames"][-1]
@@ -291,14 +349,22 @@ def bin_checks(worker, task, record, segment):
             yield {"axis": "xy"[axis], "mm": mm, "success": result["task_success"]}
 
 
-def review(worker, root, out, episode, spec, calibration=None):
+def review(worker, root, out, episode, spec, calibration=None, *, use_history=False):
     start, end = spec["window"]
     loaded = "silhouettes" in spec
     first = start
+    if loaded and not calibration and "bin_xy" not in spec:
+        raise ValueError("This review requires --calibration for bin landmarks")
     if calibration and loaded:
         marks = calibration["episodes"][episode]
-        first = marks["floor_frame"]
-        if not 0 <= first < start or not 0 <= marks["image_frame"] <= spec["silhouettes"][spec["fit"] - 1]:
+        if ("floor_frame" in marks) == ("table_z_mm" in calibration):
+            raise ValueError("Specify one of shared table_z_mm or an earlier floor_frame")
+        if use_history and ("floor_frame" in marks or start == 0):
+            raise ValueError("History requires earlier frames and no explicit floor_frame")
+        first = 0 if use_history else marks.get("floor_frame", start)
+        if ("floor_frame" in marks and not 0 <= first < start) or not (
+            0 <= marks["image_frame"] <= spec["silhouettes"][spec["fit"] - 1]
+        ):
             raise ValueError("Calibration cannot use future frames")
     # Keep the annotated window intact. Allow 0.6 s of follow-through for the separate object test.
     stop = end + (18 if loaded else 0)
@@ -319,7 +385,7 @@ def review(worker, root, out, episode, spec, calibration=None):
     )
     if dense[0] != list(range(first, stop + 1)):
         raise ValueError(f"Incomplete episode {episode}")
-    floor_state = dense[1][0]
+    prior = dense[1][: start - first]
     dense = tuple(col[start - first:] for col in dense)
     window = tuple(col[: end - start + 1] for col in dense)
     base = load_model(TEMPLATE)
@@ -337,9 +403,21 @@ def review(worker, root, out, episode, spec, calibration=None):
         empty.init_kwargs["robot"]["physics_profile"] = "assisted_v3"
         if loaded:
             worker.reset(empty, empty_scene=True)
-            layout = align_bin(worker.engine, floor_state, calibration["table_xy"], marks)
+            if use_history:
+                # Sample the earlier trajectory at 10 Hz. A fingertip minimum is only a table-height estimate.
+                height, frame = min((fingertip_height(worker.engine, prior[i]), i) for i in range(0, len(prior), 3))
+                marks = dict(marks, floor_frame=frame)
+            else:
+                height = fingertip_height(worker.engine, prior[0]) if prior else calibration["table_z_mm"]
+            initial = spec["silhouettes"][spec["fit"] - 1] - start
+            if not 0 <= initial <= end - start:
+                raise ValueError("Reset must be inside the review window")
+            limit = min(fingertip_height(worker.engine, dense[1][i]) for i in {0, initial})
+            if not np.isfinite(height) or height > limit:
+                raise ValueError("Invalid table height or fingertips below the table at reset")
+            layout = align_bin(worker.engine, height, calibration["table_xy"], marks, calibration.get("bin_height_mm"))
             save(out / "layout.json", {**marks, **layout})
-            spec = dict(spec, bin_size=marks["bin_size"], aspect=marks.get("aspect", spec["aspect"]), **layout)
+            spec = dict(spec, aspect=marks.get("aspect", spec["aspect"]), **layout)
             table = layout["table_z_mm"] / 1000
             empty.init_kwargs["scene"]["table_z_m"] = table
     record = reference(window, table)
@@ -379,6 +457,8 @@ def review(worker, root, out, episode, spec, calibration=None):
                 metrics = replay_metrics(worker, task, moves, segment, recorded_clock=True)
             cadence[stride] = {"success": metrics["task_success"], "summary": metrics["summary"]}
         save(out / "cadence.json", cadence)
+        clearance = grasp_clearance(worker, task, segment, spec["arm"], spec["decisions"][1])
+        save(out / "clearance.json", clearance)
 
 
 def main():
@@ -386,7 +466,10 @@ def main():
     parser.add_argument("--review", type=Path, default=ROOT / "examples/real2sim/batch_01/review.yaml")
     parser.add_argument("--out-dir", type=Path, required=True)
     parser.add_argument("--calibration", type=Path, help="Use Stationary AI geometry and pre-grasp landmarks")
+    parser.add_argument("--use-history", action="store_true", help="Estimate table height from frames before the window")
     args = parser.parse_args()
+    if args.use_history and not args.calibration:
+        parser.error("--use-history requires --calibration")
     calibration = yaml.safe_load(args.calibration.read_text()) if args.calibration else None
     if args.calibration and (not isinstance(calibration, dict) or not calibration.get("episodes")):
         parser.error("Expected a calibration with episode landmarks")
@@ -397,7 +480,7 @@ def main():
                 raise ValueError("Expected a non-negative FineART episode index")
             out = args.out_dir / str(episode)
             out.mkdir(parents=True, exist_ok=False)
-            review(worker, args.review.parent, out, episode, spec, calibration)
+            review(worker, args.review.parent, out, episode, spec, calibration, use_history=args.use_history)
             print(f"{episode}  {out}", flush=True)
     finally:
         worker.close()

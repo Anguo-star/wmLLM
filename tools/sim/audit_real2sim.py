@@ -124,7 +124,13 @@ def replay_metrics(worker, task, record, dense, image_dir=None, *, empty_scene=F
                         if engine.model.geom_bodyid[a] == body and c.dist < 0:
                             other = engine.model.geom(int(b)).name
                             overlaps[other] = max(overlaps.get(other, 0.0), round(float(-1000 * c.dist), 4))
-                contacts.append({"frame": frame, "penetration_mm": overlaps})
+                target = worker.goal["object"]
+                contacts.append({
+                    "frame": frame,
+                    "penetration_mm": overlaps,
+                    "touched": [a for a, objs in engine._step_arm_obj_contacts.items() if k and target in objs],
+                    "held": [a for a, grip in engine._held.items() if grip and grip["obj"] == target],
+                })
             t = obs.timestamp_s
             row = {
                 "frame": frame,
