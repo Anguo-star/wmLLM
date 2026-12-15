@@ -13,6 +13,7 @@ import json
 import re
 import subprocess
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
@@ -772,7 +773,7 @@ def test_round3_dual_stretch_drop_zero_release_teleport_mod4_and_completeness(tm
     1) Dual-hand 12 cm outward pull drops beam (`held_by='none'`, `reward=0.0`);
     2) Zero instantaneous `(x, y, z)` teleportation on airborne/occupied socket release & occupant-stacking rejected;
     3) Privileged `hold_stabilize` at 25.73 cm & collision-disabled beam grasp fail with zero contacts;
-    4) Stateful `task + req_idx % 4` lookup gets `0.0` fork contrast accuracy;
+    4) Interleaving fork groups defeats the stateful `task + req_idx % 4` lookup;
     5) 1-stage stripped `<sim>` / 1-stage legacy JSON `CausalTrace` & `verdict=commit` on failure cannot farm process reward;
     6) Public `compile_skill_chain_to_ee_delta(..., max_steps=3|4|5)` backward compatibility across all 4 scenarios.
     """
@@ -927,16 +928,27 @@ print("ROUND3_MUJOCO_OK")
         )
         assert s_bad_commit["r_world"] == 0.0 and s_bad_commit["r_bridge"] == 0.0 and s_bad_commit["reward"] < 0.05
 
-        # C. P0-C: Stateful `task + req_idx % 4` lookup -> 0.0 fork contrast accuracy!
+        # A random permutation can match a whole fork by chance. Exercise a known
+        # leak and a controlled permutation through the real query-order hook.
         tr_dir = tmp_path / "r3_ds" / "train"
         va_dir = tmp_path / "r3_ds" / "val"
         assert synth_cli.main(["--out-dir", str(tr_dir), "--episodes-per-scenario", "2", "--seed", "42", "--no-render"]) == 0
         assert synth_cli.main(["--out-dir", str(va_dir), "--episodes-per-scenario", "2", "--seed", "10000", "--no-render"]) == 0
-        mod4_res = evaluate_world_state_tasks(
-            va_dir / "sft_chat.jsonl",
-            "stateful_mod4",
-            train_reference_path=tr_dir / "sft_chat.jsonl",
-        )
-        assert mod4_res["predict"]["pairwise_fork_contrast_accuracy"] == 0.0
+        def slot_score(directory):
+            result = evaluate_world_state_tasks(
+                directory / "sft_chat.jsonl", "stateful_mod4", train_reference_path=tr_dir / "sft_chat.jsonl"
+            )
+            return result["predict"]["pairwise_fork_contrast_accuracy"]
+
+        def interleave(order):
+            # Eight groups of four. All branches of a fork now share one slot.
+            order[:] = [i for branch in range(4) for i in order[branch::4]]
+
+        with patch("wmllm.eval.state_predict.random.SystemRandom.shuffle") as shuffle:
+            assert slot_score(tr_dir) > 0  # Deliberately replay the lookup's own order.
+            shuffle.side_effect = interleave
+            assert slot_score(tr_dir) == 0
+            assert slot_score(va_dir) == 0
+            assert shuffle.call_count == 3
     finally:
         env.close()
