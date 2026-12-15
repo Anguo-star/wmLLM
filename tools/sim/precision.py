@@ -59,3 +59,53 @@ def sample_status(scores):
     if any("within_tolerance" not in s or "outcome_matches" not in s for s in scores):
         return "unverified"
     return "matched"
+
+
+def branch_outcomes(trials):
+    """A failed execution or an excessive penetration is missing evidence, not a negative label."""
+    return {
+        f"{point['phase']}/{name}": (
+            None if result["error"] or result["finger_table_mm"] > 1 else result["task_success"]
+        )
+        for point in trials
+        for name, result in point["trials"].items()
+    }
+
+
+def branch_stability(trials, variants):
+    """Compare both sides of each action pair. Never certify a counterfactual as real."""
+    baseline = branch_outcomes(trials)
+    result = {}
+    for key in baseline:
+        phase, action = key.split("/")
+        if action == "reference":
+            continue
+        ref = phase + "/reference"
+        pairs = [(row.get(ref), row.get(key)) for row in [baseline, *variants]]
+        valid = [pair for pair in pairs if None not in pair]
+        status = "unchanged"
+        if len(set(valid)) > 1:
+            status = "changed"
+        elif len(valid) != len(pairs) or not variants:
+            status = "incomplete"
+        result[key] = dict(
+            status=status, valid_pairs=len(valid), total_pairs=len(pairs),
+            contrast=pairs[0] == (True, False),
+        )
+    return result
+
+
+def review_pairs(comparison, controls, bounded):
+    """Prioritize simulation-only contrasts for inspection. This never grants a training label."""
+    blockers = []
+    if comparison["sample_status"] == "mismatch":
+        blockers.append("reference_mismatch")
+    if bounded:
+        blockers.append("bounded_plane")
+    if not all(row["task_success"] for row in comparison["cadence"].values()):
+        blockers.append("cadence_failure")
+    if any(run["error"] or run["success"] != (key == "default") for key, run in controls.items()):
+        blockers.append("control_failure")
+    pairs = comparison["branch_stability"]
+    shortlist = [k for k, v in pairs.items() if v["status"] == "unchanged" and v["contrast"]]
+    return {"blockers": blockers, "inspect": [] if blockers else shortlist}

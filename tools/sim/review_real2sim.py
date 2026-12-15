@@ -11,8 +11,8 @@ import yaml
 from PIL import Image
 
 from tools.sim.audit_real2sim import PROTO, FineARTReplayWorker, parse, replay_metrics
-from tools.sim.fit_wrist_cube import box_dimensions, fit_box, wrist_views
-from tools.sim.precision import sample_status, score_samples
+from tools.sim.fit_wrist_cube import box_dimensions, fit_candidates, wrist_views
+from tools.sim.precision import branch_outcomes, branch_stability, review_pairs, sample_status, score_samples
 from tools.sim.table_plane import estimate_plane, wrist_textures
 from wmllm.env.bimanual_code.engine import discover_trossen_urdf
 from wmllm.env.bimanual_code.model import load_model, observe
@@ -91,6 +91,7 @@ def grasp_clearance(worker, task, segment, side, release):
     ids = np.array(list(pads.values()))
     closest = simultaneous = (float("inf"), None)
     worst = {"mm": 0.0, "frame": None, "arm": None}
+    min_gap = np.inf
     fingers = np.array(list(e._finger_geom_to_side_jaw))
     desk = e.model.geom("table_top")
     for frame, state in zip(*segment[:2]):
@@ -98,7 +99,8 @@ def grasp_clearance(worker, task, segment, side, release):
         # Prescribed joints can cross the entire table without producing a contact.
         xy = e.data.geom_xpos[fingers, :2]
         over = np.all(np.abs(xy - desk.pos[:2]) <= desk.size[:2], axis=1)
-        depths = np.where(over, e.table_z_m - e.finger_bottom_m(fingers), 0)
+        depths = np.where(over, e.table_z_m - e.finger_bottom_m(fingers), -np.inf)
+        min_gap = min(min_gap, -depths.max() * 1000)
         i = depths.argmax()
         if depths[i] * 1000 > worst["mm"]:
             arm, _ = e._finger_geom_to_side_jaw[fingers[i]]
@@ -113,6 +115,7 @@ def grasp_clearance(worker, task, segment, side, release):
         simultaneous = min(simultaneous, (max(gaps), frame))
     return {
         "recorded_finger_table": worst,
+        "min_finger_clearance_mm": round(float(min_gap), 4) if np.isfinite(min_gap) else None,
         "nearest_mm": round(float(max(0, closest[0])) * 1000, 2),
         "nearest_frame": closest[1],
         "both_mm": round(float(max(0, simultaneous[0])) * 1000, 2),
@@ -197,7 +200,7 @@ def table_from_wrist(engine, dataset, episode, arm, states, wrist):
     return dict(result, frames=frames)
 
 
-def fit_target(engine, spec, path, states, table, *, probe_mm=None):
+def fit_target(engine, spec, path, states, table, *, probe_mm=None, estimate_delay=False):
     ids, count = spec["silhouettes"], spec["fit"]
     grasp, release = spec["decisions"]
     if not 0 < count < len(ids) or ids != sorted(set(ids)) or not ids[-1] < grasp < release <= spec["window"][1]:
@@ -209,24 +212,18 @@ def fit_target(engine, spec, path, states, table, *, probe_mm=None):
             raise ValueError(f"Wrong mask dimensions in {path}")
         masks = np.asarray(image, dtype=bool).reshape(len(ids), 360, 640)
     size = spec.get("target_size")
-    half_height = size[2] / 2 if size is not None else 14
-    eyes, rotations = zip(*wrist_views(engine, states, ids, name, spec.get("wrist", {})))
-    centers = []
-    for i in range(count):
-        uv = np.mean(np.nonzero(masks[i]), axis=1)[::-1]
-        centers.append(_centers(uv, table + half_height, eyes[i], rotations[i], camera)[:2])
-    initial = [*np.median(centers, axis=0), 27, 0]
-    result = fit_box(
-        masks,
-        np.array(eyes),
-        np.array(rotations),
-        camera,
-        table,
-        initial,
-        count,
-        aspect=spec["aspect"],
-        size_mm=size,
-        probe_mm=probe_mm,
+    support = sum(box_dimensions(item["size_in_widths"])[2] for item in spec.get("supports", []))
+    wrist = spec.get("wrist", {})
+    delays = [wrist.get("delay_frames", 0)]
+    if estimate_delay and "delay_frames" not in wrist and count >= 3 and ids[0] - 1 in states:
+        delays = [0, 0.5, 1]
+    poses = {
+        lag: list(wrist_views(engine, states, ids, name, dict(wrist, delay_frames=lag)))
+        for lag in delays
+    }
+    result = fit_candidates(
+        masks, poses, camera, table, count, aspect=spec["aspect"],
+        size=size, support=support, probe_mm=probe_mm,
     )
     return dict(result, camera=name, fit_frames=ids[:count], check_frames=ids[count:])
 
@@ -247,7 +244,7 @@ def build_scene(out, spec, fit, q, *, calibration=None):
     else:
         target.update(name="yellow_block")
         tray.update(name="gray_bin")
-    target["dimensions_mm"] = fit.get("dimensions_mm", [round(edge * spec["aspect"], 1), edge, edge])
+    target["dimensions_mm"] = fit.get("dimensions_mm", [round(edge * fit["aspect"], 1), edge, edge])
     size = spec.get("bin_size", tray["dimensions_mm"])
     tray.update(
         dimensions_mm=size,
@@ -264,17 +261,27 @@ def build_scene(out, spec, fit, q, *, calibration=None):
                 raise ValueError(f"Invalid {key}, expected a subset of {sorted(allowed)}")
             obj.update(values)
     scene["objects"] = [target, tray]
+    level = scene["table_z_mm"]
+    poses = {}
+    # Centered, movable layers, bottom first. Poses belong to the observation.
+    for i, item in enumerate(spec.get("supports", [])):
+        dims = [round(v * edge, 4) for v in box_dimensions(item["size_in_widths"])]
+        name = f"support_{i}"
+        scene["objects"].append(dict(target, name=name, dimensions_mm=dims, rgba=item["rgba"]))
+        pos = [*fit["xy_mm"], level + dims[2] / 2]
+        poses[name] = {"pos_m": [v / 1000 for v in pos], "yaw_rad": item["yaw_rad"]}
+        level += dims[2]
     goal.update(object=target["name"], socket=tray["name"])
     config["task"]["instruction"] = spec.get("instruction", "Place the yellow block in the gray bin.")
     path = out / "scene.yaml"
     path.write_text(yaml.safe_dump(config, sort_keys=False, default_flow_style=None, width=110))
     start = fit["fit_frames"][-1]
-    pos = [*fit["xy_mm"], scene["table_z_mm"] + target["dimensions_mm"][2] / 2]
+    pos = [*fit["xy_mm"], level + target["dimensions_mm"][2] / 2]
     pose = {"pos_m": [v / 1000 for v in pos], "yaw_rad": fit["yaw_rad"]}
     obs = {
         "id": f"fineart_{out.name}_{start}",
         "q14": q,
-        "objects": {target["name"]: pose},
+        "objects": {target["name"]: pose, **poses},
     }
     save(out / "observation.json", obs)
     task = observe(load_model(path), obs)
@@ -305,8 +312,10 @@ def branches(worker, task, record, spec):
     side = spec["arm"]
 
     def advance(i, command):
+        nonlocal peak
         ticks = round((times[i + 1] - (engine.data.time - worker.t0)) / engine.model.opt.timestep)
         result = worker.step(parse([command]), waypoint_ticks=max(1, ticks))
+        peak = max(peak, engine._step_finger_depth_m)
         return result.execution_error
 
     def outcome(error):
@@ -314,6 +323,7 @@ def branches(worker, task, record, spec):
         xyz = engine.data.body("obj_" + worker.goal["object"]).xpos * 1000
         return dict(
             error=error,
+            finger_table_mm=round(1000 * peak, 4),
             held=engine._held[side] is not None,
             xyz_mm=xyz.round(2).tolist(),
             **{
@@ -332,9 +342,11 @@ def branches(worker, task, record, spec):
         point = next(i for i, f in enumerate(frames[1:]) if f >= frame)
         worker.reset(task)
         engine = worker.engine
+        peak = 0.0
         for i in range(point):
             if error := advance(i, steps[i]):
                 raise ValueError(error)
+        prefix_peak = peak
         trials = {}
         for label, command in (
             ("reference", steps[point]),
@@ -342,6 +354,7 @@ def branches(worker, task, record, spec):
             ("x_plus_30mm", edit(steps[point], side, "move x", 3)),
             ("open_6mm", edit(steps[point], side, "grip", 6)),
         ):
+            peak = prefix_peak
             snapshot = worker.rpc_snapshot()
             try:
                 error = advance(point, command)
@@ -383,19 +396,30 @@ def controls(worker, task, steps):
     return {"default": run(steps), "wait": run([wait] * len(steps)), "prefix": run(steps[: len(steps) // 2])}
 
 
-def bin_checks(worker, task, record, segment):
+def stress_branches(worker, task, record, spec, run):
+    results = branches(worker, task, record, spec)
+    refs = [point["trials"]["reference"] for point in results]
+    if any(r["error"] or r["task_success"] != run["task_success"] for r in refs):
+        raise ValueError("Branch reference diverged under perturbation")
+    return branch_outcomes(results)
+
+
+def bin_checks(worker, task, record, segment, stress_spec=None, offset_mm=10):
     """Perturb one coordinate of the estimated bin center, keeping all controls fixed."""
     for axis in (0, 1):
-        for mm in (-10, 10):
+        for mm in (-offset_mm, offset_mm):
             kw = copy.deepcopy(task.init_kwargs)
             tray = next(obj for obj in kw["scene"]["objects"] if obj["name"] == kw["goal"]["socket"])
             tray["pos_m"][axis] += mm / 1000
             shifted = replace(task, init_kwargs=kw)
             result = replay_metrics(worker, shifted, record, segment, recorded_clock=True)
-            yield {"axis": "xy"[axis], "mm": mm, "success": result["task_success"]}
+            item = {"axis": "xy"[axis], "mm": mm, "success": result["task_success"]}
+            if stress_spec:
+                item["branches"] = stress_branches(worker, shifted, record, stress_spec, result)
+            yield item
 
 
-def check_grasp(worker, task, record, segment, scores, spec, checks, probes, limit):
+def check_grasp(worker, task, record, segment, scores, spec, checks, probes, limit, min_gap, stress):
     """Compare recorded cadences first. Scale probes are separate sensitivity tests."""
     frames = checks["frames"] if isinstance(checks, dict) else checks
     grasp, release = spec["decisions"]
@@ -419,19 +443,28 @@ def check_grasp(worker, task, record, segment, scores, spec, checks, probes, lim
         if scene["table_z_m"] * 1000 > limit + 1e-6:
             trial["invalid"] = "fingertips_below_table"
             continue
+        if min_gap is not None and probe["dz_mm"] > min_gap + 0.1:
+            trial["invalid"] = "recorded_fingers_below_table"
+            continue
         for obj in scene["objects"]:
-            if obj["name"] == kw["goal"]["object"]:
-                obj["size_m"] = [s * probe["scale"] for s in obj["size_m"]]
-                obj["pos_m"] = [*(v / 1000 for v in probe["xy_mm"]), scene["table_z_m"] + obj["size_m"][2]]
-            else:
+            if obj.get("static"):
                 obj["pos_m"][2] += dz
+                continue
+            # Target and its supports undergo the same similarity about the original table.
+            scale = probe["scale"]
+            height = obj["pos_m"][2] - task.init_kwargs["scene"]["table_z_m"]
+            obj["size_m"] = [s * scale for s in obj["size_m"]]
+            obj["pos_m"] = [*(v / 1000 for v in probe["xy_mm"]), scene["table_z_m"] + height * scale]
         shifted = replace(task, init_kwargs=kw)
         run = replay_metrics(worker, shifted, record, segment, recorded_clock=True)
         trial.update(score_samples(run, spec["arm"], checks))
+        trial["finger_table_mm"] = max(c["finger_table_mm"] for c in run["contacts"])
+        if stress:
+            trial["branches"] = stress_branches(worker, shifted, record, spec, run)
     return result
 
 
-def review(worker, root, out, episode, spec, calibration=None, *, use_history=False, use_texture=False, checks=None):
+def review(worker, root, out, episode, spec, calibration=None, *, use_history=False, use_texture=False, checks=None, stress_mm=None):
     use_history = use_history or use_texture
     start, end = spec["window"]
     loaded = "silhouettes" in spec
@@ -536,7 +569,8 @@ def review(worker, root, out, episode, spec, calibration=None, *, use_history=Fa
         root / f"mask_{episode}.png",
         states,
         table * 1000,
-        probe_mm=10 if checks is not None else None,
+        probe_mm=(stress_mm or 10) if checks is not None else None,
+        estimate_delay=use_texture,
     )
     save(out / "fit.json", fit)
     initial = fit["fit_frames"][-1]
@@ -551,8 +585,10 @@ def review(worker, root, out, episode, spec, calibration=None, *, use_history=Fa
     if any(r["error"] or r["task_success"] != metrics["task_success"] for r in references):
         raise ValueError(f"Branch reference diverged in {episode}")
     save(out / "branches.json", trials)
-    save(out / "controls.json", controls(worker, task, record["compiled_ee_delta_cm"]["steps"]))
-    save(out / "bin_checks.json", list(bin_checks(worker, task, record, segment)))
+    control = controls(worker, task, record["compiled_ee_delta_cm"]["steps"])
+    save(out / "controls.json", control)
+    bins = list(bin_checks(worker, task, record, segment, spec if stress_mm else None, stress_mm or 10))
+    save(out / "bin_checks.json", bins)
     if calibration:
         # Keep the reference and the two denser clock checks separate from the reset.
         cadence, scores = {}, {}
@@ -570,14 +606,23 @@ def review(worker, root, out, episode, spec, calibration=None, *, use_history=Fa
         clearance = grasp_clearance(worker, task, segment, spec["arm"], spec["decisions"][1])
         save(out / "clearance.json", clearance)
         if checks is not None:
-            comparison = check_grasp(worker, task, record, segment, scores, spec, checks, fit["scale_probes"], limit)
+            comparison = check_grasp(
+                worker, task, record, segment, scores, spec, checks, fit["scale_probes"],
+                limit, clearance["min_finger_clearance_mm"], stress_mm is not None,
+            )
             dynamic = {k: v["finger_table_mm"] for k, v in cadence.items()}
             recorded = clearance["recorded_finger_table"]
             comparison["table_check"] = {"recorded": recorded, "replay_mm": dynamic}
+            bounded = marks.get("plane", {}).get("status") == "bounded"
             if recorded["mm"] > 0.1 or max(dynamic.values()) > 1:
                 comparison["sample_status"] = "mismatch"
-            elif marks.get("plane", {}).get("status") == "bounded" and comparison["sample_status"] == "matched":
+            elif bounded and comparison["sample_status"] == "matched":
                 comparison["sample_status"] = "unverified"
+            if stress_mm:
+                variations = [item.get("branches", {}) for item in bins + comparison["probes"]]
+                comparison["stress_mm"] = stress_mm
+                comparison["branch_stability"] = branch_stability(trials, variations)
+                comparison["pair_review"] = review_pairs(comparison, control, bounded)
             save(out / "precision.json", comparison)
             return comparison["sample_status"]
 
@@ -589,11 +634,14 @@ def main():
     parser.add_argument("--calibration", type=Path, help="Use Stationary AI geometry and pre-grasp landmarks")
     parser.add_argument("--use-history", action="store_true", help="Estimate table height from frames before the window")
     parser.add_argument("--use-texture", action="store_true", help="Fit the table from wrist video, with history fallback")
+    parser.add_argument("--stress-mm", type=float, help="Repeat action pairs under bin and scale offsets in mm")
     parser.add_argument("--checks", type=Path, help="Compare held states with wrist annotations and probe scale")
     parser.add_argument(
         "--strict", action="store_true", help="Require measured XYZ, holds and outcome to match at every cadence"
     )
     args = parser.parse_args()
+    if args.stress_mm is not None and (not args.checks or not 0 < args.stress_mm < np.inf):
+        parser.error("--stress-mm requires --checks and a finite positive offset")
     if args.strict and not args.checks:
         parser.error("--strict requires --checks")
     if args.checks and not args.calibration:
@@ -625,6 +673,7 @@ def main():
                 worker, args.review.parent, out, episode, spec, calibration,
                 use_history=args.use_history,
                 use_texture=args.use_texture,
+                stress_mm=args.stress_mm,
                 checks=checks.get(episode) if checks else None,
             )
             if checks and episode in checks and status != "matched":

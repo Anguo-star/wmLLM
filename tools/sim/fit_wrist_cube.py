@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from wmllm.env.bimanual_code.vision import AXES, outline, project
+from wmllm.env.bimanual_code.vision import AXES, _centers, outline, project
 
 
 def wrist_views(engine, states, frames, name, calibration):
@@ -58,7 +58,7 @@ def box_dimensions(values):
 
 
 def fit_box(
-    masks, eyes_mm, rotations, camera, table_mm, initial, fit_count, *, aspect, size_mm=None, probe_mm=None
+    masks, eyes_mm, rotations, camera, table_mm, initial, fit_count, *, aspect, size_mm=None, probe_mm=None, support_widths=0.0
 ):
     """Match 24 silhouette support lines at each viewpoint. No action or reward input."""
     steps = np.diag([1.0, 1.0, 1.0, 0.04])
@@ -74,6 +74,9 @@ def fit_box(
     vertices[:, 0] *= aspect
     if size_mm is not None:
         vertices[:, 2] *= height / width
+    if not 0 <= support_widths < np.inf:
+        raise ValueError("Invalid support height in target widths")
+    vertices[:, 2] += support_widths
     period = np.pi / 2 if aspect == 1 else np.pi
 
     def supports(params, count=None, floor=table_mm):
@@ -143,6 +146,41 @@ def fit_box(
                 }
             )
     return result
+
+
+def fit_candidates(masks, poses, camera, table, count, *, aspect, size=None, support=0.0, probe_mm=None):
+    """Select aspect and wrist timing on the fit prefix, then evaluate the chosen geometry."""
+    ratios = aspect if isinstance(aspect, list) else [aspect]
+    if not ratios or any(type(r) not in (float, int) or not 1 <= r < np.inf for r in ratios):
+        raise ValueError("Expected one or more finite aspect ratios >= 1")
+    center_z = table + (size[2] / 2 + support * size[1] if size else 14 + support * 27)
+    nominal = next(iter(poses))
+
+    def fit(ratio, delay, length, probe=None):
+        eyes, rotations = zip(*poses[delay][:length])
+        centers = []
+        for i in range(count):
+            uv = np.mean(np.nonzero(masks[i]), axis=1)[::-1]
+            centers.append(_centers(uv, center_z, eyes[i], rotations[i], camera)[:2])
+        return fit_box(
+            masks[:length], np.array(eyes), np.array(rotations), camera, table,
+            [*np.median(centers, axis=0), 27, 0], count, aspect=ratio, size_mm=size,
+            support_widths=support, probe_mm=probe,
+        )
+
+    candidates = []
+    ratio, delay = ratios[0], nominal
+    if len(poses) * len(ratios) > 1:
+        for lag in poses:
+            for shape in ratios:
+                trial = fit(shape, lag, count)
+                error = round(float(np.mean(trial["fit_outline_error_px"])), 3)
+                candidates.append(dict(aspect=shape, delay_frames=lag, error_px=error))
+        # Preserve nominal timing unless another fit gains over half a pixel.
+        best = min(candidates, key=lambda c: c["error_px"] + 0.5 * (c["delay_frames"] != nominal))
+        ratio, delay = best["aspect"], best["delay_frames"]
+    result = fit(ratio, delay, len(masks), probe_mm)
+    return dict(result, aspect=ratio, delay_frames=delay, candidates=candidates)
 
 
 def fit_ep08691(spec, images: Path):

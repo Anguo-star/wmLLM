@@ -404,6 +404,78 @@ def test_wrist_plane_separates_recorded_and_simulated_depth(tmp_path):
     assert quality["nominal"]["task_success"] and quality["sample_status"] == "mismatch"
 
 
+def test_branch_stability_compares_pairs_and_rejects_missing_trials():
+    from tools.sim.precision import branch_outcomes, branch_stability
+
+    trials = [{"phase": "grasp", "trials": {
+        "reference": dict(error=None, finger_table_mm=0.0, task_success=True),
+        "shift": dict(error=None, finger_table_mm=0.4, task_success=False),
+        "blocked": dict(error=None, finger_table_mm=1.1, task_success=True),
+        "failed": dict(error="IK", finger_table_mm=0.0, task_success=False),
+    }}]
+    same = branch_outcomes(trials)
+    assert same["grasp/blocked"] is None and same["grasp/failed"] is None
+    result = branch_stability(trials, [same, same])
+    assert result["grasp/shift"] == {"status": "unchanged", "valid_pairs": 3, "total_pairs": 3, "contrast": True}
+    assert result["grasp/blocked"]["status"] == "incomplete"
+    assert branch_stability(trials, [same, {}])["grasp/shift"]["status"] == "incomplete"
+    # An unchanged alternative is insufficient if the reference changes.
+    for key in ("grasp/reference", "grasp/shift"):
+        changed = {**same, key: not same[key]}
+        assert branch_stability(trials, [changed, {}])["grasp/shift"]["status"] == "changed"
+
+
+def test_pair_review_excludes_failed_references_and_noncontrasts():
+    from tools.sim.precision import review_pairs
+
+    controls = {k: dict(error=None, success=k == "default") for k in ("default", "wait", "prefix")}
+    scores = {
+        "sample_status": "unverified",
+        "cadence": {stride: {"task_success": True} for stride in (6, 3, 1)},
+        "branch_stability": {
+            "a": dict(status="unchanged", contrast=True),
+            "b": dict(status="incomplete", contrast=True),
+            "c": dict(status="unchanged", contrast=False),
+        },
+    }
+    assert review_pairs(scores, controls, False)["inspect"] == ["a"]
+    assert not review_pairs(scores, controls, True)["inspect"]
+    scores["sample_status"] = "mismatch"
+    assert not review_pairs(scores, controls, False)["inspect"]
+    scores["sample_status"] = "unverified"
+    scores["cadence"][1]["task_success"] = False
+    controls["wait"]["success"] = True
+    assert review_pairs(scores, controls, False) == {
+        "blockers": ["cadence_failure", "control_failure"], "inspect": [],
+    }
+
+
+def test_shape_selection_uses_only_initial_views():
+    from tools.sim.fit_wrist_cube import fit_candidates
+
+    camera = dict(fx=300, fy=300, cx=320, cy=180, D=[0] * 5)
+    masks = np.zeros((4, 360, 640), dtype=bool)
+    masks[:, 165:196, 275:366] = True  # 60 x 20 mm, on a 20 mm block, top 200 mm from the eye.
+    fixed = [(np.array([0, 0, 240]), np.diag([1, -1, -1])) for _ in masks]
+    poses = {0: fixed, 1: [(eye + [20 * i, 0, 0], rot) for i, (eye, rot) in enumerate(fixed)]}
+
+    def fit(aspect):
+        return fit_candidates(masks, poses, camera, 0, 3, aspect=aspect, support=1, probe_mm=10)
+
+    a = fit([2, 3])
+    assert a["aspect"] == 3 and a["edge_mm"] == pytest.approx(20, abs=0.5)
+    assert a["delay_frames"] == 0 and len(a["candidates"]) == 4
+    masks[3] = np.roll(masks[3], 30, axis=1)
+    fixed[3][0][0] = 50
+    b = fit([2, 3])
+    assert a["scene_outline_error_px"][-1] != b["scene_outline_error_px"][-1]
+    for key in ("aspect", "delay_frames", "candidates", "edge_mm", "xy_mm", "yaw_rad"):
+        assert a[key] == b[key]
+    for invalid in ([], [0.9], [np.nan]):
+        with pytest.raises(ValueError, match="aspect"):
+            fit(invalid)
+
+
 def test_wrist_scale_ambiguity_and_measured_box():
     from tools.sim.fit_wrist_cube import fit_box
 

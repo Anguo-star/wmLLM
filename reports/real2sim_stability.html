@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>wmLLM · Real2Sim 精度与动作稳定性</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1120;--panel:#111c31;--deep:#0c162a;--line:#293e59;--fg:#eff6ff;--muted:#adc0d8;--blue:#5cd1ff;--green:#50dfb6;--gold:#ffd37c;--rose:#ffad9d;--purple:#c3b1ff}
+*{box-sizing:border-box;min-width:0}html{scroll-padding-top:14px}body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.7 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif;font-variant-numeric:tabular-nums}
+main,header,footer{width:min(1150px,93%);margin:auto}header,nav,.row,.spread,.filters{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header,.spread{justify-content:space-between}
+header{padding:18px 0;border-bottom:1px solid var(--line)}header strong{font-size:19px}header i{color:var(--blue);margin-right:8px;font-style:normal}nav{gap:21px}a,summary{color:var(--blue);text-underline-offset:4px}nav a{color:var(--muted);text-decoration:none}nav a:hover{color:var(--blue)}
+h1,h2,h3,p{margin:0}h1{font-size:clamp(27px,3.15vw,43px);line-height:1.26;letter-spacing:-.04em;margin:7px 0 14px}h2{font-size:clamp(21px,2.2vw,28px);line-height:1.4;letter-spacing:-.03em;margin-bottom:6px}h2 span{font-size:16px;letter-spacing:.04em;vertical-align:3px;margin-right:12px;color:var(--blue)}h3{font-size:17px;line-height:1.45;margin-bottom:6px}
+.hero{padding-top:34px}.kicker{letter-spacing:.09em;color:var(--blue);font-weight:650;font-size:13px}
+p,li{color:var(--muted)}p+p{margin-top:7px}b,strong{color:var(--fg)}.small,small,figcaption,footer{color:var(--muted);font-size:13px}
+.blue{color:var(--blue)}.green{color:var(--green)}.gold{color:var(--gold)}.rose{color:var(--rose)}.muted{color:var(--muted)}
+section{margin:36px 0}.grid{display:grid;gap:14px;grid-template-columns:repeat(2,minmax(0,1fr));margin:15px 0}.three{grid-template-columns:repeat(3,minmax(0,1fr))}.split{grid-template-columns:1.1fr 1fr}
+.card,details{border:1px solid var(--line);border-radius:14px;background:var(--panel);padding:19px 21px}.card h3+div,.card h3+p,.mt{margin-top:9px}.card>p:last-child{margin-bottom:0}.stripe{border-top:3px solid var(--green)}.stripe:nth-child(2){border-color:var(--blue)}.stripe:nth-child(3){border-color:var(--gold)}
+.tag{font-size:12px;color:var(--muted);display:inline-block;border-radius:7px;padding:2px 8px;border:1px solid var(--line);background:var(--deep);white-space:nowrap}
+.num{font-size:30px;font-weight:700;line-height:1.3;display:inline-block;margin-right:5px}.numbers{background:var(--deep);border-radius:10px;display:flex;align-items:center;gap:20px;flex-wrap:wrap;padding:14px 16px;margin:12px 0}
+.note{border-left:3px solid var(--gold);padding:10px 15px;background:#282431;border-radius:0 9px 9px 0;margin:12px 0;color:#e6d9bf}
+
+button,select{color:inherit;border:1px solid #395673;border-radius:9px;background:var(--deep);padding:7px 12px;font:inherit;cursor:pointer}
+button:hover,select:hover,button.on{border-color:var(--blue);color:var(--blue)}button.on{background:#12354f}
+.pills{display:flex;gap:8px;flex-wrap:wrap}.lead{max-width:860px;font-size:16px}
+
+.num{display:block;margin:4px 0;font-size:34px}
+.split{grid-template-columns:1.35fr 1fr;align-items:start}.three{grid-template-columns:repeat(3,minmax(0,1fr))}
+figure{margin:0}.view{aspect-ratio:16/3;position:relative;overflow:hidden;border-radius:9px;background:var(--deep)}
+.view img{position:absolute;display:block;width:100%;left:0}
+.labels{display:grid;grid-template-columns:repeat(3,1fr);text-align:center;color:var(--muted);font-size:13px;padding:5px 0}
+table{border-collapse:collapse;width:100%;font-size:14px;white-space:nowrap}th,td{padding:8px;text-align:right;border-bottom:1px solid var(--line)}th{color:var(--muted);font-weight:500}td:first-child,th:first-child{text-align:left}
+.scroll{overflow:auto}table button{padding:2px 9px;color:var(--blue)}.current{background:#16314b}
+summary{cursor:pointer}details p{margin-top:10px}footer{padding:18px 0 35px;border-top:1px solid var(--line)}
+#grid tr:hover{background:#192c44}.card h3+p{margin-top:5px}
+@media(max-width:910px){.split{grid-template-columns:1fr}.card{padding:15px}nav{gap:14px}}
+@media(max-width:640px){.hero{padding-top:22px}.lead{font-size:15px}.grid{grid-template-columns:1fr;gap:10px}
+.three .num{font-size:27px}.three .card{display:flex;align-items:center;justify-content:space-between;gap:6px}section{margin:24px 0}header{font-size:13px}
+th,td{font-size:13px;padding:7px 5px}.card{padding:12px}.labels{font-size:12px}
+button,select{font-size:14px;padding:7px 9px}h2 span{margin-right:7px}.split .card{padding:11px}}
+.bar,.legend{display:flex;justify-content:space-between;align-items:center;gap:5px}.bar{height:14px;border-radius:4px;overflow:hidden;margin:14px 0 8px;gap:3px}.bar i{height:100%;background:var(--blue)}.bar i+i{background:var(--rose)}.bar i:last-child{background:#8096b2}
+.hero{padding-bottom:4px}.three .num{font-size:clamp(24px,2.6vw,32px);white-space:nowrap}.caption{margin:9px 0}.caption strong{display:block;font-size:16px;margin-bottom:3px}.caption p{max-width:950px}.small strong{font-size:14px}.case{padding:17px 19px}.case .pills{margin-bottom:12px}td,th{padding:7px 12px}tbody tr:hover{background:#192c44}tr:last-child td{border:0}#pairs td:nth-child(2){color:var(--muted)}.lead{max-width:970px}#pairtitle{margin:0}details{margin-top:12px}summary{font-weight:600}
+@media(max-width:640px){.case{padding:10px}.three .card{padding:10px 13px}.three .card>div{font-size:13px;text-align:right}.bar{margin:9px 0 5px}.three .num{font-size:23px}td,th{padding:7px 6px}.legend{font-size:13px}.labels{font-size:11px}.case .pills{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}.case .pills button{line-height:1.45;padding:5px 8px;word-break:keep-all;overflow-wrap:anywhere}.pills button{font-size:13px;padding:6px 8px}.view{aspect-ratio:16/3}.caption{font-size:14px}.tag{font-size:11px}}
+</style></head>
+<body>
+<header><strong><i>wmLLM</i> Real2Sim</strong><nav><a href="#geometry">看实拍</a><a href="#stress">看扰动</a><a href="#episodes">查记录</a><a href="#next">下一步</a></nav></header>
+<main>
+<div class="hero"><div class="kicker">FINEART　/　双臂抓放　·　同一批 12 条带物记录</div>
+<h1>轮廓更准了，动作成败仍会变</h1>
+<p class="lead">可以排查抓空、碰桌和入箱失败。<b class="gold">暂不把仿真成败用作训练奖励。</b> 4 条与已有记录冲突，另 8 条缺少三维位置和结果实测。</p></div>
+<div class="grid three">
+<div class="card stripe"><strong class="num green">4.51 → 3.60</strong><div>轮廓偏差 · 像素<br><small>同一批 24 张留出腕图</small></div></div>
+<div class="card stripe"><strong class="num blue">6 → 6</strong><div>三档都入箱 · 条<br><small>每 6、3、1 帧发一次动作</small></div></div>
+<div class="card stripe"><strong class="num gold">0 / 12</strong><div>通过真机核验 · 条<br><small>缺测与冲突均不能通过</small></div></div>
+</div>
+<section id="geometry"><h2><span>01</span>看模型改了哪里</h2>
+<div class="card case mt">
+<div class="pills" id="cases"><button type="button" class="on" aria-pressed="true">20086　长条宽度</button><button type="button" aria-pressed="false">8667　图像时延</button><button type="button" aria-pressed="false">19914　堆叠支撑</button></div>
+<figure><div class="view"><img src="assets/real2sim/stability.jpg" alt="蓝色长条实拍与两个版本的投影对照"></div>
+<figcaption class="labels"><span>真机腕图</span><span class="gold">原模型投影</span><span class="green">新模型投影</span></figcaption></figure>
+<div class="caption" aria-live="polite"><strong>20086　长条由 2∶1 改为 3∶1，夹爪跟踪也有改善</strong><p>留出帧 2256。宽度估计从 29.1 降至 23.0 毫米。每 6 帧发一次动作时，操作手滑块位置误差 P95 从 6.28 降至 2.72 毫米。三档都能入箱。</p></div>
+</div>
+<p class="small mt">每条用前 3 帧拟合，后 2 帧核对。对每张图比较实拍与投影在 24 个方向的轮廓位置，取绝对差均值。4 条改善，8 条不变。方案设计已看过本批失败案例，尚未验证新工位。</p>
+</section>
+<section id="stress"><h2><span>02</span>只挪动场景，动作结论会变吗</h2>
+<p>每条在抓取和松手时各试 3 种改动。每组都从同一状态分别跑原动作与改动动作，记录两边能否入箱。12 条共 72 组。</p>
+<div class="grid"><div class="card"><div class="spread"><h3>±2 mm</h3><span class="tag">5 组可复查</span></div>
+<div class="bar" aria-hidden="true"><i style="flex:29"></i><i style="flex:11"></i><i style="flex:32"></i></div>
+<div class="legend"><span class="blue">29 一致</span><span class="rose">11 改变</span><span class="muted">32 缺对照</span></div></div>
+<div class="card"><div class="spread"><h3>±10 mm</h3><span class="tag">0 组可复查</span></div>
+<div class="bar" aria-hidden="true"><i style="flex:4"></i><i style="flex:36"></i><i style="flex:32"></i></div>
+<div class="legend"><span class="blue">4 一致</span><span class="rose">36 改变</span><span class="muted">32 缺对照</span></div></div></div>
+<p>每组检查 7 种条件。保留原场景，再单独改变箱子 X、箱子 Y 或桌高，每项一正一负。桌高改变时同步调整物体位置和未知尺寸。两档只代表这些测试点。</p>
+<div class="note">2 毫米下有 5 组一直是原动作成功、改动后失败，且通过额外对照。到了 10 毫米，8487 的 3 组连原动作都可能失败。19926 和 20086 各有 1 组，抬高桌面后与实录指尖位置冲突，无法比较。</div>
+<div class="card mt"><div class="spread"><h3 id="pairtitle">逐组看动作结果</h3><label>记录　<select id="episode"><option>8213</option><option selected>8487</option><option>8490</option><option>8667</option><option>19914</option><option>19926</option><option>19960</option><option>20086</option><option>36766</option><option>36782</option><option>36795</option><option>36817</option></select></label></div>
+<div class="scroll"><table id="pairs"><thead><tr><th>动作改动</th><th>原场景 · 原 / 改</th><th>±2 mm</th><th>±10 mm</th></tr></thead><tbody></tbody></table></div>
+<p class="small mt">格内为判断与有效条件数。<b class="green">★</b> 只标出 2 毫米下的人工复查项。每 6 帧发一次动作，X 表示手臂位移，多开表示夹爪滑块指令增量。</p></div>
+<details><summary>为什么一致的有 29 组，只复查 5 组</summary>
+<p>两边一直都失败，也算结果一致。例如 10 毫米下的 4 组全部来自 19914，原动作就抓空了。复查项要求 7 次都是原动作成功、改动动作失败。还要原动作三档节拍及默认节拍都成功，等待和半程都失败，无已知测量冲突，桌高估计未被指尖位置强制下调。</p>
+<p>执行报错或动态回放夹指低于桌面超过 1 毫米，不能当作失败样本。抬高桌面时若初态冲突或实录关节代入后重叠超过 0.1 毫米，也会跳过。有效对照出现差异就计入改变，未见差异但不足 7 次才计入缺对照。先查 10 毫米，发现敏感后追加 2 毫米。两档都未测真机替代动作。</p></details>
+</section>
+<section id="episodes"><h2><span>03</span>三种节拍下，哪些问题还在</h2>
+<p>抓持核对要求抓前空手、搬运时指定手持有、松手后空手。模拟入箱总次数从 21/36 降到 20/36。36795 即使三档都入箱，实录指尖仍会落到模型桌面下方。</p>
+<div class="card mt"><div class="scroll"><table id="episodes-table"><thead><tr><th>记录</th><th>原偏差 px</th><th>新偏差 px</th><th>抓持吻合</th><th>入箱档数 · 原 → 新</th><th>核验</th></tr></thead>
+<tbody><tr><td>8213</td><td>10.975</td><td class="">10.975</td><td>3 / 3</td><td>0 → 0</td><td class="muted">缺实测</td></tr>
+<tr><td>8487</td><td>3.4</td><td class="">3.4</td><td>3 / 3</td><td>3 → 3</td><td class="muted">缺实测</td></tr>
+<tr><td>8490</td><td>5.105</td><td class="">5.105</td><td>1 / 3</td><td>1 → 1</td><td class="rose">节拍敏感</td></tr>
+<tr><td>8667</td><td>7.815</td><td class="green">3.79</td><td>2 / 3</td><td>1 → 0</td><td class="rose">桌面冲突 8.61 mm</td></tr>
+<tr><td>19914</td><td>2.315</td><td class="green">2.175</td><td>0 / 3</td><td>0 → 0</td><td class="rose">未抓起</td></tr>
+<tr><td>19926</td><td>3.86</td><td class="green">1.645</td><td>3 / 3</td><td>3 → 3</td><td class="muted">缺实测</td></tr>
+<tr><td>19960</td><td>1.975</td><td class="">1.975</td><td>3 / 3</td><td>0 → 0</td><td class="muted">缺实测</td></tr>
+<tr><td>20086</td><td>7.32</td><td class="green">2.855</td><td>3 / 3</td><td>3 → 3</td><td class="muted">缺实测</td></tr>
+<tr><td>36766</td><td>1.465</td><td class="">1.465</td><td>3 / 3</td><td>3 → 3</td><td class="muted">缺实测</td></tr>
+<tr><td>36782</td><td>5.44</td><td class="">5.44</td><td>3 / 3</td><td>1 → 1</td><td class="muted">缺实测</td></tr>
+<tr><td>36795</td><td>2.84</td><td class="">2.84</td><td>3 / 3</td><td>3 → 3</td><td class="rose">桌面冲突 25.49 mm</td></tr>
+<tr><td>36817</td><td>1.56</td><td class="">1.56</td><td>3 / 3</td><td>3 → 3</td><td class="muted">缺实测</td></tr></tbody></table></div>
+<p class="small mt">桌面冲突表示把真机关节记录代入模型后，指尖低于假定桌面的最大深度。它不能证明真机穿过了桌面。抓持使用辅助机制，尚未验证接触力。19926 的轮廓变准，但每 6 帧发送时滑块 P95 从 1.01 增至 1.17 毫米。</p></div></section>
+<section id="next"><h2><span>04</span>下一步先补哪种证据</h2>
+<div class="grid">
+<div class="card"><h3>先校准桌面和指尖</h3><p>优先检查 36795、8667。用独立尺度和不同视角复核工位桌高、相机外参、时间同步和夹指碰撞盒。保留原始动作，避免按成败调高度。</p></div>
+<div class="card"><h3>再核验物体怎么动</h3><p>优先采信实测尺寸、相机标定和带时间戳的物体位置。对 19914 核实两层支撑的偏心和接触。原动作要核对三个时刻的位置及任务结果，替代动作还需要单独验证。</p></div></div>
+<p class="small">目前可复用场景配置和初始观测，在仿真内定位问题、比较动作或联调接口。离线检查不增加训练时读图。没有独立实测时继续保留未验证标记。</p></section>
+</main>
+<footer>wmLLM　/　Real2Sim　·　与 48cb15f 纹理方案同批对照　·　共 32 条空场检查，其中 12 条增加带物复验。<br>实拍来自 Scale AI 与 Hugging Face LeRobot 发布的 <a href="https://huggingface.co/datasets/lerobot/FineART">FineART</a>，按 <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a> 抽帧、裁切、缩放并叠加投影。</footer>
+<script>
+const $=s=>document.querySelector(s)
+const examples=[
+  [$('.caption strong').textContent,$('.caption p').textContent,$('.view img').alt],
+  ['8667　图像对齐改善，仿真入箱从一档变成零档','留出帧 294。选择半帧时延后，两帧轮廓偏差均值从 7.815 降到 3.790 像素。实录指尖仍低于模型桌面 8.61 毫米，不能据此判断哪种时延更符合真机。','红色长条实拍与两个时延下的投影'],
+  ['19914　加回红色支撑物，蓝块仍然没被抓起','左腕第 435 帧显示蓝块下方有两层红色支撑，右侧两图是仿真侧视图，视角不同。按画面估算大小后，最近一侧夹指与初始蓝块的间隙下限从 23.86 降到 0.37 毫米。下限很小也不能证明夹住了。','另一只手拍到的堆叠与补充支撑物前后的仿真侧视图']
+]
+const choices=document.querySelectorAll('#cases button')
+choices.forEach((button,i)=>button.onclick=()=>{
+  choices.forEach((b,j)=>{b.classList.toggle('on',j===i);b.setAttribute('aria-pressed',String(j===i))})
+  $('.view img').style.top=(-i*100)+'%'
+  const [title,description,alt]=examples[i]
+  $('.view img').alt=alt
+  $('.caption strong').textContent=title
+  $('.caption p').textContent=description
+  Array.from($('.labels').children).forEach((el,j)=>el.textContent=(i===2?['左腕实拍','原仿真侧视','新仿真侧视']:['真机腕图','原模型投影','新模型投影'])[j])
+})
+// Each row gives reference and edit outcomes, two status/count pairs and the review flag.
+const records=new Map([
+  [8213,[[0,0,0,7,2,6,0],[0,0,0,7,2,6,0],[0,0,0,7,2,6,0],[0,0,0,7,2,6,0],[0,0,0,7,2,6,0],[0,0,0,7,2,6,0]]],
+  [8487,[[1,0,0,7,1,6,1],[1,1,0,7,1,6,0],[1,0,0,7,1,6,1],[1,0,0,7,1,6,1],[1,1,0,7,1,6,0],[1,1,0,7,1,6,0]]],
+  [8490,[[1,0,1,6,1,6,0],[1,1,1,6,1,6,0],[1,0,2,6,1,6,0],[1,1,1,6,1,6,0],[1,1,2,6,1,6,0],[1,1,2,6,1,6,0]]],
+  [8667,[[null,null,2,0,2,1,0],[null,null,2,0,2,1,0],[null,null,2,0,2,1,0],[null,null,2,0,2,1,0],[null,null,2,0,2,1,0],[null,null,2,0,2,1,0]]],
+  [19914,[[0,0,0,7,0,7,0],[0,0,0,7,0,7,0],[0,0,0,7,0,7,0],[0,0,0,7,1,7,0],[0,0,0,7,1,7,0],[0,0,0,7,0,7,0]]],
+  [19926,[[1,1,0,7,2,6,0],[1,1,0,7,2,6,0],[1,0,0,7,2,6,1],[1,1,0,7,2,6,0],[1,1,0,7,2,6,0],[1,1,0,7,2,6,0]]],
+  [19960,[[0,0,2,6,1,6,0],[0,0,2,6,2,6,0],[0,0,2,6,2,6,0],[0,0,2,6,1,6,0],[0,0,2,6,2,6,0],[0,0,2,6,1,6,0]]],
+  [20086,[[1,1,1,7,1,6,0],[1,1,0,7,2,6,0],[1,0,0,7,2,6,1],[1,1,0,7,2,6,0],[1,1,0,7,2,6,0],[1,1,0,7,2,6,0]]],
+  [36766,[[1,0,2,6,1,6,0],[1,0,2,6,1,6,0],[1,0,2,6,1,6,0],[1,1,2,6,1,6,0],[1,1,2,6,1,6,0],[1,1,2,6,1,6,0]]],
+  [36782,[[1,0,1,7,1,7,0],[1,0,1,7,1,7,0],[1,0,1,7,1,7,0],[1,1,1,7,1,7,0],[1,1,1,7,1,7,0],[1,1,1,7,1,7,0]]],
+  [36795,[[null,null,2,0,2,0,0],[null,null,2,0,2,0,0],[null,null,2,0,2,0,0],[null,null,2,0,2,0,0],[null,null,2,0,2,0,0],[null,null,2,0,2,0,0]]],
+  [36817,[[1,0,2,6,1,6,0],[1,1,1,6,1,6,0],[1,0,2,6,1,6,0],[1,1,2,6,1,6,0],[1,1,2,6,1,6,0],[1,1,2,6,1,6,0]]]
+])
+const cell=(s,n)=>'<td class="'+['blue','rose','muted'][s]+'">'+['一致','改变','缺对照'][s]+'　'+n+'/7</td>'
+const outcome=v=>v===null?'无效':v?'成功':'失败'
+function showPairs(){
+  $('#pairs tbody').innerHTML=records.get(Number($('#episode').value)).map(([ref,alt,s2,n2,s10,n10,inspect],i)=>{
+    const edit=(i<3?'抓取':'松手')+' · '+['X −30 mm','X +30 mm','多开 6 mm'][i%3]
+    return '<tr><td>'+edit+(inspect?' <b class="green">★</b>':'')+'</td><td>'+outcome(ref)+' / '+outcome(alt)+'</td>'+cell(s2,n2)+cell(s10,n10)+'</tr>'
+  }).join('')
+}
+$('#episode').onchange=showPairs
+showPairs()
+</script>
+</body></html>
