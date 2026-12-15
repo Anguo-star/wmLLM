@@ -1,0 +1,86 @@
+# FineART #96 · inclusive frame numbers. The initial state ends at the last fit frame.
+# Additional silhouettes are held back. Dimensions and bin centers are in mm.
+8069:
+  shard: 41
+  window: [1566, 1754]
+  arm: left
+  note: 长块，灰箱里已有物体
+  silhouettes: [1591, 1596, 1601, 1606, 1611, 1616]
+  fit: 4
+  aspect: 2
+  bin_xy: [322, 437]
+  decisions: [1625, 1745]
+8130: {shard: 41, window: [2769, 3041], arm: left-right, note: 方块，左臂递给右臂}
+8148: {shard: 41, window: [1476, 1724], arm: left-right, note: 方块紧邻红块，双臂交接}
+8153: {shard: 41, window: [327, 479], arm: left, note: 带凹槽的薄件，夹爪闭合很小}
+8166: {shard: 41, window: [2757, 3005], arm: left-right, note: 长块，需要两臂交接和松爪顺序判分}
+8180:
+  shard: 41
+  window: [3333, 3557]
+  arm: right
+  note: 长块，灰箱里已有物体
+  silhouettes: [3398, 3403, 3408, 3413, 3418, 3423]
+  fit: 4
+  aspect: 2
+  bin_xy: [318, 110]
+  decisions: [3436, 3548]
+8185:
+  shard: 42
+  window: [690, 842]
+  arm: left
+  note: 方块，附近有同色干扰物
+  silhouettes: [715, 720, 725, 730, 735, 740]
+  fit: 4
+  aspect: 1
+  bin_xy: [323, 793]
+  decisions: [745, 833]
+8256:
+  shard: 42
+  window: [1023, 1202]
+  arm: right
+  note: 长块紧贴箱边，先核对近侧箱壁
+  silhouettes: [1078, 1083, 1088, 1093, 1103]
+  fit: 3
+  aspect: 2
+  bin_xy: [286, 212]
+  decisions: [1104, 1193]
+8335: {shard: 42, window: [1104, 1343], arm: left, note: 圆柱端面，紧靠同色凹件}
+8369: {shard: 42, window: [1533, 1700], arm: left, note: 有凸点的积木，不能直接当实心长方体}
+8379: {shard: 42, window: [1491, 1874], arm: left-right, note: 红黄块相邻，交接时手腕遮挡}
+8393: {shard: 42, window: [1950, 2201], arm: left-right, note: 圆柱端面，交接时两爪贴近}
+8421: {shard: 42, window: [1011, 1154], arm: left, note: 凹槽薄件，夹爪几乎合拢}
+8431: {shard: 42, window: [1827, 2189], arm: right-left, note: 圆柱，右臂递给左臂}
+8442: {shard: 43, window: [1110, 1313], arm: right, note: 弧形缺口，夹爪穿过凹处}
+8444: {shard: 43, window: [1554, 1676], arm: right, note: 开头已贴近目标，重新张爪，缺少干净的抓前轮廓}
+8445:
+  shard: 43
+  window: [975, 1088]
+  arm: right
+  note: 长块，只有一帧完整轮廓用于拟合
+  silhouettes: [995, 1000]
+  fit: 1
+  aspect: 2
+  bin_xy: [226, 130]
+  decisions: [1001, 1079]
+8460: {shard: 43, window: [603, 857], arm: left-right, note: 多块紧挨，双臂交接}
+8508:
+  shard: 43
+  window: [1215, 1457]
+  arm: right
+  note: 长块，窄边朝前的灰箱里已有物体
+  silhouettes: [1305, 1310, 1315, 1320, 1325, 1330]
+  fit: 4
+  aspect: 2
+  bin_xy: [231, 181]
+  bin_size: [190, 150, 64]
+  decisions: [1335, 1448]
+8648:
+  shard: 43
+  window: [1122, 1352]
+  arm: left
+  note: 长块，右侧靠近红块
+  silhouettes: [1172, 1177, 1182, 1187, 1192, 1197]
+  fit: 4
+  aspect: 2
+  bin_xy: [322, 437]
+  decisions: [1219, 1343]

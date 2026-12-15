@@ -1,4 +1,4 @@
-"""Estimate one upright cube from a sequence of pre-contact wrist silhouettes (offline only)."""
+"""Estimate an upright box from pre-contact wrist silhouettes (offline only)."""
 
 import json
 from itertools import product
@@ -13,26 +13,34 @@ from wmllm.env.bimanual_code.vision import AXES, outline, project
 
 
 def fit_cube(masks, eyes_mm, rotations, camera, table_mm, initial, fit_count):
+    return fit_box(masks, eyes_mm, rotations, camera, table_mm, initial, fit_count, aspect=1)
+
+
+def fit_box(masks, eyes_mm, rotations, camera, table_mm, initial, fit_count, *, aspect):
     """Match 24 silhouette support lines at each viewpoint. No action or reward input."""
+    if aspect < 1 or not 1 <= fit_count <= len(masks):
+        raise ValueError("Expected a positive fit count and length/width >= 1")
     outlines = np.stack([outline(mask) for mask in masks])
     vertices = np.array(list(product((-0.5, 0.5), (-0.5, 0.5), (0, 1))))
+    vertices[:, 0] *= aspect
+    period = np.pi / 2 if aspect == 1 else np.pi
 
-    def errors(params):
+    def errors(params, count=None):
         tx, ty, edge, yaw = params
         c, s = np.cos(yaw), np.sin(yaw)
         corners = edge * vertices @ np.array([[c, s, 0], [-s, c, 0], [0, 0, 1]]) + [tx, ty, table_mm]
-        local = (corners - eyes_mm[:, None]) @ rotations
+        local = (corners - eyes_mm[:count, None]) @ rotations[:count]
         if edge <= 0 or np.any(local[:, :, 2] <= 0):
-            return np.full(len(masks), np.inf)
+            return np.full(len(local), np.inf)
         projected = (project(local, camera) @ AXES).max(axis=1)
-        return np.abs(projected - outlines).mean(axis=1)
+        return np.abs(projected - outlines[:count]).mean(axis=1)
 
     def loss(params):
-        return errors(params)[:fit_count].mean()
+        return errors(params, fit_count).mean()
 
     def solve(yaw):
         z = np.array([*initial[:3], yaw], dtype=float)
-        # Halve the search radius from 8 mm down to ~0.01 mm, trying three starting orientations.
+        # Halve the search radius from 8 mm down to ~0.01 mm.
         for scale in 2.0 ** np.arange(3, -8, -1):
             for _ in range(12):
                 prev = z
@@ -40,10 +48,11 @@ def fit_cube(masks, eyes_mm, rotations, camera, table_mm, initial, fit_count):
                     z = min((z, z + step, z - step), key=loss)
                 if z is prev:
                     break
-        z[3] = (z[3] + np.pi / 4) % (np.pi / 2) - np.pi / 4
+        z[3] = (z[3] + period / 2) % period - period / 2
         return z
 
-    best = min(map(solve, (-0.6, 0.0, 0.6)), key=loss)
+    starts = (-0.6, 0.0, 0.6) if aspect == 1 else (-1.4, -0.7, 0.0, 0.7, 1.4)
+    best = min(map(solve, starts), key=loss)
     return {
         "xy_mm": best[:2].round(1).tolist(),
         "edge_mm": round(float(best[2]), 1),

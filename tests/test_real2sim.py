@@ -42,8 +42,40 @@ def cli(*args, ok=True):
 
 def test_cli_without_site_packages():
     help_text = cli("--help").stdout
-    for name in ("build", "calibrate", "variant", "observe", "verify", "audit", "benchmark", "demo"):
+    for name in ("build", "calibrate", "variant", "observe", "verify", "audit", "review", "benchmark", "demo"):
         assert name in help_text
+
+
+@pytest.mark.skipif(not discover_mujoco_python(), reason="Requires Trossen assets and MuJoCo")
+def test_review_keeps_check_frames_out_of_reset(tmp_path):
+    import yaml
+
+    data = Path(os.getenv("DATA_DIR", ROOT.parent.parent / "data"))
+    if not (data / "lerobot/FineART/data/chunk-000/file-043.parquet").is_file():
+        pytest.skip("Requires the FineART recording")
+    batch = ROOT / "examples/real2sim/batch_01"
+    episode = 8508
+    spec = yaml.safe_load((batch / "review.yaml").read_text())[episode]
+    review = tmp_path / "review.yaml"
+    review.write_text(yaml.safe_dump({episode: spec}))
+    mask = f"mask_{episode}.png"
+    with Image.open(batch / mask) as image:
+        pixels = np.array(image)
+    for run in ("original", "shifted"):
+        Image.fromarray(pixels).save(tmp_path / mask)
+        cli("review", "--review", review, "--out-dir", tmp_path / run)
+        pixels[-360:] = np.roll(pixels[-360:], 15, axis=1)
+    a, b = (tmp_path / run / str(episode) for run in ("original", "shifted"))
+    assert (a / "fit.json").read_bytes() != (b / "fit.json").read_bytes()
+    assert (a / "task.jsonl").read_bytes() == (b / "task.jsonl").read_bytes()
+    assert json.loads((a / "reference.json").read_text())["frames"][0] == 1320
+    assert set(json.loads((a / "observation.json").read_text())) == {"id", "objects", "q14"}
+    trials = json.loads((a / "branches.json").read_text())
+    assert len(trials) == 2
+    for point in trials:
+        assert len(point["trials"]) == 4
+        assert all(not result["error"] for result in point["trials"].values())
+        assert point["trials"]["reference"]["task_success"]
 
 
 @pytest.mark.skipif(not discover_mujoco_python(), reason="Requires Trossen assets and MuJoCo")

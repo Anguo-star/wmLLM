@@ -1,0 +1,30 @@
+program: trossen_tabletop_v1
+task:
+  instruction: Place the yellow block in the gray bin.
+  goal: {type: object_in_socket, object: yellow_block, socket: gray_bin}
+scene:
+  table_z_mm: -46
+  table_rgba: [0.77, 0.64, 0.48, 1.0]
+  cameras: [cam_high, cam_low, cam_left_wrist, cam_right_wrist]
+  render_resolution: [640, 360]
+  objects:
+  - name: yellow_block
+    shape: box
+    dimensions_mm: [61.0, 30.5, 30.5]
+    mass_kg: 0.08
+    rgba: [0.92, 0.78, 0.16, 1.0]
+    static: false
+  - name: gray_bin
+    shape: socket
+    dimensions_mm: [190, 150, 64]
+    center_mm: [231, 181, -14.0]
+    rgba: [0.7, 0.75, 0.8, 1.0]
+    static: true
+robot:
+  profile_id: fineart_trossen_v1
+  dof: 14
+  controller_mode: pose_6dof
+  physics_profile: assisted_v2
+  gripper_range_mm: [0.0, 44.0]
+  urdf_sha256: cc1f4694a58f753ffb379c3d9ccc6008b8377517da4a0bb04f1bcd3d637caa4a
+  intrinsics_sha256: ffe3deb587721093ee66ef9fbdb237e9289ba85209ff8569da85fa36e1dff230
