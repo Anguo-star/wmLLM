@@ -41,14 +41,19 @@ def project(local, camera):
     return np.stack((u, v), axis=-1)
 
 
-def _centers(uv, height, eye, rotation, camera):
-    """Undistort rays, then intersect the known plane of object centers."""
+def camera_rays(uv, rotation, camera):
+    """Back-project raw pixels into world directions, including lens distortion."""
     focal = np.array([camera["fx"], camera["fy"]])
     rays = np.ones((*uv.shape[:-1], 3))
     rays[..., :2] = (uv - [camera["cx"], camera["cy"]]) / focal
     for _ in range(4):
         rays[..., :2] += (uv - project(rays, camera)) / focal
-    rays = rays @ rotation.T
+    return rays @ rotation.T
+
+
+def _centers(uv, height, eye, rotation, camera):
+    """Intersect viewing rays with the known plane of object centers."""
+    rays = camera_rays(uv, rotation, camera)
     if np.any(-rays[..., 2] < 0.25 * np.linalg.norm(rays, axis=-1)) or eye[2] <= height:
         raise ValueError("Grazing or backward ray")
     return eye + rays * ((height - eye[2]) / rays[..., 2:])

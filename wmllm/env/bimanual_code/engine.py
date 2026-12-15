@@ -866,6 +866,8 @@ class HeadlessTrossenEngine:
             # The procedural handover marker is not present in the recorded workcell.
             self.model.geom("transfer_zone_marker").rgba[3] = 0
         self.data = mujoco.MjData(self.model)
+        self._table_id = self.model.geom("table_top").id
+        self._step_finger_depth_m = 0.0
         self.render_width = render_width
         self.render_height = render_height
         self._renderer: mujoco.Renderer | None = None
@@ -1301,6 +1303,11 @@ class HeadlessTrossenEngine:
         dadr = int(self.model.jnt_dofadr[jid])
         self.data.qvel[dadr : dadr + 6] = 0.0
 
+    def finger_bottom_m(self, ids):
+        """World Z of the lowest corner of each finger collision box."""
+        radius = np.abs(self.data.geom_xmat[ids, 6:]) * self.model.geom_size[ids]
+        return self.data.geom_xpos[ids, 2] - radius.sum(axis=-1)
+
     def _inspect_narrowphase_contacts(
         self,
     ) -> tuple[dict[str, set[str]], dict[str, dict[str, set[str]]]]:
@@ -1312,6 +1319,11 @@ class HeadlessTrossenEngine:
             if float(con.dist) > 1.0e-5:
                 continue
             g1, g2 = int(con.geom1), int(con.geom2)
+            if g1 == self._table_id or g2 == self._table_id:
+                other = g2 if g1 == self._table_id else g1
+                if other in self._finger_geom_to_side_jaw:
+                    depth = self.table_z_m - self.finger_bottom_m(other)
+                    self._step_finger_depth_m = max(self._step_finger_depth_m, float(depth))
             b1 = int(self.model.geom_bodyid[g1])
             b2 = int(self.model.geom_bodyid[g2])
             for g_arm, b_arm, b_other in ((g1, b1, b2), (g2, b2, b1)):
@@ -1778,6 +1790,7 @@ class HeadlessTrossenEngine:
                 # Finish travel before the closing phase of the gripper.
                 ramp_fraction = 0.62
                 lead = tau - 1.0
+        self._step_finger_depth_m = 0.0
         ramp_steps = max(1, int(n_steps * ramp_fraction))
         for step_i in range(1, n_steps + 1):
             alpha = (step_i + lead) / ramp_steps if step_i <= ramp_steps else 1.0

@@ -357,6 +357,53 @@ def test_narrow_grasp_requires_opposing_contacts(tmp_path):
     assert any(not score["task_success"] for score in quality["cadence"].values())
 
 
+def test_wrist_plane_requires_parallax_and_agreement():
+    from tools.sim.table_plane import estimate_plane
+
+    camera = dict(fx=100, fy=100, cx=120, cy=80, D=[0] * 5)
+    # A plane 100 mm below the camera moves exactly one pixel per mm.
+    rng = np.random.default_rng(11)
+    base = rng.choice([-4.0, 4.0], (160, 240))
+    offsets = [80, 64, 48, 32, 16, 0]
+    textures = [np.roll(base, -x, axis=1) for x in offsets]
+    poses = [(np.array([x, 0, 120]), np.diag([1, -1, -1])) for x in offsets]
+    fixed = [poses[-1]] * len(poses)
+    z = np.arange(-60, 62, 2)
+    result = estimate_plane(textures, {0: fixed, 1: poses}, camera, z)
+    assert result == dict(status="accepted", delay_frames=1, z_mm=20, pairs=5, inliers=5)
+    assert estimate_plane(textures, {0: fixed}, camera, z)["status"] == "insufficient_support"
+    assert estimate_plane(np.zeros_like(textures), {1: poses}, camera, z)["status"] == "insufficient_support"
+    assert estimate_plane(textures, {1: poses}, camera, z[z <= 20])["status"] == "search_boundary"
+    assert estimate_plane(textures[2:], {1: poses[2:]}, camera, z)["status"] == "insufficient_consensus"
+
+
+@pytest.mark.skipif(not discover_mujoco_python(), reason="Requires Trossen assets and MuJoCo")
+def test_wrist_plane_separates_recorded_and_simulated_depth(tmp_path):
+    import yaml
+
+    require_station_episode(189)
+    data = Path(os.getenv("DATA_DIR", ROOT.parent.parent / "data"))
+    videos = data / "lerobot/FineART/videos/observation.images.cam_left_wrist/chunk-036"
+    if not (videos / "file-795.mp4").is_file():
+        pytest.skip("Requires original FineART wrist video")
+    batch = ROOT / "examples/real2sim/transfer"
+    for name in ("review.yaml", "checks.yaml"):
+        rows = yaml.safe_load((batch / name).read_text())
+        (tmp_path / name).write_text(yaml.safe_dump({36795: rows[36795]}))
+    mask = "mask_36795.png"
+    (tmp_path / mask).write_bytes((batch / mask).read_bytes())
+    cli("review", "--review", tmp_path / "review.yaml", "--calibration", batch / "calibration.yaml",
+        "--checks", tmp_path / "checks.yaml", "--use-texture", "--out-dir", tmp_path)
+    scene = tmp_path / "36795"
+    layout = json.loads((scene / "layout.json").read_text())
+    assert max(layout["plane"]["frames"]) == 963 and "floor_frame" not in layout
+    quality = json.loads((scene / "precision.json").read_text())
+    depths = quality["table_check"]
+    assert depths["recorded"]["arm"] == "left" and depths["recorded"]["mm"] > 20
+    assert 0 < depths["replay_mm"]["6"] < 5
+    assert quality["nominal"]["task_success"] and quality["sample_status"] == "mismatch"
+
+
 def test_wrist_scale_ambiguity_and_measured_box():
     from tools.sim.fit_wrist_cube import fit_box
 

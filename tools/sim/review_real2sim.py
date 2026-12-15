@@ -13,6 +13,7 @@ from PIL import Image
 from tools.sim.audit_real2sim import PROTO, FineARTReplayWorker, parse, replay_metrics
 from tools.sim.fit_wrist_cube import box_dimensions, fit_box, wrist_views
 from tools.sim.precision import sample_status, score_samples
+from tools.sim.table_plane import estimate_plane, wrist_textures
 from wmllm.env.bimanual_code.engine import discover_trossen_urdf
 from wmllm.env.bimanual_code.model import load_model, observe
 from wmllm.env.bimanual_code.onboarding import (
@@ -69,8 +70,7 @@ def direct_contacts(engine, frames, states):
 def fingertip_height(engine, floor_state):
     engine.set_joint_state_14d(floor_state)
     tips = [i for pair in engine._finger_geom_ids.values() for i in pair]
-    vertical = np.abs(engine.data.geom_xmat[tips].reshape(-1, 3, 3)[:, 2])
-    lower = engine.data.geom_xpos[tips, 2] - (vertical * engine.model.geom_size[tips]).sum(axis=1)
+    lower = engine.finger_bottom_m(tips)
     desk = engine.model.geom("table_top")
     xy = engine.data.geom_xpos[tips, :2]
     on_table = np.all(np.abs(xy - desk.pos[:2]) <= desk.size[:2], axis=1)
@@ -90,10 +90,21 @@ def grasp_clearance(worker, task, segment, side, release):
             pads[jaw].append(gid)
     ids = np.array(list(pads.values()))
     closest = simultaneous = (float("inf"), None)
+    worst = {"mm": 0.0, "frame": None, "arm": None}
+    fingers = np.array(list(e._finger_geom_to_side_jaw))
+    desk = e.model.geom("table_top")
     for frame, state in zip(*segment[:2]):
-        if frame >= release:
-            break
         e.set_joint_state_14d(state)
+        # Prescribed joints can cross the entire table without producing a contact.
+        xy = e.data.geom_xpos[fingers, :2]
+        over = np.all(np.abs(xy - desk.pos[:2]) <= desk.size[:2], axis=1)
+        depths = np.where(over, e.table_z_m - e.finger_bottom_m(fingers), 0)
+        i = depths.argmax()
+        if depths[i] * 1000 > worst["mm"]:
+            arm, _ = e._finger_geom_to_side_jaw[fingers[i]]
+            worst = {"mm": round(1000 * float(depths[i]), 4), "frame": frame, "arm": arm}
+        if frame >= release:
+            continue
         delta = np.abs((e.data.geom_xpos[ids] - center) @ rotation)
         axes = e.data.geom_xmat[ids].reshape(*ids.shape, 3, 3)
         radii = (np.abs(rotation.T @ axes) @ e.model.geom_size[ids, :, None]).squeeze(-1)
@@ -101,19 +112,20 @@ def grasp_clearance(worker, task, segment, side, release):
         closest = min(closest, (min(gaps), frame))
         simultaneous = min(simultaneous, (max(gaps), frame))
     return {
+        "recorded_finger_table": worst,
         "nearest_mm": round(float(max(0, closest[0])) * 1000, 2),
         "nearest_frame": closest[1],
         "both_mm": round(float(max(0, simultaneous[0])) * 1000, 2),
         "both_frame": simultaneous[1],
     }
 
+
 def align_bin(engine, table, anchors, marks, bin_height=None):
     """Correct nominal high-camera rotation using two table landmarks, keeping its origin fixed."""
     camera = engine.data.cam("cam_high")
     eye = camera.xpos * 1000
     rotation = camera.xmat.reshape(3, 3) @ np.diag([1, -1, -1])
-    intrinsics = json.loads((discover_trossen_urdf().parent / "cameras/intrinsics.json").read_text())
-    k = intrinsics["cameras"]["cam_high"]
+    k = intrinsics("cam_high")
     pixels = np.asarray(marks["table_px"])
     anchors = np.asarray(anchors)
     if any(v.shape != (2, 2) or not np.isfinite(v).all() for v in (pixels, anchors)):
@@ -160,15 +172,38 @@ def align_bin(engine, table, anchors, marks, bin_height=None):
     }
 
 
+def intrinsics(name):
+    path = discover_trossen_urdf().parent / "cameras/intrinsics.json"
+    return json.loads(path.read_text())["cameras"][name]
+
+
+def table_from_wrist(engine, dataset, episode, arm, states, wrist):
+    """The final state passed here must be the reset, never a later replay waypoint."""
+    name = f"cam_{arm}_wrist"
+    delays = [wrist["delay_frames"]] if "delay_frames" in wrist else [0, 0.5, 1]
+    end = max(states)
+    first = max(min(states) + int(np.ceil(max(delays))), end - 120)
+    frames = list(range(end, first - 1, -6))[::-1]
+    if len(frames) < 5:
+        return {"status": "short_history", "pairs": 0}
+    chunk, index = divmod(episode, 1000)
+    video = dataset / f"videos/observation.images.{name}/chunk-{chunk:03}/file-{index:03}.mp4"
+    textures = wrist_textures(video, frames)
+    views = {
+        lag: list(wrist_views(engine, states, frames, name, dict(wrist, delay_frames=lag)))
+        for lag in delays
+    }
+    result = estimate_plane(textures, views, intrinsics(name), np.arange(-60, 62, 2))
+    return dict(result, frames=frames)
+
+
 def fit_target(engine, spec, path, states, table, *, probe_mm=None):
     ids, count = spec["silhouettes"], spec["fit"]
     grasp, release = spec["decisions"]
     if not 0 < count < len(ids) or ids != sorted(set(ids)) or not ids[-1] < grasp < release <= spec["window"][1]:
         raise ValueError("Need ordered pre-grasp fit and check frames")
     name = f"cam_{spec['arm']}_wrist"
-    camera = json.loads((discover_trossen_urdf().parent / "cameras/intrinsics.json").read_text())["cameras"][
-        name
-    ]
+    camera = intrinsics(name)
     with Image.open(path) as image:
         if image.size != (640, 360 * len(ids)):
             raise ValueError(f"Wrong mask dimensions in {path}")
@@ -396,7 +431,8 @@ def check_grasp(worker, task, record, segment, scores, spec, checks, probes, lim
     return result
 
 
-def review(worker, root, out, episode, spec, calibration=None, *, use_history=False, checks=None):
+def review(worker, root, out, episode, spec, calibration=None, *, use_history=False, use_texture=False, checks=None):
+    use_history = use_history or use_texture
     start, end = spec["window"]
     loaded = "silhouettes" in spec
     first = start
@@ -419,10 +455,8 @@ def review(worker, root, out, episode, spec, calibration=None, *, use_history=Fa
             raise ValueError("Calibration cannot use future frames")
     # Keep the annotated window intact. Allow 0.6 s of follow-through for the separate object test.
     stop = end + (18 if loaded else 0)
-    shard = (
-        Path(default_path_env()["DATA_DIR"])
-        / f"lerobot/FineART/data/chunk-000/file-{spec['shard']:03}.parquet"
-    )
+    dataset = Path(default_path_env()["DATA_DIR"]) / "lerobot/FineART"
+    shard = dataset / f"data/chunk-000/file-{spec['shard']:03}.parquet"
     dense = _read_lerobot_episode_q14(
         {
             "dataset": {
@@ -464,6 +498,19 @@ def review(worker, root, out, episode, spec, calibration=None, *, use_history=Fa
             if not 0 <= initial <= end - start:
                 raise ValueError("Reset must be inside the review window")
             limit = min(fingertip_height(worker.engine, dense[1][i]) for i in {0, initial})
+            if use_texture:
+                history = dict(zip(dense[0][: initial + 1], dense[1][: initial + 1]))
+                wrist = marks.get("wrist", {})
+                plane = table_from_wrist(worker.engine, dataset, episode, spec["arm"], history, wrist)
+                marks["plane"] = plane
+                if plane["status"] == "accepted":
+                    # A visual estimate above a recorded finger is only a constrained hypothesis.
+                    limit = min(fingertip_height(worker.engine, q) for q in history.values())
+                    height = min(plane["z_mm"], limit)
+                    if height < plane["z_mm"]:
+                        plane["status"] = "bounded"
+                    marks.pop("floor_frame")
+                    marks["wrist"] = dict(wrist, delay_frames=plane["delay_frames"])
             if type(height) not in (float, int) or not np.isfinite(height) or height > limit:
                 raise ValueError("Invalid table height or fingertips below the table at reset")
             layout = align_bin(worker.engine, height, calibration["table_xy"], marks, calibration.get("bin_height_mm"))
@@ -515,7 +562,8 @@ def review(worker, root, out, episode, spec, calibration=None, *, use_history=Fa
                 run = replay_metrics(worker, task, moves, segment, recorded_clock=True)
             else:
                 run = metrics
-            cadence[stride] = {"success": run["task_success"], "summary": run["summary"]}
+            peak = max(c["finger_table_mm"] for c in run["contacts"])
+            cadence[stride] = {"success": run["task_success"], "summary": run["summary"], "finger_table_mm": peak}
             if checks is not None:
                 scores[stride] = score_samples(run, spec["arm"], checks)
         save(out / "cadence.json", cadence)
@@ -523,6 +571,13 @@ def review(worker, root, out, episode, spec, calibration=None, *, use_history=Fa
         save(out / "clearance.json", clearance)
         if checks is not None:
             comparison = check_grasp(worker, task, record, segment, scores, spec, checks, fit["scale_probes"], limit)
+            dynamic = {k: v["finger_table_mm"] for k, v in cadence.items()}
+            recorded = clearance["recorded_finger_table"]
+            comparison["table_check"] = {"recorded": recorded, "replay_mm": dynamic}
+            if recorded["mm"] > 0.1 or max(dynamic.values()) > 1:
+                comparison["sample_status"] = "mismatch"
+            elif marks.get("plane", {}).get("status") == "bounded" and comparison["sample_status"] == "matched":
+                comparison["sample_status"] = "unverified"
             save(out / "precision.json", comparison)
             return comparison["sample_status"]
 
@@ -533,6 +588,7 @@ def main():
     parser.add_argument("--out-dir", type=Path, required=True)
     parser.add_argument("--calibration", type=Path, help="Use Stationary AI geometry and pre-grasp landmarks")
     parser.add_argument("--use-history", action="store_true", help="Estimate table height from frames before the window")
+    parser.add_argument("--use-texture", action="store_true", help="Fit the table from wrist video, with history fallback")
     parser.add_argument("--checks", type=Path, help="Compare held states with wrist annotations and probe scale")
     parser.add_argument(
         "--strict", action="store_true", help="Require measured XYZ, holds and outcome to match at every cadence"
@@ -552,8 +608,8 @@ def main():
         or any(not isinstance(row, (list, dict)) for row in checks.values())
     ):
         parser.error("Need wrist checks for every reconstructed episode and no others")
-    if args.use_history and not args.calibration:
-        parser.error("--use-history requires --calibration")
+    if (args.use_history or args.use_texture) and not args.calibration:
+        parser.error("--use-history and --use-texture require --calibration")
     calibration = yaml.safe_load(args.calibration.read_text()) if args.calibration else None
     if args.calibration and (not isinstance(calibration, dict) or not calibration.get("episodes")):
         parser.error("Expected a calibration with episode landmarks")
@@ -568,6 +624,7 @@ def main():
             status = review(
                 worker, args.review.parent, out, episode, spec, calibration,
                 use_history=args.use_history,
+                use_texture=args.use_texture,
                 checks=checks.get(episode) if checks else None,
             )
             if checks and episode in checks and status != "matched":
