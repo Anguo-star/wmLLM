@@ -1,8 +1,8 @@
 # FineART 跨场景复验
 
-[逐条查看真机与仿真](../../../reports/real2sim_transfer.html) · [轨迹清单](review.yaml) · [标定输入](calibration.yaml)
+[抓取精度复验](../../../reports/real2sim_precision.html) · [逐条查看真机与仿真](../../../reports/real2sim_transfer.html) · [轨迹清单](review.yaml) · [标定输入](calibration.yaml)
 
-**先看 19926、8487、36766。** 第一条在两组设定下都能入箱，第二条对桌高和箱位敏感，第三条连骰子都碰不到。当前只用于诊断，不能据此给真实动作打分。
+**当前只用于诊断。** 先看 19926。按两种桌高估计都能入箱，但统一桌高降低 10 毫米并同步调整目标大小和位置后，抓前投影平均只变了 0.14 像素，仿真却抓空了。没有独立三维测量，不能用这些结果给真实动作打分。
 
 ## 从同一组观测重建
 
@@ -12,14 +12,21 @@
 P=examples/real2sim/transfer
 OUT=$(mktemp -d)
 python3 -m wmllm.real2sim review --review "$P/review.yaml" \
-  --calibration "$P/calibration.yaml" --out-dir "$OUT/shared"
+  --calibration "$P/calibration.yaml" --checks "$P/checks.yaml" --out-dir "$OUT/shared"
 python3 -m wmllm.real2sim review --review "$P/review.yaml" \
-  --calibration "$P/calibration.yaml" --use-history --out-dir "$OUT/auto"
+  --calibration "$P/calibration.yaml" --checks "$P/checks.yaml" --use-history --out-dir "$OUT/auto"
 ```
 
 - `shared` 使用首批 7 条估计桌高的中位数 −27.8 毫米。没有使用这 12 条动作的未来帧来定桌高。
 - `auto` 是看到第一组结果后的补充对照。每 3 帧检查一次窗口开始前的关节记录，取桌面范围内的最低指尖。没有历史就不能采用此模式。指尖可能悬空或压在软垫上，最低点只是估计。也可以像首批那样取消全局桌高，为每条记录指定更早的 `floor_frame`。
 - 两种方式都用原始 640 × 360 俯视图中的桌角和箱口四角校正投影，箱高假设为 64 毫米，长宽由对边均值估计，箱子按坐标轴对齐。已知外尺寸时可给单条记录指定 `bin_size`。腕图前 3 个轮廓拟合盒体，后 2 个只检查误差。所有手工标注都保存在此目录下。
+
+## 怎么核对精度
+
+- 有实测值时，在 `calibration.yaml` 的对应 `episodes` 条目里填 `table_z_mm` 和 `target_size`。前者是机器人世界坐标系里的支撑面高度，覆盖全局估计，不能与 `--use-history` 或 `floor_frame` 混用。后者按长、宽、高填写，单位为毫米，长边沿物体局部 X 轴。此时固定三维尺寸，仅拟合平面位置和朝向。堆叠场景还需要另建支撑物。随附记录没有可靠实测值，因此没有补填。
+- 可选的 `--checks` 只增加离线检查。每条带物记录在 [checks.yaml](checks.yaml) 中对应抓前、搬运、松手后三个腕部实拍帧。必须与回放采样点严格对齐。`precision.json` 的 `matches` 要求依次为空手、指定手持有目标、空手。只查三个时刻的辅助抓持状态，无法评价接触力或抓空误报。
+- `fit.json` 的 `scene_outline_error_px` 使用实际写入场景的参数。`scale_probes` 以拟合帧的平均光心为中心，分别把支撑面升降 10 毫米，调整目标位置和未知尺寸，保持已知尺寸不变。`drift_px` 是相对原模型的轮廓移动，`outline_error_px` 是相对实拍的误差。两者均为每帧 24 个方向的绝对差均值。
+- 箱子随桌面升降，动作和节拍保持一致。用 `precision.json` 比较三组抓持和入箱结果，`invalid` 表示初始夹指会穿入桌面，未做该次回放。两组各有 11 条可双向复验，判定改变的分别有 4 条和 5 条。不要用哪组抓得住来选桌高。
 
 ## 复用建好的场景
 

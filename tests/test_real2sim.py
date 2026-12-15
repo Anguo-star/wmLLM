@@ -141,7 +141,8 @@ def test_transfer_cohort_keeps_episodes_separate():
     marks = yaml.safe_load((root / "transfer/calibration.yaml").read_text())["episodes"]
     assert set(cases).isdisjoint({*original, 8691})
     assert set(marks) == {n for n, spec in cases.items() if "silhouettes" in spec}
-    assert len(marks) == 12
+    checks = yaml.safe_load((root / "transfer/checks.yaml").read_text())
+    assert checks.keys() == marks.keys() and len(checks) == 12
     for task in (26, 67, 96, 104):
         arms = Counter(r["arm"] for r in cases.values() if r["task"] == task)
         assert arms == {"left": 3, "right": 3, "both": 2}
@@ -149,6 +150,11 @@ def test_transfer_cohort_keeps_episodes_separate():
         r = cases[n]
         assert m["image_frame"] <= r["silhouettes"][r["fit"] - 1] < r["decisions"][0]
         assert "floor_frame" not in m
+        before, carry, after = checks[n]
+        reset = r["silhouettes"][r["fit"] - 1]
+        end = r["window"][1] + 18
+        assert reset < before < r["decisions"][0] < carry < r["decisions"][1] < after
+        assert set(checks[n]) <= {*range(reset, end, 6), end}
 
 
 @pytest.mark.skipif(not discover_mujoco_python(), reason="Requires Trossen assets and MuJoCo")
@@ -164,7 +170,10 @@ def test_transfer_history_uses_only_earlier_frames(tmp_path):
     (tmp_path / mask).write_bytes((batch / mask).read_bytes())
     args = ("review", "--review", review, "--calibration")
     cal = batch / "calibration.yaml"
-    cli(*args, cal, "--use-history", "--out-dir", tmp_path / "run")
+    checks = tmp_path / "checks.yaml"
+    frames = yaml.safe_load((batch / "checks.yaml").read_text())[19926]
+    checks.write_text(yaml.safe_dump({19926: frames}))
+    cli(*args, cal, "--use-history", "--out-dir", tmp_path / "run", "--checks", checks)
     scene = tmp_path / "run/19926"
     layout = json.loads((scene / "layout.json").read_text())
     assert 0 <= layout["floor_frame"] < spec["window"][0]
@@ -174,6 +183,10 @@ def test_transfer_history_uses_only_earlier_frames(tmp_path):
     steps = json.loads((scene / "loaded.json").read_text())["contacts"]
     assert any("right" in step["held"] for step in steps)
     assert not steps[-1]["held"]
+    quality = json.loads((scene / "precision.json").read_text())
+    assert quality["frames"] == frames and quality["nominal"]["matches"]
+    assert quality["nominal"]["held"] == [[], ["right"], []]
+    assert [p["dz_mm"] for p in quality["probes"]] == [-10, 10]
     gap = json.loads((scene / "clearance.json").read_text())
     assert gap["nearest_frame"] < spec["decisions"][1] and gap["nearest_mm"] == 0
     invalid = yaml.safe_load(cal.read_text())
@@ -183,6 +196,17 @@ def test_transfer_history_uses_only_earlier_frames(tmp_path):
     err = cli(*args, bad, "--out-dir", tmp_path / "bad", ok=False)
     assert "below the table" in err.stderr
     assert not (tmp_path / "bad/19926/task.jsonl").exists()
+
+    # Synthetic measurements exercise the override. These are not FineART ground truth.
+    marks = invalid["episodes"][19926]
+    marks.update(table_z_mm=-25, target_size=[31, 30, 24])
+    bad.write_text(yaml.safe_dump(invalid))
+    cli(*args, bad, "--out-dir", tmp_path / "fixed")
+    scene = tmp_path / "fixed/19926"
+    config = yaml.safe_load((scene / "scene.yaml").read_text())["scene"]
+    assert config["table_z_mm"] == -25 and config["objects"][0]["dimensions_mm"] == [31, 30, 24]
+    obs = json.loads((scene / "observation.json").read_text())
+    assert obs["objects"]["target"]["pos_m"][2] == pytest.approx(-0.013)
 
 
 @pytest.mark.skipif(not discover_mujoco_python(), reason="Requires Trossen assets and MuJoCo")
@@ -231,6 +255,38 @@ def test_kinematic_scene_yaml(tmp_path):
     task = json.loads((tmp_path / "bridge/task.jsonl").read_text())
     assert task["init_kwargs"]["arms"] == obs["arms"]
     assert task["metadata"]["contact_dynamics"] is False
+
+
+def test_wrist_scale_ambiguity_and_measured_box():
+    from tools.sim.fit_wrist_cube import fit_box
+
+    # Frontal 40 x 20 mm rectangle 200 mm from the lens. Only the second eye has parallax.
+    camera = {"fx": 300, "fy": 300, "cx": 160, "cy": 120, "D": [0] * 5}
+    eyes = np.array([[0, 0, 230], [40, 0, 230]])
+    rotations = np.stack([np.diag([1, -1, -1])] * 2)
+    masks = np.zeros((2, 240, 320), bool)
+    masks[0, 105:136, 130:191] = True
+    masks[1, 105:136, 70:131] = True
+
+    def fit(size):
+        return fit_box(
+            masks, eyes, rotations, camera, 0, [0, 0, 25, 0], 1, aspect=2, size_mm=size, probe_mm=10
+        )
+
+    free = fit(None)
+    for probe in free["scale_probes"]:
+        assert probe["drift_px"][0] == 0 and probe["drift_px"][1] > 1
+    fixed = fit([40, 20, 30])
+    assert fixed["dimensions_mm"] == [40, 20, 30]
+    assert fixed["xy_mm"] == pytest.approx([0, 0], abs=0.5)
+    assert all(p["scale"] == 1 and p["drift_px"][0] > 0.5 for p in fixed["scale_probes"])
+    masks[1] = np.roll(masks[1], 20, axis=1)
+    changed = fit([40, 20, 30])
+    assert changed["fit_outline_error_px"][1] != fixed["fit_outline_error_px"][1]
+    assert changed["xy_mm"] == fixed["xy_mm"]
+    for size in ([10, 20, 30], [20, 10, 0], [20, 10, np.nan], [20, 10]):
+        with pytest.raises(ValueError):
+            fit(size)
 
 
 def test_tabletop_silhouettes():

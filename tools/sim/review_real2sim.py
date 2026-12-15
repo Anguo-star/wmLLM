@@ -11,7 +11,7 @@ import yaml
 from PIL import Image
 
 from tools.sim.audit_real2sim import PROTO, FineARTReplayWorker, parse, replay_metrics
-from tools.sim.fit_wrist_cube import fit_box
+from tools.sim.fit_wrist_cube import box_dimensions, fit_box
 from wmllm.env.bimanual_code.engine import discover_trossen_urdf
 from wmllm.env.bimanual_code.model import load_model, observe
 from wmllm.env.bimanual_code.onboarding import (
@@ -159,7 +159,7 @@ def align_bin(engine, table, anchors, marks, bin_height=None):
     }
 
 
-def fit_target(engine, spec, path, states, table):
+def fit_target(engine, spec, path, states, table, *, probe_mm=None):
     ids, count = spec["silhouettes"], spec["fit"]
     grasp, release = spec["decisions"]
     if not 0 < count < len(ids) or ids != sorted(set(ids)) or not ids[-1] < grasp < release <= spec["window"][1]:
@@ -172,6 +172,8 @@ def fit_target(engine, spec, path, states, table):
         if image.size != (640, 360 * len(ids)):
             raise ValueError(f"Wrong mask dimensions in {path}")
         masks = np.asarray(image, dtype=bool).reshape(len(ids), 360, 640)
+    size = spec.get("target_size")
+    half_height = size[2] / 2 if size is not None else 14
     eyes, rotations, centers = [], [], []
     for i, frame in enumerate(ids):
         engine.set_joint_state_14d(states[frame])
@@ -180,7 +182,7 @@ def fit_target(engine, spec, path, states, table):
         rotations.append(cam.xmat.reshape(3, 3) @ np.diag([1, -1, -1]))
         if i < count:
             uv = np.mean(np.nonzero(masks[i]), axis=1)[::-1]
-            centers.append(_centers(uv, table + 14, eyes[-1], rotations[-1], camera)[:2])
+            centers.append(_centers(uv, table + half_height, eyes[-1], rotations[-1], camera)[:2])
     initial = [*np.median(centers, axis=0), 27, 0]
     result = fit_box(
         masks,
@@ -191,6 +193,8 @@ def fit_target(engine, spec, path, states, table):
         initial,
         count,
         aspect=spec["aspect"],
+        size_mm=size,
+        probe_mm=probe_mm,
     )
     return dict(result, camera=name, fit_frames=ids[:count], check_frames=ids[count:])
 
@@ -211,7 +215,7 @@ def build_scene(out, spec, fit, q):
     else:
         target.update(name="yellow_block")
         tray.update(name="gray_bin")
-    target["dimensions_mm"] = [round(edge * spec["aspect"], 1), edge, edge]
+    target["dimensions_mm"] = fit.get("dimensions_mm", [round(edge * spec["aspect"], 1), edge, edge])
     size = spec.get("bin_size", tray["dimensions_mm"])
     tray.update(
         dimensions_mm=size,
@@ -223,7 +227,7 @@ def build_scene(out, spec, fit, q):
     path = out / "scene.yaml"
     path.write_text(yaml.safe_dump(config, sort_keys=False, default_flow_style=None, width=110))
     start = fit["fit_frames"][-1]
-    pos = [*fit["xy_mm"], scene["table_z_mm"] + edge / 2]
+    pos = [*fit["xy_mm"], scene["table_z_mm"] + target["dimensions_mm"][2] / 2]
     pose = {"pos_m": [v / 1000 for v in pos], "yaw_rad": fit["yaw_rad"]}
     obs = {
         "id": f"fineart_{out.name}_{start}",
@@ -256,7 +260,6 @@ def branches(worker, task, record, spec):
     steps = record["compiled_ee_delta_cm"]["steps"]
     times = np.array(record["timestamps"]) - record["timestamps"][0]
     frames = record["frames"]
-    engine = worker.engine
     side = spec["arm"]
 
     def advance(i, command):
@@ -286,6 +289,7 @@ def branches(worker, task, record, spec):
     for phase, frame in zip(("grasp", "release"), spec["decisions"]):
         point = next(i for i, f in enumerate(frames[1:]) if f >= frame)
         worker.reset(task)
+        engine = worker.engine
         for i in range(point):
             if error := advance(i, steps[i]):
                 raise ValueError(error)
@@ -349,7 +353,50 @@ def bin_checks(worker, task, record, segment):
             yield {"axis": "xy"[axis], "mm": mm, "success": result["task_success"]}
 
 
-def review(worker, root, out, episode, spec, calibration=None, *, use_history=False):
+def check_grasp(worker, task, record, segment, metrics, spec, frames, probes, limit):
+    """Score the same real approach, carry and release frames under each scale hypothesis."""
+    grasp, release = spec["decisions"]
+    if (
+        not isinstance(frames, list)
+        or len(frames) != 3
+        or any(type(f) is not int for f in frames)
+        or not record["frames"][0] < frames[0] < grasp < frames[1] < release < frames[2]
+        or not set(frames) <= set(record["frames"])
+    ):
+        raise ValueError("Expected exact replay frames before, during and after the grasp")
+
+    def score(run):
+        held = {step["frame"]: step["held"] for step in run["contacts"]}
+        observed = [held[f] for f in frames]
+        return {
+            "held": observed,
+            "matches": observed == [[], [spec["arm"]], []],
+            "task_success": run["task_success"],
+        }
+
+    result = {"frames": frames, "arm": spec["arm"], "nominal": score(metrics), "probes": []}
+    for probe in probes:
+        kw = copy.deepcopy(task.init_kwargs)
+        scene = kw["scene"]
+        dz = probe["dz_mm"] / 1000
+        scene["table_z_m"] += dz
+        trial = {"dz_mm": probe["dz_mm"]}
+        result["probes"].append(trial)
+        if scene["table_z_m"] * 1000 > limit + 1e-6:
+            trial["invalid"] = "fingertips_below_table"
+            continue
+        for obj in scene["objects"]:
+            if obj["name"] == kw["goal"]["object"]:
+                obj["size_m"] = [s * probe["scale"] for s in obj["size_m"]]
+                obj["pos_m"] = [*(v / 1000 for v in probe["xy_mm"]), scene["table_z_m"] + obj["size_m"][2]]
+            else:
+                obj["pos_m"][2] += dz
+        shifted = replace(task, init_kwargs=kw)
+        trial.update(score(replay_metrics(worker, shifted, record, segment, recorded_clock=True)))
+    return result
+
+
+def review(worker, root, out, episode, spec, calibration=None, *, use_history=False, checks=None):
     start, end = spec["window"]
     loaded = "silhouettes" in spec
     first = start
@@ -357,10 +404,14 @@ def review(worker, root, out, episode, spec, calibration=None, *, use_history=Fa
         raise ValueError("This review requires --calibration for bin landmarks")
     if calibration and loaded:
         marks = calibration["episodes"][episode]
-        if ("floor_frame" in marks) == ("table_z_mm" in calibration):
-            raise ValueError("Specify one of shared table_z_mm or an earlier floor_frame")
-        if use_history and ("floor_frame" in marks or start == 0):
-            raise ValueError("History requires earlier frames and no explicit floor_frame")
+        fixed = marks.get("table_z_mm", calibration.get("table_z_mm"))
+        if ("floor_frame" in marks) == (fixed is not None):
+            raise ValueError("Specify either table_z_mm or an earlier floor_frame")
+        if use_history and ("floor_frame" in marks or "table_z_mm" in marks or start == 0):
+            raise ValueError("History requires earlier frames and no per-episode table calibration")
+        if "target_size" in marks:
+            length, width, height = box_dimensions(marks["target_size"])
+            spec = dict(spec, target_size=[length, width, height], aspect=length / width)
         first = 0 if use_history else marks.get("floor_frame", start)
         if ("floor_frame" in marks and not 0 <= first < start) or not (
             0 <= marks["image_frame"] <= spec["silhouettes"][spec["fit"] - 1]
@@ -408,12 +459,12 @@ def review(worker, root, out, episode, spec, calibration=None, *, use_history=Fa
                 height, frame = min((fingertip_height(worker.engine, prior[i]), i) for i in range(0, len(prior), 3))
                 marks = dict(marks, floor_frame=frame)
             else:
-                height = fingertip_height(worker.engine, prior[0]) if prior else calibration["table_z_mm"]
+                height = fingertip_height(worker.engine, prior[0]) if prior else fixed
             initial = spec["silhouettes"][spec["fit"] - 1] - start
             if not 0 <= initial <= end - start:
                 raise ValueError("Reset must be inside the review window")
             limit = min(fingertip_height(worker.engine, dense[1][i]) for i in {0, initial})
-            if not np.isfinite(height) or height > limit:
+            if type(height) not in (float, int) or not np.isfinite(height) or height > limit:
                 raise ValueError("Invalid table height or fingertips below the table at reset")
             layout = align_bin(worker.engine, height, calibration["table_xy"], marks, calibration.get("bin_height_mm"))
             save(out / "layout.json", {**marks, **layout})
@@ -432,7 +483,14 @@ def review(worker, root, out, episode, spec, calibration=None, *, use_history=Fa
     if not loaded:
         return
     states = dict(zip(*dense[:2]))
-    fit = fit_target(worker.engine, spec, root / f"mask_{episode}.png", states, table * 1000)
+    fit = fit_target(
+        worker.engine,
+        spec,
+        root / f"mask_{episode}.png",
+        states,
+        table * 1000,
+        probe_mm=10 if checks is not None else None,
+    )
     save(out / "fit.json", fit)
     initial = fit["fit_frames"][-1]
     task = build_scene(out, spec, fit, states[initial])
@@ -454,11 +512,16 @@ def review(worker, root, out, episode, spec, calibration=None, *, use_history=Fa
         for stride in (6, 3, 1):
             if stride != 6:
                 moves = reference(segment, table, stride)
-                metrics = replay_metrics(worker, task, moves, segment, recorded_clock=True)
-            cadence[stride] = {"success": metrics["task_success"], "summary": metrics["summary"]}
+                run = replay_metrics(worker, task, moves, segment, recorded_clock=True)
+            else:
+                run = metrics
+            cadence[stride] = {"success": run["task_success"], "summary": run["summary"]}
         save(out / "cadence.json", cadence)
         clearance = grasp_clearance(worker, task, segment, spec["arm"], spec["decisions"][1])
         save(out / "clearance.json", clearance)
+        if checks is not None:
+            comparison = check_grasp(worker, task, record, segment, metrics, spec, checks, fit["scale_probes"], limit)
+            save(out / "precision.json", comparison)
 
 
 def main():
@@ -467,7 +530,20 @@ def main():
     parser.add_argument("--out-dir", type=Path, required=True)
     parser.add_argument("--calibration", type=Path, help="Use Stationary AI geometry and pre-grasp landmarks")
     parser.add_argument("--use-history", action="store_true", help="Estimate table height from frames before the window")
+    parser.add_argument("--checks", type=Path, help="Compare held states with wrist annotations and probe scale")
     args = parser.parse_args()
+    if args.checks and not args.calibration:
+        parser.error("--checks requires --calibration")
+    checks = yaml.safe_load(args.checks.read_text()) if args.checks else None
+    cohort = yaml.safe_load(args.review.read_text())
+    loaded = {n for n, spec in cohort.items() if "silhouettes" in spec}
+    if args.checks and (
+        not isinstance(checks, dict)
+        or not checks
+        or set(checks) != loaded
+        or any(not isinstance(frames, list) for frames in checks.values())
+    ):
+        parser.error("Need wrist checks for every reconstructed episode and no others")
     if args.use_history and not args.calibration:
         parser.error("--use-history requires --calibration")
     calibration = yaml.safe_load(args.calibration.read_text()) if args.calibration else None
@@ -475,12 +551,16 @@ def main():
         parser.error("Expected a calibration with episode landmarks")
     worker = FineARTReplayWorker()
     try:
-        for episode, spec in yaml.safe_load(args.review.read_text()).items():
+        for episode, spec in cohort.items():
             if type(episode) is not int or episode < 0:
                 raise ValueError("Expected a non-negative FineART episode index")
             out = args.out_dir / str(episode)
             out.mkdir(parents=True, exist_ok=False)
-            review(worker, args.review.parent, out, episode, spec, calibration, use_history=args.use_history)
+            review(
+                worker, args.review.parent, out, episode, spec, calibration,
+                use_history=args.use_history,
+                checks=checks.get(episode) if checks else None,
+            )
             print(f"{episode}  {out}", flush=True)
     finally:
         worker.close()

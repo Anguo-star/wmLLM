@@ -1,0 +1,14 @@
+# Visual checks only, never used to fit a scene. Episode -> [open approach, carry, open after release].
+# Exact frames from the active wrist in review.yaml. Carry means the target travels between the jaws.
+8213:  [1425, 1467, 1520]
+8487:  [1485, 1563, 1652]
+8490:  [492, 540, 596]
+8667:  [294, 330, 374]
+19914: [735, 789, 854]
+19926: [324, 372, 434]
+19960: [2676, 2712, 2753]
+20086: [2265, 2319, 2387]
+36766: [801, 837, 887]
+36782: [4254, 4308, 4376]
+36795: [1017, 1077, 1163]
+36817: [2781, 2847, 2945]

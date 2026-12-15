@@ -7,8 +7,6 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from wmllm.env.bimanual_code.engine import HeadlessTrossenEngine
-from wmllm.env.bimanual_code.onboarding import _read_lerobot_episode_q14
 from wmllm.env.bimanual_code.vision import AXES, outline, project
 
 
@@ -16,24 +14,45 @@ def fit_cube(masks, eyes_mm, rotations, camera, table_mm, initial, fit_count):
     return fit_box(masks, eyes_mm, rotations, camera, table_mm, initial, fit_count, aspect=1)
 
 
-def fit_box(masks, eyes_mm, rotations, camera, table_mm, initial, fit_count, *, aspect):
+def box_dimensions(values):
+    dims = np.asarray(values)
+    if dims.shape != (3,) or dims.dtype.kind not in "fiu" or not np.isfinite(dims).all() or min(dims) <= 0:
+        raise ValueError("Expected positive target length, width and height in mm")
+    if dims[0] < dims[1]:
+        raise ValueError("Use the longer horizontal side as target length")
+    return dims.astype(float).tolist()
+
+
+def fit_box(
+    masks, eyes_mm, rotations, camera, table_mm, initial, fit_count, *, aspect, size_mm=None, probe_mm=None
+):
     """Match 24 silhouette support lines at each viewpoint. No action or reward input."""
+    steps = np.diag([1.0, 1.0, 1.0, 0.04])
+    if size_mm is not None:
+        length, width, height = box_dimensions(size_mm)
+        aspect = length / width
+        initial = [*initial[:2], width, initial[3]]
+        steps = steps[[0, 1, 3]]  # Fit only translation and yaw when physical dimensions are known.
     if aspect < 1 or not 1 <= fit_count <= len(masks):
         raise ValueError("Expected a positive fit count and length/width >= 1")
     outlines = np.stack([outline(mask) for mask in masks])
     vertices = np.array(list(product((-0.5, 0.5), (-0.5, 0.5), (0, 1))))
     vertices[:, 0] *= aspect
+    if size_mm is not None:
+        vertices[:, 2] *= height / width
     period = np.pi / 2 if aspect == 1 else np.pi
 
-    def errors(params, count=None):
+    def supports(params, count=None, floor=table_mm):
         tx, ty, edge, yaw = params
         c, s = np.cos(yaw), np.sin(yaw)
-        corners = edge * vertices @ np.array([[c, s, 0], [-s, c, 0], [0, 0, 1]]) + [tx, ty, table_mm]
+        corners = edge * vertices @ np.array([[c, s, 0], [-s, c, 0], [0, 0, 1]]) + [tx, ty, floor]
         local = (corners - eyes_mm[:count, None]) @ rotations[:count]
         if edge <= 0 or np.any(local[:, :, 2] <= 0):
-            return np.full(len(local), np.inf)
-        projected = (project(local, camera) @ AXES).max(axis=1)
-        return np.abs(projected - outlines[:count]).mean(axis=1)
+            return np.full_like(outlines[:count], np.inf)
+        return (project(local, camera) @ AXES).max(axis=1)
+
+    def errors(params, count=None):
+        return np.abs(supports(params, count) - outlines[:count]).mean(axis=1)
 
     def loss(params):
         return errors(params, fit_count).mean()
@@ -44,7 +63,7 @@ def fit_box(masks, eyes_mm, rotations, camera, table_mm, initial, fit_count, *, 
         for scale in 2.0 ** np.arange(3, -8, -1):
             for _ in range(12):
                 prev = z
-                for step in scale * np.diag([1.0, 1.0, 1.0, 0.04]):
+                for step in scale * steps:
                     z = min((z, z + step, z - step), key=loss)
                 if z is prev:
                     break
@@ -53,17 +72,50 @@ def fit_box(masks, eyes_mm, rotations, camera, table_mm, initial, fit_count, *, 
 
     starts = (-0.6, 0.0, 0.6) if aspect == 1 else (-1.4, -0.7, 0.0, 0.7, 1.4)
     best = min(map(solve, starts), key=loss)
-    return {
+    result = {
         "xy_mm": best[:2].round(1).tolist(),
         "edge_mm": round(float(best[2]), 1),
         "yaw_rad": round(float(best[3]), 3),
         "prior_outline_error_px": errors(initial).round(2).tolist(),
         "fit_outline_error_px": errors(best).round(2).tolist(),
     }
+    if size_mm is not None:
+        result.update(edge_mm=width, dimensions_mm=[length, width, height])
+    if probe_mm is not None:
+        # A uniform scale about a single eye preserves every pixel, even with distortion.
+        # With several views, measure how much their parallax breaks this ambiguity.
+        eye = eyes_mm[:fit_count].mean(axis=0)
+        depth = eye[2] - table_mm
+        if not 0 < probe_mm < depth:
+            raise ValueError("Height probe must be positive and below the mean camera height")
+        base = np.array([*result["xy_mm"], table_mm])
+        edge, yaw = result["edge_mm"], result["yaw_rad"]
+        nominal = supports([*base[:2], edge, yaw])
+        # Measure the actual rounded scene, separately from the unrounded optimizer output.
+        result["scene_outline_error_px"] = np.abs(nominal - outlines).mean(axis=1).round(2).tolist()
+        result["scale_probes"] = []
+        for dz in (-probe_mm, probe_mm):
+            xy = (base + dz / depth * (eye - base))[:2]
+            scale = 1 - dz / depth if size_mm is None else 1.0
+            shifted = supports([*xy, edge * scale, yaw], floor=table_mm + dz)
+            drift = np.abs(shifted - nominal).mean(axis=1)
+            result["scale_probes"].append(
+                {
+                    "dz_mm": dz,
+                    "scale": float(scale),
+                    "xy_mm": xy.tolist(),
+                    "drift_px": drift.round(4).tolist(),
+                    "outline_error_px": np.abs(shifted - outlines).mean(axis=1).round(2).tolist(),
+                }
+            )
+    return result
 
 
 def fit_ep08691(spec, images: Path):
     """This detector is specific to the isolated yellow target in the right wrist view."""
+    from wmllm.env.bimanual_code.engine import HeadlessTrossenEngine
+    from wmllm.env.bimanual_code.onboarding import _read_lerobot_episode_q14
+
     ids = [443, 455, 464, 473]
     holdout = [445, 463, 486, 489]
     sequence = sorted(ids + holdout)
