@@ -1,5 +1,7 @@
 # Real2Sim · 离线建模，造数与训练共用
 
+[打开项目总览和交互示例](../../reports/real2sim_overview.html)　对照真机和三种改动后的模拟结果，查看当前可用范围、复验数据和后续计划。
+
 [第一批真机复验](batch_01/README.md) · [20 条轨迹和真机对照图](../../reports/real2sim_batch_01.html)
 
 [跨场景复验](transfer/README.md) · [32 条新轨迹与两种桌高的对照](../../reports/real2sim_transfer.html)
