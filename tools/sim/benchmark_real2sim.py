@@ -27,7 +27,7 @@ def stats(samples):
 
 def benchmark(worker, task, record, repeats, render):
     steps = record["compiled_ee_delta_cm"]["steps"]
-    proto = FineARTEeDeltaProtocol(position_unit="cm")
+    proto = FineARTEeDeltaProtocol(position_unit="cm", max_steps_per_turn=len(steps))
     commands = [proto.parse_response(json.dumps({"progress": "", "steps": [s]})) for s in steps]
     reset, restore = [], []
     for _ in range(repeats + 1):
@@ -50,6 +50,15 @@ def benchmark(worker, task, record, repeats, render):
             raise RuntimeError("Changing the initial state rebuilt the simulator")
     worker.reset(task)
     snap = e.snapshot()
+    if "default_control" in record:
+        # Review saves two clocks. Recreate the default-clock batch outside the timed runs.
+        expected = record["default_control"]
+        out = worker.step(proto.parse_response(json.dumps({"progress": "", "steps": steps})))
+        if out.execution_error or out.executed_steps != len(steps):
+            raise RuntimeError(f"Incomplete batch replay: {out.execution_error}")
+        if expected["error"] or out.success != expected["success"]:
+            raise RuntimeError("Batch replay differs from the default-clock control")
+        record = dict(record, world_state_after=worker.privileged_state()["world_state"], task_success=out.success)
     report = {
         "task": task.task_id,
         "steps": len(steps),
@@ -116,7 +125,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--spec", type=Path)
-    source.add_argument("--episode-dir", type=Path, help="Existing build directory")
+    source.add_argument("--episode-dir", type=Path, help="Existing build or review episode directory")
     parser.add_argument("--repeats", type=int, default=3)
     parser.add_argument("--render", action="store_true", help="Also benchmark one and all rendered steps")
     parser.add_argument("--out-json", type=Path)
@@ -131,7 +140,12 @@ def main():
                 parser.error("Expected a recorded FineART episode")
             build_from_onboarding_spec(spec, out_dir_override=directory)
         task = TaskSpec.from_dict(json.loads((directory / "task.jsonl").read_text()))
-        record = json.loads((directory / "replay_twin_episode.json").read_text())
+        replay = directory / "replay_twin_episode.json"
+        if replay.is_file():
+            record = json.loads(replay.read_text())
+        else:
+            record = json.loads((directory / "reference.json").read_text())
+            record["default_control"] = json.loads((directory / "controls.json").read_text())["default"]
         worker = FineARTReplayWorker()
         try:
             report = benchmark(worker, task, record, args.repeats, args.render)

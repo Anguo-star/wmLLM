@@ -19,7 +19,7 @@ from wmllm.env.bimanual_code.onboarding import (
     compile_replay_steps,
     default_path_env,
 )
-from wmllm.env.bimanual_code.vision import _centers
+from wmllm.env.bimanual_code.vision import _centers, project
 
 ROOT = Path(__file__).resolve().parents[2]
 TEMPLATE = ROOT / "configs/real2sim/scenes/fineart_yellow_bin.yaml"
@@ -29,9 +29,9 @@ def save(path, obj):
     path.write_text(json.dumps(obj, ensure_ascii=False, allow_nan=False) + "\n")
 
 
-def reference(dense, table):
+def reference(dense, table, stride=6):
     frames, states, times = dense
-    idx = [*range(0, len(states) - 1, 6), len(states) - 1]
+    idx = [*range(0, len(states) - 1, stride), len(states) - 1]
     steps = compile_replay_steps([states[i] for i in idx], table, PROTO)
     return {
         "frames": [frames[i] for i in idx],
@@ -42,12 +42,14 @@ def reference(dense, table):
 
 def direct_contacts(engine, frames, states):
     """Check the same model against measured joints, without IK or interpolation."""
-    hits = []
+    hits, self_frames = [], set()
     left, right = (engine._arm_body_ids[a] for a in ("left", "right"))
     for frame, q in zip(frames, states):
         engine.set_joint_state_14d(q)
         for c in engine.data.contact:
             a, b = map(int, engine.model.geom_bodyid[c.geom])
+            if (a in left and b in left) or (a in right and b in right):
+                self_frames.add(frame)
             if (a in left and b in right) or (b in left and a in right):
                 hits.append(
                     {
@@ -58,7 +60,49 @@ def direct_contacts(engine, frames, states):
                 )
     return {
         "frames": sorted({h["frame"] for h in hits}),
+        "self_frames": sorted(self_frames),
         "worst": max(hits, key=lambda h: h["mm"], default=None),
+    }
+
+
+def align_bin(engine, floor_state, anchors, marks):
+    """Correct nominal high-camera rotation using two table landmarks, keeping its origin fixed."""
+    engine.set_joint_state_14d(floor_state)
+    tips = [i for pair in engine._finger_geom_ids.values() for i in pair]
+    vertical = np.abs(engine.data.geom_xmat[tips].reshape(-1, 3, 3)[:, 2])
+    lower = engine.data.geom_xpos[tips, 2] - (vertical * engine.model.geom_size[tips]).sum(axis=1)
+    table = round(float(lower.min()) * 1000, 1)
+    camera = engine.data.cam("cam_high")
+    eye = camera.xpos * 1000
+    rotation = camera.xmat.reshape(3, 3) @ np.diag([1, -1, -1])
+    intrinsics = json.loads((discover_trossen_urdf().parent / "cameras/intrinsics.json").read_text())
+    k = intrinsics["cameras"]["cam_high"]
+    pixels = np.asarray(marks["table_px"])
+    anchors = np.asarray(anchors)
+    if any(v.shape != (2, 2) or not np.isfinite(v).all() for v in (pixels, anchors)):
+        raise ValueError("Expected two finite table landmarks")
+    rays = _centers(pixels, table, eye, rotation, k) - eye
+    xyz = np.column_stack((anchors, [table, table]))
+    directions = xyz - eye
+    for vectors in (rays, directions):
+        if np.linalg.matrix_rank(vectors) < 2:
+            raise ValueError("Need two distinct table landmarks")
+        vectors /= np.linalg.norm(vectors, axis=1, keepdims=True)
+    # A proper rotation, never a reflection. No actions, task labels or outcomes enter the fit.
+    u, _, vt = np.linalg.svd(rays.T @ directions)
+    corrected = (u @ np.diag([1, 1, np.linalg.det(u @ vt)]) @ vt).T @ rotation
+    rim = np.asarray(marks["rim_px"])
+    if rim.shape != (4, 2) or not np.isfinite(rim).all() or len(np.unique(rim, axis=0)) != 4:
+        raise ValueError("Expected four finite bin corners")
+    size = np.asarray(marks["bin_size"])
+    if size.shape != (3,) or not np.isfinite(size).all() or np.any(size <= 0):
+        raise ValueError("Expected three positive bin dimensions in mm")
+    corners = _centers(rim, table + size[2], eye, corrected, k)
+    return {
+        "table_z_mm": table,
+        "bin_xy": corners.mean(axis=0)[:2].round().astype(int).tolist(),
+        "rim_edges_mm": np.linalg.norm(corners - np.roll(corners, 1, axis=0), axis=1).round(1).tolist(),
+        "anchor_residual_px": np.linalg.norm(project((xyz - eye) @ corrected, k) - pixels, axis=1).round(2).tolist(),
     }
 
 
@@ -101,6 +145,9 @@ def fit_target(engine, spec, path, states, table):
 def build_scene(out, spec, fit, q):
     config = yaml.safe_load(TEMPLATE.read_text())
     scene = config["scene"]
+    if "table_z_mm" in spec:
+        config["robot"]["physics_profile"] = "assisted_v3"
+        scene["table_z_mm"] = spec["table_z_mm"]
     assets = {obj["name"]: obj for obj in scene["objects"]}
     goal = config["task"]["goal"]
     target, tray = assets[goal["object"]], assets[goal["socket"]]
@@ -110,7 +157,7 @@ def build_scene(out, spec, fit, q):
     tray.update(
         name="gray_bin",
         dimensions_mm=size,
-        center_mm=[*spec["bin_xy"], scene["table_z_mm"] + size[2] / 2],
+        center_mm=[*spec["bin_xy"], round(scene["table_z_mm"] + size[2] / 2, 4)],
     )
     scene["objects"] = [target, tray]
     goal.update(object=target["name"], socket=tray["name"])
@@ -244,9 +291,15 @@ def bin_checks(worker, task, record, segment):
             yield {"axis": "xy"[axis], "mm": mm, "success": result["task_success"]}
 
 
-def review(worker, root, out, episode, spec):
+def review(worker, root, out, episode, spec, calibration=None):
     start, end = spec["window"]
     loaded = "silhouettes" in spec
+    first = start
+    if calibration and loaded:
+        marks = calibration["episodes"][episode]
+        first = marks["floor_frame"]
+        if not 0 <= first < start or not 0 <= marks["image_frame"] <= spec["silhouettes"][spec["fit"] - 1]:
+            raise ValueError("Calibration cannot use future frames")
     # Keep the annotated window intact. Allow 0.6 s of follow-through for the separate object test.
     stop = end + (18 if loaded else 0)
     shard = (
@@ -258,14 +311,16 @@ def review(worker, root, out, episode, spec):
             "dataset": {
                 "parquet_path": str(shard),
                 "episode_index": episode,
-                "frame_start": start,
+                "frame_start": first,
                 "frame_end": stop,
-                "max_waypoints": stop - start + 1,
+                "max_waypoints": stop - first + 1,
             }
         }
     )
-    if dense[0] != list(range(start, stop + 1)):
+    if dense[0] != list(range(first, stop + 1)):
         raise ValueError(f"Incomplete episode {episode}")
+    floor_state = dense[1][0]
+    dense = tuple(col[start - first:] for col in dense)
     window = tuple(col[: end - start + 1] for col in dense)
     base = load_model(TEMPLATE)
     table = base["template"]["scene"]["table_z_m"]
@@ -278,6 +333,15 @@ def review(worker, root, out, episode, spec):
             "objects": {"yellow_cube": {"pos_m": [0, 0, 0]}},
         },
     )
+    if calibration:
+        empty.init_kwargs["robot"]["physics_profile"] = "assisted_v3"
+        if loaded:
+            worker.reset(empty, empty_scene=True)
+            layout = align_bin(worker.engine, floor_state, calibration["table_xy"], marks)
+            save(out / "layout.json", {**marks, **layout})
+            spec = dict(spec, bin_size=marks["bin_size"], aspect=marks.get("aspect", spec["aspect"]), **layout)
+            table = layout["table_z_mm"] / 1000
+            empty.init_kwargs["scene"]["table_z_m"] = table
     record = reference(window, table)
     try:
         metrics = replay_metrics(worker, empty, record, window, empty_scene=True, recorded_clock=True)
@@ -306,13 +370,26 @@ def review(worker, root, out, episode, spec):
     save(out / "branches.json", trials)
     save(out / "controls.json", controls(worker, task, record["compiled_ee_delta_cm"]["steps"]))
     save(out / "bin_checks.json", list(bin_checks(worker, task, record, segment)))
+    if calibration:
+        # Keep the reference and the two denser clock checks separate from the reset.
+        cadence = {}
+        for stride in (6, 3, 1):
+            if stride != 6:
+                moves = reference(segment, table, stride)
+                metrics = replay_metrics(worker, task, moves, segment, recorded_clock=True)
+            cadence[stride] = {"success": metrics["task_success"], "summary": metrics["summary"]}
+        save(out / "cadence.json", cadence)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--review", type=Path, default=ROOT / "examples/real2sim/batch_01/review.yaml")
     parser.add_argument("--out-dir", type=Path, required=True)
+    parser.add_argument("--calibration", type=Path, help="Use Stationary AI geometry and pre-grasp landmarks")
     args = parser.parse_args()
+    calibration = yaml.safe_load(args.calibration.read_text()) if args.calibration else None
+    if args.calibration and (not isinstance(calibration, dict) or not calibration.get("episodes")):
+        parser.error("Expected a calibration with episode landmarks")
     worker = FineARTReplayWorker()
     try:
         for episode, spec in yaml.safe_load(args.review.read_text()).items():
@@ -320,7 +397,7 @@ def main():
                 raise ValueError("Expected a non-negative FineART episode index")
             out = args.out_dir / str(episode)
             out.mkdir(parents=True, exist_ok=False)
-            review(worker, args.review.parent, out, episode, spec)
+            review(worker, args.review.parent, out, episode, spec, calibration)
             print(f"{episode}  {out}", flush=True)
     finally:
         worker.close()

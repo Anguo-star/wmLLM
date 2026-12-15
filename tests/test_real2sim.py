@@ -79,6 +79,54 @@ def test_review_keeps_check_frames_out_of_reset(tmp_path):
 
 
 @pytest.mark.skipif(not discover_mujoco_python(), reason="Requires Trossen assets and MuJoCo")
+def test_station_gripper_releases_below_legacy_threshold(tmp_path):
+    import yaml
+
+    data = Path(os.getenv("DATA_DIR", ROOT.parent.parent / "data"))
+    assets = Path(os.getenv("WM_RUNTIME", ROOT.parent.parent / "wm_runtime")) / "assets"
+    model = Path(os.getenv("WM_TROSSEN_MJCF", assets / "fineart_trossen_mujoco_20261207/stationary_ai/stationary_ai.xml"))
+    if not model.is_file() or not (data / "lerobot/FineART/data/chunk-000/file-042.parquet").is_file():
+        pytest.skip("Requires Stationary AI MJCF and FineART")
+    batch = ROOT / "examples/real2sim/batch_01"
+    spec = yaml.safe_load((batch / "review.yaml").read_text())[8185]
+    review = tmp_path / "review.yaml"
+    review.write_text(yaml.safe_dump({8185: spec}))
+    (tmp_path / "mask_8185.png").write_bytes((batch / "mask_8185.png").read_bytes())
+    calibration = batch / "calibration.yaml"
+    out = tmp_path / "run"
+    cli("review", "--review", review, "--calibration", calibration, "--out-dir", out)
+    scene = out / "8185"
+    config = yaml.safe_load((scene / "scene.yaml").read_text())
+    assert config["robot"]["physics_profile"] == "assisted_v3"
+    assert config["scene"]["table_z_mm"] == -22.6
+    assert not json.loads((scene / "empty.json").read_text())["direct_contacts"]["self_frames"]
+    cadence = json.loads((scene / "cadence.json").read_text())
+    assert set(cadence) == {"1", "3", "6"}
+    for run in cadence.values():
+        assert run["success"]
+        for arm in ("left", "right"):
+            assert run["summary"][arm]["waypoint_mm"]["p95"] <= 2
+            assert run["summary"][arm]["angle_deg"]["p95"] <= 1.5
+    controls = json.loads((scene / "controls.json").read_text())
+    assert controls["default"]["success"] and not controls["wait"]["success"] and not controls["prefix"]["success"]
+    timing = json.loads(cli("benchmark", "--episode-dir", scene, "--repeats", 1).stdout)
+    assert timing["same_dynamics"] and timing["task_success"]
+    result = json.loads((scene / "branches.json").read_text())[1]["trials"]["reference"]
+    assert result["floor_contact"] and result["task_success"] and not result["held"]
+    state = json.loads((scene / "observation.json").read_text())
+    opening = state["q14"][6] * 1000
+    for step in json.loads((scene / "reference.json").read_text())["compiled_ee_delta_cm"]["steps"]:
+        opening += sum(float(cmd.split()[1]) for cmd in step["left"] if cmd.startswith("grip "))
+        assert opening < 24
+    invalid = yaml.safe_load(calibration.read_text())
+    invalid["episodes"][8185]["image_frame"] = spec["window"][1]
+    bad = tmp_path / "bad.yaml"
+    bad.write_text(yaml.safe_dump(invalid))
+    result = cli("review", "--review", review, "--calibration", bad, "--out-dir", tmp_path / "bad", ok=False)
+    assert "future frames" in result.stderr
+
+
+@pytest.mark.skipif(not discover_mujoco_python(), reason="Requires Trossen assets and MuJoCo")
 def test_editable_scene_yaml(tmp_path, monkeypatch):
     monkeypatch.setenv("DATA_DIR", str(tmp_path / "missing"))
     example = ROOT / "examples/real2sim/fineart_yellow_bin"

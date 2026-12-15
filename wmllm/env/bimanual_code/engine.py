@@ -278,6 +278,7 @@ def build_trossen_scene_mjcf(
     *,
     table_rgba: tuple[float, float, float, float] = (0.86, 0.84, 0.80, 1.0),
     table_z_m: float = 0.0,
+    station_gripper: bool = False,
 ) -> str:
     """Compile exact Trossen URDF kinematics + 4 cameras + procedural rigid/articulated objects into MJCF."""
     root = ET.parse(urdf_path).getroot()
@@ -815,6 +816,10 @@ def build_trossen_scene_mjcf(
             )
             ET.SubElement(contacts, "exclude", {"body1": f"obj_{obj.name}", "body2": "obj_drawer_handle"})
 
+    if station_gripper:
+        from .stationary_ai import apply_gripper_geometry
+
+        apply_gripper_geometry(mj, urdf_path)
     return ET.tostring(mj, encoding="unicode")
 
 
@@ -851,12 +856,13 @@ class HeadlessTrossenEngine:
             objects,
             table_rgba=table_rgba,
             table_z_m=self.table_z_m,
+            station_gripper=self.physics_profile == "assisted_v3",
         )
         try:
             self.model = copy.copy(_compile_cached_mjmodel(self.xml))
         except Exception:
             self.model = mujoco.MjModel.from_xml_string(self.xml)
-        if self.physics_profile == "assisted_v2":
+        if self.physics_profile in ("assisted_v2", "assisted_v3"):
             # The procedural handover marker is not present in the recorded workcell.
             self.model.geom("transfer_zone_marker").rgba[3] = 0
         self.data = mujoco.MjData(self.model)
@@ -922,6 +928,11 @@ class HeadlessTrossenEngine:
                 self._finger_geom_to_side_jaw[gid_l] = (side, "left")
             if gid_r >= 0:
                 self._finger_geom_to_side_jaw[gid_r] = (side, "right")
+            if self.physics_profile == "assisted_v3":
+                for jaw in ("left", "right"):
+                    for pad in ("upper", "lower"):
+                        gid = self.model.geom(f"follower_{side}_gripper_{jaw}_pad_{pad}").id
+                        self._finger_geom_to_side_jaw[gid] = (side, jaw)
 
         self._step_arm_obj_contacts: dict[str, set[str]] = {"left": set(), "right": set()}
         self._step_jaw_contacts: dict[str, dict[str, set[str]]] = {"left": {}, "right": {}}
@@ -1718,7 +1729,7 @@ class HeadlessTrossenEngine:
 
     def _set_servo_profile(self, *, high_precision: bool) -> None:
         arm_kp, arm_kv = (380.0, 14.0) if high_precision else (160.0, 18.0)
-        if high_precision and self.physics_profile == "assisted_v2":
+        if high_precision and self.physics_profile in ("assisted_v2", "assisted_v3"):
             # Short recorded intervals need faster settling. Double stiffness at similar damping ratio.
             arm_kp, arm_kv = 760.0, 20.0
         car_kp, car_kv = (620.0, 14.0) if high_precision else (360.0, 16.0)
@@ -1756,9 +1767,20 @@ class HeadlessTrossenEngine:
         arm_collision = False
         self._step_arm_obj_contacts = {"left": set(), "right": set()}
         self._step_jaw_contacts = {"left": {}, "right": {}}
+        # For short recorded intervals the PD servo cannot settle within four time
+        # constants. Feed forward the damping force for the interpolation velocity.
+        lead = 0.0
+        if self.physics_profile == "assisted_v3" and n_steps >= 4:
+            aid = self._arm_act_idx["left"][0]
+            damping = self.model.dof_damping[self._arm_dof_idx["left"][0]] - self.model.actuator_biasprm[aid, 2]
+            tau = damping / self.model.actuator_gainprm[aid, 0] / self.model.opt.timestep
+            if n_steps < 4 * tau:
+                # Finish travel before the closing phase of the gripper.
+                ramp_fraction = 0.62
+                lead = tau - 1.0
         ramp_steps = max(1, int(n_steps * ramp_fraction))
         for step_i in range(1, n_steps + 1):
-            alpha = min(1.0, step_i / ramp_steps)
+            alpha = (step_i + lead) / ramp_steps if step_i <= ramp_steps else 1.0
             for side, q_goal in targets_q.items():
                 q_interp = (1.0 - alpha) * start_q[side] + alpha * q_goal
                 for k, act_id in enumerate(self._arm_act_idx[side]):
@@ -1819,7 +1841,7 @@ class HeadlessTrossenEngine:
                 rq, lq = self._carriage_qpos_idx[s_hold]
                 ra, _ = self._carriage_act_idx[s_hold]
                 # v2 keeps grasp assistance but lets contact stop the fingers at the object's surface.
-                if self.physics_profile != "assisted_v2" and float(self.data.ctrl[ra]) <= 0.022:
+                if self.physics_profile == "assisted_v1" and float(self.data.ctrl[ra]) <= 0.022:
                     target_c = float(np.clip(self.data.ctrl[ra], 0.0, 0.020))
                     self.data.qpos[rq] = target_c
                     self.data.qpos[lq] = target_c
@@ -2932,6 +2954,21 @@ class HeadlessTrossenEngine:
                     return (side, cab_name)
         return None
 
+    def _should_release(self, side, command_mm, contacts):
+        held = self._held[side]
+        if held is None:
+            return False
+        obj = self.object_specs.get(held["obj"])
+        if self.physics_profile != "assisted_v3" or obj is None or obj.shape != "box":
+            return command_mm >= RELEASE_MM
+        # A box can leave once the commanded and measured gaps clear its narrowest
+        # dimension and the two jaws no longer oppose each other on the object.
+        left, right = self._finger_geom_ids[side]
+        delta = self.data.geom_xpos[left] - self.data.geom_xpos[right]
+        gap = np.linalg.norm(delta) - self.model.geom_size[[left, right], 1].sum()
+        width = 2 * min(obj.size_m)
+        return command_mm * 0.002 >= width and gap >= width and len(contacts.get(obj.name, ())) < 2
+
     def execute_ee_delta_batch(
         self,
         batch: ActionBatch,
@@ -3129,11 +3166,11 @@ class HeadlessTrossenEngine:
                 c_mm = carr_m[side] * 1000.0
                 other = "right" if side == "left" else "left"
 
-                # (a) Release held object when gripper opens >= 24.0 mm (NEVER teleport downward or snap XY!)
-                if self._held[side] is not None and c_mm >= RELEASE_MM:
+                # (a) Release at the current pose.
+                if self._should_release(side, c_mm, inst_jaw_contacts[side]):
                     released = self._held[side]
                     self._held[side] = None
-                    if self.physics_profile != "assisted_v2":
+                    if self.physics_profile == "assisted_v1":
                         rq_rel, lq_rel = self._carriage_qpos_idx[side]
                         self.data.qpos[rq_rel] = carr_m[side]
                         self.data.qpos[lq_rel] = carr_m[side]

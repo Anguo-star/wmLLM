@@ -103,7 +103,7 @@ def validate_scene(robot: dict, scene: dict, goal: dict) -> None:
         "controller_mode": "pose_6dof",
         "gripper_range_mm": [0, 44],
     }
-    if robot.get("physics_profile") not in ("assisted_v1", "assisted_v2"):
+    if robot.get("physics_profile") not in ("assisted_v1", "assisted_v2", "assisted_v3"):
         raise ValueError("Unsupported physics_profile")
     for key, val in expected.items():
         if robot.get(key) != val:

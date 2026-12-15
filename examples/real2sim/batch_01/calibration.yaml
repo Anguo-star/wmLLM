@@ -1,0 +1,49 @@
+# FineART #96. Millimetres in the right-base frame. Pixels in raw 640 x 360 cam_high.
+# Table anchors are the two far corners of the nominal 760 x 1220 mm work surface.
+table_xy: [[400, 1067.5], [400, -152.5]]
+# floor_frame is the lowest fingertip in an earlier closing motion in the same recording.
+# rim_px lists the four outer rim corners clockwise. Bin sizes are approximate, axis-aligned.
+episodes:
+  8069:
+    floor_frame: 1278
+    image_frame: 1491
+    table_px: &wood [[165, 122], [487, 126]]
+    rim_px: [[301, 120], [357, 121], [358, 157], [300, 157]]
+    bin_size: &tray [150, 195, 64]
+  8180:
+    floor_frame: 1812
+    image_frame: 3258
+    table_px: *wood
+    rim_px: [[392, 123], [446, 123], [451, 158], [393, 158]]
+    bin_size: *tray
+  8185:
+    floor_frame: 285
+    image_frame: 723
+    table_px: *wood
+    rim_px: [[205, 122], [260, 121], [260, 158], [201, 159]]
+    bin_size: *tray
+  8256:
+    floor_frame: 186
+    image_frame: 1080
+    table_px: &blue [[166, 121], [485, 128]]
+    rim_px: [[365, 124], [421, 136], [415, 171], [358, 160]]
+    bin_size: *tray
+  8445:
+    floor_frame: 645
+    image_frame: 900
+    table_px: [[164, 130], [485, 128]]
+    rim_px: [[387, 146], [443, 141], [449, 179], [390, 184]]
+    bin_size: *tray
+    aspect: 3
+  8508:
+    floor_frame: 615
+    image_frame: 1320
+    table_px: *blue
+    rim_px: [[388, 128], [426, 133], [422, 183], [384, 178]]
+    bin_size: [195, 135, 64]
+  8648:
+    floor_frame: 597
+    image_frame: 1047
+    table_px: *wood
+    rim_px: [[301, 120], [357, 121], [358, 157], [300, 157]]
+    bin_size: *tray
