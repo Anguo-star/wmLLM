@@ -128,6 +128,7 @@ def replay_metrics(worker, task, record, dense, image_dir=None, *, empty_scene=F
                 contacts.append({
                     "frame": frame,
                     "penetration_mm": overlaps,
+                    "target_mm": (1000 * engine.data.xpos[body]).tolist(),
                     "touched": [a for a, objs in engine._step_arm_obj_contacts.items() if k and target in objs],
                     "held": [a for a, grip in engine._held.items() if grip and grip["obj"] == target],
                 })

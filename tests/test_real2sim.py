@@ -199,12 +199,21 @@ def test_transfer_history_uses_only_earlier_frames(tmp_path):
 
     # Synthetic measurements exercise the override. These are not FineART ground truth.
     marks = invalid["episodes"][19926]
-    marks.update(table_z_mm=-25, target_size=[31, 30, 24])
+    marks.update(
+        table_z_mm=-25,
+        target_size=[31, 30, 24],
+        target_physics={"mass_kg": 0.06},
+        bin_physics={"wall_thickness_mm": 5, "floor_thickness_mm": 4},
+    )
     bad.write_text(yaml.safe_dump(invalid))
     cli(*args, bad, "--out-dir", tmp_path / "fixed")
     scene = tmp_path / "fixed/19926"
     config = yaml.safe_load((scene / "scene.yaml").read_text())["scene"]
     assert config["table_z_mm"] == -25 and config["objects"][0]["dimensions_mm"] == [31, 30, 24]
+    task = json.loads((scene / "task.jsonl").read_text())
+    target, tray = task["init_kwargs"]["scene"]["objects"]
+    assert target["mass_kg"] == 0.06
+    assert tray["wall_thickness_m"] == 0.005 and tray["floor_thickness_m"] == 0.004
     obs = json.loads((scene / "observation.json").read_text())
     assert obs["objects"]["target"]["pos_m"][2] == pytest.approx(-0.013)
 
@@ -255,6 +264,97 @@ def test_kinematic_scene_yaml(tmp_path):
     task = json.loads((tmp_path / "bridge/task.jsonl").read_text())
     assert task["init_kwargs"]["arms"] == obs["arms"]
     assert task["metadata"]["contact_dynamics"] is False
+
+
+def test_measured_wrist_pose_and_delay():
+    from tools.sim.fit_wrist_cube import wrist_views
+
+    rotation = np.array([[0, -1, 0], [1, 0, 0], [0, 0, 1]])
+    data = SimpleNamespace(cam=lambda name: SimpleNamespace(id=0), xmat=rotation.reshape(1, 9))
+    engine = SimpleNamespace(model=SimpleNamespace(cam_bodyid=[0]), data=data)
+    engine.set_joint_state_14d = lambda q: setattr(data, "xpos", np.array([[q[0], 0, 0]]))
+    states = {3: [0.1], 4: [0.2], 5: [1.0]}
+    transform = np.column_stack((np.eye(3), [10, 20, 30]))
+
+    def view(delay, matrix=transform):
+        cal = {"optical_to_mount_mm": matrix, "delay_frames": delay}
+        return next(wrist_views(engine, states, [4], "wrist", cal))
+
+    eye, axes = view(0.5)
+    np.testing.assert_allclose(eye, [130, 10, 30])
+    np.testing.assert_allclose(axes, rotation)
+    for delay in (-1, 2, np.nan):
+        with pytest.raises(ValueError):
+            view(delay)
+    with pytest.raises(ValueError, match="rotation"):
+        view(0, -transform)
+
+
+def test_measured_replay_samples():
+    from tools.sim.precision import sample_status, score_samples
+
+    xyz = [[4, 0, 0], [4, 3, 10], [4, 0, 0]]
+    checks = {
+        "frames": [1, 2, 5],
+        "held": [False, True, False],
+        "target_mm": xyz,
+        "tolerance_mm": 5,
+        "success": True,
+    }
+    steps = [
+        {"frame": frame, "target_mm": [0, 0, z], "held": ["left"] if z else []}
+        for frame, z in ((1, 0), (2, 10), (5, 0))
+    ]
+    run = {"contacts": steps, "task_success": True}
+
+    def score(**extra):
+        return score_samples(run, "left", {**checks, **extra})
+
+    good = score()
+    assert good["errors_mm"] == [4, 5, 4] and sample_status([good]) == "matched"
+    assert sample_status([good, score(tolerance_mm=4.99)]) == "mismatch"
+    assert sample_status([score(success=False)]) == "mismatch"
+    assert sample_status([score_samples(run, "left", [1, 2, 5])]) == "unverified"
+    assert sample_status([score_samples(run, "right", [1, 2, 5])]) == "mismatch"
+    assert not score(held=[False] * 3)["matches"]
+    for bad in (
+        dict(frames=[1, 3, 5]),
+        dict(frames=[1, 1, 5]),
+        dict(held=None),
+        dict(tolerance_mm=np.inf),
+        dict(target_mm=xyz[:2]),
+        dict(target_mm=[[np.nan] * 3] * 3),
+    ):
+        with pytest.raises(ValueError):
+            score(**bad)
+
+
+@pytest.mark.skipif(not discover_mujoco_python(), reason="Requires Trossen assets and MuJoCo")
+def test_narrow_grasp_requires_opposing_contacts(tmp_path):
+    import yaml
+
+    require_station_episode(189)
+    batch = ROOT / "examples/real2sim/transfer"
+    episodes = (36782, 36795)
+    for name in ("review.yaml", "checks.yaml"):
+        rows = yaml.safe_load((batch / name).read_text())
+        (tmp_path / name).write_text(yaml.safe_dump({n: rows[n] for n in episodes}))
+    for n in episodes:
+        mask = f"mask_{n}.png"
+        (tmp_path / mask).write_bytes((batch / mask).read_bytes())
+    args = ("review", "--review", tmp_path / "review.yaml", "--calibration", batch / "calibration.yaml",
+            "--checks", tmp_path / "checks.yaml", "--out-dir")
+    cli(*args, tmp_path / "fixed")
+    result = cli(*args, tmp_path / "history", "--use-history", "--strict", ok=False)
+    assert "Missing or mismatched real measurements" in result.stderr
+    for mode, episode in (("fixed", 36782), ("history", 36795)):
+        steps = json.loads((tmp_path / mode / str(episode) / "loaded.json").read_text())["contacts"]
+        assert any(step["touched"] for step in steps) == (episode == 36782)
+        assert not any(step["held"] for step in steps)
+    quality = json.loads((tmp_path / "history/36782/precision.json").read_text())
+    assert quality["sample_status"] == "unverified"
+    assert all(score["matches"] for score in quality["cadence"].values())
+    assert any(not score["task_success"] for score in quality["cadence"].values())
 
 
 def test_wrist_scale_ambiguity_and_measured_box():

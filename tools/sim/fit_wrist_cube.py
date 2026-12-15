@@ -10,6 +10,40 @@ from PIL import Image
 from wmllm.env.bimanual_code.vision import AXES, outline, project
 
 
+def wrist_views(engine, states, frames, name, calibration):
+    """Pair each image with its capture pose, using only joints available at that frame."""
+    if not isinstance(calibration, dict) or calibration.keys() - {"delay_frames", "optical_to_mount_mm"}:
+        raise ValueError("Invalid wrist calibration")
+    delay = calibration.get("delay_frames", 0)
+    if type(delay) not in (int, float) or not 0 <= delay < np.inf:
+        raise ValueError("Expected a finite non-negative wrist delay in frames")
+    transform = calibration.get("optical_to_mount_mm")
+    if transform is not None:
+        matrix = np.asarray(transform, dtype=float)
+        if matrix.shape != (3, 4) or not np.isfinite(matrix).all():
+            raise ValueError("Expected a finite 3x4 camera-to-mount transform")
+        rotation = matrix[:, :3]
+        if not np.allclose(rotation.T @ rotation, np.eye(3), atol=1e-5) or np.linalg.det(rotation) < 0:
+            raise ValueError("Invalid camera rotation")
+
+    for frame in frames:
+        t = frame - delay
+        lo, hi = int(np.floor(t)), int(np.ceil(t))
+        if lo not in states or hi not in states:
+            raise ValueError("Wrist delay outside the available joint history")
+        q = states[lo]
+        if lo != hi:
+            q = np.asarray(q) + (t - lo) * np.subtract(states[hi], q)
+        engine.set_joint_state_14d(q)
+        cam = engine.data.cam(name)
+        if transform is None:
+            yield 1000 * cam.xpos, cam.xmat.reshape(3, 3) @ np.diag([1, -1, -1])
+        else:
+            parent = engine.model.cam_bodyid[cam.id]
+            world = engine.data.xmat[parent].reshape(3, 3)
+            yield 1000 * engine.data.xpos[parent] + world @ matrix[:, 3], world @ rotation
+
+
 def fit_cube(masks, eyes_mm, rotations, camera, table_mm, initial, fit_count):
     return fit_box(masks, eyes_mm, rotations, camera, table_mm, initial, fit_count, aspect=1)
 

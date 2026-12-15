@@ -2954,6 +2954,19 @@ class HeadlessTrossenEngine:
                     return (side, cab_name)
         return None
 
+    def _pinched_box(self, side, command_mm, contacts):
+        """In a narrow grasp, actual opposing contacts take precedence over the sweep command."""
+        if self.physics_profile != "assisted_v3" or command_mm > 6.5 or self._held[side] is not None:
+            return None
+        for name, jaws in contacts.items():
+            obj = self.object_specs.get(name)
+            if obj is None or obj.static or obj.shape != "box" or command_mm / 1000 > min(obj.size_m):
+                continue
+            history = self._step_jaw_contacts[side].get(name, set())
+            if self._has_bilateral_enclosing_clamp(side, name, jaws, history):
+                return name
+        return None
+
     def _should_release(self, side, command_mm, contacts):
         held = self._held[side]
         if held is None:
@@ -3166,6 +3179,8 @@ class HeadlessTrossenEngine:
                 c_mm = carr_m[side] * 1000.0
                 other = "right" if side == "left" else "left"
 
+                narrow = self._pinched_box(side, c_mm, inst_jaw_contacts[side])
+
                 # (a) Release at the current pose.
                 if self._should_release(side, c_mm, inst_jaw_contacts[side]):
                     released = self._held[side]
@@ -3251,7 +3266,7 @@ class HeadlessTrossenEngine:
                             self.data.qfrc_applied[:] = 0.0
 
                 # (b) Contact-verified planar obstacle sweep when gripper is in closed-pad mode (<= 6.5 mm) at table height
-                elif self._held[side] is None and c_mm <= 6.5:
+                elif self._held[side] is None and c_mm <= 6.5 and narrow is None:
                     ee_prev = prev_ee[side]
                     sweep_xy = ee_now[:2] - ee_prev[:2]
                     if float(np.linalg.norm(sweep_xy)) > 0.020 and min(float(ee_now[2]), float(ee_prev[2])) <= 0.075:
@@ -3324,11 +3339,11 @@ class HeadlessTrossenEngine:
                                         mujoco.mj_step(self.model, self.data)
                                     self.data.qfrc_applied[:] = 0.0
 
-                # (c) Narrowphase contact-verified bilateral enclosing grasp in (6.5, 20.0] mm (zero contact-free attachment!)
-                elif self._held[side] is None and 6.5 < c_mm <= 20.0:
+                # (c) A verified pinch or a standard enclosing grasp.
+                elif self._held[side] is None and c_mm <= 20.0:
                     gid_l, gid_r = self._finger_geom_ids[side]
                     jaw_mid_m = 0.5 * (self.data.geom_xpos[gid_l].copy() + self.data.geom_xpos[gid_r].copy())
-                    if drawer_bid >= 0 and cab_name is not None:
+                    if narrow is None and drawer_bid >= 0 and cab_name is not None:
                         dh_inst = inst_jaw_contacts[side].get("drawer_handle", set())
                         dh_step = self._step_jaw_contacts[side].get("drawer_handle", set())
                         if self._has_bilateral_enclosing_clamp(side, "drawer_handle", dh_inst, dh_step):
@@ -3349,10 +3364,14 @@ class HeadlessTrossenEngine:
                     for o_name, o_spec in self.object_specs.items():
                         if o_spec.static or o_spec.shape in {"socket", "drawer_cabinet"}:
                             continue
-                        obj_inst_jaws = inst_jaw_contacts[side].get(o_name, set())
-                        obj_step_jaws = self._step_jaw_contacts[side].get(o_name, set())
-                        if not self._has_bilateral_enclosing_clamp(side, o_name, obj_inst_jaws, obj_step_jaws):
-                            continue
+                        if narrow is not None:
+                            if o_name != narrow:
+                                continue
+                        else:
+                            jaws = inst_jaw_contacts[side].get(o_name, set())
+                            history = self._step_jaw_contacts[side].get(o_name, set())
+                            if not self._has_bilateral_enclosing_clamp(side, o_name, jaws, history):
+                                continue
                         op_m, R_obj = self._body_pos_rot(f"obj_{o_name}")
                         rel_local = R_obj.T @ (jaw_mid_m - op_m)
                         dx_box = max(0.0, abs(float(rel_local[0])) - o_spec.size_m[0])

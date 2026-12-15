@@ -11,7 +11,8 @@ import yaml
 from PIL import Image
 
 from tools.sim.audit_real2sim import PROTO, FineARTReplayWorker, parse, replay_metrics
-from tools.sim.fit_wrist_cube import box_dimensions, fit_box
+from tools.sim.fit_wrist_cube import box_dimensions, fit_box, wrist_views
+from tools.sim.precision import sample_status, score_samples
 from wmllm.env.bimanual_code.engine import discover_trossen_urdf
 from wmllm.env.bimanual_code.model import load_model, observe
 from wmllm.env.bimanual_code.onboarding import (
@@ -174,15 +175,11 @@ def fit_target(engine, spec, path, states, table, *, probe_mm=None):
         masks = np.asarray(image, dtype=bool).reshape(len(ids), 360, 640)
     size = spec.get("target_size")
     half_height = size[2] / 2 if size is not None else 14
-    eyes, rotations, centers = [], [], []
-    for i, frame in enumerate(ids):
-        engine.set_joint_state_14d(states[frame])
-        cam = engine.data.cam(name)
-        eyes.append(1000 * cam.xpos)
-        rotations.append(cam.xmat.reshape(3, 3) @ np.diag([1, -1, -1]))
-        if i < count:
-            uv = np.mean(np.nonzero(masks[i]), axis=1)[::-1]
-            centers.append(_centers(uv, table + half_height, eyes[-1], rotations[-1], camera)[:2])
+    eyes, rotations = zip(*wrist_views(engine, states, ids, name, spec.get("wrist", {})))
+    centers = []
+    for i in range(count):
+        uv = np.mean(np.nonzero(masks[i]), axis=1)[::-1]
+        centers.append(_centers(uv, table + half_height, eyes[i], rotations[i], camera)[:2])
     initial = [*np.median(centers, axis=0), 27, 0]
     result = fit_box(
         masks,
@@ -199,7 +196,7 @@ def fit_target(engine, spec, path, states, table, *, probe_mm=None):
     return dict(result, camera=name, fit_frames=ids[:count], check_frames=ids[count:])
 
 
-def build_scene(out, spec, fit, q):
+def build_scene(out, spec, fit, q, *, calibration=None):
     config = yaml.safe_load(TEMPLATE.read_text())
     scene = config["scene"]
     if "table_z_mm" in spec:
@@ -221,6 +218,16 @@ def build_scene(out, spec, fit, q):
         dimensions_mm=size,
         center_mm=[*spec["bin_xy"], round(scene["table_z_mm"] + size[2] / 2, 4)],
     )
+    # Use scene YAML units and let the existing scene validator check physical ranges.
+    if calibration:
+        for key, obj, allowed in (
+            ("target_physics", target, {"mass_kg", "friction"}),
+            ("bin_physics", tray, {"wall_thickness_mm", "floor_thickness_mm", "friction"}),
+        ):
+            values = calibration.get(key, {})
+            if not isinstance(values, dict) or values.keys() - allowed:
+                raise ValueError(f"Invalid {key}, expected a subset of {sorted(allowed)}")
+            obj.update(values)
     scene["objects"] = [target, tray]
     goal.update(object=target["name"], socket=tray["name"])
     config["task"]["instruction"] = spec.get("instruction", "Place the yellow block in the gray bin.")
@@ -353,28 +360,20 @@ def bin_checks(worker, task, record, segment):
             yield {"axis": "xy"[axis], "mm": mm, "success": result["task_success"]}
 
 
-def check_grasp(worker, task, record, segment, metrics, spec, frames, probes, limit):
-    """Score the same real approach, carry and release frames under each scale hypothesis."""
+def check_grasp(worker, task, record, segment, scores, spec, checks, probes, limit):
+    """Compare recorded cadences first. Scale probes are separate sensitivity tests."""
+    frames = checks["frames"] if isinstance(checks, dict) else checks
     grasp, release = spec["decisions"]
-    if (
-        not isinstance(frames, list)
-        or len(frames) != 3
-        or any(type(f) is not int for f in frames)
-        or not record["frames"][0] < frames[0] < grasp < frames[1] < release < frames[2]
-        or not set(frames) <= set(record["frames"])
-    ):
+    if not record["frames"][0] < frames[0] < grasp < frames[1] < release < frames[2]:
         raise ValueError("Expected exact replay frames before, during and after the grasp")
-
-    def score(run):
-        held = {step["frame"]: step["held"] for step in run["contacts"]}
-        observed = [held[f] for f in frames]
-        return {
-            "held": observed,
-            "matches": observed == [[], [spec["arm"]], []],
-            "task_success": run["task_success"],
-        }
-
-    result = {"frames": frames, "arm": spec["arm"], "nominal": score(metrics), "probes": []}
+    result = {
+        "frames": frames,
+        "arm": spec["arm"],
+        "nominal": scores[6],
+        "cadence": scores,
+        "sample_status": sample_status(list(scores.values())),
+        "probes": [],
+    }
     for probe in probes:
         kw = copy.deepcopy(task.init_kwargs)
         scene = kw["scene"]
@@ -392,7 +391,8 @@ def check_grasp(worker, task, record, segment, metrics, spec, frames, probes, li
             else:
                 obj["pos_m"][2] += dz
         shifted = replace(task, init_kwargs=kw)
-        trial.update(score(replay_metrics(worker, shifted, record, segment, recorded_clock=True)))
+        run = replay_metrics(worker, shifted, record, segment, recorded_clock=True)
+        trial.update(score_samples(run, spec["arm"], checks))
     return result
 
 
@@ -468,7 +468,7 @@ def review(worker, root, out, episode, spec, calibration=None, *, use_history=Fa
                 raise ValueError("Invalid table height or fingertips below the table at reset")
             layout = align_bin(worker.engine, height, calibration["table_xy"], marks, calibration.get("bin_height_mm"))
             save(out / "layout.json", {**marks, **layout})
-            spec = dict(spec, aspect=marks.get("aspect", spec["aspect"]), **layout)
+            spec = dict(spec, aspect=marks.get("aspect", spec["aspect"]), wrist=marks.get("wrist", {}), **layout)
             table = layout["table_z_mm"] / 1000
             empty.init_kwargs["scene"]["table_z_m"] = table
     record = reference(window, table)
@@ -493,7 +493,7 @@ def review(worker, root, out, episode, spec, calibration=None, *, use_history=Fa
     )
     save(out / "fit.json", fit)
     initial = fit["fit_frames"][-1]
-    task = build_scene(out, spec, fit, states[initial])
+    task = build_scene(out, spec, fit, states[initial], calibration=marks if calibration else None)
     segment = tuple(col[initial - start :] for col in dense)
     record = reference(segment, table)
     save(out / "reference.json", record)
@@ -508,7 +508,7 @@ def review(worker, root, out, episode, spec, calibration=None, *, use_history=Fa
     save(out / "bin_checks.json", list(bin_checks(worker, task, record, segment)))
     if calibration:
         # Keep the reference and the two denser clock checks separate from the reset.
-        cadence = {}
+        cadence, scores = {}, {}
         for stride in (6, 3, 1):
             if stride != 6:
                 moves = reference(segment, table, stride)
@@ -516,12 +516,15 @@ def review(worker, root, out, episode, spec, calibration=None, *, use_history=Fa
             else:
                 run = metrics
             cadence[stride] = {"success": run["task_success"], "summary": run["summary"]}
+            if checks is not None:
+                scores[stride] = score_samples(run, spec["arm"], checks)
         save(out / "cadence.json", cadence)
         clearance = grasp_clearance(worker, task, segment, spec["arm"], spec["decisions"][1])
         save(out / "clearance.json", clearance)
         if checks is not None:
-            comparison = check_grasp(worker, task, record, segment, metrics, spec, checks, fit["scale_probes"], limit)
+            comparison = check_grasp(worker, task, record, segment, scores, spec, checks, fit["scale_probes"], limit)
             save(out / "precision.json", comparison)
+            return comparison["sample_status"]
 
 
 def main():
@@ -531,7 +534,12 @@ def main():
     parser.add_argument("--calibration", type=Path, help="Use Stationary AI geometry and pre-grasp landmarks")
     parser.add_argument("--use-history", action="store_true", help="Estimate table height from frames before the window")
     parser.add_argument("--checks", type=Path, help="Compare held states with wrist annotations and probe scale")
+    parser.add_argument(
+        "--strict", action="store_true", help="Require measured XYZ, holds and outcome to match at every cadence"
+    )
     args = parser.parse_args()
+    if args.strict and not args.checks:
+        parser.error("--strict requires --checks")
     if args.checks and not args.calibration:
         parser.error("--checks requires --calibration")
     checks = yaml.safe_load(args.checks.read_text()) if args.checks else None
@@ -541,7 +549,7 @@ def main():
         not isinstance(checks, dict)
         or not checks
         or set(checks) != loaded
-        or any(not isinstance(frames, list) for frames in checks.values())
+        or any(not isinstance(row, (list, dict)) for row in checks.values())
     ):
         parser.error("Need wrist checks for every reconstructed episode and no others")
     if args.use_history and not args.calibration:
@@ -550,20 +558,25 @@ def main():
     if args.calibration and (not isinstance(calibration, dict) or not calibration.get("episodes")):
         parser.error("Expected a calibration with episode landmarks")
     worker = FineARTReplayWorker()
+    rejected = []
     try:
         for episode, spec in cohort.items():
             if type(episode) is not int or episode < 0:
                 raise ValueError("Expected a non-negative FineART episode index")
             out = args.out_dir / str(episode)
             out.mkdir(parents=True, exist_ok=False)
-            review(
+            status = review(
                 worker, args.review.parent, out, episode, spec, calibration,
                 use_history=args.use_history,
                 checks=checks.get(episode) if checks else None,
             )
-            print(f"{episode}  {out}", flush=True)
+            if checks and episode in checks and status != "matched":
+                rejected.append(episode)
+            print(f"{episode}  {out}  {status or ''}", flush=True)
     finally:
         worker.close()
+    if args.strict and rejected:
+        raise SystemExit(f"Missing or mismatched real measurements in {rejected}")
 
 
 if __name__ == "__main__":

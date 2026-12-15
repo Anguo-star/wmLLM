@@ -49,10 +49,10 @@ figure{margin:0}.viewer p{font-size:14px}.viewer td,.viewer th{padding:5px 6px;f
 <header><strong><i>◫</i> wmLLM　<span class="muted">Real2Sim</span></strong><nav><a href="#viewer">对照回放</a><a href="#cohort">全部记录</a><a href="#method">验证方法</a></nav></header>
 <main>
 <div class="hero">
-<div class="kicker">FINEART　/　跨场景复验　·　2026.12.15</div>
+<div class="kicker">FINEART　/　跨场景复验　·　修复窄开度抓取前的基线　·　2026.12.15</div>
 <h1>换一张桌子，还能抓准吗？</h1>
 <p class="lead">32 条新轨迹中，29 条能在空场跟准动作。放入物体后，12 条里只有 19926 和 20086 在两种桌高估计下都经得住换节拍、挪箱和末端误差检查。20086 的滑块误差仍超过 6 毫米。</p>
-<p class="note">后续<a href="real2sim_precision.html">抓取精度复验</a>发现，19926 的两套模型在抓前画面上平均只差 0.14 像素，同样的动作却一次夹住、一次抓空。这批场景目前仅供诊断。</p>
+<p class="note">本页保留修复前的结果。<a href="real2sim_precision.html">新版抓取精度复验</a>中，36782 在历史估高下能搬运骰子，入箱仍受动作节拍影响。真实毫米精度尚未验证。</p>
 <div class="grid four">
 <div class="card"><b class="num blue">29 / 32</b>空场通过<p class="small">另外 3 条都有双臂干涉</p></div>
 <div class="card"><b class="num blue">2 / 12</b>统一桌高入箱<p class="small">沿用首批桌高中位数 −27.8 毫米</p></div>
