@@ -1,4 +1,4 @@
-"""Subprocess-isolated bridge to the headless Trossen MuJoCo causal engine (`bimanual_code`).
+"""Isolated MuJoCo backends for robot kinematics and Trossen contact tasks.
 
 Zero MuJoCo / OpenGL / NumPy dependency in the main training, evaluation, or agent process.
 Automatically resolves `$WM_RUNTIME/envs/fineart-mujoco-py310/bin/python`.
@@ -9,12 +9,24 @@ from __future__ import annotations
 from typing import Any
 
 from wmllm.api.causal import CausalTrace
-from wmllm.real2sim import discover_mujoco_native_libdir as discover_mujoco_native_libdir
-from wmllm.real2sim import discover_mujoco_python as discover_mujoco_python
-from wmllm.real2sim import mujoco_environment
+from wmllm.real2sim import (
+    discover_mujoco_native_libdir,
+    discover_mujoco_python,
+    mujoco_environment,
+)
 
 from ..registry import register_env_backend
 from ..rpc.client import SubprocessRpcEnvBackend
+
+__all__ = [
+    "ALL_SCENARIO_NAMES",
+    "SCENARIO_NAMES",
+    "BimanualCodeEnvBackend",
+    "FineARTReplayEnvBackend",
+    "KinematicReplayEnvBackend",
+    "discover_mujoco_native_libdir",
+    "discover_mujoco_python",
+]
 
 SCENARIO_NAMES: tuple[str, ...] = (
     "handover_reorient",
@@ -26,7 +38,7 @@ SCENARIO_NAMES: tuple[str, ...] = (
 ALL_SCENARIO_NAMES: tuple[str, ...] = SCENARIO_NAMES + ("dual_bin_sort",)
 
 
-class _TrossenRpcBackend(SubprocessRpcEnvBackend):
+class _MujocoRpcBackend(SubprocessRpcEnvBackend):
     """One isolated resident simulator process per environment."""
 
     worker_module: str
@@ -45,17 +57,24 @@ class _TrossenRpcBackend(SubprocessRpcEnvBackend):
         env = mujoco_environment(py)
         if extra_env:
             env.update(extra_env)
-        super().__init__([py, "-m", worker_module or self.worker_module], cwd=env["WM_ROOT"], env=env, timeout_s=timeout_s)
+        super().__init__(
+            [py, "-m", worker_module or self.worker_module], cwd=env["WM_ROOT"], env=env, timeout_s=timeout_s
+        )
 
 
-class FineARTReplayEnvBackend(_TrossenRpcBackend):
+class KinematicReplayEnvBackend(_MujocoRpcBackend):
+    name = "kinematic_replay"
+    worker_module = "wmllm.env.kinematics"
+
+
+class FineARTReplayEnvBackend(_MujocoRpcBackend):
     """Reset from a recorded scene without loading the reference actions."""
 
     name = "fineart_replay"
     worker_module = "wmllm.env.bimanual_code.replay"
 
 
-class BimanualCodeEnvBackend(_TrossenRpcBackend):
+class BimanualCodeEnvBackend(_MujocoRpcBackend):
     """Procedural bimanual tasks and causal trace scoring."""
 
     name = "bimanual_code"
@@ -152,3 +171,4 @@ def _create_bimanual_code(**kwargs: Any) -> BimanualCodeEnvBackend:
 
 register_env_backend("bimanual_code", _create_bimanual_code)
 register_env_backend("fineart_replay", FineARTReplayEnvBackend)
+register_env_backend("kinematic_replay", KinematicReplayEnvBackend)

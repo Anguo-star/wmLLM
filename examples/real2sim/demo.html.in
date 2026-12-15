@@ -69,16 +69,17 @@ th,td{padding:7px 3px;font-size:12px}#trials th,#trials td{font-size:11px;paddin
 <body>
 <header>
   <div class="row"><strong class="badge">W</strong><strong>wmLLM</strong><small>Real2Sim 实例</small></div>
-  <nav><a href="#player">回放</a><a href="#check">精度</a><a href="#build">建模过程</a><a href="#map">目录</a><a href="#run">复跑</a></nav>
+  <nav><a href="#player">回放</a><a href="#initial">首帧</a><a href="#check">精度</a><a href="#build">建模过程</a><a href="#map">目录</a><a href="#run">复跑</a></nav>
 </header>
 <main>
 <section id="player">
   <div class="spread"><h1>右臂抓黄块，放进右侧箱子</h1><span class="pill">单条示范复现 · 真机泛化待验</span></div>
-  <p id="intro">FineART 第 8691 段 · Trossen 双臂 · 20 个画面，19 步动作。切换视角，看清抓取和松爪。</p>
+  <p id="intro">FineART 第 8691 段 · Trossen 双臂 · 按 20 个共同时间点对照。切到「抓空对照」，看同一个初态怎样走向两种结果。</p>
   <div class="panel" id="desk">
     <div class="spread">
       <div class="row" id="tabs">
-        <button data-mode="real">真机与仿真</button><button data-mode="old">校正前后</button>
+        <button data-mode="real">真机与仿真</button><button data-mode="first">首帧定位</button>
+        <button data-mode="grasp">抓空对照</button><button data-mode="old">校正前后</button>
         <button data-mode="shift">黄块挪 5 mm</button><button data-mode="variant">改物体属性</button>
       </div>
       <div class="row" id="cams"><button data-cam="cam_high">看全桌</button><button data-cam="cam_right_wrist">看右腕</button></div>
@@ -103,10 +104,29 @@ th,td{padding:7px 3px;font-size:12px}#trials th,#trials td{font-size:11px;paddin
       <p>每步同时给两只手下指令。move 用厘米，rotate 用度，grip 是单侧滑块位移，单位毫米。正值张开，负值合拢。初态用 14 维关节记录。</p>
     </div></details>
   </div>
-  <p><small>页面播放预先保存的关键帧，按动作步对照，每步停留约 0.7 秒。可在真机对照中切换实录时钟和默认节奏。桌高和箱子由人工指定，其他散落积木没有建模。</small></p>
+  <p><small>回放按原示范的 19 步对齐，每步停留约 0.7 秒。<span id="clockHint">补帧组在第 6 步内多执行 3 条指令。可在真机对照中切换实录时钟和默认节奏。</span>桌高和箱子由人工指定，其他散落积木没有建模。</small></p>
+</section>
+<section id="initial">
+  <h2><span>01</span>只看第一帧，能抓到黄块吗？</h2>
+  <div class="grid three">
+    <div class="card"><h3 class="blue">输入　两张照片 + 关节状态</h3><p>同一时刻的顶视、右腕照片和 14 个关节读数。模型已知桌高、相机几何、箱子位置和黄块尺寸。定位时没有提供黄块位置或后续动作。</p></div>
+    <div class="card"><h3 class="green">定位　采用右腕画面</h3><p id="where"></p></div>
+    <div class="card"><h3 class="gold">输出　可重置的仿真任务</h3><p id="difference"></p></div>
+  </div>
+  <div id="gripResult" class="panel">
+    <div class="spread"><h3>同一初态，只改夹爪闭合这段的采样</h3><button id="inspect">看第 6 步 ↗</button></div>
+    <p id="gap"></p>
+    <table><thead><tr><th>首帧回放</th><th>末端 P95</th><th>滑块 P95</th><th>抓放</th></tr></thead><tbody id="firstTrials"></tbody></table>
+    <p>表中均为右臂航点误差。手臂到位，黄块仍可能没夹住。补帧使用已记录的中间动作，只供离线对照，策略运行时看不到后续记录。</p>
+  </div>
+  <details id="knownPoses"><summary>位置已知时，能从仿真图找回黄块吗？</summary><div>
+    <p id="synthetic"></p>
+    <p>让 MuJoCo 在 9 个位置、5 个方向分别出图，再把顶视、右腕 RGB 和同一组关节状态交给定位入口。检查时保留相机参考内参和畸变，与仿真的理想针孔成像有差异。结果只适用于这组仿真输入，逐例数据见 vision_check.json。</p>
+  </div></details>
+  <div class="hint">这个例子只检验已知工位上平放的方块。26 mm 边长来自同一条记录的四帧拟合。没有独立实测的物体位置，不能据此认定真机定位精度。</div>
 </section>
 <section id="check">
-  <h2><span>01</span>怎样判断这次回放靠不靠谱？</h2>
+  <h2><span>02</span>用四帧拟合初态，回放有多准？</h2>
   <div id="quality">
     <div class="grid three">
       <div class="card"><small>右臂末端 · 位置误差 P95</small><div class="metric green" id="pos"></div><p>同一套手选动作，按每步结束位置与真机关节换算的末端位置比。门槛为 2 mm。</p></div>
@@ -131,16 +151,16 @@ th,td{padding:7px 3px;font-size:12px}#trials th,#trials td{font-size:11px;paddin
   <div class="hint" id="boundary"></div>
 </section>
 <section id="build">
-  <h2><span>02</span>从真机记录到可复用环境</h2>
+  <h2><span>03</span>从真机记录到可复用环境</h2>
   <div class="grid three">
     <div class="card"><h3 class="blue">① 读取真机记录</h3><p>从 file-044.parquet 读第 443 到 624 帧，共 182 条关节状态和时间戳。URDF 提供机械臂和相机的几何关系。右腕照片用于估算黄块。</p></div>
     <div class="card"><h3 class="green">② 离线建模</h3><p>假定黄块是平放的正方体，拟合边长、中心和方向。桌面、箱子、质量与摩擦来自配置。代码把这些参数变成 MuJoCo 碰撞体和关节。</p></div>
-    <div class="card"><h3 class="gold">③ 绑定现场初态</h3><p>用第 443 帧关节和估算的黄块位姿重置环境。参考动作单独保存。换布局可以只改观测，改质量等属性则生成新版本。</p></div>
+    <div class="card"><h3 class="gold">③ 绑定现场初态</h3><p>绑定第 443 帧关节。黄块位姿可直接提供，也能只从当前照片估计。参考动作单独保存。换布局可以只改观测，改质量等属性则生成新版本。</p></div>
   </div>
   <div class="panel">
     <h3>逐项查看模型里填了什么</h3>
     <table><thead><tr><th>项目</th><th>旧版</th><th>当前</th><th>属性变体</th></tr></thead><tbody id="attributes"></tbody></table>
-    <p>这里显示 MuJoCo 实际加载的完整尺寸，模型文件里的 size_m 存半长。变体同时修改多项属性，只验证参数是否生效。80 克仍是人工假设。</p>
+    <p>场景 YAML 里的 dimensions_mm 填毫米全长。引擎内部的 size_m 用米制半长。表中是实际加载的完整尺寸，80 克仍是估计值。</p>
     <p id="fit"></p>
   </div>
   <details open><summary>动作怎样生成，又怎样判定成功？</summary><div>
@@ -148,19 +168,21 @@ th,td{padding:7px 3px;font-size:12px}#trials th,#trials td{font-size:11px;paddin
     <p><b>判定。</b> 检查黄块是否已脱手、处于右箱内部、接触箱底，并排除违规释放和执行错误。夹取要求两侧手指有接触。夹住以后仍有程序辅助搬运，不能用这套结果估计真实握力或滑落概率。</p>
     <p><b>重放。</b> 先存快照，执行等待，再恢复快照并逐步执行。随后重置，不渲染，默认节奏组整段执行一遍。实录时钟组按原时间间隔再执行一次。每组的最终位置、速度、仿真时间和判定都必须一致，否则停止导出。</p>
   </div></details>
-  <details><summary>查看实际输入、模型版本、原始指令和逐步结果</summary><div>
+  <details><summary>查看或保存场景 YAML、首帧观测和逐步结果</summary><div>
     <div class="spread"><select id="files" aria-label="选择查看文件"></select><button id="save">保存所选文件</button></div>
     <pre class="box" id="source"></pre><p id="version"></p>
   </div></details>
 </section>
 <section id="map">
-  <h2><span>03</span>目录和调用关系</h2>
+  <h2><span>04</span>目录和调用关系</h2>
   <div class="panel">
     <h3>从仓库根目录 wmLLM 开始</h3>
     <div class="arch">
-      <code>configs/headless/<br>fineart_real_ep08691_replay.yaml</code><p><b>场景配方</b>　数据范围、双臂型号、桌面与物体、成功条件。</p>
-      <code>wmllm/real2sim.py</code><p><b>统一入口</b>　按子命令启动隔离的 MuJoCo 进程。</p>
+      <code>configs/real2sim/scenes/<br>fineart_yellow_bin.yaml</code><p><b>日常使用</b>　一个场景一份 YAML。换场景选另一个文件，同一工位只换本次观测。</p>
+      <code>configs/headless/<br>fineart_real_ep08691_replay.yaml</code><p><b>从真机重建</b>　指定原始记录和示范帧。建好后导出 scene.yaml，重置时不再读取原始数据。</p>
+      <code>wmllm/real2sim.py</code><p><b>统一入口</b>　读数和仿真各用独立环境。四种机型可回放状态，本例的 Trossen 双臂还可验证抓放。</p>
       <code>wmllm/env/bimanual_code/<br>onboarding.py → model.py</code><p><b>离线准备</b>　选帧、转换动作、拆分环境和观测、校验版本、生成变体。</p>
+      <code>wmllm/env/bimanual_code/<br>vision.py → model.py</code><p><b>现场定位</b>　按名字读取当前相机，检查轮廓、尺度和视角一致性。证据不足就停止。估计结果和拒绝原因写入 localization.json。</p>
       <code>examples/real2sim/fineart_yellow_bin/</code><p><b>离线环境包</b>　model.json 保存共享配置，observation.json 保存本次现场，task.jsonl 可直接重置。示范存在单独的 replay_twin_episode.json。</p>
       <code>wmllm/env/bimanual_code/<br>env.py → replay.py → engine.py</code><p><b>运行</b>　env.py 提供独立进程接口。replay.py 负责重置、快照、动作和判定。engine.py 组装场景、求解接触并按需渲染。示例直接调用同一个回放器。</p>
       <code>tools/sim/<br>fit_wrist_cube.py · audit_real2sim.py<br>benchmark_real2sim.py · demo_real2sim.py</code><p><b>校核和展示</b>　腕部轮廓拟合、真机回放对照、速度测量和当前页面。数值与图片都来自实际运行。</p>
@@ -169,13 +191,22 @@ th,td{padding:7px 3px;font-size:12px}#trials th,#trials td{font-size:11px;paddin
   </div>
 </section>
 <section id="run">
-  <h2><span>04</span>自己复跑一次</h2>
+  <h2><span>05</span>自己复跑一次</h2>
   <p>在仓库根目录执行。先确认已安装 MuJoCo 子环境和 Trossen 资产。每次输出到新的临时目录，打开打印出来的 index.html 即可查看。</p>
+  <div class="panel">
+    <div class="spread"><h3>只用第 443 帧生成初态</h3><button data-copy="rgbCommand">复制命令</button></div>
+    <pre class="box" id="rgbCommand">OUT=$(mktemp -d)
+P=examples/real2sim
+python3 -m wmllm.real2sim observe \
+  --scene configs/real2sim/scenes/fineart_yellow_bin.yaml \
+  --observation "$P/first_frame/observation.json" --out-dir "$OUT/first"</pre>
+    <p>task.jsonl 交给环境重置，model.json 留作版本记录，localization.json 用来检查定位。之后每一步只需下发动作。</p>
+  </div>
   <div class="panel">
     <div class="spread"><h3>直接使用现成模型</h3><button data-copy="ready">复制命令</button></div>
     <pre class="box" id="ready">OUT=$(mktemp -d)
 python3 -m wmllm.real2sim demo --out-dir "$OUT/demo"</pre>
-    <p>不读取原始 Parquet 或真机照片。会生成四次仿真的画面和 run.json。这次只能检验模型能否重放。</p>
+    <p>用样例内的两张照片和已有环境包生成仿真画面与 run.json。无需原始数据集。</p>
   </div>
   <div class="panel">
     <div class="spread"><h3>从真机数据重新建模并对照</h3><button data-copy="rebuild">复制命令</button></div>
@@ -188,8 +219,8 @@ python3 -m wmllm.real2sim demo --rebuild --out-dir "$OUT/rebuilt"</pre>
 S=configs/headless/fineart_real_ep08691_replay.yaml
 P=examples/real2sim/fineart_yellow_bin
 python3 -m wmllm.real2sim build --spec "$S" --out-dir "$OUT/model"
-python3 -m wmllm.real2sim variant --model "$P/model.json" --properties "$P/properties.json" --out-dir "$OUT/change"
-python3 -m wmllm.real2sim observe --model "$OUT/change/model.json" --observation "$P/observation.json" --out-dir "$OUT/current"
+python3 -m wmllm.real2sim variant --scene "$OUT/model/scene.yaml" --properties "$P/properties.json" --out-dir "$OUT/change"
+python3 -m wmllm.real2sim observe --scene "$OUT/change/scene.yaml" --observation "$P/observation.json" --out-dir "$OUT/current"
 python3 -m wmllm.real2sim audit --spec "$S" --out-dir "$OUT/qa" --strict</pre>
     <p>严格模式检查手选、自动、实录时钟的末端误差和任务结果。未通过会返回非零退出码。通过也只表示单例回放达到现有门槛。</p>
   </div></details>
@@ -204,8 +235,8 @@ const {files,pictures}=JSON.parse($('data').textContent);
 const log=files['run.json'], runs=log.runs, demo=files['replay_twin_episode.json'], audit=files['audit.json'];
 const base=runs.base, times=demo.timestamps, last=log.steps.length;
 let i=9, cam='cam_right_wrist', mode=audit?'real':'old', timer=null;
-const names={real:'真机实拍',timed:'仿真 · 实录时钟',base:'当前仿真',old:'旧版仿真',shift:'黄块 X −5 mm',variant:'物体属性变体'};
-const pairs={real:['real','timed'],old:['old','base'],shift:['base','shift'],variant:['base','variant']};
+const names={first:'首帧定位 · 默认节奏',selected_timed:'原采样 · 19 步',refined_timed:'闭合段补帧 · 22 步',real:'真机实拍',timed:'仿真 · 实录时钟',base:'四帧拟合 · 默认节奏',old:'旧版仿真',shift:'黄块 X −5 mm',variant:'物体属性变体'};
+const pairs={first:[audit?'real':'base','first'],grasp:['selected_timed','refined_timed'],real:['real','timed'],old:['old','base'],shift:['base','shift'],variant:['base','variant']};
 const fmt=n=>Number(n).toFixed(2), end=name=>runs[name].rows[last].task_success?'入箱成功':'未完成';
 function pause(){clearInterval(timer);timer=null;$('play').textContent='▶ 播放'}
 function status(row){return row.release_rule_violated?'释放违规':row.task_success?'入箱成功':row.held?'右手持有':row.floor_contact?'触底':'未持有'}
@@ -229,6 +260,8 @@ function show(){
   $('stage').textContent=(i===0?'初始化':i<=3?'靠近目标':i<=5?'张开夹爪下探':i===6?'合拢夹爪':i<=12?'向右箱移动':i<=15?'下降并逐步张开':i===16?'放开黄块':'机械臂撤回')+' · '+frame+' 帧';
   const notes={
     real: i===5?'旧版在这里偏差最大。切到「校正前后」，看指尖与黄块是否重叠。':i===15?'实拍中黄块已经开始脱离手指，仿真仍有辅助夹持。再走一步检查释放。':i===16?'真机右腕能看到黄块与手指分开。仿真还检查是否接触箱底、释放是否合规。':'看右腕检查夹持，看全桌检查去向。两边对照同一动作，可在下方切换时钟。',
+    first: (audit?'左侧是实拍。':'左侧采用四帧拟合。')+'右侧重置时只读取首帧照片和关节状态，随后以默认节奏执行 19 步。结果为'+end('first')+'。',
+    grasp:audit&&'两边都从首帧定位开始，按实录时间执行。左侧从 489 帧直接走到 517 帧，右侧在中间多执行 3 步。'+(i<6?'点击「夹取」观察差异。':'左侧'+end('selected_timed')+'，右侧'+end('refined_timed')+'。'),
     old:'旧版用人工估计的 34 mm 方块，新版用四帧右腕图拟合为 26 mm，并修正了控制与接触。两边都能入箱，过程偏差不同。',
     shift:'只把起始位置沿 X 轴移 −5 mm，19 步动作保持不变。左侧'+end('base')+'，右侧'+end('shift')+'。切到全桌视角看黄块留在哪里。',
     variant:'保持动作不变，改变黄块宽度、质量、摩擦、颜色和箱壁、箱底厚度。左侧'+end('base')+'，右侧'+end('variant')+'。'
@@ -241,6 +274,11 @@ function show(){
   }
   $('readout').textContent=values;
   $('commands').textContent=i?'右臂　'+log.steps[i-1].right.join('  ·  ')+'\n左臂　'+log.steps[i-1].left.join('  ·  '):'q14 = '+JSON.stringify(files['observation.json'].q14);
+  if(mode==='grasp'&&i){
+    const r=files['refined_actions.json'], from=r.frames.indexOf(log.frame_ids[i-1]), to=r.frames.indexOf(frame);
+    const describe=(step,id)=>id+' 帧　右臂 '+step.right.join(' · ')+'\n　　　　左臂 '+step.left.join(' · ');
+    $('commands').textContent='原采样\n'+describe(log.steps[i-1],frame)+'\n\n闭合段补帧\n'+r.compiled_ee_delta_cm.steps.slice(from,to).map((step,k)=>describe(step,r.frames[from+1+k])).join('\n');
+  }
 }
 function jump(k){pause();i=Math.max(0,Math.min(last,k));show()}
 $('play').onclick=()=>{if(timer){pause();return}if(i===last)i=0;show();$('play').textContent='Ⅱ 暂停';timer=setInterval(()=>{i++;show();if(i===last)pause()},700)};
@@ -249,7 +287,7 @@ $('prev').onclick=()=>jump(i-1);$('next').onclick=()=>jump(i+1);
 all('#jumps button').forEach(b=>b.onclick=()=>jump(+b.dataset.i));
 all('[data-clock]').forEach(b=>b.onclick=()=>{pairs.real[1]=b.dataset.clock;show()});
 all('[data-cam]').forEach(b=>b.onclick=()=>{cam=b.dataset.cam;show()});
-all('[data-mode]').forEach(b=>b.onclick=()=>{mode=b.dataset.mode;pause();show()});
+all('[data-mode]').forEach(b=>b.onclick=()=>{mode=b.dataset.mode;jump(mode==='first'?0:mode==='grasp'?6:i)});
 document.addEventListener('keydown',e=>{
   if(e.target.matches('input,select,button,summary,pre')||e.altKey||e.metaKey||e.ctrlKey)return;
   if(e.key==='ArrowRight'||e.key==='ArrowLeft'){e.preventDefault();jump(i+(e.key==='ArrowRight'?1:-1))}
@@ -259,12 +297,30 @@ function tr(parent,values){
   values.forEach(value=>{const cell=row.insertCell();cell.textContent=value;
     if(value==='成功'||value==='失败')cell.className=value==='成功'?'green':'red'});
 }
+const loc=files['localization.json'].objects.yellow_cube;
+const delta=1000*Math.hypot(...loc.pos_m.map((x,j)=>x-files['observation.json'].objects.yellow_cube.pos_m[j]));
+$('where').textContent='顶视图分辨不出目标。右腕轮廓平均偏差 '+fmt(loc.views.cam_right_wrist.outline_error_px)+' 像素。黄块中心 XYZ 为 '+loc.pos_m.map(x=>(1000*x).toFixed(1)).join(' / ')+' mm，朝向 '+fmt(loc.yaw_rad*180/Math.PI)+'°。';
+$('difference').textContent='把估计的位姿写入 first_task.jsonl。它与四帧拟合的中心相差 '+fmt(delta)+' mm。这是两种估计之间的差距，真实偏差仍未知。';
 if(!audit){
+  $('knownPoses').hidden=true;$('clockHint').hidden=true;$('gripResult').hidden=true;document.querySelector('[data-mode="grasp"]').hidden=true;
   $('quality').hidden=true;document.querySelector('[data-mode="real"]').hidden=true;
   $('intro').textContent='使用离线环境包 · 仅有仿真画面。要核对真机和误差，请从源数据重新生成。';
-  $('boundary').textContent='本次只核对了快照、逐步动作和整段回放。没有读取真机数据，无法判断真机精度。';
+  $('boundary').textContent='本次只核对了快照、逐步动作和整段回放。只读取了样例的首帧照片，无法判断真机精度。';
 }else{
   const cur=audit.selected, old=audit.old, auto=audit.automatic;
+  const poses=files['vision_check.json'], valid=poses.filter(r=>!r.rejected);
+  function percentile(key,p){
+    const a=valid.map(r=>r[key]).sort((x,y)=>x-y), k=(a.length-1)*p, lo=Math.floor(k);
+    return fmt(a[lo]+(a[Math.ceil(k)]-a[lo])*(k-lo));
+  }
+  $('synthetic').textContent='成功定位 '+valid.length+' / '+poses.length+' 组。'+(valid.length?'中心误差中位数 '+percentile('center_mm',.5)+' mm，P95 为 '+percentile('center_mm',.95)+' mm。考虑方块对称性后，朝向误差 P95 为 '+percentile('angle_deg',.95)+'°。':'');
+  const trials=files['first_audit.json'], extra=files['refined_actions.json'].frames.filter(f=>!log.frame_ids.includes(f));
+  $('gap').textContent='手选动作从第 489 帧到 517 帧，间隔 '+fmt(times[6]-times[5])+' 秒。闭合结束只剩一侧接触，抬手时黄块留在桌上。补回第 '+extra.join('、')+' 帧后，两侧夹住黄块并完成入箱。';
+  $('inspect').onclick=()=>{mode='grasp';cam='cam_right_wrist';jump(6);$('desk').scrollIntoView({block:'start'})};
+  for(const [key,label] of [['selected_timed','手选 · 实录'],['refined_timed','补帧 · 实录'],['automatic_timed','自动 · 实录'],['selected','手选 · 默认'],['automatic','自动 · 默认']]){
+    const r=trials[key], arm=r.summary.right;
+    tr($('firstTrials'),[label,fmt(arm.waypoint_mm.p95)+' mm',fmt(arm.carriage_mm.p95)+' mm',r.task_success?'成功':'失败']);
+  }
   const peak=a=>Math.max(...a.contacts.map(c=>c.penetration_mm.table_top||0));
   const right=a=>a.summary.right;
   $('pos').textContent=fmt(right(old).waypoint_mm.p95)+' → '+fmt(right(cur).waypoint_mm.p95)+' mm';
@@ -306,6 +362,7 @@ for(const [title,get] of [
   tr($('attributes'),[title,...[runs.old,runs.base,runs.variant].map(get)]);
 }
 for(const name of Object.keys(files))$('files').add(new Option(name,name));
+$('files').value='fineart_yellow_bin.yaml';
 $('files').onchange=()=>{const name=$('files').value,v=files[name];$('source').textContent=typeof v==='string'?v:JSON.stringify(v,null,name.endsWith('jsonl')?0:2);$('source').scrollTop=0};
 $('files').onchange();
 $('save').onclick=()=>{const link=document.createElement('a');link.download=$('files').value;link.href=URL.createObjectURL(new Blob([$('source').textContent+'\n'],{type:'text/plain'}));link.click();setTimeout(()=>URL.revokeObjectURL(link.href),2000)};

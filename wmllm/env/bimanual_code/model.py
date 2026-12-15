@@ -1,14 +1,12 @@
 """Versioned tabletop geometry and observation binding for the Trossen backend.
 
-Only planar localization from rectified fixed-camera detections is fitted here.
-Third-party perception supplies detections or measured world poses.
+Bind measured poses, calibrated detections or synchronous images before reset.
 """
 
 from __future__ import annotations
 
 import argparse
 import copy
-import hashlib
 import json
 import math
 from pathlib import Path
@@ -16,17 +14,15 @@ from pathlib import Path
 import numpy as np
 
 from wmllm.api.types import TaskSpec
+from wmllm.env import kinematics
 from wmllm.env.bimanual_code.replay import (
     FineARTReplayWorker,
     asset_fields,
     validate_asset,
+    validate_q14,
     validate_scene,
 )
-
-
-def digest(value):
-    raw = json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
-    return hashlib.sha256(raw.encode()).hexdigest()
+from wmllm.env.kinematics import digest
 
 
 def split_initial_state(task: TaskSpec):
@@ -42,27 +38,57 @@ def split_initial_state(task: TaskSpec):
         if not obj.get("static", False):
             obs["objects"][obj["name"]] = {"pos_m": obj.pop("pos_m"), "yaw_rad": obj.pop("yaw_rad", 0.0)}
     obs["cameras"] = list(kw["scene"]["cameras"])
+    return _tabletop_model(task.instruction, task.env_name, kw), obs
+
+
+def _tabletop_model(instruction, env_name, template, *, parent=None, planes=None):
     model = {
         "program": "trossen_tabletop_v1",
-        "instruction": task.instruction,
-        "env_name": task.env_name,
-        "template": kw,
-        "planes": {},
+        "instruction": instruction,
+        "env_name": env_name,
+        "template": template,
+        "planes": planes or {},
     }
+    if parent is not None:
+        model["parent"] = parent
     model["version"] = digest(model)
-    return model, obs
+    return model
+
+
+def load_model(path: Path):
+    """Resolve an editable scene once. Frozen JSON keeps its original version for validation."""
+    if path.suffix.lower() not in (".yaml", ".yml"):
+        return json.loads(path.read_text())
+    from wmllm.env.scene import read_scene
+
+    config = read_scene(path)
+    if config["program"] == kinematics.PROGRAM:
+        robot = config["robot"]
+        if isinstance(robot, str):
+            profiles = json.loads(kinematics.PROFILES.read_text())["robots"]
+            if robot not in profiles:
+                raise ValueError(f"Unknown robot profile: {robot}")
+            return kinematics.make_model(robot, profiles[robot], config["fps"])
+        return kinematics.make_model(robot["profile_id"], robot, config["fps"])
+    task = config["task"]
+    template = {"schema": 1, "robot": config["robot"], "scene": config["scene"], "goal": task["goal"]}
+    return _tabletop_model(
+        task["instruction"],
+        FineARTReplayWorker.name,
+        template,
+        parent=config.get("parent"),
+        planes=config.get("planes"),
+    )
 
 
 def check_model(model):
     body = {k: v for k, v in model.items() if k != "version"}
     if model.get("version") != digest(body):
         raise ValueError("Model contents do not match version")
+    if model.get("program") != "trossen_tabletop_v1":
+        raise ValueError("Expected a Trossen tabletop scene model for this operation")
     kw = model["template"]
-    if (
-        model["program"] != "trossen_tabletop_v1"
-        or model["env_name"] != FineARTReplayWorker.name
-        or kw["schema"] != 1
-    ):
+    if model["env_name"] != FineARTReplayWorker.name or kw["schema"] != 1:
         raise ValueError("Unsupported robot or scene schema")
     validate_scene(kw["robot"], kw["scene"], kw["goal"])
 
@@ -159,9 +185,46 @@ def variant(model, changes):
     return result
 
 
-def observe(model, obs):
-    """Resolve the current measured pose of every movable target, never a demo fallback."""
+def observe(model, obs, *, root=Path("."), diagnostics=None):
+    """Bind one observation using the model's declared backend, never the state length."""
+    if model["program"] == kinematics.PROGRAM:
+        return kinematics.bind(model, obs)
     check_model(model)
+    return _observe_tabletop(model, obs, root, diagnostics)
+
+
+def _observe_tabletop(model, obs, root, diagnostics):
+    # q14 is the legacy storage format for this backend only.
+    if ("arms" in obs or "profile_id" in obs) and obs.get("profile_id") != model["template"]["robot"][
+        "profile_id"
+    ]:
+        raise ValueError("Observation and robot profiles differ")
+    if "arms" in obs:
+        arms = obs["arms"]
+        if (
+            "q14" in obs
+            or set(arms) != {"left", "right"}
+            or any(set(a) != {"joints_rad", "gripper"} or len(a["joints_rad"]) != 6 for a in arms.values())
+        ):
+            raise ValueError("Expected one six-joint state and carriage per Trossen arm")
+        obs = dict(
+            obs, q14=[v for s in ("left", "right") for v in (*arms[s]["joints_rad"], arms[s]["gripper"])]
+        )
+    if isinstance(obs.get("q14"), np.ndarray):
+        obs = dict(obs, q14=obs["q14"].tolist())
+    validate_q14(obs.get("q14"))
+    estimated = []
+    if "images" in obs or "masks" in obs:
+        from .vision import localize
+
+        poses, cameras, hashes, evidence = localize(model, obs, root)
+        estimated.extend(poses)
+        obs = {k: v for k, v in obs.items() if k not in ("images", "masks")}
+        obs.setdefault("cameras", cameras)
+        obs["image_sha256"] = hashes
+        obs["objects"] = {**obs.get("objects", {}), **poses}
+        if diagnostics is not None:
+            diagnostics.update(objects=evidence, image_sha256=hashes, model_version=model["version"])
     kw = copy.deepcopy(model["template"])
     kw["q14_start"] = obs["q14"]
     kw["cameras"] = obs.get("cameras", [])
@@ -171,11 +234,10 @@ def observe(model, obs):
                 raise ValueError(f"{flag} must be boolean")
             kw[flag] = obs[flag]
     objects = {o["name"]: o for o in kw["scene"]["objects"]}
-    if obs["objects"].keys() - objects.keys():
+    if obs.get("objects", {}).keys() - objects.keys():
         raise ValueError("Unmodeled object in observation")
-    estimated = []
     for name, obj in objects.items():
-        pose = obs["objects"].get(name)
+        pose = obs.get("objects", {}).get(name)
         if pose is None:
             if obj.get("static"):
                 continue
@@ -216,14 +278,20 @@ def observe(model, obs):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=("calibrate", "variant", "observe"))
-    parser.add_argument("--model", type=Path, required=True)
+    parser.add_argument(
+        "--model", "--scene", type=Path, required=True, help="Scene YAML or frozen model JSON"
+    )
     parser.add_argument("--out-dir", type=Path, required=True)
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--samples", type=Path)
     source.add_argument("--properties", type=Path, help="JSON overrides keyed by object name")
     source.add_argument("--observation", type=Path)
     args = parser.parse_args()
-    model = json.loads(args.model.read_text())
+    try:
+        model = load_model(args.model)
+    except (KeyError, IndexError, TypeError, ValueError) as exc:
+        parser.error(f"{args.model}: {exc}")
+    diagnostics = {}
     if args.command == "variant":
         if not args.properties:
             parser.error("variant needs --properties")
@@ -238,8 +306,13 @@ def main():
     else:
         if not args.observation:
             parser.error("observe needs --observation")
-        task = observe(model, json.loads(args.observation.read_text()))
-        worker = FineARTReplayWorker()
+        task = observe(
+            model,
+            json.loads(args.observation.read_text()),
+            root=args.observation.parent,
+            diagnostics=diagnostics,
+        )
+        worker = kinematics.KinematicWorker() if task.env_name == kinematics.ENV else FineARTReplayWorker()
         try:
             worker.reset(task)
         finally:
@@ -247,6 +320,16 @@ def main():
         data, name = task.to_dict(), "task.jsonl"
     args.out_dir.mkdir(parents=True, exist_ok=False)
     (args.out_dir / name).write_text(json.dumps(data, allow_nan=False) + "\n")
+    if args.command != "observe":
+        from wmllm.env.scene import write_scene
+
+        write_scene(model, args.out_dir / "scene.yaml")
+    elif args.model.suffix.lower() in (".yaml", ".yml"):
+        (args.out_dir / "model.json").write_text(json.dumps(model, indent=2, allow_nan=False) + "\n")
+    if diagnostics:
+        (args.out_dir / "localization.json").write_text(
+            json.dumps(diagnostics, indent=2, allow_nan=False) + "\n"
+        )
     print(
         json.dumps(
             {

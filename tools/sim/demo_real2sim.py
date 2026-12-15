@@ -6,14 +6,18 @@ import copy
 import json
 import subprocess
 import sys
+from itertools import pairwise, product
 from pathlib import Path
 
-from tools.sim.audit_real2sim import parse, replay_metrics
+import numpy as np
+
+from tools.sim.audit_real2sim import PROTO, parse, replay_metrics
 from tools.sim.fit_wrist_cube import fit_ep08691
 from wmllm.env.bimanual_code.engine import mujoco
-from wmllm.env.bimanual_code.model import digest, observe, variant
+from wmllm.env.bimanual_code.model import digest, load_model, observe, variant
 from wmllm.env.bimanual_code.onboarding import (
     _read_lerobot_episode_q14,
+    compile_replay_steps,
     default_path_env,
     load_onboarding_spec,
 )
@@ -23,6 +27,7 @@ ROOT = Path(__file__).resolve().parents[2]
 EXAMPLE = ROOT / "examples/real2sim"
 BUNDLE = EXAMPLE / "fineart_yellow_bin"
 SPEC = ROOT / "configs/headless/fineart_real_ep08691_replay.yaml"
+SCENE = ROOT / "configs/real2sim/scenes/fineart_yellow_bin.yaml"
 CAMERAS = ("cam_high", "cam_right_wrist")
 FILES = ("model.json", "observation.json", "task.jsonl", "replay_twin_episode.json")
 
@@ -143,6 +148,85 @@ def rebuild(out, image_dir):
     return source, audit, real
 
 
+def check_vision(worker, model, task):
+    """Render known initial poses. Feed only pixels and joints back through observe()."""
+    worker.reset(task)
+    engine = worker.engine
+    pose = engine.data.joint("free_yellow_cube").qpos
+    rows = []
+    with mujoco.Renderer(engine.model, height=360, width=640) as renderer:
+        for x, y, yaw in product((-0.08, -0.06, -0.04), (0.12, 0.14, 0.16), (-0.60, -0.33, 0, 0.24, 0.71)):
+            pose[:] = [x, y, pose[2], np.cos(yaw / 2), 0, 0, np.sin(yaw / 2)]
+            mujoco.mj_forward(engine.model, engine.data)
+            images = {}
+            for cam in CAMERAS:
+                renderer.update_scene(engine.data, camera=cam)
+                images[cam] = renderer.render()
+            obs = {"id": "synthetic", "q14": task.init_kwargs["q14_start"], "images": images}
+            info = {}
+            row = {"center_m": pose[:3].tolist(), "yaw_rad": yaw}
+            rows.append(row)
+            try:
+                observe(model, obs, diagnostics=info)
+            except ValueError as exc:
+                row["rejected"] = str(exc)
+                continue
+            estimate = info["objects"]["yellow_cube"]
+            row.update(
+                estimate=estimate,
+                center_mm=float(np.linalg.norm(pose[:3] - estimate["pos_m"]) * 1000),
+                angle_deg=abs(float(np.degrees(yaw - estimate["yaw_rad"]) + 45) % 90 - 45),
+            )
+    return rows
+
+
+def refine_interval(demo, automatic, dense, table_z):
+    """Fill the longest gap from the alternate sampling. Freeze all commands outside it."""
+    frames = demo["frames"]
+    start, stop = max(pairwise(frames), key=lambda pair: pair[1] - pair[0])
+    extra = [f for f in automatic["frames"] if start < f < stop]
+    if not extra:
+        raise ValueError("No intermediate samples for the comparison")
+    ids, joints, timestamps = dense
+    expanded = sorted(frames + extra)
+    indices = [ids.index(f) for f in expanded]
+    prefix = [joints[i] for i in indices[: expanded.index(stop) + 1]]
+    encoded = compile_replay_steps(prefix, table_z, PROTO)
+    payload = demo["compiled_ee_delta_cm"]
+    steps = payload["steps"].copy()
+    i = frames.index(start)
+    steps[i : i + 1] = encoded[i:]
+    return {
+        "frames": expanded,
+        "timestamps": [timestamps[j] for j in indices],
+        "compiled_ee_delta_cm": dict(payload, steps=steps),
+    }
+
+
+def check_first_frame(worker, task, demo, dense, out, files, runs, pictures):
+    automatic = json.loads((out / "audit/automatic/replay_twin_episode.json").read_text())
+    refined = refine_interval(demo, automatic, dense, task.init_kwargs["scene"]["table_z_m"])
+    results = {}
+    for key, record in (("selected", demo), ("automatic", automatic), ("refined", refined)):
+        for timed in (False, True):
+            if key == "refined" and not timed:
+                continue
+            name = key + ("_timed" if timed else "")
+            metrics = replay_metrics(worker, task, record, dense, recorded_clock=timed)
+            results[name] = metrics
+            if timed and key != "automatic":
+                steps = record["compiled_ee_delta_cm"]["steps"]
+                data, images, end = run(worker, task, steps, record["timestamps"])
+                if end["task_success"] != metrics["task_success"]:
+                    raise ValueError(f"First-frame audit disagrees with replay for {name}")
+                # Pair images by source frame even when one replay has more actions.
+                indices = [record["frames"].index(f) for f in demo["frames"]]
+                pictures[name] = [images[i] for i in indices]
+                runs[name] = dict(data, rows=[data["rows"][i] for i in indices])
+    files["refined_actions.json"] = refined
+    return results
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -158,6 +242,22 @@ def main():
     source, audit, real = rebuild(out, args.images) if args.rebuild else (BUNDLE, None, [])
     files = {name: json.loads((source / name).read_text()) for name in FILES}
     model, obs, task, demo = (files[name] for name in FILES)
+    if load_model(SCENE) != model:
+        raise ValueError("Scene YAML differs from the offline model")
+    files[SCENE.name] = SCENE.read_text()
+    folder = EXAMPLE / "first_frame"
+    first = files["first_observation.json"] = json.loads((folder / "observation.json").read_text())
+    if first["q14"] != obs["q14"] or (
+        real
+        and any(
+            base64.b64encode((folder / first["images"][cam]).read_bytes()).decode() != real[0][cam]
+            for cam in CAMERAS
+        )
+    ):
+        raise ValueError("First observation differs from the recorded start")
+    diagnostic = files["localization.json"] = {}
+    initial = observe(model, first, root=folder, diagnostics=diagnostic)
+    files["first_task.jsonl"] = initial.to_dict()
     files["properties.json"] = json.loads((BUNDLE / "properties.json").read_text())
     files["variant.json"] = variant(model, files["properties.json"])
     files["shifted.json"] = copy.deepcopy(obs)
@@ -178,19 +278,20 @@ def main():
     ):
         raise ValueError("Mismatched observation, task or reference")
     jobs = {
-        "base": (model, obs),
-        "old": (old, prior),
-        "shift": (model, files["shifted.json"]),
-        "variant": (files["variant.json"], obs),
+        "base": observe(model, obs),
+        "old": observe(old, prior),
+        "shift": observe(model, files["shifted.json"]),
+        "variant": observe(files["variant.json"], obs),
+        "first": initial,
     }
     if audit:
-        jobs["timed"] = model, obs
+        jobs["timed"] = jobs["base"]
     runs, pictures = {}, {"real": real}
     worker = FineARTReplayWorker()
     try:
-        for name, (asset, observation) in jobs.items():
+        for name, current in jobs.items():
             clock = demo["timestamps"] if name == "timed" else None
-            runs[name], pictures[name], end = run(worker, observe(asset, observation), steps, clock)
+            runs[name], pictures[name], end = run(worker, current, steps, clock)
             if clock:
                 check = audit["selected"]["recorded_clock"]
                 if end["task_success"] != check["task_success"] or any(
@@ -202,17 +303,26 @@ def main():
                 end["world_state"] != demo["world_state_after"] or end["task_success"] != demo["task_success"]
             ):
                 raise ValueError("Replay diverged from the saved demonstration")
-            if audit and name == "old":
-                spec = load_onboarding_spec(SPEC)
-                spec["dataset"].update(frame_indices=None, max_waypoints=182)
-                dense = _read_lerobot_episode_q14(spec)
-                audit["old"] = replay_metrics(worker, observe(old, prior), demo, dense)
             if audit and name in ("base", "shift"):
                 label = "original" if name == "base" else "x-5mm"
                 trial = next(x for x in audit["selected"]["trials"] if x["test"] == label)
                 if trial["success"] != end["task_success"]:
                     raise ValueError(f"Unexpected result for {label}")
             print(name, "success", end["task_success"], "headless matches", flush=True)
+        if audit:
+            spec = load_onboarding_spec(SPEC)
+            spec["dataset"].update(frame_indices=None, max_waypoints=182)
+            dense = _read_lerobot_episode_q14(spec)
+            audit["old"] = replay_metrics(worker, jobs["old"], demo, dense)
+            files["first_audit.json"] = check_first_frame(
+                worker, initial, demo, dense, out, files, runs, pictures
+            )
+            if (
+                files["first_audit.json"]["selected"]["task_success"]
+                != runs["first"]["rows"][-1]["task_success"]
+            ):
+                raise ValueError("First-frame audit disagrees with default replay")
+            files["vision_check.json"] = check_vision(worker, model, initial)
     finally:
         worker.close()
     log = {
@@ -224,6 +334,15 @@ def main():
     }
     (out / "run.json").write_text(json.dumps(log, indent=2, allow_nan=False) + "\n")
     files["run.json"] = log
+    for name in (
+        "first_task.jsonl",
+        "localization.json",
+        "first_audit.json",
+        "refined_actions.json",
+        "vision_check.json",
+    ):
+        if name in files:
+            (out / name).write_text(json.dumps(files[name], allow_nan=False) + "\n")
     if audit:
         files["audit.json"] = audit
         files[SPEC.name] = SPEC.read_text()

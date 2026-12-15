@@ -128,6 +128,16 @@ def validate_scene(robot: dict, scene: dict, goal: dict) -> None:
         raise ValueError("Expected a movable target and a separate socket")
 
 
+def validate_q14(q):
+    if (
+        not isinstance(q, (list, tuple))
+        or len(q) != 14
+        or not all(type(v) in (int, float) and math.isfinite(v) for v in q)
+        or not all(0 <= q[i] <= 0.044 for i in (6, 13))
+    ):
+        raise ValueError("Invalid 14-D initial state or gripper range")
+
+
 class FineARTReplayWorker:
     """Only initial state is accepted at reset. No demonstration or future frame access."""
 
@@ -143,14 +153,28 @@ class FineARTReplayWorker:
         self._initial = None
         self._initial_frames = ()
         self._key = None
+        self._layout = None
         if self.engine is not None:
             self.engine.close()
             self.engine = None
 
-    def _load(self, robot, scene, q, empty_scene):
+    def _load(self, robot, scene, goal, empty_scene):
+        # Compile the same geometry regardless of which observation arrives first.
+        objects = _scene_objects_from_spec({"scene": scene})
+        fixed = [o if o.static else replace(o, pos_m=(0.0, 0.0, 0.0), yaw_rad=0.0) for o in objects]
+        free = () if empty_scene else tuple(o for o in objects if not o.static)
+        layout = (robot, dict(scene, objects=fixed), goal, empty_scene)
+        if self.engine is not None and layout == self._layout:
+            for obj in scene["objects"]:
+                validate_asset(obj)
+            self.engine.reset_home(free_objects=free)
+            return
+        self.close()
+        validate_scene(robot, scene, goal)
         w, h = scene["render_resolution"]
         self.engine = HeadlessTrossenEngine(
-            [] if empty_scene else _scene_objects_from_spec({"scene": scene}),
+            [] if empty_scene else fixed,
+            free_objects=free,
             table_z_m=scene["table_z_m"],
             table_rgba=tuple(scene.get("table_rgba", [0.77, 0.64, 0.48, 1])),
             controller_mode=robot["controller_mode"],
@@ -158,8 +182,7 @@ class FineARTReplayWorker:
             render_width=w,
             render_height=h,
         )
-        self.engine.set_joint_state_14d(q)
-        self._initial = self.engine.snapshot()
+        self._layout = copy.deepcopy(layout)
 
     def reset(self, task: TaskSpec, *, empty_scene: bool = False) -> Observation:
         self._snapshots.clear()
@@ -168,12 +191,7 @@ class FineARTReplayWorker:
             raise ValueError("Expected fineart_replay task v1")
         robot, scene, goal = kw["robot"], kw["scene"], kw["goal"]
         q = kw["q14_start"]
-        if (
-            len(q) != 14
-            or not all(math.isfinite(v) for v in q)
-            or not all(0 <= q[i] <= 0.044 for i in (6, 13))
-        ):
-            raise ValueError("Invalid 14-D initial state or gripper range")
+        validate_q14(q)
         self.cameras = tuple(kw.get("cameras", scene["cameras"]))
         if len(set(self.cameras)) != len(self.cameras) or not set(self.cameras).issubset(scene["cameras"]):
             raise ValueError("Expected a unique subset of the scene cameras")
@@ -182,9 +200,10 @@ class FineARTReplayWorker:
         if self.engine is not None and self._key == key:
             self.engine.restore(self._initial)
         else:
-            self.close()
-            validate_scene(robot, scene, goal)
-            self._load(robot, scene, q, empty_scene)
+            self._load(robot, scene, goal, empty_scene)
+            self.engine.set_joint_state_14d(q)
+            self._initial = self.engine.snapshot()
+            self._initial_frames = ()
             self._key = copy.deepcopy(key)
         self.t0 = self.engine.data.time
         self.goal = None if empty_scene else goal

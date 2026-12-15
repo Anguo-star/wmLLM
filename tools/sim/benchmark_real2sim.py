@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import copy
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -34,12 +35,27 @@ def benchmark(worker, task, record, repeats, render):
         worker.reset(task)
         reset.append((perf_counter() - t) * 1000)
     e = worker.engine
+    # Alternate two observations of the same geometry. Never use the probe for scoring.
+    probe = copy.deepcopy(task)
+    kw = probe.init_kwargs
+    target = next(o for o in kw["scene"]["objects"] if o["name"] == kw["goal"]["object"])
+    target["pos_m"][0] += 0.001
+    kw["q14_start"][0] += 0.001
+    changed = []
+    for i in range(repeats):
+        t = perf_counter()
+        worker.reset(task if i % 2 else probe)
+        changed.append((perf_counter() - t) * 1000)
+        if worker.engine is not e:
+            raise RuntimeError("Changing the initial state rebuilt the simulator")
+    worker.reset(task)
     snap = e.snapshot()
     report = {
         "task": task.task_id,
         "steps": len(steps),
         "first_reset_ms": reset[0],
         "warm_reset": stats(reset[1:]),
+        "changed_observation_reset": stats(changed),
         "cameras": worker.cameras,
         "resolution": task.init_kwargs["scene"]["render_resolution"],
     }

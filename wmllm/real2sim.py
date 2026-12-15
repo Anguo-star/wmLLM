@@ -69,10 +69,34 @@ def main(argv: list[str] | None = None) -> int:
         epilog="Use COMMAND --help for options. verify checks engineering gates. audit measures real replay errors.",
     )
     parser.add_argument(
-        "command", choices=("build", "calibrate", "variant", "observe", "verify", "audit", "benchmark", "demo")
+        "command",
+        choices=(
+            "sample",
+            "build",
+            "calibrate",
+            "variant",
+            "observe",
+            "verify",
+            "audit",
+            "benchmark",
+            "demo",
+        ),
     )
     parser.add_argument("options", nargs=argparse.REMAINDER)
     args = parser.parse_args(argv)
+    if args.command == "sample":
+        base = Path(os.environ.get("WM_AG_DATA", _WM_ROOT.parent.parent))
+        runtime = Path(os.environ.get("WM_RUNTIME", base / "wm_runtime"))
+        reader = Path(os.environ.get("REAL2SIM_DATA_PYTHON", _WM_ROOT / ".venv-real2sim/bin/python"))
+        if not reader.is_file() and "REAL2SIM_DATA_PYTHON" not in os.environ:
+            reader = runtime / "envs/swift-py311/bin/python"
+        if not reader.is_file():
+            parser.error("Set REAL2SIM_DATA_PYTHON to Python with PyArrow and optional pylance")
+        return subprocess.run(
+            [str(reader), "-m", "tools.sim.sample_real2sim", *args.options],
+            env={**os.environ, "PYTHONPATH": str(_WM_ROOT), "CUDA_VISIBLE_DEVICES": ""},
+            check=False,
+        ).returncode
     py = discover_mujoco_python()
     if not py or not os.path.isfile(py) or not os.access(py, os.X_OK):
         parser.error("Set MUJOCO_PY_EXECUTABLE or run bash scripts/env/setup_mujoco_env.sh")

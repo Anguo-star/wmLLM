@@ -80,19 +80,7 @@ def deserialize_observation(raw: dict[str, Any]) -> Observation:
         )
         for frame in raw["frames"]
     )
-    arms = {
-        arm: ArmState(
-            position_mm=tuple(float(x) for x in state["position_mm"]),  # type: ignore[arg-type]
-            quaternion_xyzw=tuple(float(x) for x in state["quaternion_xyzw"]),  # type: ignore[arg-type]
-            carriage_mm=float(state["carriage_mm"]),
-            qpos=(
-                None
-                if state.get("qpos") is None
-                else tuple(float(x) for x in state["qpos"])
-            ),
-        )
-        for arm, state in raw["arms"].items()
-    }
+    arms = {arm: ArmState.from_dict(state) for arm, state in raw["arms"].items()}
     return Observation(
         step_index=int(raw.get("step_index", 0)),
         frames=frames,

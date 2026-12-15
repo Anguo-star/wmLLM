@@ -9,26 +9,13 @@ from PIL import Image
 
 from wmllm.env.bimanual_code.engine import HeadlessTrossenEngine
 from wmllm.env.bimanual_code.onboarding import _read_lerobot_episode_q14
+from wmllm.env.bimanual_code.vision import AXES, outline, project
 
 
 def fit_cube(masks, eyes_mm, rotations, camera, table_mm, initial, fit_count):
     """Match 24 silhouette support lines at each viewpoint. No action or reward input."""
-    directions = np.arange(24) * np.pi / 12
-    axes = np.stack((np.cos(directions), np.sin(directions)))
-    outlines = []
-    for mask in masks:
-        y, x = np.nonzero(mask)
-        if (
-            len(x) < 100
-            or x.min() == 0
-            or y.min() == 0
-            or x.max() == mask.shape[1] - 1
-            or y.max() == mask.shape[0] - 1
-        ):
-            raise ValueError("Missing or clipped pre-contact target")
-        outlines.append(np.percentile(np.stack((x, y), axis=1) @ axes, 99.85, axis=0))
+    outlines = np.stack([outline(mask) for mask in masks])
     vertices = np.array(list(product((-0.5, 0.5), (-0.5, 0.5), (0, 1))))
-    k1, k2, p1, p2, k3 = camera["D"]
 
     def errors(params):
         tx, ty, edge, yaw = params
@@ -37,12 +24,7 @@ def fit_cube(masks, eyes_mm, rotations, camera, table_mm, initial, fit_count):
         local = (corners - eyes_mm[:, None]) @ rotations
         if edge <= 0 or np.any(local[:, :, 2] <= 0):
             return np.full(len(masks), np.inf)
-        x, y = (local[:, :, :2] / local[:, :, 2:]).transpose(2, 0, 1)
-        r = x * x + y * y
-        radial = 1 + r * (k1 + r * (k2 + r * k3))
-        u = (x * radial + 2 * p1 * x * y + p2 * (r + 2 * x * x)) * camera["fx"] + camera["cx"]
-        v = (y * radial + 2 * p2 * x * y + p1 * (r + 2 * y * y)) * camera["fy"] + camera["cy"]
-        projected = (np.stack((u, v), axis=2) @ axes).max(axis=1)
+        projected = (project(local, camera) @ AXES).max(axis=1)
         return np.abs(projected - outlines).mean(axis=1)
 
     def loss(params):

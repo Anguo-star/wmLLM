@@ -9,8 +9,11 @@ import subprocess
 import sys
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
+import numpy as np
 import pytest
+from PIL import Image
 
 from wmllm.api.protocol import FineARTEeDeltaProtocol
 from wmllm.api.types import TaskSpec
@@ -21,6 +24,7 @@ from wmllm.workflow.driver import AsyncEpisodeDriver, ModelTurn
 
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = ROOT / "configs/headless/fineart_real_ep08691_replay.yaml"
+SCENES = ROOT / "configs/real2sim/scenes"
 
 
 def cli(*args, ok=True):
@@ -40,6 +44,128 @@ def test_cli_without_site_packages():
     help_text = cli("--help").stdout
     for name in ("build", "calibrate", "variant", "observe", "verify", "audit", "benchmark", "demo"):
         assert name in help_text
+
+
+@pytest.mark.skipif(not discover_mujoco_python(), reason="Requires Trossen assets and MuJoCo")
+def test_editable_scene_yaml(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATA_DIR", str(tmp_path / "missing"))
+    example = ROOT / "examples/real2sim/fineart_yellow_bin"
+    scene = SCENES / "fineart_yellow_bin.yaml"
+
+    def reset(path, out, ok=True):
+        return cli(
+            "observe", "--scene", path, "--observation", example / "observation.json", "--out-dir", out, ok=ok
+        )
+
+    base = tmp_path / "base"
+    reset(scene, base)
+    for name in ("model.json", "task.jsonl"):
+        assert json.loads((base / name).read_text()) == json.loads((example / name).read_text())
+    changed = tmp_path / "changed.yml"
+    changed.write_text(scene.read_text().replace("[26, 26, 26]", "[24, 26, 26]"))
+    reset(changed, tmp_path / "new")
+    model = json.loads((tmp_path / "new/model.json").read_text())
+    assert model["version"] != json.loads((base / "model.json").read_text())["version"]
+    assert model["template"]["scene"]["objects"][0]["size_m"] == [0.012, 0.013, 0.013]
+
+    for extra, error in (
+        ("size_m: [1, 1, 1]", "dimensions_mm"),
+        ("center_mm: [0, 0, 0]", "movable"),
+        ("static: true", "Duplicate YAML key"),
+    ):
+        changed.write_text(scene.read_text().replace("static: false", f"static: false\n      {extra}"))
+        assert error in reset(changed, tmp_path / "bad", ok=False).stderr
+        assert not (tmp_path / "bad").exists()
+
+
+@pytest.mark.skipif(not discover_mujoco_python(), reason="Requires an isolated MuJoCo interpreter")
+def test_kinematic_scene_yaml(tmp_path):
+    obs = {
+        "id": "arm",
+        "profile_id": "widowx_bridge",
+        "arms": {"arm": {"position_m": [0, 0, 0], "quaternion_xyzw": [0, 0, 0, 1], "gripper": 1}},
+    }
+    path = SCENES / "bridge_widowx.yaml"
+    state = tmp_path / "state.json"
+    state.write_text(json.dumps(obs))
+    cli("observe", "--scene", path, "--observation", state, "--out-dir", tmp_path / "bridge")
+    task = json.loads((tmp_path / "bridge/task.jsonl").read_text())
+    assert task["init_kwargs"]["arms"] == obs["arms"]
+    assert task["metadata"]["contact_dynamics"] is False
+
+
+def test_tabletop_silhouettes():
+    from wmllm.env.bimanual_code.vision import _locate
+
+    # Independent pinhole fixture. 40 x 20 mm top face, 200 mm from both lenses.
+    obj = {"name": "beam", "size_m": [0.02, 0.01, 0.01]}
+    table = SimpleNamespace(pos=np.array([0, 0, -0.01]), size=np.array([0.5, 0.5, 0.01]))
+    k = {"fx": 300, "fy": 300, "cx": 160, "cy": 120, "D": [0] * 5}
+    views = {key: (np.array([x, 0, 0.22]), np.diag([1, -1, -1]), k) for key, x in (("a", 0), ("b", 0.02))}
+
+    def rectangle(x):
+        mask = np.zeros((240, 320), dtype=bool)
+        mask[105:136, x - 30 : x + 31] = True
+        return mask
+
+    a, b = rectangle(175), rectangle(145)
+    a[:50, :50] = True  # unrelated object clipped at the edge
+    pose, evidence = _locate(obj, {"b": b, "a": a}, table, views)
+    assert pose["pos_m"] == pytest.approx([0.01, 0, 0.01], abs=0.001)
+    assert abs(pose["yaw_rad"]) < 0.04 and all("rejected" not in v for v in evidence.values())
+    with pytest.raises(ValueError, match="ambiguous"):
+        _locate(obj, {"a": a | rectangle(80)}, table, views)
+    with pytest.raises(ValueError, match="Conflicting"):
+        _locate(obj, {"a": a, "b": rectangle(200)}, table, views)
+    with pytest.raises(ValueError, match="resolution"):
+        _locate(obj, {"a": rectangle(160)}, table, {"a": (np.array([0, 0, 1.2]), *views["a"][1:])})
+
+
+@pytest.mark.skipif(not discover_mujoco_python(), reason="Requires Trossen assets and MuJoCo")
+def test_first_frame_without_dataset(tmp_path, monkeypatch):
+    from wmllm.env.bimanual_code.vision import _color_mask
+
+    monkeypatch.setenv("DATA_DIR", str(tmp_path / "absent"))
+    folder = ROOT / "examples/real2sim/first_frame"
+    model = folder.parent / "fineart_yellow_bin/model.json"
+    obs = json.loads((folder / "observation.json").read_text())
+    assert set(obs) == {"id", "q14", "images"}
+    images = {key: str(folder / path) for key, path in obs["images"].items()}
+    wrist = "cam_right_wrist"
+    source = tmp_path / "input.json"
+
+    def bind(data, name, error=None):
+        source.write_text(json.dumps(data))
+        out = tmp_path / name
+        result = cli("observe", "--model", model, "--observation", source, "--out-dir", out, ok=not error)
+        if error:
+            assert error in result.stderr and not out.exists()
+            return
+        raw = (out / "task.jsonl").read_text()
+        assert all(word not in raw for word in (".jpg", "images", "masks", "steps", "q14_end", "parquet"))
+        task = json.loads(raw)
+        assert task["metadata"]["estimated_objects"] == ["yellow_cube"]
+        assert task["metadata"]["real_fidelity"] == "unverified"
+        return task["init_kwargs"]["scene"]["objects"][0]
+
+    current = dict(obs, images=images)
+    cube = bind(current, "both")
+    assert cube["pos_m"] == pytest.approx([-0.0617, 0.133, -0.033], abs=0.0005)
+    assert cube["yaw_rad"] == pytest.approx(0.733, abs=0.02)
+    views = json.loads((tmp_path / "both/localization.json").read_text())["objects"]["yellow_cube"]["views"]
+    assert "rejected" in views["cam_high"] and views[wrist]["outline_error_px"] < 4
+    assert bind(dict(obs, images={wrist: images[wrist]}), "one") == cube
+    assert bind(dict(obs, images=dict(reversed(images.items()))), "reversed") == cube
+    with Image.open(images[wrist]) as img:
+        mask = _color_mask(np.array(img), cube["rgba"])
+    Image.fromarray(mask).save(tmp_path / "mask.png")
+    masked = {"id": obs["id"], "q14": obs["q14"], "masks": {"yellow_cube": {wrist: "mask.png"}}}
+    assert bind(masked, "mask") == cube
+    bind(dict(obs, images={"cam_high": images["cam_high"]}), "hidden", "No unambiguous view")
+    bind(dict(obs, images={"wrong": images[wrist]}), "camera", "camera names")
+    bind(dict(current, q14=obs["q14"][:-1]), "joints", "Invalid 14-D")
+    Image.new("L", (640, 360), 128).save(tmp_path / "mask.png")
+    bind(masked, "invalid", "binary instance mask")
 
 
 @pytest.fixture(scope="module")
@@ -63,6 +189,10 @@ def test_observation_and_calibration(episode, tmp_path):
     assert "q14_start" not in model.read_text()
     cli("observe", "--model", model, "--observation", initial, "--out-dir", tmp_path / "reset")
     assert (tmp_path / "reset/task.jsonl").read_bytes() == (episode / "task.jsonl").read_bytes()
+    cli(
+        "observe", "--scene", episode / "scene.yaml", "--observation", initial, "--out-dir", tmp_path / "yaml"
+    )
+    assert json.loads((tmp_path / "yaml/model.json").read_text()) == json.loads(model.read_text())
     # Synthetic planar landmarks. Holdout checks the solver, not real camera accuracy.
     points = {
         "camera": "cam_high",
@@ -84,6 +214,12 @@ def test_observation_and_calibration(episode, tmp_path):
     inp.write_text(json.dumps(obs))
     cli("observe", "--model", changed, "--observation", inp, "--out-dir", tmp_path / "next")
     new = json.loads((tmp_path / "next/task.jsonl").read_text())
+    scene = tmp_path / "new/scene.yaml"
+    cli("observe", "--scene", scene, "--observation", inp, "--out-dir", tmp_path / "calibrated")
+    assert json.loads((tmp_path / "calibrated/task.jsonl").read_text()) == new
+    scene.write_text(scene.read_text().replace("table_z_mm: -46", "table_z_mm: -48"))
+    stale = cli("observe", "--scene", scene, "--observation", inp, "--out-dir", tmp_path / "stale", ok=False)
+    assert "Calibration mismatch" in stale.stderr and not (tmp_path / "stale").exists()
     assert new["init_kwargs"]["scene"]["objects"][0]["pos_m"] == pytest.approx([0.1, 0.15, -0.028])
     assert new["metadata"]["estimated_objects"] == ["yellow_cube"]
     obs["objects"].clear()
@@ -122,6 +258,18 @@ def test_asset_variant_without_source_recording(episode, tmp_path):
         tmp_path / "obs",
     )
     task = json.loads((tmp_path / "obs/task.jsonl").read_text())
+    scene = tmp_path / "new/scene.yaml"
+    assert "wall_thickness_mm: 12" in scene.read_text()
+    cli(
+        "observe",
+        "--scene",
+        scene,
+        "--observation",
+        episode / "observation.json",
+        "--out-dir",
+        tmp_path / "yaml",
+    )
+    assert json.loads((tmp_path / "yaml/task.jsonl").read_text()) == task
     cube, bin_, _ = task["init_kwargs"]["scene"]["objects"]
     assert cube["mass_kg"] == 0.11 and cube["friction"][0] == 0.6 and bin_["floor_thickness_m"] == 0.006
     for invalid in (
@@ -136,6 +284,34 @@ def test_asset_variant_without_source_recording(episode, tmp_path):
         proc = cli("variant", "--model", model, "--properties", path, "--out-dir", tmp_path / "bad", ok=False)
         assert "ValueError" in proc.stderr
         assert not (tmp_path / "bad").exists()
+
+
+@pytest.mark.skipif(not discover_mujoco_python(), reason="Requires Trossen assets and MuJoCo")
+def test_changing_observation_matches_fresh_worker():
+    folder = ROOT / "examples/real2sim/fineart_yellow_bin"
+    task = TaskSpec.from_dict(json.loads((folder / "task.jsonl").read_text()))
+    other = TaskSpec.from_dict(json.loads((folder / "task.jsonl").read_text()))
+    other.init_kwargs["q14_start"][0] += 0.01
+    cube = other.init_kwargs["scene"]["objects"][0]
+    cube["pos_m"][0] -= 0.005
+    cube["yaw_rad"] += 0.02
+    demo = json.loads((folder / "replay_twin_episode.json").read_text())
+    action = FineARTEeDeltaProtocol(position_unit="cm").parse_response(
+        json.dumps(demo["compiled_ee_delta_cm"])
+    )
+    warm, fresh = create_env(task.env_name), create_env(task.env_name)
+    try:
+        warm.reset(task)
+        assert warm.step(action).success
+        assert warm.reset(other) == fresh.reset(other)
+        assert warm.step(action) == fresh.step(action)
+        assert warm.privileged_state() == fresh.privileged_state()
+        warm.reset(task)
+        assert warm.step(action).success
+        assert warm.privileged_state()["world_state"] == demo["world_state_after"]
+    finally:
+        warm.close()
+        fresh.close()
 
 
 def test_interactive_replay_and_branching(episode):

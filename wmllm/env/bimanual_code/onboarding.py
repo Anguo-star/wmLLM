@@ -52,6 +52,7 @@ from wmllm.env.bimanual_code.scenarios import (
     list_all_scenario_names,
 )
 from wmllm.env.bimanual_code.worker import BimanualCodeWorkerBackend
+from wmllm.env.scene import ROBOT_FIELDS, write_scene
 from wmllm.reward.causal_trace import score_causal_trace
 
 _WM_ROOT = Path(__file__).resolve().parents[3]
@@ -135,6 +136,26 @@ def _encode_step_cm_from_arms(a_prev: ArmState, a_next: ArmState) -> list[str]:
     if abs(dg) >= 0.01:
         cmds.append(f"grip {dg:+.2f}")
     return cmds or ["wait"]
+
+
+def compile_replay_steps(q14s, table_z, proto):
+    """Encode joint samples relative to the last rounded command, with no object or reward input."""
+    fk = HeadlessTrossenEngine([], table_z_m=table_z)
+    steps = []
+    try:
+        fk.set_joint_state_14d(q14s[0])
+        current = dict(fk.arm_states())
+        for q in q14s[1:]:
+            fk.set_joint_state_14d(q)
+            target = fk.arm_states()
+            step = {s: _encode_step_cm_from_arms(current[s], target[s]) for s in ("left", "right")}
+            batch = proto.parse_response(json.dumps({"progress": "", "steps": [step]}), think_mode=ThinkMode.FAST)
+            for side in ("left", "right"):
+                current[side] = compose_arm_step(current[side], batch.steps[0][side])
+            steps.append(step)
+    finally:
+        fk.close()
+    return steps
 
 
 @lru_cache(maxsize=1)
@@ -255,15 +276,13 @@ def validate_replay_spec(spec: dict[str, Any]) -> None:
 def _replay_task(spec: dict[str, Any], start_frame: int, q14: list[float]) -> TaskSpec:
     """Package only reset inputs and asset identities. Keep the reference rollout offline."""
     episode = int(spec["dataset"]["episode_index"])
-    robot_keys = ("profile_id", "dof", "controller_mode", "physics_profile", "gripper_range_mm",
-                  "urdf_sha256", "intrinsics_sha256")
     return TaskSpec(
         task_id=f"fineart_{episode:05d}_{start_frame}",
         env_name=FineARTReplayWorker.name,
         instruction=spec["task"]["instruction"],
         init_kwargs={
             "schema": 1,
-            "robot": {key: spec["robot"][key] for key in robot_keys},
+            "robot": {key: spec["robot"][key] for key in ROBOT_FIELDS},
             "scene": spec["scene"],
             "goal": spec["task"]["goal"],
             "q14_start": q14,
@@ -345,26 +364,7 @@ def build_from_onboarding_spec(spec: dict[str, Any], *, out_dir_override: Path |
         robot_prompt = prompt_path.read_text(encoding="utf-8") if (prompt_path and prompt_path.is_file()) else None
         proto = FineARTEeDeltaProtocol(position_unit="cm", robot_prompt=robot_prompt)
 
-        fk_eng = HeadlessTrossenEngine([], table_z_m=table_z)
-        encoder_arms: list[dict[str, ArmState]] = []
-        try:
-            for q in q14s:
-                fk_eng.set_joint_state_14d(q)
-                encoder_arms.append(fk_eng.arm_states())
-        finally:
-            fk_eng.close()
-
-        cur_cmd = dict(encoder_arms[0])
-        steps_cm: list[dict[str, list[str]]] = []
-        for k in range(len(frames) - 1):
-            st_obj = {
-                "left": _encode_step_cm_from_arms(cur_cmd["left"], encoder_arms[k + 1]["left"]),
-                "right": _encode_step_cm_from_arms(cur_cmd["right"], encoder_arms[k + 1]["right"]),
-            }
-            b_one = proto.parse_response(json.dumps({"progress": "", "steps": [st_obj]}), think_mode=ThinkMode.FAST)
-            for s in ("left", "right"):
-                cur_cmd[s] = compose_arm_step(cur_cmd[s], b_one.steps[0][s])
-            steps_cm.append(st_obj)
+        steps_cm = compile_replay_steps(q14s, table_z, proto)
 
         instruction = str(spec["task"].get("instruction", "Pick yellow block and place into right sorting bin."))
         payload = {"progress": instruction, "steps": steps_cm}
@@ -393,6 +393,7 @@ def build_from_onboarding_spec(spec: dict[str, Any], *, out_dir_override: Path |
         }
         record["task_success"] = verdict["task_success"]
         record["model_version"] = model["version"]
+        write_scene(model, out_root / "scene.yaml")
         for name, value in (("model", model), ("observation", observation)):
             (out_root / f"{name}.json").write_text(json.dumps(value, indent=2, allow_nan=False) + "\n", encoding="utf-8")
         (out_root / "replay_twin_episode.json").write_text(json.dumps(record, indent=2, allow_nan=False) + "\n", encoding="utf-8")

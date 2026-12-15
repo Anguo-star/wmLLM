@@ -1,0 +1,52 @@
+{
+  "sources": {
+    "fineart": {
+      "dataset": "lerobot/FineART", "robot": "fineart_trossen_v1",
+      "fields": [["observation.state", 14]], "layout": "joints", "order": ["left", "right"]
+    },
+    "droid": {
+      "dataset": "nvidia/Cosmos3-DROID", "subset": "success", "robot": "franka_panda_droid",
+      "fields": [["observation.state.joint_positions", 7], ["observation.state.gripper_position", 1]],
+      "layout": "joints", "order": ["arm"], "reference": "observation.state.cartesian_position"
+    },
+    "bridge": {
+      "dataset": "nvidia/BridgeData2_LeRobot_v3", "robot": "widowx_bridge",
+      "fields": [["observation.state", 7]], "layout": "xyz_rpy", "order": ["arm"]
+    },
+    "hy": {
+      "dataset": "tencent/Hy-Embodied-0.5-VLA-Data", "subset": "table_000", "robot": "hy_umi",
+      "fields": [["observation_state", 16]], "layout": "xyz_xyzw", "order": ["left", "right"]
+    }
+  },
+  "robots": {
+    "fineart_trossen_v1": {
+      "urdf": "fineart_geometry_20261130/trossen_dual_arm_SA.urdf",
+      "gripper": "carriage_m",
+      "arms": {
+        "left": {
+          "tip": "left_arm/ee_gripper_link",
+          "joints": ["left_arm/joint_0", "left_arm/joint_1", "left_arm/joint_2", "left_arm/joint_3", "left_arm/joint_4", "left_arm/joint_5"],
+          "fingers": ["left_arm/right_carriage_joint", "left_arm/left_carriage_joint"]
+        },
+        "right": {
+          "tip": "right_arm/ee_gripper_link",
+          "joints": ["right_arm/joint_0", "right_arm/joint_1", "right_arm/joint_2", "right_arm/joint_3", "right_arm/joint_4", "right_arm/joint_5"],
+          "fingers": ["right_arm/right_carriage_joint", "right_arm/left_carriage_joint"]
+        }
+      }
+    },
+    "franka_panda_droid": {
+      "urdf": "robotwin/embodiments/franka-panda/panda.urdf",
+      "gripper": "closed_fraction",
+      "arms": {
+        "arm": {
+          "tip": "panda_link8",
+          "joints": ["panda_joint1", "panda_joint2", "panda_joint3", "panda_joint4", "panda_joint5", "panda_joint6", "panda_joint7"],
+          "fingers": ["panda_finger_joint1", "panda_finger_joint2"]
+        }
+      }
+    },
+    "widowx_bridge": {"gripper": "bridge_raw", "arms": {"arm": {}}},
+    "hy_umi": {"gripper": "hy_raw", "arms": {"left": {}, "right": {}}}
+  }
+}

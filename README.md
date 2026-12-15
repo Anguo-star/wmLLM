@@ -31,6 +31,8 @@
 
 ## 常用入口
 
+**[Real2Sim 使用说明](examples/real2sim/README.md)** · [场景 YAML](configs/real2sim/scenes/) · [切换真机数据与机械臂](examples/real2sim/README.md#切换真机数据与机械臂) · [数据源与机器人配置](configs/real2sim/profiles.json) · [真机与仿真回放](reports/real2sim_ep08691.html)
+
 ```bash
 # 1. FineART FAST 离线数据批处理（见 tools/data/README.md）
 bash scripts/data/build_fineart_fast_batch.sh --group 0

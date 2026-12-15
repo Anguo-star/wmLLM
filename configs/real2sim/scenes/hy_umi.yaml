@@ -1,0 +1,4 @@
+# Hy · 回放双手末端位姿与夹爪读数。
+program: robot_kinematics_v1
+robot: hy_umi
+fps: 30

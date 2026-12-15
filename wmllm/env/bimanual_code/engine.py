@@ -837,6 +837,7 @@ class HeadlessTrossenEngine:
         render_height: int = 360,
         controller_mode: str = "pose_6dof",
         physics_profile: str = "assisted_v1",
+        free_objects: tuple[SceneObjectSpec, ...] = (),
     ) -> None:
         if controller_mode not in {"pose_6dof", "xyz_nullspace"}:
             raise ValueError(f"Unsupported controller_mode {controller_mode!r}; expected 'pose_6dof' or 'xyz_nullspace'")
@@ -934,7 +935,7 @@ class HeadlessTrossenEngine:
         self._home_rot_mat: dict[str, np.ndarray] = {}
         self._commanded_arms: dict[str, ArmState] = {}
         self.step_count = 0
-        self.reset_home()
+        self.reset_home(free_objects=free_objects)
 
     def close(self) -> None:
         if self._renderer is not None:
@@ -962,8 +963,13 @@ class HeadlessTrossenEngine:
     def cabinet_anchor_xy_m(self, name: str) -> tuple[float, float] | None:
         return self._cabinet_anchor_xy_m.get(name)
 
-    def reset_home(self) -> None:
+    def reset_home(self, *, free_objects: tuple[SceneObjectSpec, ...] = ()) -> None:
         mujoco.mj_resetData(self.model, self.data)
+        # Apply the new observation before the same gravity settling pass as a cold reset.
+        for obj in free_objects:
+            half = obj.yaw_rad / 2
+            self.data.joint(f"free_{obj.name}").qpos[:] = (*obj.pos_m, math.cos(half), 0, 0, math.sin(half))
+            self.object_specs[obj.name] = obj
         for side in ("left", "right"):
             home_q = DEFAULT_HOME_Q_BY_SIDE[side]
             for idx, val in enumerate(home_q):
@@ -977,6 +983,8 @@ class HeadlessTrossenEngine:
             self.data.ctrl[la] = DEFAULT_CARRIAGE_M
         self._held = {"left": None, "right": None}
         self._stabilized_by = {}
+        self._step_arm_obj_contacts = {"left": set(), "right": set()}
+        self._step_jaw_contacts = {"left": {}, "right": {}}
         self._invalid_socket_releases: set[tuple[str, str]] = set()
         self._stretch_dropped_objects: set[str] = set()
         self._last_batch_step_ticks: list[int] = []

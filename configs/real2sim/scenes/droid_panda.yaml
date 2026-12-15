@@ -1,0 +1,4 @@
+# DROID 单臂 · 回放关节与末端位姿，不计算接触和抓放奖励。
+program: robot_kinematics_v1
+robot: franka_panda_droid
+fps: 15

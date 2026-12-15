@@ -1,0 +1,4 @@
+# FineART · 仅回放双臂关节。带物体的抓放用 fineart_yellow_bin.yaml。
+program: robot_kinematics_v1
+robot: fineart_trossen_v1
+fps: 30

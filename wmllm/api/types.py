@@ -107,14 +107,14 @@ class ArmState:
 
     position_mm: tuple[float, float, float]
     quaternion_xyzw: tuple[float, float, float, float]
-    carriage_mm: float
+    carriage_mm: float | None  # None when the device reports only an uncalibrated gripper signal.
     qpos: tuple[float, ...] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "position_mm": [round(v, 2) for v in self.position_mm],
             "quaternion_xyzw": [round(v, 6) for v in self.quaternion_xyzw],
-            "carriage_mm": round(self.carriage_mm, 2),
+            "carriage_mm": None if self.carriage_mm is None else round(self.carriage_mm, 2),
             "qpos": None if self.qpos is None else [round(v, 6) for v in self.qpos],
         }
 
@@ -123,10 +123,11 @@ class ArmState:
         p = data["position_mm"]
         q = data.get("quaternion_xyzw") or [0.0, 0.0, 0.0, 1.0]
         qp = data.get("qpos")
+        carriage = data.get("carriage_mm", 0.0)
         return cls(
             position_mm=(float(p[0]), float(p[1]), float(p[2])),
             quaternion_xyzw=(float(q[0]), float(q[1]), float(q[2]), float(q[3])),
-            carriage_mm=float(data.get("carriage_mm", 0.0)),
+            carriage_mm=None if carriage is None else float(carriage),
             qpos=None if qp is None else tuple(float(x) for x in qp),
         )
 
@@ -145,7 +146,7 @@ class ArmState:
         return {
             key: pos,
             "quaternion_xyzw": [round(v, 6) for v in self.quaternion_xyzw],
-            "carriage_mm": round(self.carriage_mm, 2),
+            "carriage_mm": None if self.carriage_mm is None else round(self.carriage_mm, 2),
         }
 
 

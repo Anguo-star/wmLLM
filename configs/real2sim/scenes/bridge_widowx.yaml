@@ -1,0 +1,4 @@
+# BridgeData2 · 回放单臂末端位姿与夹爪读数。
+program: robot_kinematics_v1
+robot: widowx_bridge
+fps: 5
