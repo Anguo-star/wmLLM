@@ -1,12 +1,15 @@
 # Real2Sim · 离线建模，造数与训练共用
 
-[打开项目总览和交互示例](../../reports/real2sim_overview.html)　对照真机和三种改动后的模拟结果，查看当前可用范围、复验数据和后续计划。
+[看效果与误差](../../docs/simulation.html) · [接入新任务](../../docs/simulation.html#onboarding) · [一条 RL 任务怎么用](../../docs/rl.html#rl-task)
 
-[第一批真机复验](batch_01/README.md) · [20 条轨迹和真机对照图](../../reports/real2sim_batch_01.html)
+<details>
+<summary>查建模分布与两批复验</summary>
 
-[跨场景复验](transfer/README.md) · [32 条新轨迹与两种桌高的对照](../../reports/real2sim_transfer.html)
+- [场景规划](../../reports/real2sim_scene_plan.html) · 151 个任务的真实分布与八类操作的建模顺序
+- [首批 20 条](../../reports/real2sim_batch_01.html) · [复跑方法](batch_01/README.md)
+- [扩展 32 条](../../reports/real2sim_transfer.html) · [其中 12 条带物体复验](../../reports/real2sim_stability.html) · [复跑方法](transfer/README.md)
 
-[建模顺序与采样分布](../../reports/real2sim_scene_plan.html)　查看 151 个任务的真实分布、八类操作的建模顺序、20 条真机轨迹的实拍初筛和可下载复核清单。
+</details>
 
 **先准备环境，再反复使用。** 一个工位有一套带版本的模型，同一工位上不同时间的观测可以生成多个初态。训练进程只加载任务清单。新机器只有一张图时，缺少机器人几何、尺度或接触记录的部分要先标为未知。
 
@@ -40,7 +43,7 @@ echo "$OUT/start/task.jsonl"
 
 打开[真机与仿真逐步对照](../../reports/real2sim_ep08691.html)，可离线切换顶视、右腕、校正前后、执行时钟、位置扰动和属性变体。页面里有建模过程、目录分工和原始动作。
 
-**换数据源或机械臂，先用 [sample](#切换真机数据与机械臂)。** 关节和末端回放已验证四种数据。带物体的抓放、视觉定位和判分目前只验证了 FineART Trossen 双臂的一条示范。该例[末端航点通过，夹爪和画面仍需核实](../../reports/real2sim_ep08691_audit.md)。使用辅助搬运，请勿用它给真机策略排名。
+**换数据源或机械臂，先用 [sample](#切换真机数据与机械臂)。** 关节和末端回放已验证四种数据。完整的抓放、定位与判分流程用第 8691 段演示，另有两批带物回放用于排查误差。该例[末端航点通过，夹爪和画面仍需核实](../../reports/real2sim_ep08691_audit.md)。使用辅助搬运，请勿用它给真机策略排名。
 
 ```bash
 OUT=$(mktemp -d)

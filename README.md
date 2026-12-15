@@ -1,37 +1,27 @@
 # wmLLM
 
-以同一个视觉语言模型在统一的语言输出空间中生成动作、预测动作执行后的世界状态，并基于真实反馈完成闭环操控。
+用同一个视觉语言模型观察现场、推演后果、输出动作，再根据执行反馈调整计划。
 
-## 方案与研究报告
+**[总规划](docs/index.html)**　·　[仿真设计](docs/simulation.html)　·　[RL 设计](docs/rl.html)　·　[实验迭代记录](docs/experiments.html)
 
-- [Qwen3.5-9B 实验迭代与 RoboTwin 对照](reports/experiments/qwen3_5_9b_versions.md)
+用浏览器打开 `docs/index.html`。四页共用导航，仿真回放、训练示例和实验表都能离线查看。
 
-- **[双窗口并行实操手册：方案 A（直接 RL）× 方案 B（无头仿真与反事实）](reports/parallel_ab_execution_guide.md)**：供两个独立终端窗口并行开展实验的完整行动清单、量纲/Thinking 开关必查暗礁、防冲突文件边界与统一四维PK命令。
-- **[主方案 Roadmap HTML](reports/nanoastra_fineart_semantic_world_model_roadmap.html)** · **[在线预览](https://htmlpreview.github.io/?https://github.com/Anguo-star/wmLLM/blob/main/reports/nanoastra_fineart_semantic_world_model_roadmap.html)**：一条统一顶层契约（弹性 `1..24` 步长链 + `free_cot / <sim>` 双模式思考）、三条正交技术路线（Prompt 直接 RL / 真机状态原语打标 CoT SFT / 无头刚体反事实与因果内化）、四维客观评测与 FineART 真实样本展示。
-- **[训评执一体化执行计划 Markdown](reports/eval_and_sim_execution_plan.md)**：系统职责边界、三维度可插拔后端清单与全阶段验收总表。
-- **[三轨可验证 RL 方案 HTML](reports/hybrid_verifiable_rl_design.html)** · **[在线预览](https://htmlpreview.github.io/?https://github.com/Anguo-star/wmLLM/blob/main/reports/hybrid_verifiable_rl_design.html)**：轨道 A（真机离线五档硬门控 RLVR）+ 轨道 B（物理仿真闭环）+ 轨道 C（无头双臂刚体 `outcome_only / world_and_outcome` 双模 RLVR），双可切换训练后端（`ms-swift` GRPO & `AReaL-v2`）。
-- **[真机状态打标与无头反事实数据规范 HTML](reports/semantic_state_and_counterfactual_data_design.html)** · **[在线预览](https://htmlpreview.github.io/?https://github.com/Anguo-star/wmLLM/blob/main/reports/semantic_state_and_counterfactual_data_design.html)**：路线二（真机状态原语打标）与路线三（无头刚体反事实合成）共用的 `world_state_v1` 4 维刚体几何锚点、`free_cot / sim_cot` 双风格编译与五条防泄漏红线。
-- **[阶段性技术研判 HTML](reports/fineart_state_action_gap_and_data_flywheel.html)** · **[在线预览](https://htmlpreview.github.io/?https://github.com/Anguo-star/wmLLM/blob/main/reports/fineart_state_action_gap_and_data_flywheel.html)**：FineART 上能力边界实测、决策点漂移、业界方法对照与数据飞轮分工。
-- **[历史归档：通用 WorldModel / Predictor 调研](reports/world_model_predictor_survey.html)** · [容量核验与重建说明](reports/world_model_predictor_survey.md)。
+<details>
+<summary>开发与文档维护</summary>
 
-## 仓库目录总览（单根包 `wmllm/` + 7 个外围目录）
+- [核心模块](wmllm/README.md) · [运行环境](environments/README.md) · [配置](configs/README.md) · [命令](scripts/README.md) · [数据工具](tools/data/README.md)
+- [场景实操原文](examples/real2sim/README.md) · [Qwen3.5-9B 实验总表、SwanLab 日志与 RoboTwin 对照](reports/experiments/qwen3_5_9b_versions.md)
 
-- **唯一核心 Python 包 `wmllm/`**（对标 `AReaL-v2/areal`，与 `ms-swift` / `AReaL-v2` / 隔离仿真 `PYTHONPATH` 零撞名）
-- **对外配置与启动入口保持稳定（`configs/`、`scripts/`、`environments/`）**
+实操步骤和实验记录各自只改对应的 Markdown 原文。公共样式与导航只改 `docs/index.html`。改完运行下列命令，同步并核对四页。需要 Python 3.10+、`markdown-it-py` 和 `beautifulsoup4`，与训练环境无关。
 
-| 目录 | 定位与职责 | 文档 |
-| --- | --- | --- |
-| `wmllm/` | 核心 Python 包：`api/`（契约与协议）、`dataset/`（统一 `datasets` 数据源注册表与 FineART 渲染）、`loss/`（数值损失）、`agent/`（具身主脑、显式未来预演与标准策略服务）、`env/`（安全护栏与仿真/真机环境）、`reward/`（校验与奖励）、`workflow/`（多轮闭环流）、`trainer/`（`sft.py` / `rl.py` + `backends/{swift,areal,verl}`）、`eval/`（解耦式客观评测） | [wmllm/README.md](wmllm/README.md) · [wmllm/agent/README.md](wmllm/agent/README.md) · [wmllm/env/README.md](wmllm/env/README.md) · [wmllm/trainer/README.md](wmllm/trainer/README.md) · [wmllm/reward/README.md](wmllm/reward/README.md) · [wmllm/eval/README.md](wmllm/eval/README.md) |
-| `tools/` | 离线 CLI 工具集（只单向依赖 `wmllm`）：`data/`（FineART 事件采样、真机状态/原语打标、无头双臂反事实合成、慢思考多任务编译与闭环轨迹筛选导出） | [tools/data/README.md](tools/data/README.md) |
-| `configs/` | 动作与世界状态协议（`protocols/{action,state}/`）、数据准备（`data_preparation/`）与按阶段划分的训练配方（`training/{cpt,sft,rl}/`） | [configs/README.md](configs/README.md) |
-| `scripts/` | 运维与启动脚本：`train/`（`run_sft.sh`, `run_rl.sh`）、`eval/`（`run_eval.sh`）、`run/`（`run_task.sh`, `serve_agent.sh`）、`env/`（`wm_env.sh`, `setup_*`, `check_*`）、`data/`、`reports/` | [scripts/README.md](scripts/README.md) |
-| `environments/` | 按技术栈隔离的持久化环境锁与核验记录（`swift/`, `areal/`, `geometry/`, `sim/`；零业务代码） | [environments/README.md](environments/README.md) |
-| `reports/` & `examples/` | 方案/研判/调研 HTML、执行计划、真机边缘端接入模板（`examples/real_robot/`）与单条真实数据样例 | [examples/real_robot/README.md](examples/real_robot/README.md) |
-| `tests/` | 按域命名的单元测试（`test_agent`, `test_bimanual_causal`, `test_eval_and_real_edge`, `test_sim_closed_loop`, `test_eval_*`, `test_sft_*`, `test_rl_*`, `test_env_runtime`, `test_fineart_*`） | — |
+```bash
+python3 scripts/reports/update_handbook.py
+python3 scripts/reports/update_handbook.py --check
+```
+
+`reports/` 保存历史方案和复验证据。下方命令供开发时查阅。
 
 ## 常用入口
-
-**[Real2Sim 使用说明](examples/real2sim/README.md)** · [场景 YAML](configs/real2sim/scenes/) · [切换真机数据与机械臂](examples/real2sim/README.md#切换真机数据与机械臂) · [数据源与机器人配置](configs/real2sim/profiles.json) · [真机与仿真回放](reports/real2sim_ep08691.html)
 
 ```bash
 # 1. FineART FAST 离线数据批处理（见 tools/data/README.md）
@@ -82,3 +72,5 @@ inference_row = dataset.inference_input(0)
 ```
 
 默认 `allow_null_progress=True`（保留 `progress: null` 的起步帧样本；设为 `False` 时丢弃 `null` 样本并要求输出非空子任务文本）；`position_unit="cm"` 在读取时统一换算末端/基座坐标与 `move` 标签（夹爪保持 mm，旋转保持 deg）。`render_fast_user` 同时被 `wmllm/api/protocol.py` 复用，确保 SFT、离线闭环评测与在线 RL 渲染口径一致。
+
+</details>

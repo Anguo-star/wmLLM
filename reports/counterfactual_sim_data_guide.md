@@ -1,4 +1,6 @@
-# 真机轨迹重放 + 仿真反事实构造 + 缺失物体回退：可行性评估、采样规则与标准数据格式指南
+# 反事实样本示例与缺失物体处理
+
+下文保留设计样例。实际数据格式请对照[造数工具](../tools/data/README.md)和[训练手册](../docs/rl.html#sec-sft)，建模与验收见[接入指南](../docs/simulation.html#onboarding)。
 
 > **针对问题与参考原型**：面向反事实仿真数据构建方案及初步原型 [`yuhaoyan04/Lerobot` · `episodes/36743`](https://github.com/yuhaoyan04/Lerobot/blob/main/episodes/36743/object_1_sample.md)（含 `object_1_sample.md`、`episode.json`、`examples.json`、`real_start_slow_act.md`、`docs/hierarchical-slow.md`）的完整评估与接入 `wmLLM` 训练主干的标准规范。
 
@@ -271,9 +273,8 @@ flowchart TD
 
 ---
 
-## 六、本仓库可直接参考的现成代码与样例路径
+## 六、相关实现
 
-- **动作编码协议与事件压缩参考**：`wmllm/Action_code/` 及 `configs/protocols/action/ee_delta_mm_deg_v3/fineart_trossen/system_prompt.txt`
-- **无头 MuJoCo 4 路 `640×360` 物理引擎与快照重放**：`wmllm/env/bimanual_code/engine.py`（支持 `snapshot()` / `restore()` / `execute_ee_delta_batch()` / `render_views()`）
-- **标准正负分叉 + `<think>` / `<sim>` + `RECOVER` 合成器完整源码**：`tools/data/synthesize_bimanual_causal_traces.py`
-- **反事实对比准确率 (`Pairwise Fork Contrastive Acc`) 评测器**：`wmllm/eval/state_predict_benchmark.py`
+- [动作解析与坐标转换](../wmllm/api/protocol.py) · [Trossen 动作协议](../configs/protocols/action/ee_delta_mm_deg_v3/fineart_trossen/system_prompt.txt)
+- [仿真引擎](../wmllm/env/bimanual_code/engine.py)提供 `snapshot()`、`restore()`、`execute_ee_delta_batch()` 和 `render_cameras()`。
+- [生成配对轨迹](../tools/data/synthesize_bimanual_causal_traces.py) · [评测分支对比准确率](../wmllm/eval/state_predict.py)

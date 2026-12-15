@@ -1,6 +1,6 @@
 # `wmllm/env/` · 仿真与真机环境适配层
 
-一句话定位：**`wmLLM` 的身体与环境连接层**——用统一的 `reset / step / close` 接口和外层安全护栏 `EnvGuard`，把离线真机回放、`RoboTwin 2.0` 物理仿真以及远程真机（如 Trossen / `LeRobot`）隔离开来，保证主脑与训练框架**零 ROS / 零渲染库 / 零物理引擎重依赖**。
+环境实现 [EnvBackend](../api/types.py)，训练和评测共用 `reset / step / privileged_state / close`。策略只读允许的观测，裁判单独读内部状态。仿真器和真机驱动在各自的运行环境中加载。
 
 ---
 
@@ -25,20 +25,34 @@
 
 ---
 
-## 2. 模块清单（每个文件只干一件事）
+## 2. 环境与接口
 
 | 文件 / 目录 | 一句话职责 |
 | --- | --- |
-| `registry.py` | **一键环境工厂**：通过 `create_env("mock" \| "offline_fineart" \| "bimanual_code" \| "robotwin" \| "remote")` 统一创建环境。 |
+| [`registry.py`](registry.py) | 用 `list_envs()` 查看注册名，`create_env(name)` 创建环境。注册成功后仍需准备对应依赖与资产。 |
 | `guard.py` | **安全护栏 (`EnvGuard`)**：任何环境外面套一层即可获得边界限位保护、控制器报错转自然语言反馈与人工接管标记透传。 |
 | `offline_fineart.py` | **真机离线几何引擎**：零仿真回放 FineART 48 任务真机数据，精确计算三维位移、`SO(3)` 旋转与夹爪轨迹误差。 |
 | `mock.py` | **纯 CPU 双臂状态机**：1 秒跑完完整“靠近→抓取→抬升→放入”闭环，用于快速单测与流水线干跑。 |
 | `rpc/client.py` & `rpc/server.py` | **同机进程隔离桥**：父子进程通过换行 JSON-RPC 通信，自动把仿真器 C++/Python `stdout` 杂日志重定向到 `stderr` 并带超时强杀。 |
 | `rpc/ws.py` & `rpc/msgpack_numpy.py` | **内置高速 WebSocket 线**：不装第三方 `websockets` 库也能毫秒级传输多相机图像与动作张量。 |
 | `remote.py` | **跨机远程环境桥**：让工控机或远端渲染容器用 `WebsocketEnvServer` 挂起环境，主控端用 `create_env("remote", uri=...)` 直连。 |
-| [`bimanual_code/`](bimanual_code/README.md) | **无头 Trossen 双臂刚体因果引擎**：加载真机同款 URDF 与四相机标定，支撑仅首帧/扰动帧稀疏渲染反事实数据合成与毫秒级 `R_world + R_task` 轨迹内化 RLVR。 |
+| [`bimanual_code/`](bimanual_code/README.md) | `bimanual_code` 提供程序化双臂任务。`fineart_replay` 和 `kinematic_replay` 的选择见 [Real2Sim 使用说明](../../examples/real2sim/README.md)。 |
 | `robotwin/` | **`RoboTwin 2.0` 仿真适配**：`env.py`（主控端启动器）+ `worker.py`（在隔离 RoboTwin 环境里直接调用原生 `take_action('ee'\|'qpos')`）。 |
 | `libero/` | **扩展槽位**：预留单臂公开榜单隔离环境适配。 |
+
+<details>
+<summary><b>计划接入 InSpatio · 代码改在哪里</b></summary>
+
+[训练手册第 03 节](../../docs/rl.html#inspatio-plan)说明任务和验收顺序。以下是建议改动，当前没有注册 `inspatio_mujoco`。
+
+| 顺序 | 复用位置 | 要补的部分 |
+| --- | --- | --- |
+| 1 · 原生回放 | [环境注册](registry.py) · [进程客户端](rpc/client.py) · [服务端](rpc/server.py) | 参照 [现有启动器](bimanual_code/env.py)，在独立子进程加载固定版本的上游零售任务和工位文件。先回放原生动作，核对复位和终局结果。 |
+| 2 · 接模型 | [任务和动作类型](../api/types.py) · [环境池](../trainer/backends/areal/workflow_vlm.py) · [约束检查](guard.py) | 检查任务与环境匹配。按本体选择提示、视角和动作转换，分臂填写 `joint_targets` 与 `gripper_targets`。用往返测试核对末端位姿、单位和夹爪方向。 |
+| 3 · 接判分 | [回合驱动](../workflow/driver.py) · [结果校验](../reward/verifier.py) | 在最后一次校验和计分前统一收尾，覆盖最后一轮解析失败而未调用 `step` 的情况。中途不发布成功信号。`privileged_state()` 只读缓存，不能调用会推进物理的 `grade()`。 |
+| 4 · 采样对照 | [现有工作流](../trainer/backends/areal/workflow_vlm.py) | 同组独立复位并核对初态。先验证多次读取不改变结果、不同回合无残留、训练和验证不共享同源分支，再开放参数更新。 |
+
+</details>
 
 ---
 

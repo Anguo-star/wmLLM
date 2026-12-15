@@ -1,16 +1,86 @@
 # Qwen3.5-9B 实验迭代
 
-2026-12-14 · **闭环版能更好地接续正确示范，但首轮易误判回位，放杯子仍为 0/10。** 纠错版沿用相同验证集，单独从原始 9B 开始。
+2026-12-15 · [SwanLab 项目](https://swanlab.cn/@ag666/wmLLM) · [日志与评测路径](#日志与评测路径) · [各版改动](#各版改动) · [训练日志](training_log.jsonl)
 
-## 版本记录
+## 实验总对比表
 
-| 版本 | 上一版暴露的问题 | 关键改动 | 实测表现 | 仍需解决 |
-|---|---|---|---|---|
-| 初版 Fast · 3000 步 | 需要验证数字监督能否改善动作 | 同时训练普通交叉熵和加权数字损失两版 | 放杯子均为 0/10，每 450 轮分别有 121、366 轮含无效指令 | 回放发现前 1000 步仅覆盖当时 143 类任务中的 4 类，输出偏向甜味剂任务 |
-| 分层 Fast · 1000 → 1600 步 | 训练和验证任务覆盖偏窄 | FineART 按任务分层，Honey 全局打乱，随机丢外部视角。验证按轨迹隔离，1920 条覆盖 138 类 | 验证 loss 从 0.7732 降至 0.7407，有效动作却从 326 降至 172 轮，仍为 0/10 | 1600 步有 150 轮空动作。1480 条验证标签使用夹爪增量 `grip`，评测要求绝对开度 `gripper` |
-| [Semantic](../../configs/training/sft/qwen3_5_9b_fsdp2_bf16_fineart_semantic_honey_vqa_num_loss.yaml) · 1000 → 2000 → 3000 步 | 短动作窗口和夹爪协议不适合直接执行 | 取最长 45 帧示范，按双臂运动选关键点，统一提示、厘米位移与绝对开度 | 三个断点均为 450/450 轮动作有效、0/10 成功。四视角首步误差 16.21 → 15.95 → 14.94 mm | 第 3000 步首轮典型平移 23.66 mm，后续仅 1.37 mm。另查到执行器会累积漂移 |
-| [闭环适配](../../configs/training/sft/qwen3_5_9b_fsdp2_bf16_fineart_closed_loop_honey_vqa_num_loss.yaml) · 1000 步 | 多轮动作缩小，坐标变化影响预测 | 过滤非关键微动，同步平移基座与双手，加入上一轮示范，仅监督当前回答 | 验证 loss 从 1.1024 降到 0.9920。第 2–5 轮典型平移从 Semantic 同步数的 1.36 增到 10.43 mm | 放杯子 0/10，6 局连续 45 轮写回位，112/450 轮只操作夹爪 |
-| [起手与进度纠错](../../configs/training/sft/qwen3_5_9b_fsdp2_bf16_fineart_recovery_honey_vqa_num_loss.yaml) · 数据验收 | 首轮对动词敏感，错误进度持续 | 优先选子任务起手，剔除回位目标，增加放置指令变体和历史文字纠错 | 60 万条覆盖 145 类，首个子任务起手从 6,269 增至 20,101 条。固定验证 1,920 条未改 | 尚无正式断点的成功率。错误历史仅改文字，未覆盖物理失败恢复 |
+每个正式评测断点占一行。新版本在表尾追加，已有断点补齐同一行。版本名链接训练配置，实验 ID 链接 SwanLab。“—”表示该项无可比记录，0/10 表示实际跑完 10 局且没有成功。
+
+| 版本 | 步数 | SwanLab | 验证 loss | 验证 num_loss | MMMU / ERQA / CV 2D / 3D (%) | 放杯子 | 有效动作轮数 |
+|---|---:|---|---:|---:|---|---:|---:|
+| 原始 9B | 0 | [rgqkqn5u](https://swanlab.cn/@ag666/wmLLM/runs/rgqkqn5u) | — | — | 47.33 / 46.75 / 82.19 / 92.42 | 0/10 | 390/416 |
+| nanoAstra | 发布权重 | — | — | — | — | 3/10 | 335/335 |
+| [V1 CE](../../configs/training/sft/qwen3_5_9b_fp8_fineart_honey_vqa.yaml) | 3000 | [mzaa1v1a](https://swanlab.cn/@ag666/wmLLM/runs/mzaa1v1a) | 0.5703 | — | — | 0/10 | 329/450 |
+| [V1 数字损失](../../configs/training/sft/qwen3_5_9b_fp8_fineart_honey_vqa_num_loss.yaml) | 3000 | [a8odljub](https://swanlab.cn/@ag666/wmLLM/runs/a8odljub) | 0.8925 | 0.8544 | — | 0/10 | 84/450 |
+| [V2 分层](../../configs/training/sft/qwen3_5_9b_fsdp2_bf16_fineart_honey_vqa_num_loss.yaml) | 1000 | [rgqkqn5u](https://swanlab.cn/@ag666/wmLLM/runs/rgqkqn5u) | 0.7732 | 0.8711 | 56.11 / 43.50 / 74.16 / 87.92 | 0/10 | 326/450 |
+| [V2 分层](../../configs/training/sft/qwen3_5_9b_fsdp2_bf16_fineart_honey_vqa_num_loss.yaml) | 1600 | [rgqkqn5u](https://swanlab.cn/@ag666/wmLLM/runs/rgqkqn5u) | 0.7407 | 0.8133 | 55.33 / 42.00 / 72.63 / 82.92 | 0/10 | 172/450 |
+| [V3 语义](../../configs/training/sft/qwen3_5_9b_fsdp2_bf16_fineart_semantic_honey_vqa_num_loss.yaml) | 1000 | [ottc24z2](https://swanlab.cn/@ag666/wmLLM/runs/ottc24z2) | 0.9275 | 1.1883 | 55.33 / 41.50 / 76.40 / 90.92 | 0/10 | 450/450 |
+| [V3 语义](../../configs/training/sft/qwen3_5_9b_fsdp2_bf16_fineart_semantic_honey_vqa_num_loss.yaml) | 2000 | [ottc24z2](https://swanlab.cn/@ag666/wmLLM/runs/ottc24z2) | 0.8901 | 1.1260 | 54.78 / 46.00 / 74.58 / 88.58 | 0/10 | 450/450 |
+| [V3 语义](../../configs/training/sft/qwen3_5_9b_fsdp2_bf16_fineart_semantic_honey_vqa_num_loss.yaml) | 3000 | [ottc24z2](https://swanlab.cn/@ag666/wmLLM/runs/ottc24z2) | 0.8774 | 1.1031 | 55.00 / 44.75 / 75.31 / 89.25 | 0/10 | 450/450 |
+| [V4 闭环](../../configs/training/sft/qwen3_5_9b_fsdp2_bf16_fineart_closed_loop_honey_vqa_num_loss.yaml) | 1000 | [bu6oesgu](https://swanlab.cn/@ag666/wmLLM/runs/bu6oesgu) | 0.9920 | 1.2878 | 53.89 / 43.25 / 75.89 / 88.75 | 0/10 | 450/450 |
+| [V4 闭环](../../configs/training/sft/qwen3_5_9b_fsdp2_bf16_fineart_closed_loop_honey_vqa_num_loss.yaml) | 2000 | [bu6oesgu](https://swanlab.cn/@ag666/wmLLM/runs/bu6oesgu) | 0.9559 | 1.2216 | 54.56 / 46.50 / 79.98 / 90.25 | — | — |
+| [V5 纠错](../../configs/training/sft/qwen3_5_9b_fsdp2_bf16_fineart_recovery_honey_vqa_num_loss.yaml) | 1000 | [6tzbnsvh](https://swanlab.cn/@ag666/wmLLM/runs/6tzbnsvh) | 1.0016 | 1.3015 | 55.44 / 44.50 / 78.25 / 87.75 | 0/10 | 450/450 |
+| [V5 纠错](../../configs/training/sft/qwen3_5_9b_fsdp2_bf16_fineart_recovery_honey_vqa_num_loss.yaml) | 2000 | [6tzbnsvh](https://swanlab.cn/@ag666/wmLLM/runs/6tzbnsvh) | 0.9667 | 1.2369 | 54.67 / 48.00 / 79.12 / 90.67 | 0/10 | 450/450 |
+| V6 朝前 | 100 | [aq4cgkwg](https://swanlab.cn/@ag666/wmLLM/runs/aq4cgkwg) | 1.1100 | 1.4987 | — | — | — |
+| V7 LoRA | 目标 1000 | 本地 TensorBoard | — | — | — | — | — |
+| V7 全量 | 待云侧对照 | 本地短测 | — | — | — | — | — |
+
+- **评测口径**　VQA 依次为 MMMU 900 题、ERQA 400 题、CV-Bench 2D 1,438 题、3D 1,200 题。原始 9B 取 V2 主 run 第 0 步。放杯子采用 nanoAstra 原版 paused 流程、三视角、种子 100000–100009，每局上限 45 轮。有效动作表示解析通过且有动作，执行是否成功另计。
+- **协议复核**　用 nanoAstra `5a99fb7` 的 `parse_reply` 和 `parse_steps` 重放 V1–V5 的 10 个断点、4,500 轮原始回复，有效动作数均与表中一致。V1、V2 部分回复使用旧版增量 `grip`，V3–V5 的 2,700 轮均通过解析。离线贪心诊断和闭环采样分开报告。
+- **可比范围**　损失函数、样本与验证划分随版本变化。V5、V6 和 V7 使用同一份固定验证数据，V5 有 30 条与训练轨迹重复。V4 第 2,000 步只有训练侧评测。V5 的两次闭环评测均已按权重路径核对新 run。V6 记录最近一次已完成的验证。V7 的本机连通性测试不计入正式成绩。
+
+## 日志与评测路径
+
+训练根目录为 `$WM_RUNTIME/outputs/<配置文件名去掉 .yaml>/`。以下依次是根目录下的训练子目录，以及 `logs/swanlab/` 下的目录。训练指标查 `<训练子目录>/logging.jsonl`，VQA 成绩和逐题回复查 `<训练子目录>/benchmarks/step-<步数>/{summary.json,predictions.jsonl}`。控制台日志在 `logs/console/node-*-*.log`。
+
+- **V1 CE**　`v4-20261209-151733` · `v4-20261209-151733/run-20261209_151928-mzaa1v1a`
+- **V1 数字损失**　`v1-20261209-143134` · `v1-20261209-143134/run-20261209_143333-a8odljub`
+- **V2 分层**　`v7-20261212-165956` · `run-20261212_122938-rgqkqn5u`、`run-20261212_165451-rgqkqn5u`、`run-20261212_170203-rgqkqn5u`
+- **V3 语义**　`v0-20261213-113652` · `run-20261213_113828-ottc24z2`
+- **V4 闭环**　`v0-20261214-090517` · `run-20261214_090706-bu6oesgu`
+- **V5 纠错**　`v1-20261214-170517` · `run-20261214_170735-6tzbnsvh`
+- **V6 朝前**　`v0-20261215-101255` · `run-20261215_101521-aq4cgkwg`
+- **V7 LoRA**　`v0-20261215-051001` · 本地 TensorBoard，训练和验证指标查 `logging.jsonl`，未接入 SwanLab。
+
+V2 续训沿用同一实验 ID，0–300 步记录在 `v4-20261212-122751`，400–1,600 步记录在 `v7-20261212-165956`。目录前缀是 Swift 启动序号。新增实验按 `swanlab_run_id`、目录时间和评测的 checkpoint 路径核对归属。
+
+闭环报告在 `$WM_RUNTIME/eval/runs/`。各目录的 `comparison.md` 可查数字，`review.html` 可看原图、回复和执行过程。
+
+- 基线至 V3 使用 `qwen3_5_9b_semantic_3000_20261213/`。V2 另有 `qwen3_5_9b_step1600_20261213/`。
+- V4 与 V5 使用 `qwen3_5_9b_recovery_1000_2000_20261215/` 的原版流程，权重清单为 `checkpoint.json`。标定后结果单列在 `calibrated.html`。V4 的指令对照见 `qwen3_5_9b_closed_loop_1000_20261214/`。
+- V7 的回放、模板和四卡短测保存在 `$DATA_DIR/processed/llm_wm/hy_umi/audit/`。[本地 LoRA 测速](qwen3_5_9b_fsdp2_megatron.md#v7-本地-lora-测速) 单列，避免混入正式评测。
+
+## 各版改动
+
+- **V1 · 初版 Fast**　比较普通交叉熵和加权数字损失。前 1,000 步仅见到当时 143 类中的 4 类，回复偏向甜味剂任务。两个断点各 450 轮，含无效指令的分别有 121、366 轮。
+- **V2 · 分层 Fast**　按任务分层、全局打乱 Honey、随机丢弃外部视角。隔离验证的 1,920 条覆盖 138 类。第 1,600 步有 150 轮空动作。1,480 条验证标签用夹爪增量 `grip`，评测用绝对开度 `gripper`。
+- **V3 · 语义动作**　按双臂运动切分最长 45 帧的示范，统一提示、厘米位移和绝对开度。四视角首步误差 16.21 → 15.95 → 14.94 mm。第 3,000 步首轮典型平移 23.66 mm，后续仅 1.37 mm，另发现执行器累积漂移。
+- **V4 · 闭环适配**　过滤微动，同步平移基座与双手，加入只读历史。第 2–5 轮典型平移从 V3 同一步数的 1.36 增至 10.43 mm。6 局连续 45 轮写回位，112/450 轮仅操作夹爪。
+- **V5 · 起手与进度纠错**　优先子任务起手，剔除回位目标，增加指令改写和历史纠错。反复回位从 6 局降到 0 局。杯子在右侧的 7 局，首轮右手前移次数从 1 降到 0。基座标定改善跟踪，仍未完成任务。
+- **V6 · 单臂朝前**　60 万条覆盖 145 类。保留一半旧坐标，另两组让左、右基座分别朝 +x。按关节序列剔除重复轨迹。相近起姿且朝前的右手窗口从 0 增到 8,083 条，再约束开度只剩 91 条。
+- **V7 · 混合示范**　FineART、HY-UMI、Honey 按样本取 60%、20%、20%。新增 15 万条 HY 训练示范，独立验证 1,920 条。纠正开合方向，剔除快速开合起点与重复三视图。无历史且双手朝前张开 366 条。四卡 9B 训练和验证各 3 次，尚无正式闭环结果。
+
+## V7 数据筛选对照
+
+从同一份 9B 基座出发，种子 42，长度 8,192，全局 batch 192，预热 50 步，余弦衰减到第 1,000 步。每组处理 192,000 条样本，按 200 步间隔保存并验证 1,920 条 FineART。LoRA 使用 rank 32、alpha 64 和峰值学习率 1e-4，全量使用 1e-5。对比的是两套实际配方，学习率也有不同。
+
+本地和云侧 LoRA 共用同一份 YAML。单卡 batch 2，本地四卡累积 24 次，六节点各八卡累积 2 次。默认记录 TensorBoard，云侧可传 `LOG_BACKEND=swanlab`。两端都在第 1,000 步做完整 VQA，保留 5 个断点。
+
+以下参数仅用于 V7 全量对照。六节点各八卡时，全量单卡 batch 1，梯度累积 4 次。
+
+```bash
+--MAX_STEPS=1000 --WARMUP_STEPS=50 --EVAL_INTERVAL=200 --SAVE_INTERVAL=200 --SAVE_TOTAL_LIMIT=5 \
+--BENCHMARK_ENABLED=true --BENCHMARK_INTERVAL=1000 --VAL_BEFORE_TRAIN=false
+```
+
+同一步对照有效动作、空动作、首步位移误差，再用相同初态评估接近杯子和闭环成功率。单版配对只能检查 V7 上的差异。要判断 LoRA 能否筛选后续数据，至少再做一次数据改版的配对实验，观察改动带来的收益方向是否一致。
+
+## V5 失效位置和 V6 对照
+
+- **能读懂指令，动作方向仍易错。** 固定 40 个 Place 输入，首轮回位从 33 次降到 0 次。将 10 条指令与 10 组三视角交叉，V5 两个断点分别有 90、70 次主要用手与杯子同侧，按指令净位移会让同侧手更近的只有 38、25 次。原版最近距离中位数 203、219 mm，nanoAstra 为 56 mm。
+- **训练分布。** V5 不带历史的 392,660 条中，同组合三视角 98,021 条，双手同时朝前且张开为 0 条。V6 只改变坐标表达，无法把面对面双臂改成并排。按起点相差小于 15 cm、指尖方向 x 分量大于 0.9 筛选，V6 右手有 8,083 条，再要求开度大于 0.8 就只有 91 条。
+- **验证口径。** V5 编号隔离仍有 15 个验证编号与训练关节序列完全相同，涉及 30/1,920 条。V6 从训练计划删除跨集合和训练内的重复编号共 456 个。固定验证保留一对内部重复。首轮姿态覆盖和去重同时变化，不能把差异全部归因于坐标。
+- **下一轮。** V6 从原始 9B 训练到 1,000 步先测首轮接近和成功率。V7 以同一初始模型、相同预算混入 HY-UMI，排除 Fast-RUA 内的 RoboTwin 数据。详见 `$WM_RUNTIME/eval/runs/qwen3_5_9b_recovery_1000_2000_20261215/` 下的 `comparison.md`、`review.html` 与 `analysis.md`。
 
 ## 闭环适配 · 1000 步
 
@@ -47,9 +117,11 @@
 
 **闭环适配**　修复旧版 Arrow 丢失 `loss: false` 的问题，614 条历史验证样本仅监督当前回答。本机八卡 9B 完成 3 次换权。云侧六节点普通训练步平均 8.24 秒，1000 步完成 3938 题 VQA 并恢复训练。
 
-**纠错版数据**　全量核对 1,808,422 个图像引用、训练与验证轨迹隔离。独立回放 4096 条训练与 1920 条验证窗口。Swift 实际编码训练前 1920 条和全部验证，最长分别为 4437 和 4571 tokens，历史与数字掩码通过。
+**纠错版数据**　全量核对 1,808,422 个图像引用，按轨迹编号隔离。完整序列复核见上文。独立回放 4096 条训练与 1920 条验证窗口。Swift 实际编码训练前 1920 条和全部验证，最长分别为 4437 和 4571 tokens，历史与数字掩码通过。
 
 **纠错版验收**　本机 8 张 H800 完成 9B 全参训练 9 步，批量 32。第 3、6、9 步验证、保存、换权，含训练前评测共 4 轮，每轮 5 题仅验流程。普通步取批次含分发平均 0.30 秒，占步时 6.35%。32 / 64 路含解码、模板和标签核验各约 28.9 / 30.2 条每秒，不同片段单次测量，保留 32 路。详见 `$WM_RUNTIME/eval/runs/qwen3_5_9b_recovery_20261214/comparison.md`。
+
+**V6 本地验收**　四卡 9B 去重前实训 9 步，三次保存、换权和恢复通过。去重后 60 万条记录、1,808,107 个图像引用通过检查，另跑 3 步训练和 3 轮验证。六节点只核对了启动参数。
 
 **V4 / V5 步时**　同机四卡，历史闭环版 `f639afa` 为 3.69 秒/步，纠错版为 3.73 秒/步。云端六节点第 21–95 步为 9.29 和 14.51 秒/步，单机未复现差距。
 
@@ -57,4 +129,4 @@
 
 **闭环口径**　使用 nanoAstra `place_empty_cup`、paused、三视角、种子 100000–100009，每局最多 45 轮。原始 9B 为 0/10，nanoAstra 权重为 3/10。有效动作要求解析通过且有手臂动作。典型平移取每轮最大单步单臂位移的中位数。跟踪误差取整轮执行通过且有下一帧的活动臂实际位移与指令位移之差的模长中位数。单任务结果不能代表整个 RoboTwin，现有对照也不足以判定数字损失或模型容量的独立作用。
 
-**复核**　[训练日志](training_log.jsonl) · [训练后端测速](qwen3_5_9b_fsdp2_megatron.md) · [数据构造](../../tools/data/README.md#起手与进度纠错)。`$DATA_DIR/processed/llm_wm/` 下的 `fineart_fast`、`fineart_semantic`、`fineart_closed_loop`、`fineart_recovery` 各有 `实验记录.md`。在 `$WM_RUNTIME/eval/runs/` 下查 `qwen3_5_9b_semantic_3000_20261213` 与 `qwen3_5_9b_closed_loop_1000_20261214` 的 `comparison.md` 及 `review.html`。
+**复核**　[训练日志](training_log.jsonl) · [训练后端测速](qwen3_5_9b_fsdp2_megatron.md) · [数据构造](../../tools/data/README.md)。`$DATA_DIR/processed/llm_wm/` 下的 `fineart_fast`、`fineart_semantic`、`fineart_closed_loop`、`fineart_recovery`、`fineart_arm_frame`、`hy_umi` 各有 `实验记录.md`。在 `$WM_RUNTIME/eval/runs/` 下查 `qwen3_5_9b_semantic_3000_20261213` 与 `qwen3_5_9b_closed_loop_1000_20261214` 的 `comparison.md` 及 `review.html`。

@@ -2,11 +2,11 @@
 
 **[调研 HTML](world_model_predictor_survey.html)** · **[在线预览](https://htmlpreview.github.io/?https://github.com/Anguo-star/wmLLM/blob/main/reports/world_model_predictor_survey.html)**
 
-该文档为独立维护的通用世界模型 / JEPA / Predictor 中文技术调研，包含通用世界模型设计、数据目录、训练配方与 Predictor 专项探索，与主线的 LLM 统一操控方案（[nanoastra_fineart_semantic_world_model_roadmap.html](nanoastra_fineart_semantic_world_model_roadmap.html)）分别维护。
+**保留用于查文献与历史容量。** 网页目录有 48 项，[维护清单](../tools/data/datasets.json)有 34 项。网页内嵌的 S1 配方用了 18 个来源，[仓库配方](../tools/data/predictor_plan.json)用了 8 个。网页下载包与当前工具也有差异。复现时明确选择版本，不能把两套数字放在一起比较。
 
 ## 历史核验记录（2026-11-26）
 
-新版 Predictor 方案已写入 HTML：目录收录按监督适配、采用证据和可用性判断，区分默认训练、增量、专项与评测。新增 Gen-HumanEgo、EgoMimic、HoloAssist、HD-EPIC、Open-HumanWAM-50K，并保存 10 组采用证据与选型决定。
+以下记录对应当时的容量核验与仓库配方。实际下载命令见[数据工具](../tools/data/README.md)。
 
 - 默认 S1：Gen-HumanEgo 35%、EgoDex 15%、DROID 20%、Bridge 10%、EPIC 5%、SSv2 5%、LIBERO 5%、RoboCasa 5%。按有效单视角时序窗口采样。
 - S2：真实机器人 60%、人类交互 20%、受控仿真 15%、操作语义 5%；历史分支生成后单独替换配额。
@@ -26,7 +26,9 @@
 | 无法读取官方精确清单 | **Ego4D、Ego-Exo4D**：官方清单返回 403，需已获授权的 AWS 凭据 |
 | 尚未生成 | 自建仿真没有现成文件，生成后统计 |
 
-## 重建 HTML 工具命令
+## 历史重建命令
+
+同步脚本会重写 HTML。先在副本中确认目录、内嵌文件和原页面的对应关系，再决定是否更新。用 `tests/test_predictor_plan.py` 和 `tests/test_capacity_assets.py` 核对差异。
 
 ```bash
 python -m pip install -r tools/data/requirements.txt
