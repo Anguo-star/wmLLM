@@ -64,10 +64,11 @@ def chapter(source, prefix):
 
 
 def split_block(page, start, end):
-    if page.count(start) != 1 or page.count(end) != 1:
+    if page.count(start) != 1:
         raise ValueError(f"Expected one block starting at {start}")
     before, rest = page.split(start)
-    content, after = rest.split(end)
+    # Page-specific styles can follow the shared theme.
+    content, after = rest.split(end, 1)
     return before + start, content, end + after
 
 

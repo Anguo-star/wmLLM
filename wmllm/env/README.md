@@ -41,17 +41,19 @@
 | `libero/` | **扩展槽位**：预留单臂公开榜单隔离环境适配。 |
 
 <details>
-<summary><b>计划接入 InSpatio · 代码改在哪里</b></summary>
+<summary><b>InSpatio · PiPER 双臂商品入篮</b></summary>
 
-[训练手册第 03 节](../../docs/rl.html#inspatio-plan)说明任务和验收顺序。以下是建议改动，当前没有注册 `inspatio_mujoco`。
+[图解与调用示例](../../docs/simulation.html#inspatio) · [RL 任务](../../docs/rl.html#inspatio-plan) · [复验脚本](../../examples/real2sim/check_inspatio.py)
 
-| 顺序 | 复用位置 | 要补的部分 |
-| --- | --- | --- |
-| 1 · 原生回放 | [环境注册](registry.py) · [进程客户端](rpc/client.py) · [服务端](rpc/server.py) | 参照 [现有启动器](bimanual_code/env.py)，在独立子进程加载固定版本的上游零售任务和工位文件。先回放原生动作，核对复位和终局结果。 |
-| 2 · 接模型 | [任务和动作类型](../api/types.py) · [环境池](../trainer/backends/areal/workflow_vlm.py) · [约束检查](guard.py) | 检查任务与环境匹配。按本体选择提示、视角和动作转换，分臂填写 `joint_targets` 与 `gripper_targets`。用往返测试核对末端位姿、单位和夹爪方向。 |
-| 3 · 接判分 | [回合驱动](../workflow/driver.py) · [结果校验](../reward/verifier.py) | 在最后一次校验和计分前统一收尾，覆盖最后一轮解析失败而未调用 `step` 的情况。中途不发布成功信号。`privileged_state()` 只读缓存，不能调用会推进物理的 `grade()`。 |
-| 4 · 采样对照 | [现有工作流](../trainer/backends/areal/workflow_vlm.py) | 同组独立复位并核对初态。先验证多次读取不改变结果、不同回合无残留、训练和验证不共享同源分支，再开放参数更新。 |
-
+- 在仓库根目录运行 `bash scripts/env/setup_inspatio_env.sh`。需 Git、uv、Python 3.12、OSMesa。源码、环境、任务包分别在 `$WM_RUNTIME/{simulators,envs,assets}`，第三方依赖仅在子进程加载。
+- `wmllm.env.inspatio.public_tasks()` 从[场景配置](../../configs/real2sim/scenes/inspatio/piper_retail.yaml)和公开布局表生成四个 TaskSpec。可用 `python3 -m wmllm.real2sim tasks --out /tmp/wmllm-piper/tasks.jsonl` 离线导出复用。可选 `views=("front", "left_wrist", "right_wrist")`，传空元组关闭渲染。任务目录包含可执行代码，只加载安装器准备的目录。
+- 批量出题使用 `python3 -m wmllm.real2sim prepare --out-dir /tmp/wmllm-piper/batch-01 --workers 4`。请使用新目录。先按相对位置隔离训练与验证，再用官方控制器验收。任一组缺少某件商品或一侧时不会发布清单。见[逐题验收和回放](../../docs/simulation.html#piper-batch)。
+- [抓取阶段的标注与复验](../../docs/simulation.html#piper-agent)用同一批任务和参考轨迹。模型决定闭爪和提起方式。训练集导出自然语言与带模拟记录的两种标注，验证集只保存证据。
+- 将 `train.jsonl` 和 `validation.jsonl` 分开交给调用方。跨机时把批次目录中的 `<sha256>.json` 放在同版本环境的 `$WM_RUNTIME/assets/inspatio/batches/`。保留原场景 YAML。若希望同时保留不同配置，请新建 YAML 并同步修改 `scene_ref` 中的文件名。资产和物理引擎在工作进程内复用。
+- `create_env("inspatio_mujoco")` 返回常驻子进程。用 `reset(task)` 复位，`step(action)` 推进。模型的 `ActionBatch` 使用末端增量，先解逆运动学并限速。纯等待推进一个控制步。
+- 原生 `ActionChunk.from_vectors` 每行依次为左右臂各自的关节弧度和夹爪开度（毫米）。也可用 `from_arm_targets(..., space=ActionSpace.JOINT_POS)` 按臂指定 `qpos` 和 `carriage_mm`。关节动作一行一个控制步，分块时只返回块末观测。
+- 最后一块使用 `metadata={"done": True}`，文本动作使用 `progress="done"`。手动结束可调用 `finalize()`。上游判分继续模拟一秒，批量任务成功时再复核一秒的落稳情况。返回的图像仍是执行结束时的画面。重复读取 `privileged_state()` 只返回缓存。最后调用 `close()`。
+- `upstream_success` 保留原判分。`task_success` 另要求抬升、松爪与双臂归位。物理精度与落点差异见[独立复核](../../docs/simulation.html#piper-accuracy)。
 </details>
 
 ---

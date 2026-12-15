@@ -4,6 +4,7 @@ from wmllm.api.types import EnvBackend
 
 from .bimanual_code import BimanualCodeEnvBackend
 from .guard import EnvGuard
+from .inspatio import InSpatioEnvBackend
 from .libero import LiberoEnvBackend
 from .mock import MockEnvBackend
 from .offline_fineart import OfflineFineARTEnvBackend
@@ -23,6 +24,7 @@ __all__ = [
     "BimanualCodeEnvBackend",
     "EnvBackend",
     "EnvGuard",
+    "InSpatioEnvBackend",
     "LiberoEnvBackend",
     "MockEnvBackend",
     "OfflineFineARTEnvBackend",

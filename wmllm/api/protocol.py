@@ -321,7 +321,7 @@ class FineARTEeDeltaProtocol:
         feedback: str | None = None,
     ) -> str:
         state_payload = observation.to_state_payload(position_unit=self.position_unit)
-        variable = self.dynamic_views or task.env_name == "fineart_replay"
+        variable = self.dynamic_views or task.env_name in {"fineart_replay", "inspatio_mujoco"}
         if not variable and len(observation.frames) in (0, len(CAMERAS)):
             payload: dict = {
                 "task": task.instruction,

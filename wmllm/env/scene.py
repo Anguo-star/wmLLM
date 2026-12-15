@@ -85,13 +85,36 @@ def read_scene(path: Path):
         raise ValueError(str(exc)) from exc
     if not isinstance(config, dict):
         raise TypeError("Expected a scene mapping")
+    if config.get("program") == "inspatio_mujoco":
+        fields = {"program", "scene_ref", "package", "contract_sha256", "backend_sha256",
+                  "split", "views", "task"}
+        _fields(config, fields, {"batch", "policy_sha256"})
+        if "batch" in config:
+            if "policy_sha256" not in config:
+                raise ValueError("Batch preparation requires a pinned reference policy")
+            _fields(config["batch"], {
+                "seed", "x_mm", "y_mm", "validation_every", "contact_time_ms",
+                "yaw_deg", "mass_scale", "friction_scale",
+            })
+        views = config["views"]
+        cameras = {"front", "left_wrist", "right_wrist"}
+        if not isinstance(views, list) or not set(views) <= cameras or len(views) != len(set(views)):
+            raise ValueError("Invalid camera list")
+        _fields(config["task"], {"instruction", "goal", "judge_ref"})
+        if config["split"] != "dev" or config["scene_ref"].partition("@")[0] != path.stem:
+            raise ValueError("Expected the public dev split and a scene_ref matching the YAML filename")
+        if config["task"]["goal"] != {"object": "active_product", "container": "basket"}:
+            raise ValueError("The PiPER judge only supports placing the active product in the basket")
+        if config["task"]["judge_ref"] != "retail_lift_release_park@v1":
+            raise ValueError("Unsupported PiPER judge")
+        return config
     if config.get("program") == kinematics.PROGRAM:
         _fields(config, {"program", "robot", "fps"})
         if type(config["fps"]) not in (int, float) or not math.isfinite(config["fps"]) or config["fps"] <= 0:
             raise ValueError("Expected positive fps")
         return config
     if config.get("program") != "trossen_tabletop_v1":
-        raise ValueError("Expected trossen_tabletop_v1 or robot_kinematics_v1")
+        raise ValueError("Expected trossen_tabletop_v1, robot_kinematics_v1 or inspatio_mujoco")
     _fields(config, {"program", "robot", "scene", "task"}, {"parent", "planes", "calibration_sha256"})
     _fields(config["robot"], ROBOT_FIELDS)
     _fields(config["task"], {"instruction", "goal"})

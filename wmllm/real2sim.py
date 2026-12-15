@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import subprocess
 from pathlib import Path
@@ -72,6 +73,8 @@ def main(argv: list[str] | None = None) -> int:
         "command",
         choices=(
             "sample",
+            "tasks",
+            "prepare",
             "build",
             "calibrate",
             "variant",
@@ -85,6 +88,29 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("options", nargs=argparse.REMAINDER)
     args = parser.parse_args(argv)
+    if args.command == "prepare":
+        from wmllm.env.inspatio import runtime
+
+        py = runtime() / "envs/inspatio-py312/bin/python"
+        if not py.is_file():
+            parser.error("Run bash scripts/env/setup_inspatio_env.sh first")
+        return subprocess.run(
+            [str(py), "-m", "tools.sim.prepare_inspatio", *args.options],
+            env=mujoco_environment(str(py)),
+        ).returncode
+    if args.command == "tasks":
+        from wmllm.env.inspatio import DEFAULT_SCENE, public_tasks
+
+        tasks = argparse.ArgumentParser(description="Export the public PiPER layout index as TaskSpec JSONL.")
+        tasks.add_argument("--scene", type=Path, default=DEFAULT_SCENE)
+        tasks.add_argument("--out", type=Path, required=True)
+        options = tasks.parse_args(args.options)
+        rows = public_tasks(options.scene)
+        options.out.parent.mkdir(parents=True, exist_ok=True)
+        with options.out.open("w", encoding="utf-8") as stream:
+            for task in rows:
+                print(json.dumps(task.to_dict(), ensure_ascii=False), file=stream)
+        return 0
     if args.command == "sample":
         base = Path(os.environ.get("WM_AG_DATA", _WM_ROOT.parent.parent))
         runtime = Path(os.environ.get("WM_RUNTIME", base / "wm_runtime"))

@@ -9,7 +9,7 @@ Wraps any simulator or real-robot `EnvBackend` to:
 from __future__ import annotations
 
 import math
-from typing import Any
+from typing import Any, Literal
 
 from wmllm.api.protocol import compose_arm_step
 from wmllm.api.types import (
@@ -31,7 +31,7 @@ class EnvGuard:
         backend: EnvBackend,
         *,
         position_bounds_mm: dict[str, tuple[float, float]] | None = None,
-        carriage_bounds_mm: tuple[float, float] | None = (0.0, 44.0),
+        carriage_bounds_mm: tuple[float, float] | None | Literal["auto"] = "auto",
         max_step_move_mm: float = 300.0,
         max_horizon: int = 32,
         clamp_gripper: bool = False,
@@ -40,7 +40,10 @@ class EnvGuard:
         self.backend = backend
         self.name = f"guarded:{backend.name}"
         self.position_bounds_mm = dict(position_bounds_mm) if position_bounds_mm else None
-        self.carriage_bounds_mm = carriage_bounds_mm
+        self.carriage_bounds_mm = (
+            getattr(backend, "carriage_bounds_mm", (0.0, 44.0))
+            if carriage_bounds_mm == "auto" else carriage_bounds_mm
+        )
         self.max_step_move_mm = float(max_step_move_mm)
         self.max_horizon = max(1, int(max_horizon))
         self.clamp_gripper = bool(clamp_gripper)
@@ -215,6 +218,10 @@ class EnvGuard:
 
     def privileged_state(self) -> dict[str, Any]:
         return self.backend.privileged_state()
+
+    @property
+    def finalize(self):
+        return getattr(self.backend, "finalize", None)
 
     def snapshot(self) -> Any:
         snap_fn = getattr(self.backend, "snapshot", None)

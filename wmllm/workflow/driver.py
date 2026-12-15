@@ -156,6 +156,19 @@ class AsyncEpisodeDriver:
                         "Return valid JSON matching the schema."
                     ),
                 )
+            else:
+                outcome = await asyncio.to_thread(self.backend.step, action)
+
+            # Some backends settle the scene once, even if the last reply could not be parsed.
+            finalize = getattr(self.backend, "finalize", None)
+            if turn_idx == self.budget.max_turns and callable(finalize) and not (outcome.terminated or outcome.truncated):
+                curr_priv = await asyncio.to_thread(finalize)
+                outcome = replace(
+                    outcome, truncated=True, success=curr_priv["task_success"],
+                    info={**outcome.info, "evaluated": True},
+                )
+                verify = self.verifier.evaluate(prev_priv, curr_priv, outcome)
+            elif action is None:
                 curr_priv = prev_priv
                 verify = VerifyResult(
                     progress=verify_progress_state,
@@ -164,7 +177,6 @@ class AsyncEpisodeDriver:
                     reason="parse_error",
                 )
             else:
-                outcome = await asyncio.to_thread(self.backend.step, action)
                 curr_priv = await asyncio.to_thread(self.backend.privileged_state)
                 verify = self.verifier.evaluate(prev_priv, curr_priv, outcome)
 

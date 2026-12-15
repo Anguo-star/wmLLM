@@ -1,0 +1,23 @@
+# 单工位的任务入口。模型和资产保存在 $WM_RUNTIME/assets 下，不随数据逐条加载。
+program: inspatio_mujoco
+scene_ref: piper_retail@v1
+package: inspatio/piper_public
+contract_sha256: cbafa39788501ebf6291aabd0d848b786b995a556c495b029c8ac2c2ce420970
+backend_sha256: 294537e2a1b33a849a35c1937db5c13c4cee16e18ca071bf6d2f0bcfa091aea9
+policy_sha256: ff679c955c48bf61cf553039ec59659ee0844579badad878296ca4577ecc46e3
+split: dev
+views: [front]
+task:
+  instruction: "把{side}边的商品放进篮子，松开夹爪，双臂归位。"
+  goal: {object: active_product, container: basket}
+  judge_ref: retail_lift_release_park@v1
+# 相对左右抓取区中心，x 正值向外。每个格点覆盖全部商品和两侧。
+batch:
+  seed: 42
+  contact_time_ms: 2.5  # 刚体接触的仿真假设，仅用于新布局
+  x_mm: [-20, 0, 20]
+  y_mm: [-15, 15]
+  validation_every: 3
+  yaw_deg: [-30, 30]
+  mass_scale: [0.9, 1.1]
+  friction_scale: [0.9, 1.1]

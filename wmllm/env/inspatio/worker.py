@@ -1,0 +1,327 @@
+"""Resident worker for the public InSpatio PiPER pick-bin task."""
+
+from __future__ import annotations
+
+import base64
+import io
+import math
+from dataclasses import replace
+
+import numpy as np
+from PIL import Image
+from r2s2r.code_policy.evaluate import load_backend
+from r2s2r.policies.code_policy.classical import MuJoCoArmKinematics
+from r2s2r.policies.code_policy.interfaces import Action
+from scipy.spatial.transform import Rotation
+
+from wmllm.api.protocol import compose_arm_step
+from wmllm.api.types import (
+    ActionBatch,
+    ActionChunk,
+    ActionSpace,
+    ArmState,
+    CameraFrame,
+    Observation,
+    StepOutcome,
+)
+from wmllm.env.rpc import StdioJsonRpcServer
+
+from . import NAME, SCENES, case_tasks, scene_config
+from .layouts import batch_path
+from .physics import package, reset_case, settled, stable, task_success
+
+
+def _frame(obs, role):
+    rgb = obs.get_camera(role).rgb
+    buffer = io.BytesIO()
+    Image.fromarray(rgb).save(buffer, format="PNG", compress_level=1)
+    return CameraFrame(
+        camera=role,
+        image_base64=base64.b64encode(buffer.getvalue()).decode("ascii"),
+        mime_type="image/png",
+        width=rgb.shape[1],
+        height=rgb.shape[0],
+        timestamp_s=obs.sim_time_s,
+    )
+
+
+class PiperWorker:
+    name = NAME
+
+    def __init__(self):
+        self.env = self.scene_ref = self.obs = self.result = None
+
+    def _load(self, ref, batch):
+        # A task can name a registered scene, never a path to executable third-party code.
+        name = ref.partition("@")[0]
+        if not name.isidentifier():
+            raise ValueError("Invalid scene_ref")
+        scene = SCENES / f"{name}.yaml"
+        cfg = scene_config(scene)
+        if cfg["scene_ref"] != ref:
+            raise ValueError("Scene version mismatch")
+        path = batch_path(batch) if batch is not None else None
+        root, contract, manifest = package(cfg, path, batch)
+        self.close()
+        self.env = load_backend(root, contract)
+        cases = manifest["cases"]
+        self.cases = {c["seed"]: c for c in cases}
+        self.tasks = {t.seed: t for t in case_tasks(cfg, cases, batch=batch)}
+        self.regimes = {k: set(v) for k, v in self.env.list_regimes("dev").items()}
+        self.roles = {c["role"] for c in contract["sensors"]["cameras"]}
+        self.max_steps = contract["evaluation"]["max_episode_steps"]
+        robot = self.env.task_info()["robot"]
+        self.sides = robot["sides"]
+        self.dof = robot["dof_per_arm"]
+        self.hz = contract["policy_io"]["control_hz"]
+        self.max_delta = robot["max_joint_vel_rad_s"] / self.hz
+        self.opening = 1000 * robot["gripper"]["max_opening_m"]
+        # The public PiPER actuator ramps at 45 mm/s. Omitting the target on the
+        # next tick stops that ramp at the current opening (backend.py).
+        self.grip_delta = 45.0 / self.hz
+        self.startup = np.radians(robot["startup_q_deg"])
+        self.kin = {
+            side: MuJoCoArmKinematics(
+                robot["kinematics_model_abspath"],
+                joint_names=[f"{side}_joint{i + 1}" for i in range(self.dof)],
+                ee_site=f"{side}_pinch",
+            )
+            for side in self.sides
+        }
+        self.scene_ref = (ref, batch)
+
+    def reset(self, task):
+        self.obs = self.result = None
+        opts = dict(task.init_kwargs)
+        ref = opts.get("scene_ref")
+        if task.env_name != NAME or not isinstance(ref, str):
+            raise ValueError("Expected an InSpatio task with a scene_ref")
+        batch = opts.get("batch")
+        if (ref, batch) != self.scene_ref:
+            self._load(ref, batch)
+        expected = self.tasks.get(task.seed)
+        views = opts.pop("views", ["front"])
+        if not expected or task.seed not in self.regimes.get(opts.get("regime"), []):
+            raise ValueError("Unknown InSpatio environment, regime or seed")
+        if (task.instruction, task.task_id, task.layout_index) != (
+            expected.instruction,
+            expected.task_id,
+            expected.layout_index,
+        ):
+            raise ValueError("Layout and instruction must match the registered task")
+        if opts != {k: v for k, v in expected.init_kwargs.items() if k != "views"}:
+            raise ValueError("Incorrect scene, split, goal or judge for this layout")
+        if not isinstance(views, list) or len(set(views)) != len(views) or not set(views) <= self.roles:
+            raise ValueError(f"Expected unique camera roles from {sorted(self.roles)}")
+        self.views = views
+        self.command = dict.fromkeys(self.sides, self.startup)
+        self.obs = (
+            reset_case(self.env, self.cases[task.seed])
+            if batch
+            else self.env.reset(opts["regime"], task.seed)
+        )
+        return self._observe()
+
+    def _arm(self, side):
+        q = self.obs.q_pos[side]
+        pos, rot = self.kin[side].fk(q)
+        return ArmState(
+            tuple(1000 * pos),
+            tuple(Rotation.from_matrix(rot).as_quat()),
+            1000 * self.obs.gripper_pos[side],
+            tuple(q),
+        )
+
+    def _observe(self):
+        obs = self.obs
+        return Observation(
+            step_index=obs.step,
+            timestamp_s=obs.sim_time_s,
+            frames=tuple(_frame(obs, name) for name in self.views),
+            arms={side: self._arm(side) for side in self.sides},
+            control={
+                "robot": "PiPER",
+                "control_hz": self.hz,
+                "opening_mm": [0, self.opening],
+                "commands": "Signed deltas, e.g. move z +1 or grip -5. Positive grip opens.",
+                "finish": "Set progress to done after release and returning both arms to rest.",
+            },
+            extra={"qvel": {s: v.tolist() for s, v in obs.q_vel.items()}},
+        )
+
+    def _joint_action(self, row):
+        if set(row) != set(self.sides):
+            raise ValueError("Expected one joint target per arm")
+        joints, grips = {}, {}
+        for side, target in row.items():
+            q = np.asarray(target["qpos"], dtype=float)
+            opening = float(target["carriage_mm"])
+            kin = self.kin[side]
+            if q.shape != (self.dof,) or not np.all(np.isfinite(q)):
+                raise ValueError(f"Expected {self.dof} finite joint angles for {side}")
+            if np.any(q < kin.q_min - 1e-3) or np.any(q > kin.q_max + 1e-3):
+                raise ValueError(f"Joint limit exceeded for {side}")
+            if not 0 <= opening <= self.opening:
+                raise ValueError(f"Invalid opening for {side}: {opening} mm")
+            joints[side] = q
+            grips[side] = opening / 1000
+        return Action(joint_targets=joints, gripper_targets=grips)
+
+    def _joints(self, chunk):
+        if (
+            chunk.space != ActionSpace.JOINT_POS
+            or not chunk.horizon
+            or (chunk.arm_targets and chunk.vectors)
+        ):
+            raise ValueError("Use JOINT_POS or an ee_delta batch")
+        rows = list(chunk.arm_targets)
+        width = self.dof + 1
+        for v in chunk.vectors:
+            if len(v) != width * len(self.sides):
+                raise ValueError("Expected [joint radians..., opening mm] per arm")
+            rows.append(
+                {
+                    side: {
+                        "qpos": v[i * width : (i + 1) * width - 1],
+                        "carriage_mm": v[(i + 1) * width - 1],
+                    }
+                    for i, side in enumerate(self.sides)
+                }
+            )
+        return [self._joint_action(row) for row in rows]
+
+    def _plan(self, batch):
+        # Preflight every waypoint before moving either arm. Use measured pose for
+        # the first delta, but limit slew relative to the previous servo command.
+        states = {s: self._arm(s) for s in self.sides}
+        previous = self.command
+        actions = []
+        for waypoint in batch.steps:
+            if set(waypoint) != set(self.sides):
+                raise ValueError("Missing or unknown arm")
+            target = dict(previous)
+            grips = {}
+            ticks = 1
+            for side, commands in waypoint.items():
+                arm = states[side]
+                if any(c.kind == "grip" for c in commands):
+                    opening = arm.carriage_mm + sum(c.value for c in commands if c.kind == "grip")
+                    if not 0 <= opening <= self.opening:
+                        raise ValueError(f"Opening outside [0, {self.opening}] mm")
+                    grips[side] = opening / 1000
+                    ticks = max(ticks, math.ceil(abs(opening - arm.carriage_mm) / self.grip_delta))
+                pose = compose_arm_step(arm, commands)
+                if any(c.kind in ("move", "rotate") for c in commands):
+                    result = self.kin[side].solve_ik(
+                        np.asarray(pose.position_mm) / 1000,
+                        Rotation.from_quat(pose.quaternion_xyzw).as_matrix(),
+                        q_init=previous[side],
+                        pos_tol=0.00025,
+                        rot_tol=0.003,
+                        nullspace_weight=0,
+                        stagnation_tol=1e-7,
+                        damping=0.01,
+                        max_iters=160,
+                    )
+                    if not result.success:
+                        raise ValueError(
+                            f"No IK solution for {side} within tolerance. Try a different waypoint."
+                        )
+                    target[side] = result.q
+                states[side] = pose
+            distance = max(np.max(np.abs(target[s] - previous[s])) for s in self.sides)
+            ticks = max(ticks, math.ceil(distance / self.max_delta))
+            for tick in range(1, ticks + 1):
+                q = {s: previous[s] + (target[s] - previous[s]) * (tick / ticks) for s in self.sides}
+                actions.append(Action(joint_targets=q, gripper_targets=grips))
+            previous = target
+        return actions
+
+    def _settled(self, previous):
+        # The finger encoders can transiently exceed the command range during arm motion.
+        # Keep the actual measurement, never clamp it to a fabricated successful grasp.
+        return all(
+            np.max(np.abs(self.obs.q_vel[s])) < 0.01
+            and abs(self.obs.gripper_pos[s] - previous.gripper_pos[s]) < 0.00005
+            for s in self.sides
+        )
+
+    def step(self, action: ActionBatch | ActionChunk):
+        if self.obs is None or self.result is not None:
+            raise RuntimeError("Reset before stepping a new episode")
+        chunk = action if isinstance(action, ActionChunk) else ActionChunk.from_batch(action)
+        actions = self._plan(chunk.batch) if chunk.batch else self._joints(chunk)
+        if not actions:
+            raise ValueError("Empty action")
+        finish = chunk.metadata.get("done") is True or chunk.progress == "done"
+        actions[-1] = replace(actions[-1], done=finish, hold=chunk.metadata.get("hold") is True)
+        for count, cmd in enumerate(actions, 1):
+            self.obs, done = self.env.step(cmd)
+            self.command = cmd.joint_targets
+            expired = self.obs.step >= self.max_steps and not done
+            if done or expired:
+                break
+        # Only the language controller owns the duration of a waypoint. Preserve
+        # native trajectories and explicit waits tick for tick.
+        if (
+            chunk.batch
+            and not (done or expired)
+            and any(c.kind != "wait" for cmds in chunk.batch.steps[-1].values() for c in cmds)
+        ):
+            stable = 0
+            for _ in range(min(round(0.4 * self.hz), self.max_steps - self.obs.step)):
+                previous = self.obs
+                self.obs, _ = self.env.step(cmd)
+                count += 1
+                stable = stable + 1 if self._settled(previous) else 0
+                if stable == 2:
+                    break
+            expired = self.obs.step >= self.max_steps
+        # Materialize lazy images before grade() advances physics for the settle window.
+        obs = self._observe()
+        if done or expired:
+            self.rpc_finalize()
+        return StepOutcome(
+            observation=obs,
+            executed_steps=count,
+            terminated=done,
+            truncated=expired,
+            success=self.result["task_success"] if self.result else None,
+            info={"control_steps": self.obs.step, "evaluated": self.result is not None},
+        )
+
+    def rpc_finalize(self):
+        if self.obs is None:
+            raise RuntimeError("No active episode")
+        if self.result is None:
+            grade = self.env.grade()
+            # Native success checks containment and safety. Our instruction also
+            # calls for a lift, opening both grippers and returning to rest.
+            complete = task_success(grade)
+            reason = grade.failure_reason
+            if complete and self.scene_ref[1] and not stable(*settled(self.env._bundle)):
+                complete, reason = False, "unstable_or_outside_basket"
+            self.result = {
+                "evaluated": True,
+                "task_success": complete,
+                "upstream_success": grade.success,
+                "safety_passed": grade.safety_passed,
+                "violations": grade.safety_violations,
+                "subgoals": grade.subgoals_completed,
+                "failure_reason": reason,
+                "steps": self.obs.step,
+                "metrics": grade.metrics,
+            }
+        return self.result
+
+    def privileged_state(self):
+        return self.result or {"evaluated": False}
+
+    def close(self):
+        if self.env is not None:
+            self.env.close()
+            self.env = self.scene_ref = None
+
+
+if __name__ == "__main__":
+    StdioJsonRpcServer(PiperWorker).serve_forever()

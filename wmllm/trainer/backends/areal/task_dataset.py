@@ -11,6 +11,10 @@ from wmllm.api.types import TaskSpec
 
 def default_smoke_tasks(env_name: str = "mock") -> list[dict[str, Any]]:
     """Minimal built-in task list so smoke runs work without external manifests."""
+    if env_name == "inspatio_mujoco":
+        from wmllm.env.inspatio import public_tasks
+
+        return [task.to_dict() for task in public_tasks()]
     if env_name == "bimanual_code":
         return [
             TaskSpec(

@@ -263,7 +263,7 @@ a:hover{color:white}.reference pre{white-space:pre-wrap;overflow-wrap:anywhere}
   <a href="experiments.html">实验记录</a>
 </nav></div></header>
 <main>
-<div class="toolbar-nav"><a href="#sec-arch">思路</a><a href="#sec-sft">数据准备</a><a href="#sec-rua">RUA 交互</a><a href="#sec-rlvr">RL 与判分</a><a href="#inspatio-plan">InSpatio 计划</a><a href="#sec-configs">训练命令</a><a href="#sec-verify">CPU 自查</a></div>
+<div class="toolbar-nav"><a href="#sec-arch">思路</a><a href="#sec-sft">数据准备</a><a href="#sec-rua">RUA 交互</a><a href="#sec-rlvr">RL 与判分</a><a href="#inspatio-plan">InSpatio 接入</a><a href="#sec-configs">训练命令</a><a href="#sec-verify">CPU 自查</a></div>
   <section class="hero" id="sec-arch">
     <div class="intro">
       <div>
@@ -546,7 +546,7 @@ compare(pred, obs)     比较预测和实测，决定继续、重估或停止</p
   </section>
 
   <section class="block" id="sec-rlvr">
-    <div class="section-title"><span class="num b">03</span><h2>一条 RL 任务，怎么反复试？</h2><span class="pill gold">InSpatio · 待接入</span></div>
+    <div class="section-title"><span class="num b">03</span><h2>一条 RL 任务，怎么反复试？</h2><span class="pill c">InSpatio · 已接入</span></div>
     <p class="lead">一个场景能出很多道题。每道题固定<b>场景版本、初态、任务目标和判分规则</b>。模型看到初始观测和指令，自己选动作。每试一次，就得到一条带结果的轨迹，无需预写标准推演。</p>
     <div class="panel trial" id="trial" data-score="1">
       <svg viewBox="0 0 336 131" aria-hidden="true">
@@ -576,36 +576,36 @@ compare(pred, obs)     比较预测和实测，决定继续、重估或停止</p
         <li class="c"><b>留档 · 一试一条轨迹</b>记录观测、动作、结束原因和奖励。成功与失败都留。系统故障单列，不能把仿真器报错当成策略抓空。</li>
       </ol>
       <p>模型只看指令和允许的观测，例如当前可用的相机画面与关节读数。物体真值、裁判规则和未来帧留在环境侧。A、B 都能在执行后再看一眼，按反馈改动作。</p>
-      <p><b>拟接入的任务示例</b>　沿用 <code>TaskSpec</code>，新增约定放进 <code>init_kwargs</code>。下列名称是设计示例，暂不能启动。</p>
+      <p><b>第一条公开任务</b>　由 <code>public_tasks()[0]</code> 生成。观察视角可以换，种子、指令、目标和判分规则要与布局对应。</p>
       <pre id="rl-task-spec">{
-  "task_id": "retail-left-01",
+  "task_id": "obj_000022-left",
   "env_name": "inspatio_mujoco",
-  "instruction": "把左边的商品放进篮子",
-  "seed": 1,
+  "instruction": "把左边的商品放进篮子，松开夹爪，双臂归位。",
+  "seed": 1, "layout_index": 0,
   "init_kwargs": {
-    "scene_ref": "piper_retail@v1",
+    "scene_ref": "piper_retail@v1", "views": ["front"],
     "split": "dev", "regime": "public_left",
     "goal": {"object": "active_product", "container": "basket"},
-    "judge_ref": "retail_clean_placement@v1"
+    "judge_ref": "retail_lift_release_park@v1"
   }
 }</pre>
       <p>场景版本锁定机器人、资产清单和控制参数，布局表把种子映射到具体商品。目标、指令或裁判版本对不上就拒绝加载。任意真机照片还需要单独估计初态并验证复位。</p>
     </details>
-    <details id="inspatio-plan"><summary>InSpatio 接在哪一步？哪些能复用，哪些要补？</summary>
-      <p>第一步计划把 PiPER 的 MuJoCo 零售示例接成可选环境，和已有的 <code>fineart_replay</code> 并列。仿真器放在独立常驻进程里，训练器沿用 AReaL。两边通过现有 RPC 通信。</p>
+    <details id="inspatio-plan"><summary>PiPER 环境已接入，离 RL 训练还有多远？</summary>
+      <p><a href="simulation.html#inspatio">看四次实测、安装和调用 ↗</a>　上方是判分示意。<a href="simulation.html#piper-batch">新生成的 24 题</a>中，23 题通过验收并由 wmLLM 重放成功。<a href="simulation.html#piper-agent">模型抓稳与滑落对照 ↗</a>　在 8 个验证起点，物理步长为 1 毫秒时首次抓稳 4 个，反馈后抓稳 5 个。步长减半后两次都是 5 个。全程自主入篮还没测。</p>
       <div class="tablebox"><table aria-label="InSpatio 与 wmLLM 的接口分工">
-        <thead><tr><th>环节</th><th>直接复用</th><th>wmLLM 要补</th></tr></thead>
+        <thead><tr><th>环节</th><th>InSpatio 提供</th><th>wmLLM 负责</th></tr></thead>
         <tbody>
-          <tr><td>准备场景</td><td>InSpatio 工位、物体包与公开布局生成脚本。</td><td>离线锁定代码与资产版本，生成布局索引和任务清单。缓存编译结果，训练读数据时不重建场景。</td></tr>
-          <tr><td>复位</td><td>现有环境池和上游 <code>list_regimes</code>、<code>reset</code>。</td><td>注册 <code>inspatio_mujoco</code>，校验清单和后端匹配。用布局与种子复位，返回 <code>Observation</code>。按需渲染可用视角。</td></tr>
-          <tr><td>执行</td><td>上游 <code>step(Action)</code>、双臂关节目标和夹爪控制。</td><td>按机器人配置处理坐标系、逆运动学、开度、限位与节拍。支持不同关节数，不能把另一台机器的 14 个数原样抄过来。</td></tr>
-          <tr><td>判分</td><td>上游 <code>grade()</code> 和本地 <code>StepOutcome</code>、校验器与奖励计算。</td><td><code>done</code> 只表示停止。主动结束或预算用尽时，先结算一次并缓存终态和结果，再算奖励。区分正常结束、截断和执行错误。</td></tr>
+          <tr><td>出题</td><td>双臂工位、物体、布局与任务配置。</td><td><code>prepare</code> 离线验收，AReaL 读取 15 条训练任务和 8 条验证任务。未指定清单时仍用四题检查接口。</td></tr>
+          <tr><td>复位</td><td>按布局与种子恢复现场。</td><td>检查任务绑定。默认只看前方，可选两只腕部相机，也可无图回放。</td></tr>
+          <tr><td>行动</td><td>每秒 50 个控制步，按臂给关节角和夹爪开度。</td><td>支持关节动作块和模型输出的末端增量。先解逆运动学，再按限速执行。</td></tr>
+          <tr><td>判分</td><td>静置后检查商品是否入篮、是否违规。</td><td>再要求抬升、松爪和双臂归位。新批次还检查碰撞网格是否在篮内，额外静置一秒排除未放稳。主动结束或用完预算只结算一次，最后一轮解析失败也结算。</td></tr>
         </tbody>
       </table></div>
-      <p><b>第一批只做对照。</b> 选两件商品，各放左、右，共四种布局。用同一串指令对照原生执行与适配器，核对初态、动作、终态和违规记录。还要测空等、滑落、超时、重复读分和跨回合残留。先只采样、核对轨迹，再做小规模 RL。</p>
-      <p><b>造数据可以并行。</b> 已有轨迹先离线转换。需要新示范时，再用 Isaac Lab 采集并单独保留失败分支。物体资产不能直接当成动作示范，模拟结果也要保留来源。</p>
-      <p><b>转到真机要另验。</b> 先用仿真练，再比较真机微调前后与仅用真机示范的基线。用独立真机记录检查抓取、释放、滑落与最终去向。精度未通过时，只报告仿真成绩。</p>
-      <div class="links"><a href="../wmllm/env/README.md">wmLLM 接口与改动位置 ↗</a><a href="https://github.com/inspatio/InSpatio-R2S2R/tree/main/examples/02_piper_workcell/code_policy_piper_retail">PiPER 示例 ↗</a><a href="https://github.com/inspatio/InSpatio-R2S2R/blob/main/src/r2s2r/policies/code_policy/interfaces.py#L156">交互接口 ↗</a><a href="https://github.com/inspatio/InSpatio-R2S2R/blob/main/examples/02_piper_workcell/code_policy_piper_retail/backend.py#L946">终局裁判 ↗</a><a href="https://github.com/inspatio/InSpatio-R2S2R/tree/main/src/r2s2r/collect/pipeline">专家采集 ↗</a></div>
+      <p><b>两条链路要分清。</b> <a href="https://arxiv.org/abs/2612.21930">上游报告</a>的 4,400 条成功示范来自 Isaac Sim 的特权专家。这里接入的是 PiPER 的 MuJoCo 交互环境。wmLLM 让通用视觉语言模型输出语言动作原语，再由控制器执行。CoT 与 RL 是我们的训练设计。</p>
+      <p><a href="simulation.html#piper-yaml">同一 YAML 生成任务清单 ↗</a>　<a href="simulation.html#piper-accuracy">为什么入篮不代表落点准确 ↗</a></p>
+      <p><b>下一步测完整任务。</b> 抓取阶段已生成 15 组成对标注。接下来从初始画面开始多轮采样，检查提前停止、放手后滑落和错误奖励，再决定是否启动 RL。训练与验证的起点已经分开。两组都用过相同的商品和工位，评估跨商品、跨工位泛化需要另外留出测试集。</p>
+      <div class="links"><a href="../wmllm/env/README.md">wmLLM 接口说明 ↗</a><a href="https://github.com/inspatio/InSpatio-R2S2R/tree/main/examples/02_piper_workcell/code_policy_piper_retail">PiPER 示例 ↗</a><a href="https://github.com/inspatio/InSpatio-R2S2R/blob/main/src/r2s2r/policies/code_policy/interfaces.py#L156">交互接口 ↗</a><a href="https://github.com/inspatio/InSpatio-R2S2R/blob/main/examples/02_piper_workcell/code_policy_piper_retail/backend.py#L946">终局裁判 ↗</a><a href="https://github.com/inspatio/InSpatio-R2S2R/tree/main/src/r2s2r/collect/pipeline">专家采集 ↗</a></div>
     </details>
     <h3 style="margin:24px 0 8px">怎样分开测，再一起练？</h3>
     <p class="lead">A 和 B 都在同一批任务上测三次。先让模型一次答完，再允许它执行一段后看新图，最后加上仿真试算。这样就能看出哪一步带来了提升。</p>
@@ -654,7 +654,7 @@ compare(pred, obs)     比较预测和实测，决定继续、重估或停止</p
 
   <section class="block" id="sec-configs">
     <div class="section-title"><span class="num">04</span><h2>选择一个实验，查看启动命令</h2></div>
-    <p class="lead">在仓库根目录先预检，再启动训练。页面只生成命令。这里选择的是训练框架，<a href="#inspatio-plan">拟接入的 InSpatio 环境</a>尚未包含在这些命令里。</p>
+    <p class="lead">在仓库根目录先预检，再启动训练。页面只生成命令。这里选择的是训练框架，<a href="#inspatio-plan">已接入的 InSpatio 环境</a>尚未包含在这些命令里。</p>
     <div class="opts">
       <label>实验<select id="job"><option value="free">A · Free-CoT 监督微调</option><option value="sim">B · Sim-CoT 监督微调</option><option value="a0">A0 · 原始 9B 直接 RL</option><option value="a1">A1 · 从 Free 权重做 RL</option><option value="b2">B2 · 从 Sim 权重做 RL</option></select></label>
       <label>训练框架<select id="backend"><option value="swift">ms-swift</option><option value="areal">AReaL-v2</option></select></label>

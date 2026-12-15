@@ -322,8 +322,14 @@ class SimProbe:
     pred_arms_cm: dict[str, tuple[float, float, float]] = field(default_factory=dict)
     verdict: str = "commit"
     from_step: int | None = None
+    # Two grasps can share a spatial target while differing in closure or wrist orientation.
+    steps_mm: list[dict[str, list[str]]] | None = None
 
     def __post_init__(self) -> None:
+        if self.steps_mm is not None:
+            FineARTEeDeltaProtocol(position_unit="mm").parse_response(
+                json.dumps({"progress": "probe", "steps": self.steps_mm})
+            )
         if self.pred_outcome not in OUTCOME_CATEGORIES:
             raise ParseError(
                 f"Unsupported <sim> pred.outcome {self.pred_outcome!r}; expected one of {sorted(OUTCOME_CATEGORIES)}"
@@ -347,6 +353,8 @@ class SimProbe:
             "pred": pred,
             "verdict": self.verdict,
         }
+        if self.steps_mm is not None:
+            out["steps_mm"] = self.steps_mm
         if self.from_step is not None:
             out["from_step"] = self.from_step
         return out
@@ -413,6 +421,7 @@ class SimProbe:
             pred_arms_cm=arms_cm,
             verdict=verdict,
             from_step=parsed_f_step,
+            steps_mm=data.get("steps_mm"),
         )
 
 
