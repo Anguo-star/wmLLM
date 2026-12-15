@@ -46,10 +46,10 @@ button,select{font-size:14px;padding:7px 9px}h2 span{margin-right:7px}.split .ca
 <main>
 <div class="hero"><div class="kicker">FINEART　/　双臂抓放　·　同一批 12 条带物记录</div>
 <h1>轮廓更准了，动作成败仍会变</h1>
-<p class="lead">可以排查抓空、碰桌和入箱失败。<b class="gold">暂不把仿真成败用作训练奖励。</b> 4 条与已有记录冲突，另 8 条缺少三维位置和结果实测。</p></div>
+<p class="lead">可以排查抓空、碰桌和入箱失败。<b class="gold">仿真成败不能直接当作真机结果。</b> 4 条与已有记录冲突，另 8 条缺少三维位置和结果实测。</p></div>
 <div class="grid three">
 <div class="card stripe"><strong class="num green">4.51 → 3.60</strong><div>轮廓偏差 · 像素<br><small>同一批 24 张留出腕图</small></div></div>
-<div class="card stripe"><strong class="num blue">6 → 6</strong><div>三档都入箱 · 条<br><small>每 6、3、1 帧发一次动作</small></div></div>
+<div class="card stripe"><strong class="num blue">6 → 7</strong><div>三档都入箱 · 条<br><small>每 6、3、1 帧发一次动作</small></div></div>
 <div class="card stripe"><strong class="num gold">0 / 12</strong><div>通过真机核验 · 条<br><small>缺测与冲突均不能通过</small></div></div>
 </div>
 <section id="geometry"><h2><span>01</span>看模型改了哪里</h2>
@@ -60,28 +60,34 @@ button,select{font-size:14px;padding:7px 9px}h2 span{margin-right:7px}.split .ca
 <div class="caption" aria-live="polite"><strong>20086　长条由 2∶1 改为 3∶1，夹爪跟踪也有改善</strong><p>留出帧 2256。宽度估计从 29.1 降至 23.0 毫米。每 6 帧发一次动作时，操作手滑块位置误差 P95 从 6.28 降至 2.72 毫米。三档都能入箱。</p></div>
 </div>
 <p class="small mt">每条用前 3 帧拟合，后 2 帧核对。对每张图比较实拍与投影在 24 个方向的轮廓位置，取绝对差均值。4 条改善，8 条不变。方案设计已看过本批失败案例，尚未验证新工位。</p>
+<div class="card case mt">
+<h3>8213　蓝块一样，判分用的箱子选错了</h3>
+<figure class="mt"><img style="width:100%;height:auto;display:block;border-radius:8px" src="assets/real2sim/placement.jpg" alt="左侧黑箱标绿，原先错选的右下箱标红。腕图显示蓝块从夹持到脱离。">
+<figcaption class="labels" style="grid-template-columns:3fr 2fr 2fr 2fr"><span>抓前 · 1100</span><span>搬运 · 1467</span><span>松手 · 1506</span><span>后续 · 1512</span></figcaption></figure>
+<p class="mt">抓前俯视图中，<b class="green">绿框</b>标出左侧黑箱，<b class="rose">红框</b>是原先错选的箱子。修正目标箱后，初始观测、蓝块拟合和动作序列都不变，仿真从三档全失败变为三档全成功。</p>
+<p>右侧腕图只用于事后核对。能看到蓝块松开后与另一块蓝色积木分开。短片不足以量出三维误差，也不能证明夹持时没有微小滑移。仿真仍简化了箱子朝向和箱内已有物品。</p></div>
 </section>
 <section id="stress"><h2><span>02</span>只挪动场景，动作结论会变吗</h2>
 <p>每条在抓取和松手时各试 3 种改动。每组都从同一状态分别跑原动作与改动动作，记录两边能否入箱。12 条共 72 组。</p>
-<div class="grid"><div class="card"><div class="spread"><h3>±2 mm</h3><span class="tag">5 组可复查</span></div>
+<div class="grid"><div class="card"><div class="spread"><h3>±2 mm</h3><span class="tag">6 组可复查</span></div>
 <div class="bar" aria-hidden="true"><i style="flex:29"></i><i style="flex:11"></i><i style="flex:32"></i></div>
 <div class="legend"><span class="blue">29 一致</span><span class="rose">11 改变</span><span class="muted">32 缺对照</span></div></div>
 <div class="card"><div class="spread"><h3>±10 mm</h3><span class="tag">0 组可复查</span></div>
-<div class="bar" aria-hidden="true"><i style="flex:4"></i><i style="flex:36"></i><i style="flex:32"></i></div>
-<div class="legend"><span class="blue">4 一致</span><span class="rose">36 改变</span><span class="muted">32 缺对照</span></div></div></div>
+<div class="bar" aria-hidden="true"><i style="flex:4"></i><i style="flex:42"></i><i style="flex:26"></i></div>
+<div class="legend"><span class="blue">4 一致</span><span class="rose">42 改变</span><span class="muted">26 缺对照</span></div></div></div>
 <p>每组检查 7 种条件。保留原场景，再单独改变箱子 X、箱子 Y 或桌高，每项一正一负。桌高改变时同步调整物体位置和未知尺寸。两档只代表这些测试点。</p>
-<div class="note">2 毫米下有 5 组一直是原动作成功、改动后失败，且通过额外对照。到了 10 毫米，8487 的 3 组连原动作都可能失败。19926 和 20086 各有 1 组，抬高桌面后与实录指尖位置冲突，无法比较。</div>
+<div class="note">2 毫米下有 6 组一直是原动作成功、改动后失败，且通过额外对照。到了 10 毫米，8213 和 8487 共 4 组连原动作都可能失败。19926 和 20086 各有 1 组，抬高桌面后与实录指尖位置冲突，无法比较。</div>
 <div class="card mt"><div class="spread"><h3 id="pairtitle">逐组看动作结果</h3><label>记录　<select id="episode"><option>8213</option><option selected>8487</option><option>8490</option><option>8667</option><option>19914</option><option>19926</option><option>19960</option><option>20086</option><option>36766</option><option>36782</option><option>36795</option><option>36817</option></select></label></div>
 <div class="scroll"><table id="pairs"><thead><tr><th>动作改动</th><th>原场景 · 原 / 改</th><th>±2 mm</th><th>±10 mm</th></tr></thead><tbody></tbody></table></div>
 <p class="small mt">格内为判断与有效条件数。<b class="green">★</b> 只标出 2 毫米下的人工复查项。每 6 帧发一次动作，X 表示手臂位移，多开表示夹爪滑块指令增量。</p></div>
-<details><summary>为什么一致的有 29 组，只复查 5 组</summary>
+<details><summary>为什么一致的有 29 组，只复查 6 组</summary>
 <p>两边一直都失败，也算结果一致。例如 10 毫米下的 4 组全部来自 19914，原动作就抓空了。复查项要求 7 次都是原动作成功、改动动作失败。还要原动作三档节拍及默认节拍都成功，等待和半程都失败，无已知测量冲突，桌高估计未被指尖位置强制下调。</p>
 <p>执行报错或动态回放夹指低于桌面超过 1 毫米，不能当作失败样本。抬高桌面时若初态冲突或实录关节代入后重叠超过 0.1 毫米，也会跳过。有效对照出现差异就计入改变，未见差异但不足 7 次才计入缺对照。先查 10 毫米，发现敏感后追加 2 毫米。两档都未测真机替代动作。</p></details>
 </section>
 <section id="episodes"><h2><span>03</span>三种节拍下，哪些问题还在</h2>
-<p>抓持核对要求抓前空手、搬运时指定手持有、松手后空手。模拟入箱总次数从 21/36 降到 20/36。36795 即使三档都入箱，实录指尖仍会落到模型桌面下方。</p>
+<p>抓持核对要求抓前空手、搬运时指定手持有、松手后空手。模拟入箱总次数从 21/36 增至 23/36。36795 即使三档都入箱，实录指尖仍会落到模型桌面下方。</p>
 <div class="card mt"><div class="scroll"><table id="episodes-table"><thead><tr><th>记录</th><th>原偏差 px</th><th>新偏差 px</th><th>抓持吻合</th><th>入箱档数 · 原 → 新</th><th>核验</th></tr></thead>
-<tbody><tr><td>8213</td><td>10.975</td><td class="">10.975</td><td>3 / 3</td><td>0 → 0</td><td class="muted">缺实测</td></tr>
+<tbody><tr><td>8213</td><td>10.975</td><td class="">10.975</td><td>3 / 3</td><td>0 → 3</td><td class="muted">缺实测</td></tr>
 <tr><td>8487</td><td>3.4</td><td class="">3.4</td><td>3 / 3</td><td>3 → 3</td><td class="muted">缺实测</td></tr>
 <tr><td>8490</td><td>5.105</td><td class="">5.105</td><td>1 / 3</td><td>1 → 1</td><td class="rose">节拍敏感</td></tr>
 <tr><td>8667</td><td>7.815</td><td class="green">3.79</td><td>2 / 3</td><td>1 → 0</td><td class="rose">桌面冲突 8.61 mm</td></tr>
@@ -98,6 +104,7 @@ button,select{font-size:14px;padding:7px 9px}h2 span{margin-right:7px}.split .ca
 <div class="grid">
 <div class="card"><h3>先校准桌面和指尖</h3><p>优先检查 36795、8667。用独立尺度和不同视角复核工位桌高、相机外参、时间同步和夹指碰撞盒。保留原始动作，避免按成败调高度。</p></div>
 <div class="card"><h3>再核验物体怎么动</h3><p>优先采信实测尺寸、相机标定和带时间戳的物体位置。对 19914 核实两层支撑的偏心和接触。原动作要核对三个时刻的位置及任务结果，替代动作还需要单独验证。</p></div></div>
+<div class="note"><b>可以在仿真里训练什么？</b> 纯仿真可练习规划和纠错，先核对物理约束与判分规则。用真机画面起步时，还要确保目标、容器和支撑关系一致。模拟后果只代表该场景假设，预测真机动作成败需要另外验证。</div>
 <p class="small">目前可复用场景配置和初始观测，在仿真内定位问题、比较动作或联调接口。离线检查不增加训练时读图。没有独立实测时继续保留未验证标记。</p></section>
 </main>
 <footer>wmLLM　/　Real2Sim　·　与 48cb15f 纹理方案同批对照　·　共 32 条空场检查，其中 12 条增加带物复验。<br>实拍来自 Scale AI 与 Hugging Face LeRobot 发布的 <a href="https://huggingface.co/datasets/lerobot/FineART">FineART</a>，按 <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a> 抽帧、裁切、缩放并叠加投影。</footer>
@@ -120,7 +127,7 @@ choices.forEach((button,i)=>button.onclick=()=>{
 })
 // Each row gives reference and edit outcomes, two status/count pairs and the review flag.
 const records=new Map([
-  [8213,[[0,0,0,7,2,6,0],[0,0,0,7,2,6,0],[0,0,0,7,2,6,0],[0,0,0,7,2,6,0],[0,0,0,7,2,6,0],[0,0,0,7,2,6,0]]],
+  [8213,[[1,1,0,7,1,6,0],[1,1,0,7,1,6,0],[1,0,0,7,1,6,1],[1,1,0,7,1,6,0],[1,1,0,7,1,6,0],[1,1,0,7,1,6,0]]],
   [8487,[[1,0,0,7,1,6,1],[1,1,0,7,1,6,0],[1,0,0,7,1,6,1],[1,0,0,7,1,6,1],[1,1,0,7,1,6,0],[1,1,0,7,1,6,0]]],
   [8490,[[1,0,1,6,1,6,0],[1,1,1,6,1,6,0],[1,0,2,6,1,6,0],[1,1,1,6,1,6,0],[1,1,2,6,1,6,0],[1,1,2,6,1,6,0]]],
   [8667,[[null,null,2,0,2,1,0],[null,null,2,0,2,1,0],[null,null,2,0,2,1,0],[null,null,2,0,2,1,0],[null,null,2,0,2,1,0],[null,null,2,0,2,1,0]]],

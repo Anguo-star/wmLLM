@@ -4,9 +4,10 @@ table_xy: [[400, 1067.5], [400, -152.5]]
 bin_height_mm: 64
 episodes:
   8213:
-    image_frame: 1314
+    # After "Adjust the black bin". The left bin is unobstructed before the approach.
+    image_frame: 1100
     table_px: [[165, 130], [487, 132]]
-    rim_px: [[391, 284], [462, 286], [471, 345], [393, 340]]
+    rim_px: [[231, 198], [287, 216], [270, 259], [212, 240]]
   8487:
     image_frame: 1344
     table_px: [[165, 122], [487, 125]]
