@@ -99,6 +99,11 @@ def _dialogue_locations(path):
 
 
 def iter_shuffled_honey_records(shards, limit, seed, read_workers=4):
+    for _, record in _read_shuffled(shards, limit, seed, read_workers, start=0):
+        yield record
+
+
+def _read_shuffled(shards, limit, seed, read_workers, start):
     from pyarrow.parquet import ParquetFile
 
     @lru_cache(maxsize=1)
@@ -115,7 +120,7 @@ def iter_shuffled_honey_records(shards, limit, seed, read_workers=4):
             images = _resolve_images(table["images"][int(row)].as_py(), Path(filename).parent)
             return {"messages": messages, "images": images}
 
-    locations = shuffled_locations(shards, _dialogue_locations, seed, index_workers=16)
+    locations = shuffled_locations(shards, _dialogue_locations, seed, index_workers=16, start=start)
     # Refill one slot per result. A slow Parquet read must not hold up the next window.
     with ThreadPoolExecutor(max_workers=read_workers) as pool:
         pending = deque()
@@ -126,8 +131,9 @@ def iter_shuffled_honey_records(shards, limit, seed, read_workers=4):
             if not pending:
                 return
             record = pending.popleft().result()
+            start += 1  # Malformed dialogues consume a shuffled position too.
             if record is not None:
-                yield record
+                yield start, record
                 if limit is not None:
                     limit -= 1
 
@@ -135,6 +141,10 @@ def iter_shuffled_honey_records(shards, limit, seed, read_workers=4):
 @register_dataset_class("honey_vqa")
 class HoneyVQASource(BaseDatasetSource):
     """Local Honey-Data-V2 (or compatible ShareGPT Parquet VQA) dataset source."""
+
+    def seekable_reader(self, shards):
+        if self.global_shuffle:
+            return _read_shuffled
 
     def __init__(
         self,

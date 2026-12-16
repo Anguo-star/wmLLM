@@ -9,7 +9,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools/data"))
 from build_fineart_semantic import RESET, order, placement_instruction, stale_progress
-from fineart_semantic import CAMERAS, candidates, chat, commands
+from fineart_semantic import ARM_FRAMES, CAMERAS, candidates, chat, commands
 
 
 class SemanticTests(unittest.TestCase):
@@ -24,6 +24,35 @@ class SemanticTests(unittest.TestCase):
         knots, steps, _ = commands(self.poses, self.grip)
         self.assertEqual(knots, [30])
         self.assertEqual(steps, [{"left": ["move x +12.00", "gripper 0.500"], "right": ["wait"]}])
+
+    def test_arm_frames_preserve_geometry_and_encode_forward_motion(self):
+        for arm, frame in ARM_FRAMES.items():
+            with self.subTest(arm=arm):
+                rotation = frame[:3, :3]
+                np.testing.assert_allclose(rotation.T @ rotation, np.eye(3))
+                self.assertAlmostEqual(np.linalg.det(rotation), 1)
+                sign = 1 if arm == "right" else -1
+                np.testing.assert_array_equal(rotation @ [0, sign, 0], [1, 0, 0])
+                poses = {a: x.copy() for a, x in self.poses.items()}
+                poses["left"][:, 1, 3] = .915
+                poses[arm][:, 1, 3] += sign * np.linspace(0, .12, 31)
+                local = {a: frame @ x for a, x in poses.items()}
+                np.testing.assert_allclose(local[arm][0, :3, 3], [.30, -.30 * sign, .75])
+                _, steps, _ = commands(local, self.grip, sparse=True)
+                self.assertEqual(steps[0][arm], ["move x +12.00"])
+
+    @unittest.skipUnless(importlib.util.find_spec("nanoastra"), "requires nanoAstra prompt")
+    def test_arm_frame_prompt_uses_both_actual_bases(self):
+        for arm, y in (("left", 30), ("right", -30)):
+            frame = ARM_FRAMES[arm]
+            local = {a: frame @ x for a, x in self.poses.items()}
+            steps = [{"left": ["wait"], "right": ["move x +2.00"]}]
+            args = ("pick cup", local, self.grip, "reach", steps, CAMERAS)
+            system = chat(*args, forward=arm)[0]["content"]
+            self.assertIn(f"(30, {y}, 75) facing +x", system)
+            self.assertIn(f"(121.5, {y}, 75) facing -x", system)
+            with self.assertRaises(ValueError):
+                chat(*args, shifted=True, forward=arm)
 
     def test_turning_point_and_subtask_boundary(self):
         self.poses["left"][:, 0, 3] = np.interp(np.arange(31), [0, 15, 30], [0, .06, 0])

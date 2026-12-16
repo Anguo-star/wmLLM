@@ -53,7 +53,13 @@ def _shards(directory):
     return (directory / ".metadata").is_file() and any(directory.glob("*.distcp"))
 
 
-def _model_weights(directory):
+def has_adapter_weights(directory):
+    return (directory / "adapter_config.json").is_file() and any(
+        (directory / name).is_file() for name in ("adapter_model.safetensors", "adapter_model.bin")
+    )
+
+
+def has_model_weights(directory):
     for filename in ("model.safetensors", "pytorch_model.bin"):
         if (directory / filename).is_file():
             return True
@@ -64,7 +70,7 @@ def _model_weights(directory):
     return False
 
 
-def _complete(directory, backend):
+def _complete(directory, backend, tuner_type):
     try:
         if backend == "megatron":
             step = int((directory / "latest_checkpointed_iteration.txt").read_text())
@@ -72,12 +78,19 @@ def _complete(directory, backend):
                 return False
             settings = directory / "args.json"
             saved = json.loads(settings.read_text()) if settings.is_file() else {}
-            return not saved.get("no_save_optim") and (not saved.get("save_safetensors") or _model_weights(directory))
+            return not saved.get("no_save_optim") and (not saved.get("save_safetensors") or has_model_weights(directory))
         state = json.loads((directory / "trainer_state.json").read_text())
+        if tuner_type == "lora":
+            weights = has_adapter_weights(directory)
+        else:
+            weights = (
+                _shards(directory / "pytorch_model_fsdp_0")
+                or (directory / "pytorch_model_fsdp.bin").is_file()
+                or has_model_weights(directory)
+            )
         return (
             isinstance(state["global_step"], int) and (directory / "scheduler.pt").is_file()
-            and (_shards(directory / "pytorch_model_fsdp_0") or (directory / "pytorch_model_fsdp.bin").is_file()
-                 or _model_weights(directory))
+            and weights
             and (_shards(directory / "optimizer_0") or (directory / "optimizer.pt").is_file()
                  or (directory / "optimizer.bin").is_file())
         )
@@ -85,12 +98,12 @@ def _complete(directory, backend):
         return False
 
 
-def resolve_checkpoint(resume, output, backend, model):
+def resolve_checkpoint(resume, output, backend, model, tuner_type="full"):
     if resume.lower() == "false":
         return None
     if resume.lower() not in {"auto", "true"}:
         path = Path(resume).expanduser().resolve()
-        if not _complete(path, backend):
+        if not _complete(path, backend, tuner_type):
             raise ValueError(f"Expected a complete {backend} training checkpoint at {path}")
         return path
 
@@ -108,6 +121,6 @@ def resolve_checkpoint(resume, output, backend, model):
         candidates = sorted((int(m[1]), path) for path in directory.glob("checkpoint-*")
                             if (m := re.fullmatch(r"checkpoint-(\d+)", path.name)))
         for _, path in reversed(candidates):
-            if _complete(path, backend):
+            if _complete(path, backend, tuner_type):
                 return path
     return None

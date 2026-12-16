@@ -16,7 +16,7 @@ Megatron 测速关闭 MTP。两组各自前后两个五步窗口平均耗时为 
 
 ## V7 本地 LoRA 测速
 
-2026-12-15，四张 H800 80 GB，使用 V7 LoRA 配方。全局 batch 固定 192，BF16，rank 32，长度上限 8192。各组使用同一基座和随机种子。跑完 4 步的组取第 2～4 步均值，另测 192 条验证样本并保存适配器。
+2026-12-15，四张 H800 80 GB，使用 [V7 LoRA 配方](../../../configs/training/sft/fast_action/v7_qwen3_5_9b_lora_bf16_fineart_hy_umi_honey_vqa_num_loss.yaml)。全局 batch 固定 192，BF16，rank 32，长度上限 8192。各组使用同一基座和随机种子。跑完 4 步的组取第 2～4 步均值，另测 192 条验证样本并保存适配器。
 
 | 单卡 batch | 梯度累积 | 秒/步 | 样本/秒 | 等数据秒/步 | 训练器上报显存峰值 GiB | 验证 loss |
 |---:|---:|---:|---:|---:|---:|---:|
@@ -127,7 +127,7 @@ v4 第 23–99 步平均 14.24 秒，第 102–199 步增至 38.06 秒，第 202
 
 ### V5 多节点分发（2026-12-14）
 
-[9B FSDP2 配方](../../configs/training/sft/qwen3_5_9b_fsdp2_bf16_fineart_recovery_honey_vqa_num_loss.yaml) 保持单卡训练和验证各 1、全局 192。六节点各 8 卡时，累积 4 轮才记 1 步。训练源为 `fineart_recovery/train` 和 Honey，权重 80/20。
+[9B FSDP2 配方](../../../configs/training/sft/fast_action/v5_qwen3_5_9b_fsdp2_bf16_fineart_recovery_honey_vqa_num_loss.yaml) 保持单卡训练和验证各 1、全局 192。六节点各 8 卡时，累积 4 轮才记 1 步。训练源为 `fineart_recovery/train` 和 Honey，权重 80/20。
 
 原来 rank 0 编码全局样本，再同步分发补齐后的图像张量。本机单卡批量 1 时，rank 0 取数平均 0.257 秒，其中分发占 0.246 秒。试过每个节点集中编码一次，节点内仍需分发大张量，未见提速。现由 rank 0 统一采样，通过独立 Gloo 组发送消息、图像路径或内嵌字节，各 rank 在后台读图、编码、拼批。Honey 读完一条补一条，超长样本按原顺序全局补位。
 
@@ -147,7 +147,7 @@ Swift 多节点严格流式训练使用普通数据并行时自动启用。启�
 
 ## 训练中评测
 
-[9B FSDP2 配方](../../configs/training/sft/qwen3_5_9b_fsdp2_bf16_fineart_honey_vqa_num_loss.yaml) 使用 SGLang 完成 7 步优化更新。测试设置全局 batch 4，每两步评测和保存。
+[9B FSDP2 配方](../../../configs/training/sft/fast_action/v2_qwen3_5_9b_fsdp2_bf16_fineart_honey_vqa_num_loss.yaml) 使用 SGLang 完成 7 步优化更新。测试设置全局 batch 4，每两步评测和保存。
 
 | 检查项 | 结果 |
 |---|---|
@@ -162,7 +162,7 @@ Swift 多节点严格流式训练使用普通数据并行时自动启用。启�
 
 ## 正式评测口径
 
-[云侧配方](../../configs/training/sft/qwen3_5_9b_fp8_fineart_honey_vqa_shuffle_eval_num_loss.yaml) 默认启用在线 SwanLab、训练前评测，并跟随验证间隔每 100 步进行一轮生成评测。正式数据目录为 `${DATA_DIR}/vqa_benchmarks`。本地逐文件校验 SHA-256，与目录下 sources.json 的固定版本一致。
+[云侧配方](../../../configs/training/sft/fast_action/variants/qwen3_5_9b_fp8_fineart_honey_vqa_shuffle_eval_num_loss.yaml) 默认启用在线 SwanLab、训练前评测，并跟随验证间隔每 100 步进行一轮生成评测。正式数据目录为 `${DATA_DIR}/vqa_benchmarks`。本地逐文件校验 SHA-256，与目录下 sources.json 的固定版本一致。
 
 | SwanLab 指标 | 数据 | 每轮题数 | 计分 |
 |---|---|---:|---|
@@ -171,7 +171,7 @@ Swift 多节点严格流式训练使用普通数据并行时自动启用。启�
 | eval/vqa_cv_bench_2d | CV-Bench 2D | 1,438 | ADE20K 633 题、COCO 805 题分别算正确率，再等权平均 |
 | eval/vqa_cv_bench_3d | CV-Bench 3D | 1,200 | Omni3D 正确率 |
 
-用本机 lmms-eval 的真实任务加载器打开正式目录，得到 MMMU 900、ERQA 400、CV-Bench 2,638，每轮合计 3,938 题。按训练步记录 0–1 的正确率，评测目录的 summary.json 保存分数和分母，predictions.jsonl 保存逐题结果。[评测入口](../../wmllm/eval/vqa_benchmarks.py) 使用 lmms-eval 0.7.4，全量生成，关闭 bootstrap 置信区间估计。eval_iters 控制单独的验证 loss。
+用本机 lmms-eval 的真实任务加载器打开正式目录，得到 MMMU 900、ERQA 400、CV-Bench 2,638，每轮合计 3,938 题。按训练步记录 0–1 的正确率，评测目录的 summary.json 保存分数和分母，predictions.jsonl 保存逐题结果。[评测入口](../../../wmllm/eval/vqa_benchmarks.py) 使用 lmms-eval 0.7.4，全量生成，关闭 bootstrap 置信区间估计。eval_iters 控制单独的验证 loss。
 
 本地分别使用 Swift FSDP2 和 Megatron 的真实 SwanLab 回调，写入第 2 步真实评测分数，并从 SwanLab 0.10.6 离线归档读回四个指标名。云侧上传需要作业成功完成评测并连接 SwanLab。
 

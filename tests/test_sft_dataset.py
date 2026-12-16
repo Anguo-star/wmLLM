@@ -459,6 +459,24 @@ def test_honey_global_shuffle_visits_each_dialogue(tmp_path, monkeypatch):
     assert labels(42, 12) == ordered[:12]
     assert labels(43) != ordered
 
+    from wmllm.dataset import DatasetSpec
+    from wmllm.dataset.materialize import materialize
+
+    spec = DatasetSpec("honey_vqa", str(tmp_path), options={"global_shuffle": True})
+    stream = materialize(spec, streaming=True, limit=35)
+    prefix = iter(stream)
+    for _ in range(20):
+        next(prefix)
+    state = stream.state_dict()
+    prefix.close()
+    from unittest.mock import patch
+    from wmllm.dataset.honey_vqa import shuffled_locations
+
+    stream.load_state_dict(state)
+    with patch("wmllm.dataset.honey_vqa.shuffled_locations", wraps=shuffled_locations) as locations:
+        assert [chat_messages(row)[-1]["content"] for row in stream] == ordered[20:35]
+        assert locations.call_args.kwargs["start"] > 20  # Invalid dialogues also advance the index.
+
 
 def test_task_stratified_split_and_shuffle(tmp_path, monkeypatch, records):
     from collections import Counter
@@ -524,8 +542,8 @@ def test_strict_encoding_only_skips_overlength_honey(monkeypatch):
     monkeypatch.setattr(dataset_bridge, "register_dataset", lambda *a, **kw: None)
     monkeypatch.setattr(sft, "EncodePreprocessor", None)
     task, vqa = dataset_bridge.register_swift_dataset_specs([
-        DatasetSpec(name="chat_files", path="train"),
-        DatasetSpec(name="honey_vqa", path="vqa"),
+        DatasetSpec(name="fineart", type="chat_files", path="train"),
+        DatasetSpec(name="honey", type="honey_vqa", path="vqa"),
     ])
 
     def encode(row, **_):
@@ -580,7 +598,7 @@ def test_fixed_validation_shards_before_encoding(tmp_path, monkeypatch):
     path = tmp_path / "validation.jsonl"
     rows = [{"messages": [{"role": "user", "content": str(i)}], "images": [f"{i}.jpg"]} for i in range(9)]
     path.write_text("".join(json.dumps(row) + "\n" for row in rows))
-    spec = DatasetSpec(name="chat_files", path=str(path), split="validation", samples=8, read_workers=4)
+    spec = DatasetSpec(name="fineart", type="chat_files", path=str(path), split="validation", samples=8, read_workers=4)
     monkeypatch.setenv("TRAIN_BACKEND", "swift")
     monkeypatch.setattr(bridge, "_REGISTERED_SPECS", {"val": spec})
     source = bridge.WmSwiftDatasetLoader(streaming=True, strict=True).load(None, SimpleNamespace(dataset_name="val"))
@@ -600,6 +618,38 @@ def test_fixed_validation_shards_before_encoding(tmp_path, monkeypatch):
         loader = prepare_data_loader(reader, num_processes=4, process_index=rank, dispatch_batches=False)
         encoded.clear()
         assert [batch.item() for batch in loader] == encoded == [rank, rank + 4]
+
+
+def test_dataset_names_share_reader_without_sharing_overrides(tmp_path):
+    from wmllm.dataset import (create_dataset_source, deserialize_dataset_specs,
+                               parse_datasets_config, serialize_dataset_specs)
+
+    def entry(name):
+        path = tmp_path / f"{name}.jsonl"
+        path.write_text(json.dumps({"messages": [{"role": "user", "content": name}]}) + "\n")
+        return {"name": name, "type": "chat_files", "path": str(path)}
+
+    fineart, hy = entry("fineart"), entry("hy_umi")
+    train, val, _ = parse_datasets_config(
+        {"train": [fineart, hy], "validation": [fineart]}, {},
+        sample_overrides={"train.hy_umi": 2, "validation.fineart": 1},
+    )
+    specs = deserialize_dataset_specs(serialize_dataset_specs(train + val))
+    assert [s.swift_id for s in specs] == ["fineart_train", "hy_umi", "fineart_val"]
+    assert [s.samples for s in specs] == [None, 2, 1]
+    for spec in specs:
+        row = next(create_dataset_source(spec).iter_records())
+        assert row["messages"][0]["content"] == spec.name
+
+    Path(hy["path"]).unlink()
+    with pytest.raises(FileNotFoundError, match=r"DATASET_PATH\.train\.hy_umi"):
+        create_dataset_source(specs[1])
+
+    legacy = deserialize_dataset_specs('[{"name":"chat_files","path":"old"}]')[0]
+    assert legacy.reader == "chat_files"
+    for wrong in (" ", None, 3):
+        with pytest.raises(ValueError, match="type"):
+            parse_datasets_config({"train": [dict(hy, type=wrong)]}, {})
 
 
 def test_stream_prefetch_keeps_input_order_images_and_resume(tmp_path):
@@ -632,6 +682,57 @@ def test_stream_prefetch_keeps_input_order_images_and_resume(tmp_path):
         assert list(dataset) == full[3:]
     with pytest.raises(ValueError, match="positive integer"):
         parse_datasets_config({"read_workers": 0, "train": [entry]}, {})
+
+
+def test_stream_checkpoint_tracks_consumed_batches(tmp_path):
+    pytest.importorskip("swift")
+    from itertools import islice
+
+    from datasets import interleave_datasets
+    from swift.dataloader import DataLoaderDispatcher
+    from torch.utils.data import DataLoader
+    from transformers import TrainerState
+
+    from wmllm.dataset import DatasetSpec
+    from wmllm.dataset.materialize import materialize
+    from wmllm.trainer.backends.swift.stream_resume import checkpoint_stream
+
+    sources = []
+    for name in ("a", "b"):
+        path = tmp_path / f"{name}.jsonl"
+        rows = [{"messages": [{"role": "user", "content": f"{name}-{i}"}]} for i in range(80)]
+        path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+        sources.append(materialize(DatasetSpec("chat_files", str(path)), streaming=True))
+
+    def encode(batch):
+        labels = [row[0]["content"] for row in batch["messages"]]
+        return {"label": [s for s in labels if not s.endswith("3")]}
+
+    def build(state, seed=42):
+        mixed = interleave_datasets(sources, probabilities=[0.6, 0.4], seed=seed)
+        data = mixed.map(encode, batched=True, batch_size=8, remove_columns=mixed.column_names)
+        if not state.global_step:
+            next(iter(data))  # Swift previews a sample on the main rank.
+        reader = DataLoader(data, batch_size=2, num_workers=1, prefetch_factor=8)
+        callbacks = []
+        trainer = SimpleNamespace(state=state, callback_handler=SimpleNamespace(callbacks=callbacks),
+                                  add_callback=callbacks.append, template=SimpleNamespace(max_length=8192),
+                                  args=SimpleNamespace(gradient_accumulation_steps=4))
+        loader = checkpoint_stream(trainer, DataLoaderDispatcher(reader, skip_batches=state.global_step * 4))
+        return loader, callbacks[0]
+
+    loader, cursor = build(TrainerState())
+    batches = iter(loader)
+    list(islice(batches, 12))
+    saved = json.loads(json.dumps(cursor.state()))
+    expected = list(islice(batches, 12))
+    batches.close()
+    state = TrainerState(global_step=3, stateful_callbacks={"StreamCursor": saved})
+    resumed, _ = build(state)
+    assert resumed.skip_batches == 0
+    assert list(islice(resumed, 12)) == expected
+    assert build(state, seed=43)[0].skip_batches == 12
+    assert build(TrainerState(global_step=3))[0].skip_batches == 12
 
 
 def test_node_dispatch_selection(monkeypatch):
@@ -691,6 +792,24 @@ def _check_node_dispatch(rank, rendezvous):
 
             assert loader.batch_times["encode_s"] > 0
             assert (loader.batch_times["dispatch_s"] > 0) == (rank == 0)
+
+        from datasets import Dataset
+        from wmllm.trainer.backends.swift.stream_resume import StreamCursor
+
+        raw = Dataset.from_dict({"i": list(range(33))}).to_iterable_dataset()
+        dataset._wm_stream = raw, encode, 2
+        loader = NodeDispatcher(DataLoaderDispatcher(reader), 2, 2)
+        cursor = StreamCursor()
+        cursor.loader = loader
+        cursor.key = "test"
+        batches = iter(loader)
+        next(batches)
+        saved = SimpleNamespace(global_step=1, stateful_callbacks={"StreamCursor": cursor.state()})
+        remaining = list(batches)
+        loader.skip_batches = 1
+        cursor.restore(SimpleNamespace(state=saved, args=SimpleNamespace(gradient_accumulation_steps=1)), raw)
+        assert loader.skip_batches == 0
+        assert list(loader) == remaining == [expected[i + start:i + start + 2] for i in (8, 16)]
 
         from wmllm.trainer.backends.swift.step_timing import _rank_metrics
 

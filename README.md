@@ -10,7 +10,7 @@
 <summary>开发与文档维护</summary>
 
 - [核心模块](wmllm/README.md) · [运行环境](environments/README.md) · [配置](configs/README.md) · [命令](scripts/README.md) · [数据工具](tools/data/README.md)
-- [场景实操原文](examples/real2sim/README.md) · [Qwen3.5-9B 实验总表、SwanLab 日志与 RoboTwin 对照](reports/experiments/qwen3_5_9b_versions.md)
+- [场景实操原文](examples/real2sim/README.md) · [Qwen3.5-9B 实验总表、SwanLab 日志与 RoboTwin 对照](docs/assets/experiments/qwen3_5_9b_versions.md)
 
 实操步骤和实验记录各自只改对应的 Markdown 原文。公共样式与导航只改 `docs/index.html`。改完运行下列命令，同步并核对各页。需要 Python 3.10+、`markdown-it-py` 和 `beautifulsoup4`，与训练环境无关。
 

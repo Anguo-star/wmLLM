@@ -2,6 +2,7 @@
 from hashlib import sha256
 import json
 import os
+import re
 import shlex
 from pathlib import Path
 import subprocess
@@ -247,10 +248,12 @@ def test_training_preset_and_explicit_overrides(tmp_path):
     assert defaults[defaults.index('--learning_rate') + 1] == '0.0001'
     bridge_plugin = str(STARTUP.parents[2] / 'wmllm/trainer/backends/swift/dataset_bridge.py')
     assert bridge_plugin in defaults
-    production_recipe = STARTUP.parents[2] / 'configs/training/sft/qwen3_8_27b_fp8_fineart.yaml'
-    for recipe_path in production_recipe.parent.glob('qwen3_*_fp8*.yaml'):
+    fast_action = STARTUP.parents[2] / 'configs/training/sft/fast_action'
+    production_recipe = fast_action / 'variants/qwen3_8_27b_fp8_fineart.yaml'
+    for recipe_path in [*fast_action.glob('v*.yaml'), *production_recipe.parent.glob('*.yaml')]:
         configured = yaml.safe_load(recipe_path.read_text())
-        assert configured['output_dir'] == f'${{RUNTIME_DIR}}/outputs/{recipe_path.stem}'
+        run_name = re.sub(r'^v[0-9]+_', '', recipe_path.stem)
+        assert configured['output_dir'] == f'${{RUNTIME_DIR}}/outputs/{run_name}'
         assert 'datasets' in configured and 'train' in configured['datasets']
     production = argv(f'--TRAIN_CONFIG={production_recipe}', expected_order='tp_cp_ep_pp_dp')
     fsdp_recipe = production_recipe.with_name('qwen4_35b_a3b_fsdp2_bf16_fineart_honey_vqa_num_loss.yaml')
@@ -627,6 +630,23 @@ def test_auto_resume_selects_newest_complete_checkpoint(tmp_path, backend):
     assert resolve_checkpoint("false", tmp_path, backend, model) is None
     with pytest.raises(ValueError, match="complete"):
         resolve_checkpoint(str(latest / "hf"), tmp_path, backend, model)
+
+
+def test_swift_resume_distinguishes_lora_from_full_weights(tmp_path):
+    from wmllm.trainer.checkpoints import resolve_checkpoint
+
+    model = tmp_path / "model"
+    path = tmp_path / "checkpoint-15"
+    path.mkdir()
+    (path / "trainer_state.json").write_text('{"global_step": 15}')
+    for name in ("optimizer.pt", "scheduler.pt", "adapter_model.safetensors"):
+        (path / name).touch()
+    assert resolve_checkpoint("auto", tmp_path, "swift", model, "lora") is None
+    (path / "adapter_config.json").write_text('{"peft_type": "LORA"}')
+    assert resolve_checkpoint("True", tmp_path, "swift", model, "lora") == path
+    assert resolve_checkpoint("auto", tmp_path, "swift", model) is None
+    with pytest.raises(ValueError, match="complete"):
+        resolve_checkpoint(str(path), tmp_path, "swift", model, "full")
 
 
 @pytest.mark.parametrize("backend", ["swift", "megatron"])

@@ -16,7 +16,7 @@ import pyarrow.parquet as pq
 from build_fineart_event_manifest import fk_trajectory, geometry, init_worker, joint_carriages
 from build_fineart_pilot import active_subtask
 from convert_fineart_actions import CAMERAS as SOURCES
-from fineart_semantic import CAMERAS, HORIZON, TRAVEL_MM, candidates, chat, commands
+from fineart_semantic import ARM_FRAMES, CAMERAS, HORIZON, TRAVEL_MM, candidates, chat, commands
 from robot_profile import DEFAULT_PROFILE_PATH
 from wmllm.dataset.fineart_sampling import stratified_order
 
@@ -62,7 +62,7 @@ def placement_instruction(task, rng):
     return f"{verb} the {objects}{by}{qualifier}"
 
 
-def windows(table, episode, frames, quota, assets, closed_loop=False, *, recovery=False):
+def windows(table, episode, frames, quota, assets, closed_loop=False, *, recovery=False, arm_frame=False):
     fk, mapping, _ = geometry(assets, DEFAULT_PROFILE_PATH)
     times = table["timestamp"].to_numpy()
     timeline = table["language_persistent"][0].as_py()
@@ -84,9 +84,11 @@ def windows(table, episode, frames, quota, assets, closed_loop=False, *, recover
     poses = fk_trajectory(states, fk, mapping)
     grip = joint_carriages(states, mapping)
 
-    def encode(start, stop):
+    def encode(start, stop, forward):
         span = slice(start, stop + 1)
         path = {a: x[span] for a, x in poses.items()}
+        if forward:
+            path = {a: ARM_FRAMES[forward] @ x for a, x in path.items()}
         opening = {a: x[span] for a, x in grip.items()}
         if any(x.min() < 0 or x.max() > TRAVEL_MM for x in opening.values()):
             return None
@@ -101,11 +103,14 @@ def windows(table, episode, frames, quota, assets, closed_loop=False, *, recover
     rng = np.random.default_rng([42, episode])
     history = np.random.default_rng([42, episode, 1])
     noise = np.random.default_rng([42, episode, 2])
+    frames_rng = np.random.default_rng([42, episode, 3]) if arm_frame else None
     used = None
     for block, start, stop in candidates(starts, boundaries, poses, grip, quota, rng, prefer_starts=recovery):
         if block == used:
             continue
-        current = encode(start, stop)
+        # Choose without looking at the demonstrated action. Both turns share the same frame.
+        forward = (None, None, "left", "right")[frames_rng.integers(4)] if arm_frame else None
+        current = encode(start, stop, forward)
         if current is None:
             continue
         _, _, goal, _ = current[0]
@@ -113,7 +118,7 @@ def windows(table, episode, frames, quota, assets, closed_loop=False, *, recover
             continue
         used = block
         previous = None
-        audit = {}
+        audit = {"forward": forward} if forward else {}
         if recovery:
             onset = boundaries[np.searchsorted(boundaries, start, side="right") - 1]
             audit["subtask_offset"] = start - int(onset)
@@ -121,7 +126,7 @@ def windows(table, episode, frames, quota, assets, closed_loop=False, *, recover
             # Use only frames up to the observation, within one annotated subtask.
             boundary = boundaries[np.searchsorted(boundaries, start) - 1]
             first = max(int(boundary), start - HORIZON)
-            if start - first >= 6 and (prior := encode(first, start)):
+            if start - first >= 6 and (prior := encode(first, start, forward)):
                 path, opening, progress, steps = prior[0]
                 if recovery and progress == goal:
                     text = stale_progress(timeline, times[first], progress, noise)
@@ -132,7 +137,7 @@ def windows(table, episode, frames, quota, assets, closed_loop=False, *, recover
         yield start, current, previous, audit
 
 
-def build_file(job, *, assets, work, recovered, closed_loop=False, recovery=False):
+def build_file(job, *, assets, work, recovered, closed_loop=False, recovery=False, arm_frame=False):
     source, fast, folder, plan = job
     dest = work / (source.stem + ".tsv")
     frames = image_frames(fast)
@@ -154,17 +159,20 @@ def build_file(job, *, assets, work, recovered, closed_loop=False, recovery=Fals
             origins = np.random.default_rng([ep, 42, 1])
             wording = np.random.default_rng([ep, 42, 2])
             augment = recovery and not validation
-            samples = windows(table, ep, images, quota, assets, closed_loop, recovery=augment)
+            samples = windows(table, ep, images, quota, assets, closed_loop, recovery=augment,
+                              arm_frame=arm_frame and not validation)
             for start, (current, knots, errors), previous, metadata in samples:
                 keep = [i for i in (0, 1) if validation or rng.random() >= 0.5] + [2, 3]
                 names = tuple(CAMERAS[i] for i in keep)
                 prefix = f"../../fineart_file_groups_7/{base}/images/ep{ep:05d}/f{start:06d}"
                 paths = [f"{prefix}_{SOURCES[i]}.jpg" for i in keep]
-                shifted = closed_loop and origins.random() < 0.5
+                forward = metadata.get("forward")
+                shifted = closed_loop and origins.random() < 0.5 and not forward
                 instruction = placement_instruction(task, wording) if augment else task
                 if instruction != task:
                     metadata["instruction"] = instruction
-                messages = chat(instruction, *current, names, previous=previous and previous[1], shifted=shifted)
+                messages = chat(instruction, *current, names, previous=previous and previous[1],
+                                shifted=shifted, forward=forward)
                 row = dict(messages=messages, images=paths)
                 audit = dict(episode=ep, frame=start, task=task, knots=knots, camera_names=names,
                              paths=paths, errors=errors, validation=validation)
@@ -251,8 +259,9 @@ def generate(args):
         source = args.data / "lerobot/FineART/data/chunk-000" / f"{stem}.parquet"
         jobs.append((source, fast, folder, episodes))
     with TemporaryDirectory(prefix="fineart-") as tmp:
+        recovery = args.recovery or args.arm_frame
         process = partial(build_file, work=Path(tmp), assets=args.assets, recovered=recovered,
-                          closed_loop=args.closed_loop or args.recovery, recovery=args.recovery)
+                          closed_loop=args.closed_loop or recovery, recovery=recovery, arm_frame=args.arm_frame)
         with ProcessPoolExecutor(args.workers, initializer=init_worker) as pool:
             for stem, count in pool.map(process, jobs):
                 print(stem, count, flush=True)
@@ -267,6 +276,7 @@ if __name__ == "__main__":
     mode = p.add_mutually_exclusive_group()
     mode.add_argument("--closed-loop", action="store_true", help="Use sparse actions, prior demonstrations and shifted origins")
     mode.add_argument("--recovery", action="store_true", help="Closed-loop training with task starts and progress correction")
+    mode.add_argument("--arm-frame", action="store_true", help="Recovery with random arm-forward coordinates")
     p.add_argument("--train-rows", type=int, default=600000)
     p.add_argument("--val-rows", type=int, default=1920)
     generate(p.parse_args())

@@ -168,14 +168,38 @@ def candidates(frames, boundaries, poses, grip, quota, rng, *, prefer_starts=Fal
 WORLD_OFFSET = (50, -45.75, 75)
 
 
-@lru_cache(maxsize=8)
-def prompt(names, shifted=False):
+# A rigid change of coordinates. In either frame the arms still face each other.
+# The selected base is at x=30 cm and its forward axis becomes +x.
+ARM_FRAMES = {
+    "right": np.array([[0, 1, 0, .30], [-1, 0, 0, -.30], [0, 0, 1, .75], [0, 0, 0, 1]]),
+    "left": np.array([[0, -1, 0, 1.215], [1, 0, 0, .30], [0, 0, 1, .75], [0, 0, 0, 1]]),
+}
+
+
+def arm_frame_prompt(forward):
+    transform = ARM_FRAMES[forward]
+
+    def base(y):
+        xyz = transform @ [0, y, 0, 1]
+        return "(" + ", ".join(f"{v * 100:g}" for v in xyz[:3]) + ")"
+
+    right, left = ("+x", "-x") if forward == "right" else ("-x", "+x")
+    return (f"Use fixed right-handed world axes in cm. The right arm base is at {base(0)} "
+            f"facing {right} and the left at {base(.915)} facing {left}. +z is up.")
+
+
+@lru_cache(maxsize=16)
+def prompt(names, shifted=False, forward=None):
     from nanoastra.prompt import system_prompt
 
     captions = {"overview": "high external camera", "low_camera": "low external camera",
                 "left_camera": "left wrist camera", "right_camera": "right wrist camera"}
     profile = PROFILE
-    if shifted:
+    if forward:
+        if shifted:
+            raise ValueError("Arm frames already include the base translation")
+        profile = dict(PROFILE, frame=arm_frame_prompt(forward))
+    elif shifted:
         x, y, z = WORLD_OFFSET
         frame = (f"Use fixed right-handed world axes in cm. The right arm base is at ({x}, {y}, {z}) "
                  f"facing +y and the left at ({x}, {y + 91.5}, {z}) facing -y. +z is up.")
@@ -198,11 +222,11 @@ def reply(progress, steps):
     return json.dumps({"progress": progress, "steps": steps}, ensure_ascii=False, separators=(",", ":"))
 
 
-def chat(task, poses, grip, progress, steps, names, *, previous=None, shifted=False):
+def chat(task, poses, grip, progress, steps, names, *, previous=None, shifted=False, forward=None):
     from nanoastra.prompt import turn_core, turn_text
     from nanoastra.steps import parse_steps
 
-    messages = [{"role": "system", "content": prompt(names, shifted)}]
+    messages = [{"role": "system", "content": prompt(names, shifted, forward)}]
     state = state_at_start(poses, grip, shifted)
     results = []
     if previous:

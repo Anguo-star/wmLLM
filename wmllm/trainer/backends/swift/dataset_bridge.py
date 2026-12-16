@@ -22,13 +22,14 @@ _REGISTERED_SPECS: dict[str, DatasetSpec] = {}
 
 
 def _fixed_validation(spec: DatasetSpec | None) -> bool:
-    return (spec is not None and spec.split == "validation" and spec.name == "chat_files"
+    return (spec is not None and spec.split == "validation" and spec.reader == "chat_files"
             and spec.samples is not None and os.getenv("TRAIN_BACKEND", "swift") == "swift")
 
 
 def _configure_stream_prefetch():
     from swift.dataloader import DataLoaderDispatcher
     from swift.trainers.mixin import DataLoaderMixin
+    from wmllm.trainer.backends.swift.stream_resume import checkpoint_stream
 
     build = DataLoaderMixin.get_train_dataloader
     if getattr(build, "_wm_stream_prefetch", False):
@@ -49,7 +50,8 @@ def _configure_stream_prefetch():
             # Sequence-parallel dispatchers share inputs across ranks and keep their own routing.
             if local and type(loader) is DataLoaderDispatcher and hasattr(reader.dataset, "_wm_stream"):
                 loader = NodeDispatcher(loader, local, depth)
-            elif loader.rank != 0:
+            loader = checkpoint_stream(trainer, loader)
+            if loader.rank != 0:
                 # These ranks only receive batches. Starting workers would read and discard the same images.
                 reader.num_workers = 0
                 reader.prefetch_factor = None
@@ -86,7 +88,7 @@ class _CoveragePreprocessor(EncodePreprocessor):
             return super().preprocess(row)
         except MaxLengthError:
             source = _REGISTERED_SPECS.get(row.get("dataset"))
-            if source is None or source.name != "honey_vqa":
+            if source is None or source.reader != "honey_vqa":
                 raise
             return None
 
@@ -134,7 +136,7 @@ def register_swift_dataset_specs(specs: list[DatasetSpec]) -> list[str]:
             exist_ok=True,
         )
         registered_ids.append(swift_id)
-    if node_size() or any(s.name == "honey_vqa" or _fixed_validation(s) for s in specs):
+    if node_size() or any(s.reader == "honey_vqa" or _fixed_validation(s) for s in specs):
         from swift.pipelines.train import sft
 
         sft.EncodePreprocessor = _CoveragePreprocessor

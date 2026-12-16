@@ -20,7 +20,8 @@ strict: true  # FineART 编码错误直接报告；Honey 超长对话按原策�
 datasets:
   read_workers: 32  # 各流式数据源并发预取，1 为串行
   train:
-    - name: chat_files
+    - name: fineart
+      type: chat_files
       split: train
       path: ${DATA_DIR}/processed/llm_wm/fineart_recovery/train
       weight: 0.8
@@ -31,7 +32,8 @@ datasets:
       options:
         global_shuffle: true
   validation:
-    - name: chat_files
+    - name: fineart
+      type: chat_files
       split: validation
       path: ${DATA_DIR}/processed/llm_wm/fineart_recovery/test/validation.jsonl
       samples: 1920

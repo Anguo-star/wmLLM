@@ -33,6 +33,13 @@ def _on_all_ranks(action, group, phase):
     return [value for value, _ in reports]
 
 
+def on_rank_zero(action, group, phase):
+    """Run once and propagate the result or error to every training rank."""
+    if group is None:
+        return action()
+    return _on_all_ranks(lambda: action() if dist.get_rank() == 0 else None, group, phase)[0]
+
+
 @contextmanager
 def _across_ranks(context, group, enter_phase, exit_phase):
     stack = ExitStack()
@@ -55,14 +62,12 @@ def run_evaluation(evaluate, *, training_pause, group, replica=None):
             endpoints = services.enter_context(_across_ranks(replica, group, "start inference", "stop inference"))
             endpoints = [endpoint for endpoint in endpoints if endpoint]
 
-        def score():
-            if dist.get_rank() == 0:
-                return evaluate() if replica is None else evaluate(replicas=endpoints)
-
-        return _on_all_ranks(score, group, "score")[0]
+        score = evaluate if replica is None else partial(evaluate, replicas=endpoints)
+        return on_rank_zero(score, group, "score")
 
 
-def evaluate_training_checkpoint(model_dir, output_dir, tasks, group, *, training_pause, max_length, service=None):
+def evaluate_training_checkpoint(model_dir, output_dir, tasks, group, *, training_pause, max_length,
+                                 service=None, source_checkpoint=None):
     local_size = int(os.environ.get("LOCAL_WORLD_SIZE", 1))
     visible = os.environ.get("CUDA_VISIBLE_DEVICES")
     devices = visible.split(",") if visible else [str(i) for i in range(torch.cuda.device_count())]
@@ -74,7 +79,8 @@ def evaluate_training_checkpoint(model_dir, output_dir, tasks, group, *, trainin
         replica = (serve(model_dir, output_dir, gpu, max_length=max_length)
                    if int(os.environ.get("LOCAL_RANK", 0)) == 0 else nullcontext())
     scores = run_evaluation(
-        partial(run_checkpoint, model_dir, output_dir, tasks, gpu=gpu, max_length=max_length),
+        partial(run_checkpoint, model_dir, output_dir, tasks, gpu=gpu, max_length=max_length,
+                source_checkpoint=source_checkpoint),
         training_pause=training_pause,
         group=group, replica=replica,
     )

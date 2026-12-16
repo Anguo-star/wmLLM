@@ -4,6 +4,7 @@ import math
 import os
 
 import torch
+from torch.nn.functional import pad
 from swift.loss.causal_lm import CustomCrossEntropyLoss
 from swift.loss.mapping import loss_map
 from swift.trainers import per_token_loss_func
@@ -28,6 +29,28 @@ class FineARTNumberLoss(CustomCrossEntropyLoss):
         self.sample_divisor = None
         self.count_tokens = trainer._get_num_items_in_batch
         trainer._get_num_items_in_batch = self.count_batch
+        self.cu_seqlens = None
+        if (getattr(args, "per_device_train_batch_size", 1) > 1 and template.model_info.model_type == "qwen3_5"
+                and args.acc_strategy == "token" and not args.enable_channel_loss):
+            self.native_keep = trainer.prepare_logits_to_keep
+            trainer.prepare_logits_to_keep = self.prepare_logits_to_keep
+
+    def prepare_logits_to_keep(self, inputs):
+        """Project only supervised positions. Qwen3.5 flattens a 2D boolean mask in row order."""
+        labels = inputs["labels"]
+        self.cu_seqlens = None
+        if not self.trainer.model.training or labels.size(0) == 1:
+            return self.native_keep(inputs)
+
+        mask = labels[:, 1:].ne(-100)
+        self.cu_seqlens = pad(mask.sum(1).cumsum(0), (1, 0))
+        # Swift shifts targets by one. Pair one ignored leading label with a final unused logit.
+        keep = pad(mask, (0, 1))
+        keep[-1, -1] = True
+        inputs["logits_to_keep"] = keep
+        inputs["labels"] = pad(labels[:, 1:][mask][None], (1, 0), value=-100)
+        if inputs.get("loss_scale") is not None:
+            inputs["loss_scale"] = pad(inputs["loss_scale"][:, 1:][mask][None], (1, 0))
 
     def count_batch(self, batches, device):
         # HF calls this once per accumulation window and separately for validation.
@@ -50,9 +73,11 @@ class FineARTNumberLoss(CustomCrossEntropyLoss):
         if not self.unpacked:
             return super().__call__(outputs, labels, num_items_in_batch=num_items_in_batch, loss_scale=loss_scale)
 
-        shifted = torch.nn.functional.pad(labels[:, 1:], (0, 1), value=-100)
+        if self.cu_seqlens is not None:
+            outputs.logits = outputs.logits.unsqueeze(0)  # Restore the batch axis for Swift's token accuracy.
+        shifted = pad(labels[:, 1:], (0, 1), value=-100)
         batch = LossBatch()
-        batch.prepare({"labels": shifted}, self.targets)
+        batch.prepare({"labels": shifted}, self.targets, cu_seqlens=self.cu_seqlens)
         logits = outputs.logits.transpose(0, 1)
         digit_ids = self.targets.digit_ids if self.targets else []
         batch.numeric_sum = number_loss_sum(logits, batch, digit_ids)

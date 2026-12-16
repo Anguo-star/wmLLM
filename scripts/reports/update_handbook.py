@@ -15,7 +15,7 @@ from markdown_it import MarkdownIt
 ROOT = Path(__file__).resolve().parents[2]
 DOCS = ROOT / "docs"
 GUIDE = ROOT / "examples/real2sim/README.md"
-RESULTS = ROOT / "reports/experiments/qwen3_5_9b_versions.md"
+RESULTS = ROOT / "docs/assets/experiments/qwen3_5_9b_versions.md"
 
 
 def chapter(source, prefix):

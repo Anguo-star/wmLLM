@@ -85,7 +85,7 @@ def _location_index(shards, build_index, workers):
         return index["ends"], index["locations"]
 
 
-def shuffled_locations(shards, build_index, seed, *, index_workers=4, order=None):
+def shuffled_locations(shards, build_index, seed, *, index_workers=4, order=None, start=0):
     """Shuffle individual sample locations across the entire split without rewriting its data."""
     import numpy as np
 
@@ -94,7 +94,7 @@ def shuffled_locations(shards, build_index, seed, *, index_workers=4, order=None
     ends, locations = _location_index(shards, build_index, index_workers)
     if order is None:
         order = np.random.default_rng(seed).permutation(len(locations))
-    for begin in range(0, len(order), 8192):
+    for begin in range(start, len(order), 8192):
         rows = order[begin:begin + 8192]
         shard_ids = np.searchsorted(ends, rows, side="right")
         for shard, location in zip(shard_ids, locations[rows]):

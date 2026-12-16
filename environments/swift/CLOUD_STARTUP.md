@@ -23,16 +23,16 @@ FAST 数据处理和训练都使用平台的 `algorithm/ag_algo/startup.sh`。�
 训练参数可以直接从这份配方读取。默认向 SwanLab 上传指标，首次登录时另给凭证。
 
 ```text
---TRAIN_CONFIG=configs/training/sft/qwen3_8_27b_fp8_fineart.yaml
+--TRAIN_CONFIG=configs/training/sft/fast_action/variants/qwen3_8_27b_fp8_fineart.yaml
 ```
 
-该配方默认 TP=1、PP=8，训练和验证数据源均在 YAML 的 `datasets` 块中统一声明（`name` 指定注册的 Dataset 类，`path` 指定数据路径）。
+该配方默认 TP=1、PP=8，训练和验证数据源均在 YAML 的 `datasets` 块中统一声明（`name` 标识数据源，`type` 指定注册的读取器，`path` 指定路径）。
 模型和输出路径已在 YAML 中设置，不用重复传 `MODEL_DIR` 和 `SAVE_DIR`。27B 配方的
-`output_dir` 默认是 `${WM_RUNTIME}/outputs/<配方文件名去掉 .yaml>`。需要写到其他目录时，
+输出目录由 YAML 的 `output_dir` 指定，版本号前缀不改变历史输出路径。需要写到其他目录时，
 保留 `TRAIN_CONFIG` 并传 `SAVE_DIR` 覆盖。
 
 ```text
---TRAIN_CONFIG=configs/training/sft/qwen3_8_27b_fp8_fineart.yaml
+--TRAIN_CONFIG=configs/training/sft/fast_action/variants/qwen3_8_27b_fp8_fineart.yaml
 --LEARNING_RATE=0.00002
 --SAVE_DIR=/opt/huawei/dataset/ag_data/wm_runtime/outputs/fineart-27b-fp8-lr2e5
 ```
@@ -54,17 +54,19 @@ bash /opt/huawei/algorithm/ag_algo/startup.sh \
 加 `--dry-run` 打印 Swift 命令。`MODEL_DIR` 可换成 `models/Qwen/Qwen3.8-27B` 的绝对路径，
 Swift 根据权重识别模型类型和模板。代码层不硬编码任何数据盘挂载路径，所有数据集路径均由 YAML 的 `datasets` 定义（默认模板提供示例路径）；
 单独更换某个数据源的挂载位置或样本上限时，可用 `--DATASET_PATH.<name>=/new/path`、`--DATASET_SAMPLES.<name|train|val>=N` 在命令行覆盖。
-已有整理好的 Swift JSONL / Parquet 时，在 `datasets` 中配置 `name: chat_files` 并指定文件或目录 `path` 即可（同一次训练可挂载多个不同路径的同类数据源）。
+同类文件可以共用读取器。例如已处理的 FineART 使用 `name: fineart` 和 `type: chat_files`，HY-UMI 可另用 `name: hy_umi` 和相同的 `type`。省略 `type` 时沿用 `name` 查找读取器，兼容旧配方。
+
+Swift 按名称区分来源。FineART 同时用于训练和验证时，标识分别为 `fineart_train` 和 `fineart_val`。只替换训练路径用 `--DATASET_PATH.train.fineart=/new/train`，只限制验证条数用 `--DATASET_SAMPLES.validation.fineart=1920`。命令行按 `name` 选择数据源。
 
 ### 混合训练数据
 
 27B 全参 FP8 混合训练可直接选用 FineART + Honey VQA 配方。
 
 ```text
---TRAIN_CONFIG=configs/training/sft/qwen3_8_27b_fp8_fineart_honey_vqa.yaml
+--TRAIN_CONFIG=configs/training/sft/fast_action/variants/qwen3_8_27b_fp8_fineart_honey_vqa.yaml
 ```
 
-所有数据源在 `datasets.train` / `datasets.val` 中使用统一的 `{name, path, samples, weight, options}` 结构；`weight` 会自动归一化并生成 Swift 原生 `interleave_prob`。
+所有数据源在 `datasets.train` / `datasets.val` 中使用统一的 `{name, type, path, samples, weight, options}` 结构。`weight` 会自动归一化并生成 Swift 原生 `interleave_prob`。
 
 ```yaml
 datasets:
@@ -122,10 +124,10 @@ Megatron-SWIFT 离线记录可传 `--SWANLAB_MODE=offline`，或在 YAML 的 `EN
 
 ### YAML 配方与参数优先级
 
-配方按任务放在 `configs/training/sft/`。省略 `TRAIN_CONFIG` 时，入口按后端选用
+配方按任务放在 `configs/training/sft/`。[FAST 动作预测](../../configs/training/sft/fast_action/) 的主线配方以版本号开头，其他对照配方在 `variants/`。省略 `TRAIN_CONFIG` 时，入口按后端选用
 [Swift SFT](../../configs/training/sft/defaults/swift_sft.yaml) 或
 [Megatron-SWIFT](../../configs/training/sft/defaults/megatron_sft.yaml) 的默认配方。
-YAML 顶层用 Swift 原生字段（如 `model`、`output_dir`、`stopping_strategy`），`datasets` 统一配置 `train` / `val` 数据源列表（`name`、`path`、`samples`、`weight`、`options`），`ENV` 放运行期后端参数（如 `TRAIN_BACKEND`、`TRAIN_PRECISION`）。
+YAML 顶层用 Swift 原生字段（如 `model`、`output_dir`、`stopping_strategy`），`datasets` 统一配置 `train` / `val` 数据源列表（`name`、`type`、`path`、`samples`、`weight`、`options`），`ENV` 放运行期后端参数（如 `TRAIN_BACKEND`、`TRAIN_PRECISION`）。
 路径可以使用 `${WM_AG_DATA}`、`${WM_RUNTIME}` 等环境变量，以适配不同挂载位置。
 
 同一项设置按 **命令行 > 启动环境变量 > YAML > Swift 默认值** 生效。入口接受
@@ -172,8 +174,8 @@ YAML 顶层用 Swift 原生字段（如 `model`、`output_dir`、`stopping_strat
 
 Megatron 的两份 [nanoAstra 数字损失](https://arxiv.org/html/2611.29338v1#S2.SS2) 对照配方为：
 
-- [FineART + num_loss](../../configs/training/sft/qwen3_8_27b_fp8_fineart_num_loss.yaml)
-- [FineART + Honey VQA + num_loss](../../configs/training/sft/qwen3_8_27b_fp8_fineart_honey_vqa_num_loss.yaml)
+- [FineART + num_loss](../../configs/training/sft/fast_action/variants/qwen3_8_27b_fp8_fineart_num_loss.yaml)
+- [FineART + Honey VQA + num_loss](../../configs/training/sft/fast_action/variants/qwen3_8_27b_fp8_fineart_honey_vqa_num_loss.yaml)
 
 用 `TRAIN_CONFIG` 选其中一份。默认 `NUM_LOSS_WEIGHT=0.3`，主交叉熵和数字损失按原始样本等权平均。
 数字项只看动作里的数字和显式符号，普通 VQA 数字不计算这一项。Megatron 日志单列未乘权重的

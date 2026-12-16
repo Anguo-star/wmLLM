@@ -1,5 +1,6 @@
-"""Pause Swift FSDP2 at optimizer boundaries to score the current weights."""
+"""Pause Swift's Transformers trainer and present one HF model to the evaluation service."""
 
+import gc
 import json
 import os
 from contextlib import ExitStack, contextmanager
@@ -7,11 +8,10 @@ from functools import wraps
 from itertools import chain
 from pathlib import Path
 from shutil import rmtree
-from tempfile import mkdtemp
+from tempfile import TemporaryDirectory, mkdtemp
 from time import perf_counter
 
 import torch
-from torch import distributed as dist
 from torch.distributed.checkpoint.state_dict import StateDictOptions, get_model_state_dict
 from torch.distributed.tensor import DTensor
 from torch.utils._pytree import tree_leaves
@@ -19,7 +19,8 @@ from transformers import TrainerCallback
 from swift.pipelines.train.sft import SwiftSft
 
 from wmllm.eval.resident_inference import training_inference_service
-from wmllm.trainer.train_eval_switch import create_eval_group, evaluate_training_checkpoint
+from wmllm.trainer.checkpoints import has_adapter_weights, has_model_weights
+from wmllm.trainer.train_eval_switch import create_eval_group, evaluate_training_checkpoint, on_rank_zero
 
 
 def _export_hf(trainer, weights, target):
@@ -37,14 +38,24 @@ def _export_hf(trainer, weights, target):
             cleanup.pop_all()  # The checkpoint now owns the linked payload.
 
 
+def _merge_lora(trainer, base, adapter, target):
+    from peft import PeftModel
+    from swift.model import save_checkpoint
+
+    # Merge a fresh copy. Merging into live BF16 weights and unmerging would round them twice.
+    original = trainer.model.get_base_model()
+    model = type(original).from_pretrained(
+        base, dtype=original.dtype, device_map=trainer.args.device, use_kernels=False, local_files_only=True,
+    )
+    merged = PeftModel.from_pretrained(model, str(adapter), local_files_only=True).merge_and_unload()
+    merged.model_dir = str(base)
+    save_checkpoint(merged, trainer.template.processor, str(target),
+                    additional_saved_files=trainer.model_meta.additional_saved_files)
+
+
 @contextmanager
-def pause_fsdp2(trainer, export_dir=None):
+def pause_training(trainer):
     model = trainer.model_wrapped
-    if export_dir is not None:
-        weights = get_model_state_dict(model, options=StateDictOptions(full_state_dict=True, cpu_offload=True))
-        if trainer.is_world_process_zero():
-            _export_hf(trainer, weights, export_dir)
-        del weights
 
     # FSDP and the optimizer retain views into the same backing storages. Restore
     # those storages in place so both keep their original DTensors and aliases.
@@ -76,10 +87,10 @@ def pause_fsdp2(trainer, export_dir=None):
             storage.copy_(backup)
         torch.cuda.synchronize()
         if trainer.is_world_process_zero():
-            print(f"[wm-eval] Restored FSDP2 state in {perf_counter() - started:.1f}s", flush=True)
+            print(f"[wm-eval] Restored training state in {perf_counter() - started:.1f}s", flush=True)
 
 
-class FSDP2EvalCallback(TrainerCallback):
+class TransformersEvalCallback(TrainerCallback):
     def __init__(self, trainer, pipeline_args, service=None):
         self.service = service
         self.trainer = trainer
@@ -92,23 +103,50 @@ class FSDP2EvalCallback(TrainerCallback):
     def due(self, state):
         return self.interval > 0 and (state.global_step % self.interval == 0 or state.global_step == state.max_steps)
 
+    def _hf_target(self, checkpoint, files):
+        """Resolve by saved format. Only rank zero touches the shared filesystem."""
+        if checkpoint == self.base or ((checkpoint / "config.json").is_file() and has_model_weights(checkpoint)):
+            return checkpoint, None
+        if has_adapter_weights(checkpoint):
+            parent = checkpoint if int(os.environ.get("NNODES", 1)) > 1 else None
+            path = files.enter_context(TemporaryDirectory(prefix="wm-hf-", dir=parent))
+            return Path(path), "lora"
+        target = checkpoint / "hf"
+        if target.is_dir():
+            return target, None
+        if self.trainer.is_fsdp_enabled:
+            return target, "fsdp2"
+        raise ValueError(f"No complete model or adapter weights in {checkpoint}")
+
+    @contextmanager
+    def _pause(self, checkpoint, target, export):
+        trainer = self.trainer
+        if export == "fsdp2":
+            options = StateDictOptions(full_state_dict=True, cpu_offload=True)
+            weights = get_model_state_dict(trainer.model_wrapped, options=options)
+            if trainer.is_world_process_zero():
+                _export_hf(trainer, weights, target)
+            del weights
+
+        with pause_training(trainer):
+            if export == "lora" and trainer.is_world_process_zero():
+                started = perf_counter()
+                with torch.random.fork_rng(devices=[trainer.args.device]):
+                    _merge_lora(trainer, self.base, checkpoint, target)
+                gc.collect()
+                torch.cuda.empty_cache()
+                print(f"[wm-eval] Merged {checkpoint} into HF in {perf_counter() - started:.1f}s", flush=True)
+            yield
+
     def evaluate(self, args, state, checkpoint):
-        # All ranks must enter the same state-dict collective, including on shared filesystems.
-        route = [None]
-        if self.trainer.is_world_process_zero():
-            ready = checkpoint == self.base or (
-                (checkpoint / "config.json").is_file() and any(checkpoint.glob("*.safetensors"))
+        with ExitStack() as files:
+            model_dir, export = on_rank_zero(lambda: self._hf_target(checkpoint, files), self.group, "resolve weights")
+            scores = evaluate_training_checkpoint(
+                model_dir, Path(args.output_dir) / "benchmarks" / f"step-{state.global_step}",
+                self.tasks, self.group, service=self.service, max_length=self.max_length,
+                training_pause=self._pause(checkpoint, model_dir, export),
+                source_checkpoint=checkpoint,
             )
-            model_dir = checkpoint if ready else checkpoint / "hf"
-            route[0] = (model_dir, not ready and not model_dir.is_dir())
-        if self.group is not None:
-            dist.broadcast_object_list(route, src=0, group=self.group)
-        checkpoint, needs_export = route[0]
-        export_dir = checkpoint if needs_export else None
-        scores = evaluate_training_checkpoint(
-            checkpoint, Path(args.output_dir) / "benchmarks" / f"step-{state.global_step}",
-            self.tasks, self.group, service=self.service, training_pause=pause_fsdp2(self.trainer, export_dir), max_length=self.max_length,
-        )
         self.trainer.log(scores)
 
     def on_train_begin(self, args, state, control, **kwargs):
@@ -132,11 +170,13 @@ def install():
 
     @wraps(original)
     def train(pipeline, trainer):
-        plugin = trainer.accelerator.state.fsdp_plugin
-        if plugin is None or plugin.fsdp_version != 2 or pipeline.args.tuner_type != "full":
-            raise ValueError("Training benchmarks require full FSDP2 training.")
+        tuner = pipeline.args.tuner_type
+        if trainer.is_fsdp_enabled and (tuner != "full" or trainer.accelerator.state.fsdp_plugin.fsdp_version != 2):
+            raise ValueError("Sharded training benchmarks require full FSDP2 training.")
+        if trainer.is_deepspeed_enabled or tuner not in {"full", "lora"}:
+            raise ValueError("Training benchmarks support full SFT and LoRA without DeepSpeed.")
         with training_inference_service() as service:
-            trainer.add_callback(FSDP2EvalCallback(trainer, pipeline.args, service))
+            trainer.add_callback(TransformersEvalCallback(trainer, pipeline.args, service))
             return original(pipeline, trainer)
 
     train._wm_benchmarks = True

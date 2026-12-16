@@ -1,3 +1,4 @@
+# V6 训练窗口随机采用原坐标系或单臂朝前的坐标系，验证集与 V5 一致。
 # Qwen3.5-9B 全参 SFT，Swift / PyTorch FSDP2。
 ENV:
   TRAIN_BACKEND: swift
@@ -10,7 +11,7 @@ loss:
     weight: 0.3
 
 model: ${MODELS_DIR}/Qwen/Qwen3.5-9B
-output_dir: ${RUNTIME_DIR}/outputs/qwen3_5_9b_fsdp2_bf16_fineart_semantic_honey_vqa_num_loss
+output_dir: ${RUNTIME_DIR}/outputs/qwen3_5_9b_fsdp2_bf16_fineart_arm_frame_honey_vqa_num_loss
 resume: false  # false 从头训，auto 自动续训，也可填 checkpoint 路径。
 
 dataset_shuffle: false  # FineART 在离线阶段完成分层排序和视角丢弃，保留文件顺序
@@ -19,9 +20,10 @@ strict: true  # FineART 编码错误直接报告；Honey 超长对话按原策�
 datasets:
   read_workers: 32  # 各流式数据源并发预取，1 为串行
   train:
-    - name: chat_files
+    - name: fineart
+      type: chat_files
       split: train
-      path: ${DATA_DIR}/processed/llm_wm/fineart_semantic/train
+      path: ${DATA_DIR}/processed/llm_wm/fineart_arm_frame/train
       weight: 0.8
     - name: honey_vqa
       split: train
@@ -30,9 +32,10 @@ datasets:
       options:
         global_shuffle: true
   validation:
-    - name: chat_files
+    - name: fineart
+      type: chat_files
       split: validation
-      path: ${DATA_DIR}/processed/llm_wm/fineart_semantic/test/validation.jsonl
+      path: ${DATA_DIR}/processed/llm_wm/fineart_arm_frame/test/validation.jsonl
       samples: 1920
 
 stopping_strategy: first_exhausted
@@ -85,8 +88,8 @@ dataset_num_proc: 4
 seed: 42
 report_to: [swanlab]
 swanlab_project: wmLLM
-swanlab_exp_name: qwen3_5_9b_fsdp2_bf16_fineart_semantic_honey_vqa_num_loss
-run_name: qwen3_5_9b_fsdp2_bf16_fineart_semantic_honey_vqa_num_loss
+swanlab_exp_name: qwen3_5_9b_fsdp2_bf16_fineart_arm_frame_honey_vqa_num_loss
+run_name: qwen3_5_9b_fsdp2_bf16_fineart_arm_frame_honey_vqa_num_loss
 
 # 生成式 VQA 评测
 evaluation:

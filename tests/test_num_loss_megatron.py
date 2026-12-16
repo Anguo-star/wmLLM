@@ -85,19 +85,22 @@ def test_zero_weight_control_still_averages_by_original_sample():
     assert metrics['num_loss'].tolist() == [0, 2]
 
 
-def test_swift_matches_megatron_loss_metrics_and_gradients_across_microbatches(monkeypatch):
+@pytest.mark.parametrize("batch_size", [1, 2])
+def test_swift_matches_megatron_loss_metrics_and_gradients_across_microbatches(monkeypatch, batch_size):
     pytest.importorskip("swift.loss")
     from collections import defaultdict
     from swift.metrics.utils import MeanMetric
     from wmllm.loss.num_loss_sft import FineARTNumberLoss
 
     tokenizer = CharTokenizer()
-    sequences = [tokenizer.encode('{"steps":[["move x -12.5"]]}'), tokenizer.encode('VQA')]
+    sequences = [tokenizer.encode('{"steps":[["move x -12.5"]]}'), [-100, 86, -100, 81, 65]]
     labels = torch.nn.utils.rnn.pad_sequence([torch.tensor([-100, *s]) for s in sequences],
                                              batch_first=True, padding_value=-100)
     trainer = SimpleNamespace(template=SimpleNamespace(tokenizer=tokenizer, packing=False, padding_free=False,
-                                                       sequence_parallel_size=1),
-                              args=SimpleNamespace(world_size=1), model=SimpleNamespace(training=True),
+                                                       sequence_parallel_size=1, model_info=SimpleNamespace(model_type="qwen3_5")),
+                              args=SimpleNamespace(world_size=1, per_device_train_batch_size=batch_size,
+                                                   acc_strategy="token", enable_channel_loss=False),
+                              model=SimpleNamespace(training=True), prepare_logits_to_keep=lambda inputs: None,
                               _get_num_items_in_batch=lambda batches, device: sum(b["labels"].ne(-100).sum()
                                                                                  for b in batches),
                               custom_metrics={mode: defaultdict(lambda: MeanMetric(device="cpu"))
@@ -105,10 +108,18 @@ def test_swift_matches_megatron_loss_metrics_and_gradients_across_microbatches(m
     monkeypatch.setenv("NUM_LOSS_WEIGHT", "0.3")
     swift_loss = FineARTNumberLoss(trainer.args, trainer)
     logits = torch.randn((*labels.shape, 128), generator=torch.Generator().manual_seed(17), requires_grad=True)
-    batches = [{"labels": row[None]} for row in labels]
+    batches = [{"labels": row} for row in labels.split(batch_size)]
     n_tokens = trainer._get_num_items_in_batch(batches, "cpu")
-    swift_total = sum(swift_loss(SimpleNamespace(logits=logits[i:i+1], loss=None), b["labels"],
-                                 num_items_in_batch=n_tokens) for i, b in enumerate(batches))
+    swift_total = 0
+    for inputs, chunk in zip(batches, logits.split(batch_size), strict=True):
+        trainer.prepare_logits_to_keep(inputs)
+        if batch_size > 1:
+            from transformers.modeling_utils import slice_logits_to_keep
+            chunk = slice_logits_to_keep(chunk, inputs["logits_to_keep"])
+            assert chunk.shape == (n_tokens + 1, 128)
+        outputs = SimpleNamespace(logits=chunk, loss=None)
+        swift_total += swift_loss(outputs, inputs["labels"], num_items_in_batch=n_tokens)
+        assert outputs.logits.shape[:2] == inputs["labels"].shape
 
     shifted = torch.nn.functional.pad(labels[:, 1:], (0, 1), value=-100)
     reference = LossBatch()
@@ -122,6 +133,7 @@ def test_swift_matches_megatron_loss_metrics_and_gradients_across_microbatches(m
     for mode in ("train", "eval"):
         if mode == "eval":
             trainer.model.training = False
+            trainer.prepare_logits_to_keep({"labels": labels})
             swift_loss(SimpleNamespace(logits=logits, loss=None), labels)
         assert trainer.custom_metrics[mode]["num_loss"].compute()["value"] == pytest.approx(
             (stats["num_loss"][0] / count).item())

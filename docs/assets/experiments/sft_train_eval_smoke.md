@@ -97,11 +97,11 @@ FineART 训练首 960 条覆盖 112 种任务，验证首 960 条仅覆盖 4 种
 
 ```bash
 bash scripts/train/run_sft.sh \
-  --TRAIN_CONFIG=configs/training/sft/qwen3_5_9b_fp8_fineart_honey_vqa_num_loss.yaml \
+  --TRAIN_CONFIG=configs/training/sft/fast_action/v1_qwen3_5_9b_fp8_fineart_honey_vqa_num_loss.yaml \
   --BENCHMARK_ENABLED=true --eval_backend=sglang
 ```
 
-模型、训练数据、四项指标及实际并行度以运行目录内的 `wm_launch.json`、`args.json`、`logging.jsonl` 和 `benchmarks/step-N/` 为准。另一个配方为同目录下的 `qwen3_5_9b_fp8_fineart_honey_vqa.yaml`。
+模型、训练数据、四项指标及实际并行度以运行目录内的 `wm_launch.json`、`args.json`、`logging.jsonl` 和 `benchmarks/step-N/` 为准。另一个配方为同目录下的 `v1_qwen3_5_9b_fp8_fineart_honey_vqa.yaml`。
 
 
 ## 复查和复跑
@@ -113,7 +113,7 @@ bash scripts/train/run_sft.sh \
 ```bash
 WM_VQA_DATA_DIR="$WM_RUNTIME/eval/sft-smoke/20261210/vqa" \
 bash scripts/train/run_sft.sh \
-  --TRAIN_CONFIG=configs/training/sft/qwen3_5_9b_fp8_fineart_honey_vqa_num_loss.yaml \
+  --TRAIN_CONFIG=configs/training/sft/fast_action/v1_qwen3_5_9b_fp8_fineart_honey_vqa_num_loss.yaml \
   --MODEL_DIR="$MODEL_DIR" --SAVE_DIR="$SAVE_DIR" --model_type=qwen3_5 --template=qwen3_5 \
   --MAX_STEPS=10 --WARMUP_STEPS=0 --lr_decay_iters=10 --mtp_num_layers=0 \
   --PIPELINE_MODEL_PARALLEL_SIZE=2 --GLOBAL_BATCH_SIZE=8 --MAX_LENGTH=4096 \
@@ -127,13 +127,13 @@ bash scripts/train/run_sft.sh \
 
 | 位置 | 职责 |
 |---|---|
-| [两份生产 YAML](../../configs/training/sft/) | 数据源、抽样、相机策略、评测间隔及两种后端的原生参数 |
-| [fineart_sampling.py](../../wmllm/dataset/fineart_sampling.py) | 按 episode 划分 FineART，生成任务分层的训练顺序和均衡的固定验证顺序 |
-| [split_files.py](../../wmllm/dataset/split_files.py) | 构建共享位置索引、按种子生成全局样本排列 |
-| [fineart_fast.py](../../wmllm/dataset/fineart_fast.py)、[honey_vqa.py](../../wmllm/dataset/honey_vqa.py) | 分别按 JSONL 偏移和 Parquet 对话定位读取；FineART 将相机提示、占位符与图像同步裁剪 |
-| [sft.py](../../wmllm/trainer/sft.py) | 将配方和 CLI 覆盖映射到训练、验证及推理入口 |
-| [train_eval_switch.py](../../wmllm/trainer/train_eval_switch.py)、[sft_eval_callback.py](../../wmllm/trainer/backends/swift/sft_eval_callback.py) | 通用分布式暂停/恢复与错误传播；Swift 回调绑定评测、保存和日志事件 |
-| [serving.py](../../wmllm/eval/serving.py)、[run_eval.sh](../../scripts/eval/run_eval.sh) | 单机和多节点服务生命周期、后端原生参数与训练上下文长度、端点路由 |
-| [vqa_benchmarks.py](../../wmllm/eval/vqa_benchmarks.py) | 通过 lmms-eval 发题、计算四项指标、落盘预测和汇总 |
-| [setup_vqa_eval_env.sh](../../scripts/env/setup_vqa_eval_env.sh)、[运行环境锁](../../environments/vqa_eval/) | 从共享 wheel 仓恢复 CPU 评分环境与可选 vLLM 环境 |
-| [test_sft_dataset.py](../../tests/test_sft_dataset.py)、[test_vqa_benchmarks.py](../../tests/test_vqa_benchmarks.py) | 覆盖采样完整性、相机一致性、后端参数及多 rank 成功/失败恢复 |
+| [两份生产 YAML](../../../configs/training/sft) | 数据源、抽样、相机策略、评测间隔及两种后端的原生参数 |
+| [fineart_sampling.py](../../../wmllm/dataset/fineart_sampling.py) | 按 episode 划分 FineART，生成任务分层的训练顺序和均衡的固定验证顺序 |
+| [split_files.py](../../../wmllm/dataset/split_files.py) | 构建共享位置索引、按种子生成全局样本排列 |
+| [fineart_fast.py](../../../wmllm/dataset/fineart_fast.py)、[honey_vqa.py](../../../wmllm/dataset/honey_vqa.py) | 分别按 JSONL 偏移和 Parquet 对话定位读取；FineART 将相机提示、占位符与图像同步裁剪 |
+| [sft.py](../../../wmllm/trainer/sft.py) | 将配方和 CLI 覆盖映射到训练、验证及推理入口 |
+| [train_eval_switch.py](../../../wmllm/trainer/train_eval_switch.py)、[sft_eval_callback.py](../../../wmllm/trainer/backends/swift/sft_eval_callback.py) | 通用分布式暂停/恢复与错误传播；Swift 回调绑定评测、保存和日志事件 |
+| [serving.py](../../../wmllm/eval/serving.py)、[run_eval.sh](../../../scripts/eval/run_eval.sh) | 单机和多节点服务生命周期、后端原生参数与训练上下文长度、端点路由 |
+| [vqa_benchmarks.py](../../../wmllm/eval/vqa_benchmarks.py) | 通过 lmms-eval 发题、计算四项指标、落盘预测和汇总 |
+| [setup_vqa_eval_env.sh](../../../scripts/env/setup_vqa_eval_env.sh)、[运行环境锁](../../../environments/vqa_eval) | 从共享 wheel 仓恢复 CPU 评分环境与可选 vLLM 环境 |
+| [test_sft_dataset.py](../../../tests/test_sft_dataset.py)、[test_vqa_benchmarks.py](../../../tests/test_vqa_benchmarks.py) | 覆盖采样完整性、相机一致性、后端参数及多 rank 成功/失败恢复 |

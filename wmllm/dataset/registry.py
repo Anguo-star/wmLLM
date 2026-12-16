@@ -48,6 +48,10 @@ class BaseDatasetSource(ABC):
         fn, kwargs = self.generator_and_kwargs(limit=limit)
         return fn(**kwargs)
 
+    def seekable_reader(self, shards):
+        """Optional streaming reader yielding (next offset, record) from a saved offset."""
+        return None
+
 
 def register_dataset_class(name: str) -> Callable[[type[BaseDatasetSource]], type[BaseDatasetSource]]:
     """Decorator registering a DatasetSource class under ``name``."""
@@ -83,7 +87,7 @@ def get_dataset_class(name: str) -> type[BaseDatasetSource]:
 
 
 def create_dataset_source(spec: DatasetSpec, *, validate: bool = True) -> BaseDatasetSource:
-    cls = get_dataset_class(spec.name)
+    cls = get_dataset_class(spec.reader)
     try:
         source = cls(
             spec.path,
@@ -96,5 +100,14 @@ def create_dataset_source(spec: DatasetSpec, *, validate: bool = True) -> BaseDa
             f"Invalid options for dataset {spec.name!r} ({cls.__name__}): {exc}"
         ) from exc
     if validate:
-        source.validate()
+        try:
+            source.validate()
+        except FileNotFoundError as exc:
+            if spec.name == spec.reader or source.path.exists():
+                raise
+            section = "val" if spec.split in {"val", "validation"} else "train"
+            raise FileNotFoundError(
+                f"Dataset {spec.name!r} ({spec.reader}) path does not exist: {source.path}. "
+                f"Override --DATASET_PATH.{section}.{spec.name}=..."
+            ) from exc
     return source

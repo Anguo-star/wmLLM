@@ -37,7 +37,7 @@ YAML 中的 `logging_interval`、`eval_interval`、`save_interval` 以优化步�
 在仓库根目录用训练环境的 Python 执行。脚本读取同一份训练 YAML，按其中的 train、validation 和采样设置生成 Arrow。每行保存对话 `messages` 和图片路径或字节 `images`。这一步只准备数据。
 
 ```bash
-python scripts/data/prepare_sft.py --TRAIN_CONFIG=configs/training/sft/qwen3_5_9b_fp8_fineart_honey_vqa.yaml
+python scripts/data/prepare_sft.py --TRAIN_CONFIG=configs/training/sft/fast_action/v1_qwen3_5_9b_fp8_fineart_honey_vqa.yaml
 ```
 
 | 设置 | 含义 |

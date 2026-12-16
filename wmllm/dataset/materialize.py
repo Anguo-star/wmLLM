@@ -1,5 +1,6 @@
 """Materialize registered SFT dataset sources for both preparation and training."""
 
+import hashlib
 import importlib
 import os
 from collections import deque
@@ -9,7 +10,8 @@ from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
 
-from datasets import Dataset, IterableDataset
+from datasets import Dataset, DatasetInfo, IterableDataset
+from datasets.iterable_dataset import ExamplesIterable
 
 from wmllm.dataset import DatasetSpec, PreparedArrowSource, create_dataset_source
 from wmllm.dataset.prepared_arrow import reuse_or_build, snapshot_key, wait_for_import
@@ -64,16 +66,52 @@ def prefetch(rows, depth):
             yield row
 
 
-def _iter_stream_records(stream_workers, rows=None, **kwargs):
-    records = iter(rows) if rows is not None else _iter_swift_records(**kwargs)
+def _prefetch_images(records, stream_workers):
     if stream_workers == 1:
         yield from records
         return
 
     with ThreadPoolExecutor(max_workers=stream_workers) as files:
-        reads = (submit_images(row, files) for row in records)
-        for collect in prefetch(reads, stream_workers):
-            yield collect()
+        reads = ((key, submit_images(row, files)) for key, row in records)
+        for key, collect in prefetch(reads, stream_workers):
+            yield key, collect()
+
+
+def _iter_stream_records(stream_workers, rows=None, **kwargs):
+    records = rows if rows is not None else _iter_swift_records(**kwargs)
+    for _, row in _prefetch_images(enumerate(records), stream_workers):
+        yield row
+
+
+class _SeekableExamples(ExamplesIterable):
+    """Let HF checkpoint the next physical offset, including its interleave lookahead."""
+
+    def __init__(self, reader, kwargs):
+        super().__init__(reader, kwargs)
+        self.source = hashlib.sha256(repr((reader.__name__, kwargs)).encode()).hexdigest()
+
+    def _init_state_dict(self):
+        self._state_dict = {"type": type(self).__name__, "source": self.source, "offset": 0, "count": 0}
+        return self._state_dict
+
+    def __iter__(self):
+        state = self._state_dict or self._init_state_dict()
+        kwargs = self.kwargs.copy()
+        workers = kwargs.pop("stream_workers")
+        if kwargs["limit"] is not None:
+            kwargs["limit"] -= state["count"]
+        records = self.generate_examples_fn(start=state["offset"], **kwargs)
+        for offset, row in _prefetch_images(records, workers):
+            state["offset"] = offset
+            state["count"] += 1
+            yield offset, row
+
+    def shard_data_sources(self, num_shards, index, contiguous=True):
+        # Each seekable stream is one logical shard. HF assigns it to one worker.
+        return self
+
+    def shuffle_data_sources(self, generator):
+        return self
 
 
 def materialize(spec: DatasetSpec, *, limit=None, num_proc=1, streaming=False, sync=nullcontext, prefetch_images=True):
@@ -92,6 +130,9 @@ def materialize(spec: DatasetSpec, *, limit=None, num_proc=1, streaming=False, s
         )
 
     gen_fn, gen_kwargs = source.generator_and_kwargs(limit=limit)
+    if streaming and (reader := source.seekable_reader(gen_kwargs.get("shards", ()))):
+        examples = _SeekableExamples(reader, dict(gen_kwargs, stream_workers=workers))
+        return IterableDataset(examples, info=DatasetInfo(features=SWIFT_MULTIMODAL_FEATURES))
     bridge_kwargs = {
         "gen_module": gen_fn.__module__,
         "gen_func": gen_fn.__name__,
@@ -116,7 +157,7 @@ def materialize(spec: DatasetSpec, *, limit=None, num_proc=1, streaming=False, s
     prepared_dir = os.environ.get("prepared_data_dir")
     if prepared_dir:
         mount = Path(os.environ["WM_AG_DATA"]).resolve().parent
-        key = snapshot_key(spec.name, spec.split, gen_fn, gen_kwargs, mount, source_path=spec.path)
+        key = snapshot_key(spec.reader, spec.split, gen_fn, gen_kwargs, mount, source_path=spec.path)
         rebuild = os.environ.get("rebuild_dataset", "false").lower() == "true"
         if not rebuild:
             wait_for_import(prepared_dir, key)

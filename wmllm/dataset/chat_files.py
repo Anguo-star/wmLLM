@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable, Iterator
 from itertools import islice
 from pathlib import Path
@@ -10,6 +11,22 @@ from typing import Any
 from .honey_vqa import _resolve_images
 from .split_files import split_files, stream_rows
 from .registry import BaseDatasetSource, register_dataset_class
+
+
+def _read_jsonl(shards, start, limit):
+    path = Path(shards[0][0])
+    with path.open("rb") as stream:
+        stream.seek(start)
+        while limit != 0 and (line := stream.readline()):
+            if not line.strip():
+                continue
+            row = json.loads(line)
+            yield stream.tell(), {
+                "messages": row["messages"],
+                "images": _resolve_images(row.get("images"), path.parent),
+            }
+            if limit is not None:
+                limit -= 1
 
 
 def iter_chat_file_records(
@@ -31,6 +48,10 @@ def iter_chat_file_records(
 @register_dataset_class("chat_files")
 class ChatFilesSource(BaseDatasetSource):
     """Prepared JSONL or Parquet multimodal conversation file(s)."""
+
+    def seekable_reader(self, shards):
+        if len(shards) == 1 and Path(shards[0][0]).suffix.lower() == ".jsonl":
+            return _read_jsonl
 
     def validate(self) -> None:
         p = self.path.expanduser()

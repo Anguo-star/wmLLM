@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from string import Template
 from typing import Any
 
-_ENTRY_KEYS = {"name", "path", "split", "samples", "weight", "options"}
+_ENTRY_KEYS = {"name", "type", "path", "split", "samples", "weight", "options"}
 _IDENT_RE = re.compile(r"[A-Za-z0-9_]+")
 
 
@@ -36,10 +36,17 @@ class DatasetSpec:
     seed: int = 42
     swift_id: str = ""
     read_workers: int | None = None
+    type: str | None = None
+
+    @property
+    def reader(self) -> str:
+        """Legacy recipes use the registered reader name as the dataset name."""
+        return self.type or self.name
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "name": self.name,
+            "type": self.type,
             "path": self.path,
             "split": self.split,
             "samples": self.samples,
@@ -54,6 +61,7 @@ class DatasetSpec:
     def from_dict(cls, raw: dict[str, Any]) -> DatasetSpec:
         return cls(
             name=str(raw["name"]),
+            type=raw.get("type"),
             path=str(raw["path"]),
             split=str(raw.get("split", "train")),
             samples=None if raw.get("samples") is None else int(raw["samples"]),
@@ -84,8 +92,11 @@ def _parse_entry(
         )
     name = raw.get("name")
     if not isinstance(name, str) or not name.strip():
-        raise ValueError(f"{label} is missing a non-empty 'name' (Dataset class name)")
+        raise ValueError(f"{label} is missing a non-empty 'name'")
     name = name.strip()
+    reader = raw.get("type", name)
+    if not isinstance(reader, str) or not reader.strip():
+        raise ValueError(f"{label} ({name}) 'type' must be a non-empty reader name")
 
     raw_path = raw.get("path")
     if not isinstance(raw_path, str) or not raw_path.strip():
@@ -123,6 +134,7 @@ def _parse_entry(
 
     return {
         "name": name,
+        "type": reader.strip(),
         "path": expanded_path,
         "split": split,
         "samples": samples,

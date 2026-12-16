@@ -752,8 +752,6 @@ def build_launch(env, swift_args, recipe_data=None, output=None):
     if env.get("EVAL_BACKEND", "sglang") not in {"sglang", "vllm"}:
         fail("evaluation.backend must be sglang or vllm", 2)
     if enabled == "true" or (not enabled and scheduled):
-        if backend == "swift" and not (recipe.get("fsdp") or "fsdp" in swift_flags):
-            fail("Swift training benchmarks require FSDP2.", 2)
         if not re.fullmatch(r"[0-9]+", env.get("BENCHMARK_INTERVAL", "0")):
             fail("BENCHMARK_INTERVAL must be a nonnegative integer", 2)
         if env.get("WM_EVAL_REUSE_SERVICE", "true").lower() not in {"true", "false"}:
@@ -768,7 +766,7 @@ def build_launch(env, swift_args, recipe_data=None, output=None):
         if "WM_VQA_DATA_DIR" in env:
             env["WM_VQA_DATA_DIR"] = str((root / expand(env["WM_VQA_DATA_DIR"], env)).resolve())
         env.setdefault("WM_VQA_TASKS", "[]")
-        callback = "fsdp2_eval_callback.py" if backend == "swift" else "sft_eval_callback.py"
+        callback = "transformers_eval_callback.py" if backend == "swift" else "sft_eval_callback.py"
         plugins.append(str(root / "wmllm/trainer/backends/swift" / callback))
         dataset_audit = dict(dataset_audit or {}, benchmarks=json.loads(env["WM_VQA_TASKS"]) or "default")
     args = ["--model", str(model), *data_args]
@@ -779,7 +777,7 @@ def build_launch(env, swift_args, recipe_data=None, output=None):
         if native_resume.intersection(swift_flags | recipe.keys()):
             fail("Choose either RESUME or native checkpoint options.", 2)
         try:
-            checkpoint = resolve_checkpoint(expand(resume, env), output, backend, model)
+            checkpoint = resolve_checkpoint(expand(resume, env), output, backend, model, env.get("TUNER_TYPE", "full"))
         except ValueError as error:
             fail(str(error), 2)
         if checkpoint is None:

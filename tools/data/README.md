@@ -62,7 +62,7 @@ python wm_data.py plan --config datasets.lock.json --all-datasets --out wm_audit
 
 ## FineART Semantic 短程训练
 
-[9B 训练配置](../../configs/training/sft/qwen3_5_9b_fsdp2_bf16_fineart_semantic_honey_vqa_num_loss.yaml) 直接读 `processed/llm_wm/fineart_semantic`。默认 60 万条训练窗口和 1,920 条固定验证，任务分布见数据目录下的 `数据统计.md`。视角丢弃和分层排序已离线完成，训练保留文件顺序。图像相对路径依赖同级 `fineart_file_groups_7`。
+[9B 训练配置](../../configs/training/sft/fast_action/v3_qwen3_5_9b_fsdp2_bf16_fineart_semantic_honey_vqa_num_loss.yaml) 直接读 `processed/llm_wm/fineart_semantic`。默认 60 万条训练窗口和 1,920 条固定验证，任务分布见数据目录下的 `数据统计.md`。视角丢弃和分层排序已离线完成，训练保留文件顺序。图像相对路径依赖同级 `fineart_file_groups_7`。
 
 [构造入口](build_fineart_semantic.py) 按 `audit/plan.json` 中锁定的任务、验证标记和原始分片读取轨迹，复用 FAST 可用图像帧索引。[窗口和动作编码](fineart_semantic.py) 从双臂实际运动中选关键点，使用 nanoAstra 的提示和回复格式。平移为厘米，夹爪为归一化绝对开度。旧 FAST 的协议和文件保持不变。
 
@@ -82,7 +82,7 @@ PYTHONPATH=.:../nanoAstra OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 \
 
 ### 闭环适配实验
 
-[独立 9B 配方](../../configs/training/sft/qwen3_5_9b_fsdp2_bf16_fineart_closed_loop_honey_vqa_num_loss.yaml) 读取同级 `fineart_closed_loop`。重建时沿用上面的计划，在构造命令中加 `--closed-loop`，输出改为全新目录。此版本保留原训练和验证轨迹划分，调整三处。
+[独立 9B 配方](../../configs/training/sft/fast_action/v4_qwen3_5_9b_fsdp2_bf16_fineart_closed_loop_honey_vqa_num_loss.yaml) 读取同级 `fineart_closed_loop`。重建时沿用上面的计划，在构造命令中加 `--closed-loop`，输出改为全新目录。此版本保留原训练和验证轨迹划分，调整三处。
 
 - 过滤非关键的小幅平移与旋转，保留夹爪变化附近的动作和末端目标。逐帧复核超差或产生全等待步时回退到原编码。
 - 部分样本同步平移基座和双手坐标，保持相对动作不变。
@@ -92,13 +92,64 @@ PYTHONPATH=.:../nanoAstra OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 \
 
 ### 起手与进度纠错
 
-[9B 配方](../../configs/training/sft/qwen3_5_9b_fsdp2_bf16_fineart_recovery_honey_vqa_num_loss.yaml) 读取 `fineart_recovery`。沿用 Semantic 构造命令，将输出设为新目录并加 `--recovery`。它包含闭环适配，以下变化只用于训练。验证集与闭环版逐字节一致。
+[9B 配方](../../configs/training/sft/fast_action/v5_qwen3_5_9b_fsdp2_bf16_fineart_recovery_honey_vqa_num_loss.yaml) 读取 `fineart_recovery`。沿用 Semantic 构造命令，将输出设为新目录并加 `--recovery`。它包含闭环适配，以下变化只用于训练。验证集与闭环版逐字节一致。
 
 - 同一时间段优先选子任务前 45 帧内已有平移的起点。排除收尾回位目标，保留真实夹爪过渡和关键帧。
 - 对约一半符合条件的 Pick and Place 或 Pick & Place 任务，从任务名生成 Place、Put 或 Set 指令。两轮用同一指令，原任务名仍用于分层。指令不读取答案。
 - 上下轮进度相同时，约一半样本将上轮进度替换为更早的子任务或回位文字。上轮只作上下文，保留原动作和状态。这项增强训练模型纠正文字误判，不提供物理执行失败后的恢复轨迹。
 
-`audit/train.jsonl` 逐行记录子任务内帧偏移 `subtask_offset`，改写时另存 `instruction` 或 `original_progress`。训练沿用有序预取，无需加载审计索引。每版数据目录的 `实验记录.md` 可与[版本表](../../reports/experiments/qwen3_5_9b_versions.md)对照。
+`audit/train.jsonl` 逐行记录子任务内帧偏移 `subtask_offset`，改写时另存 `instruction` 或 `original_progress`。训练沿用有序预取，无需加载审计索引。每版数据目录的 `实验记录.md` 可与[版本表](../../docs/assets/experiments/qwen3_5_9b_versions.md)对照。
+
+### V6 单臂朝前的坐标增强
+
+[训练配方](../../configs/training/sft/fast_action/v6_qwen3_5_9b_fsdp2_bf16_fineart_arm_frame_honey_vqa_num_loss.yaml) 使用 `fineart_arm_frame`。重建时沿用 Semantic 命令，指定 `--plan "$pool/fineart_arm_frame/audit/plan.json" --output "$pool/fineart_arm_frame_rebuild" --arm-frame`。它包含起手与进度纠错。V6 的计划按完整关节序列去重，固定验证优先，训练重复保留最小编号。剔除的编号见 `audit/dedup_plan.json`。
+
+每个训练窗口独立选择坐标系。约一半沿用 V5，另两组各约四分之一，使左或右臂的基座朝向成为 +x。先选坐标系，再用同一个刚体变换处理双臂当前位置、朝向和历史，重新编码动作。系统提示声明实际基座与朝向。图像不变，双臂仍面对面。`audit/train.jsonl` 的 `forward` 标记选中的手，未旋转时省略。验证数据与 V5 逐字节一致。
+
+## V8 动作分段
+
+[训练配置](../../configs/training/sft/fast_action/v8_qwen3_5_9b_fsdp2_bf16_action_events_honey_vqa_num_loss.yaml) 使用 `fineart_events/train` 和 `hy_umi_events/train`。训练中的验证 loss 沿用 V7 的 `fineart_arm_frame/test/validation.jsonl`。V8 两份独立验证清单供动作回放对照。
+
+[action_events.py](action_events.py) 在单个连续子任务内选择近、远起点和移动段，按双爪开合边界分段。每条最多 4 步，不补空步。保留两源原有坐标和图像约定，按任务分层。每个数据目录的 `audit` 按行记录轨迹、帧、动作边界与历史起点，`数据统计.md` 记录筛选结果。强开合按意图编码，夹爪实测值单列。
+
+以下命令从原始数值轨迹重算当前和历史动作，与两份训练、验证清单逐条核对。使用几何环境，首次生成 HY-UMI 数值缓存时需要 Lance。传入与该版本源数据匹配的缓存目录。
+
+```bash
+python tools/data/check_action_events.py --data-dir "$DATA_DIR" \
+  --assets "$WM_RUNTIME/assets/fineart_geometry_20261130" --cache "$WORK/hy_umi"
+```
+
+## HY-UMI 数据处理设计
+
+V7 在 `$DATA_DIR/processed/llm_wm/` 下并列存放 `fineart_arm_frame` 和 `hy_umi`。选择各自的 `train/` 子目录即可复用 `chat_files`、分片和预取。不要将父目录整体交给加载器。
+
+| 路径 | 用途 |
+|---|---|
+| `hy_umi/train/train.jsonl` | 150,000 条，989 个原始任务标签，41,550 条轨迹 |
+| `hy_umi/test/validation.jsonl` | 1,920 条，975 个标签，1,085 条隔离轨迹 |
+| `hy_umi/images/` | 原始全景、左腕、右腕 JPEG，按表和行号定位 |
+| `hy_umi/audit/` | 验证轨迹清单、逐行索引、图像摘要、回放误差和分布 |
+
+[混合配置](../../configs/training/sft/fast_action/v7_qwen3_5_9b_fsdp2_bf16_fineart_hy_umi_honey_vqa_num_loss.yaml) 按样本抽取 60% FineART、20% HY-UMI、20% Honey。训练期间的验证 loss 沿用 V6 固定集。单独检查 HY 时可覆盖 `--DATASET_PATH.val.fineart=${DATA_DIR}/processed/llm_wm/hy_umi/test/validation.jsonl`，在独立运行中记录，避免混入 V6 指标。
+
+**转换规则**
+
+- [来源适配](hy_umi.py) 按[腾讯坐标表](https://github.com/Tencent-Hunyuan/Hy-Embodied-0.5-VLA/blob/main/README.md#-coordinate-system)解读左右手。场景坐标保持不变，局部接近轴取 +Z，夹爪轴取 +X。开度为 `1 - 原值 / 90`，0 闭合、1 张开。保留记录的末端参考点，不假设固定基座或指尖偏移。
+- 同帧取图和状态，监督来自后续实测状态。两维 `action` 不作为下一帧位姿。任务改变、未知标签、坏状态、时间断层和大幅跳变均切断动作。起点沿同一轨迹回看最多两帧，任一手开度变化达到 4% 就跳过。图像与状态没有做全局移帧。
+- 沿用 nanoAstra 提示和动作语法。每段最多跨 45 帧、8 步。任务用原始中文标签，进度用实测运动生成简短英文描述，不推断接触或成功。历史仅含过去状态和动作，旧回答关闭监督。
+- [构建入口](build_hy_umi.py) 只按锁定的验证清单读取 table_000 至 table_004。先拟合动作再分层取样，最后按行批量读图。开度方向、相机顺序和历史掩码见[测试](../../tests/test_hy_umi.py)。每版另选新输出目录，已存在的目录不会被覆盖。
+
+**离线重建**
+
+从仓库根目录执行。离线依赖为几何环境、同级 nanoAstra 和独立的 `pylance==15.0.0`。训练无需导入 Lance。
+
+```bash
+export PYTHONPATH="$PWD:$PWD/../nanoAstra:$WM_RUNTIME/overlays/pylance-15.0.0"
+export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 LANCE_IO_THREADS=4 LANCE_CPU_THREADS=4
+"$WM_RUNTIME/envs/geometry-py311/bin/python" tools/data/build_hy_umi.py   --source "$DATA_DIR/tencent/Hy-Embodied-0.5-VLA-Data"   --holdout "$DATA_DIR/processed/llm_wm/hy_umi/audit/holdout.json"   --output "$DATA_DIR/processed/llm_wm/hy_umi_rebuild"
+```
+
+原始字段见[腾讯数据卡](https://huggingface.co/datasets/tencent/Hy-Embodied-0.5-VLA-Data)。处理前的数值试算保存在 `$WM_RUNTIME/eval/runs/hy_umi_design_20261215/`，实际分布以发布目录的 `数据统计.md` 为准。
 
 ## FineART 数据处理管线
 

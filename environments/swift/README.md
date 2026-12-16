@@ -109,8 +109,7 @@ swift sft --help
 
 ## 训练入口
 
-训练入口从训练 YAML 的 `datasets` 段读取各数据集类名（`name`）与路径（`path`），交给通用 Swift 桥接层加载。
-对于 `fineart_fast`，读取时按 `FineARTFastDataset` 动态渲染消息；若已有对话 JSONL/Parquet 文件或目录，可在 `datasets` 中配置 `name: chat_files` 并填入对应路径。
+[训练配方](CLOUD_STARTUP.md#混合训练数据) 中的 `name` 标识数据集，`type` 选择读取器，`path` 指定路径。省略 `type` 时使用 `name` 查找读取器。原始 `fineart_fast` 仍动态渲染消息，已整理的 FineART 对话使用 `name: fineart` 和 `type: chat_files`。
 
 ```bash
 cd /opt/huawei/explorer-env/dataset/ag_data/code/wmLLM

@@ -61,6 +61,8 @@ def _scatter_rows(source, pending, width, group, times):
 class NodeDispatcher(DataLoaderDispatcher):
     """One global sampler. Each rank prefetches, encodes and collates its own rows on CPU."""
 
+    position = None
+
     def __init__(self, loader, local, depth):
         super().__init__(loader.base_dataloader, loader.device, loader.skip_batches)
         self.depth = depth
@@ -80,7 +82,15 @@ class NodeDispatcher(DataLoaderDispatcher):
         reader = self.base_dataloader
         raw, encode, _ = reader.dataset._wm_stream
         window = reader.batch_size * self.world_size * self.depth
-        source = enumerate(prefetch(raw, window)) if self.rank == 0 else None
+        position = None
+
+        def samples():
+            nonlocal position
+            snapshot = getattr(raw, "state_dict", lambda: None)
+            for row, position in prefetch(((row, snapshot()) for row in raw), window):
+                yield row
+
+        source = enumerate(samples()) if self.rank == 0 else None
         pending, cache = [], {}
         times = Counter()
         while rows := _scatter_rows(source, pending, reader.batch_size, self.cpu_group, times):
@@ -106,7 +116,7 @@ class NodeDispatcher(DataLoaderDispatcher):
             if not retry.item():
                 pending.clear()
                 cache.clear()
-                yield batch, times
+                yield batch, times, position
                 times = Counter()
                 continue
 
@@ -125,6 +135,6 @@ class NodeDispatcher(DataLoaderDispatcher):
         with ThreadPoolExecutor(max_workers=workers) as files:
             # Drain queued collectives before shutting down their image readers.
             with closing(prefetch(self._batches(files), self.depth)) as batches:
-                for batch, times in islice(batches, self.skip_batches, None):
+                for batch, times, self.position in islice(batches, self.skip_batches, None):
                     self.batch_times.update(times)
                     yield to_device(batch, self.device) if self.device else batch

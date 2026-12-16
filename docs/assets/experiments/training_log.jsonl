@@ -18,3 +18,7 @@
 {"date": "2026-12-15", "experiment": "qwen3_5_9b_fsdp2_bf16_fineart_recovery_honey_vqa_num_loss", "step": 2000, "note": "V5 两个断点放杯子均为 0/10，整局回位从 V4 的 6 局降到 0 局，右侧 7 局右手首轮前移从第 1000 步的 1 次降至 0 次。"}
 {"date": "2026-12-15", "experiment": "qwen3_5_9b_fsdp2_bf16_fineart_arm_frame_honey_vqa_num_loss", "step": 3, "note": "V6 删除 456 个重复轨迹编号，60 万条引入单臂朝前坐标增强，去重前四卡 9B 三次保存换权，最终数据三步训练验证通过，正式闭环待测。"}
 {"date": "2026-12-15", "experiment": "qwen3_5_9b_fsdp2_bf16_fineart_hy_umi_honey_vqa_num_loss", "step": 3, "note": "V7 新增 15 万条 HY-UMI，统一绝对开度和三视图，独立验证 1,920 条，本机四卡 9B 训练与验证各 3 次，六节点启动参数预检通过。"}
+{"date": "2026-12-15", "experiment": "qwen3_5_9b_fsdp2_bf16_fineart_arm_frame_honey_vqa_num_loss", "step": 1000, "note": "V6 原版放杯子 0/10，450 轮都有有效动作，首轮靠近超 10 mm 从 V5 的 2 局增至 6 局，最近距离中位数从 203.2 降至 163.4 mm，4 局靠近至 100 mm 内后又退远。"}
+{"date": "2026-12-15", "experiment": "qwen3_5_9b_fsdp2_bf16_fineart_hy_umi_honey_vqa_num_loss", "step": 1000, "note": "V7 全量在 HY-UMI 固定 192 条上的首步误差从 V6 的 15.65 降至 13.01 mm，放杯子仍为 0/10，450 轮都有动作，最近距离中位数从 163.4 增至 195.8 mm。"}
+{"date": "2026-12-15", "experiment": "qwen3_5_9b_lora_bf16_fineart_hy_umi_honey_vqa_num_loss", "step": 800, "note": "V7 LoRA 放杯子 0/10，450 轮都有动作，234 轮执行通过，最近距离中位数 156.3 mm。"}
+{"date": "2026-12-15", "experiment": "qwen3_5_9b_lora_bf16_fineart_hy_umi_honey_vqa_num_loss", "step": 1000, "note": "V7 LoRA 放杯子 0/10，272/450 轮执行通过，HY-UMI 首步误差 14.85 mm，修复休眠推理服务启动冲突后在原四卡补评 3,938 题。"}

@@ -25,8 +25,8 @@
 
 ## 对云侧配方的适用范围
 
-- [FSDP2 配方](../../configs/training/sft/qwen4_35b_a3b_fsdp2_bf16_fineart_honey_vqa_num_loss.yaml) 使用全局数据并行分片，固定全局 batch 192，按实际作业卡数推导梯度累积。单卡 batch 1 时，8 卡累积 24，16 卡累积 12。本地完整权重的 safetensors 头部合计约 559.5 亿个主模型参数（含 PLE，剔除 MTP 和 indexer）。小模型实存的可训练权重和 Adam 一阶、二阶状态均为 FP32；按每参数 12 字节、均匀分片估计，仅这三项八卡约 78.2 GiB/卡，十六卡约 39.1 GiB/卡，梯度、激活和通信缓冲另计。
-- [Megatron 配方](../../configs/training/sft/qwen4_35b_a3b_megatron_bf16_fineart_honey_vqa_num_loss.yaml) 在八卡上设 TP4 / PP2 / EP4、专家 TP1，启用 CPU 优化器卸载。当前 H800 软件栈在缩小模型上自动选择的融合注意力报 cuDNN 错误，显式选用支持 QSA 掩码的 `unfused` 后通过。
+- [FSDP2 配方](../../../configs/training/sft/fast_action/variants/qwen4_35b_a3b_fsdp2_bf16_fineart_honey_vqa_num_loss.yaml) 使用全局数据并行分片，固定全局 batch 192，按实际作业卡数推导梯度累积。单卡 batch 1 时，8 卡累积 24，16 卡累积 12。本地完整权重的 safetensors 头部合计约 559.5 亿个主模型参数（含 PLE，剔除 MTP 和 indexer）。小模型实存的可训练权重和 Adam 一阶、二阶状态均为 FP32；按每参数 12 字节、均匀分片估计，仅这三项八卡约 78.2 GiB/卡，十六卡约 39.1 GiB/卡，梯度、激活和通信缓冲另计。
+- [Megatron 配方](../../../configs/training/sft/fast_action/variants/qwen4_35b_a3b_megatron_bf16_fineart_honey_vqa_num_loss.yaml) 在八卡上设 TP4 / PP2 / EP4、专家 TP1，启用 CPU 优化器卸载。当前 H800 软件栈在缩小模型上自动选择的融合注意力报 cuDNN 错误，显式选用支持 QSA 掩码的 `unfused` 后通过。
 - 缩小模型只用了 8 个专家，正式模型有 256 个。四卡测试的批量、专家通信量、流水线占用以及优化器驻留位置均影响速度排名。此前完整模型在有其他作业的 GPU 上分配显存失败；本次缩小模型的通过记录不能给出完整 35B 的单卡峰值显存或训练吞吐。
 
 逐步耗时、训练和验证指标以及样本指纹保存在共享运行目录 `$WM_RUNTIME/eval/sft-smoke/20261211/qwen4-fsdp2-megatron/metrics.json`。

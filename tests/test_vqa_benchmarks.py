@@ -156,7 +156,7 @@ def test_callback_scores_baseline_interval_and_final_step(tmp_path, monkeypatch)
 
 def test_fsdp2_export_publishes_only_complete_weights(tmp_path, monkeypatch):
     pytest.importorskip("swift.pipelines.train.sft")
-    from wmllm.trainer.backends.swift.fsdp2_eval_callback import _export_hf
+    from wmllm.trainer.backends.swift.transformers_eval_callback import _export_hf
 
     target = tmp_path / "hf"
 
@@ -179,16 +179,16 @@ def test_fsdp2_export_publishes_only_complete_weights(tmp_path, monkeypatch):
     assert set(tmp_path.iterdir()) == {target, target.resolve()}
 
 
-def test_fsdp2_benchmark_schedule(tmp_path, monkeypatch):
+def test_transformers_benchmark_schedule(tmp_path, monkeypatch):
     pytest.importorskip("swift.pipelines.train.sft")
-    from wmllm.trainer.backends.swift import fsdp2_eval_callback as benchmarks
+    from wmllm.trainer.backends.swift import transformers_eval_callback as benchmarks
 
     monkeypatch.setenv("WM_VQA_TASKS", '["erqa"]')
     monkeypatch.setenv("BENCHMARK_INTERVAL", "2")
     monkeypatch.setenv("VAL_BEFORE_TRAIN", "true")
     args = SimpleNamespace(output_dir=tmp_path, save_steps=5, resume_from_checkpoint=None)
-    callback = benchmarks.FSDP2EvalCallback(SimpleNamespace(args=args),
-                                            SimpleNamespace(model_dir=tmp_path / "base", max_length=8192))
+    pipeline = SimpleNamespace(model_dir=tmp_path / "base", max_length=8192, tuner_type="full")
+    callback = benchmarks.TransformersEvalCallback(SimpleNamespace(args=args), pipeline)
     callback.evaluate = Mock()
     state = SimpleNamespace(global_step=0, max_steps=5)
     control = SimpleNamespace(should_save=False)
@@ -204,6 +204,41 @@ def test_fsdp2_benchmark_schedule(tmp_path, monkeypatch):
     args.resume_from_checkpoint = str(tmp_path / "checkpoint-4")
     callback.on_train_begin(args, state, control)
     assert callback.evaluate.call_args.args[2] == tmp_path / "checkpoint-4"
+
+
+def test_lora_evaluation_keeps_adapter_and_cleans_temporary_hf(tmp_path, monkeypatch):
+    from contextlib import nullcontext
+
+    pytest.importorskip("swift.pipelines.train.sft")
+    from wmllm.trainer.backends.swift import transformers_eval_callback as benchmarks
+
+    monkeypatch.setenv("WM_VQA_TASKS", '["erqa"]')
+    monkeypatch.setenv("NNODES", "2")
+    monkeypatch.setattr(benchmarks, "pause_training", lambda trainer: nullcontext())
+    monkeypatch.setattr(benchmarks.torch.random, "fork_rng", lambda **kwargs: nullcontext())
+    args = SimpleNamespace(save_steps=2, device="cpu", output_dir=tmp_path)
+    trainer = SimpleNamespace(args=args, is_world_process_zero=lambda: True)
+    pipeline = SimpleNamespace(model_dir=tmp_path / "base", max_length=8192, tuner_type="lora")
+    callback = benchmarks.TransformersEvalCallback(trainer, pipeline)
+    checkpoint = tmp_path / "checkpoint-2"
+    checkpoint.mkdir()
+    (checkpoint / "adapter_config.json").write_text("{}")
+    adapter = checkpoint / "adapter_model.safetensors"
+    adapter.write_bytes(b"trained")
+    merge = Mock()
+    monkeypatch.setattr(benchmarks, "_merge_lora", merge)
+
+    def fail_scoring(target, *args, training_pause, **kwargs):
+        assert kwargs["source_checkpoint"] == checkpoint
+        with training_pause:
+            assert target.parent == checkpoint and target.is_dir()
+            merge.assert_called_once_with(trainer, callback.base, checkpoint, target)
+            raise RuntimeError("scoring failed")
+
+    monkeypatch.setattr(benchmarks, "evaluate_training_checkpoint", fail_scoring)
+    with pytest.raises(RuntimeError, match="scoring"):
+        callback.evaluate(args, SimpleNamespace(global_step=2), checkpoint)
+    assert not merge.call_args.args[-1].exists() and adapter.read_bytes() == b"trained"
 
 
 @pytest.mark.parametrize("backend", ["sglang", "vllm"])
@@ -323,6 +358,25 @@ def test_sglang_accepts_dash_prefixed_control_token(monkeypatch, client_key):
     if client_key:
         flags.extend(["--api-key", client_key])
     _serve("sglang.launch_server", flags)
+
+
+@pytest.mark.parametrize("key", ["PYTORCH_CUDA_ALLOC_CONF", "PYTORCH_ALLOC_CONF"])
+def test_expandable_segments_disabled_only_for_resident_workers(tmp_path, monkeypatch, key):
+    import os
+    from wmllm.eval import serving
+
+    def launch(args, *, env, cwd):
+        Path(args[-1].removeprefix("--READY_FILE=")).write_text("http://localhost/v1\nmodel\n")
+        return Mock(poll=lambda: 0)
+
+    start = Mock(side_effect=launch)
+    monkeypatch.setattr(serving.subprocess, "Popen", start)
+    monkeypatch.setenv("CODE_DIR", str(ROOT))
+    monkeypatch.setenv(key, "max_split_size_mb:128,expandable_segments:True")
+    for token, enabled in [(None, True), ("test", False)]:
+        with serving.node_replica("model", tmp_path, "0", control_token=token):
+            assert start.call_args.kwargs["env"][key] == f"max_split_size_mb:128,expandable_segments:{enabled}"
+    assert os.environ[key] == "max_split_size_mb:128,expandable_segments:True"
 
 
 def test_resident_service_scores_only_after_current_weights_load(tmp_path, monkeypatch):

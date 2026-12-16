@@ -16,7 +16,7 @@ class LossBatch:
     digit_ids: list = field(default_factory=list)
     numeric_sum: torch.Tensor | None = None
 
-    def prepare(self, batch, targets):
+    def prepare(self, batch, targets, *, cu_seqlens=None):
         self.labels = batch.get("labels")
         self.loss_scale = batch.get("loss_scale")
         if self.labels is None:
@@ -24,10 +24,12 @@ class LossBatch:
         self.digit_ids = [] if targets is None else targets.digit_ids
         rows = self.labels.detach().cpu().tolist()
         packed = batch.get("packed_seq_params")
-        if packed is None:
+        if packed is not None:
+            cu_seqlens = packed.cu_seqlens_q[:packed.seq_lens.numel() + 1]
+        if cu_seqlens is None:
             spans = [(row, 0, len(ids)) for row, ids in enumerate(rows)]
         else:
-            bounds = packed.cu_seqlens_q[:packed.seq_lens.numel() + 1].tolist()
+            bounds = cu_seqlens.tolist()
             spans = [(0, start, end) for start, end in zip(bounds, bounds[1:])]
         for row, start, end in spans:
             labels = rows[row][start:end]

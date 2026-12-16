@@ -117,6 +117,10 @@ def node_replica(model_dir, out_dir, gpu, *, max_length=None, control_token=None
         ready = Path(tmp) / "endpoint"
         args, env = _launch(model_dir, out_dir, gpu, max_length=max_length)
         if control_token:
+            # Sleeping inference workers need a memory pool without expandable segments.
+            for key in ("PYTORCH_CUDA_ALLOC_CONF", "PYTORCH_ALLOC_CONF"):
+                if key in env:
+                    env[key] = env[key].replace("expandable_segments:True", "expandable_segments:False")
             env["WM_EVAL_CONTROL_TOKEN"] = control_token
             env["VLLM_SERVER_DEV_MODE"] = "0"
         process = subprocess.Popen([*args, f"--LISTEN_HOST={host}", f"--READY_FILE={ready}"], env=env, cwd=env["CODE_DIR"])
@@ -137,12 +141,12 @@ def node_replica(model_dir, out_dir, gpu, *, max_length=None, control_token=None
             process.wait()
 
 
-def run_checkpoint(model_dir, out_dir, tasks, *, gpu, max_length=None, replicas=()):
+def run_checkpoint(model_dir, out_dir, tasks, *, gpu, max_length=None, replicas=(), source_checkpoint=None):
     """One scorer covers every question once, using all available node replicas."""
     with TemporaryDirectory() as tmp:
         args, env = _launch(model_dir, out_dir, gpu, max_length=max_length, backend_options=not replicas)
         endpoints = [Endpoint(*replica) for replica in replicas]
-        env["WM_EVAL_CHECKPOINT"] = str(Path(model_dir).resolve())
+        env["WM_EVAL_CHECKPOINT"] = str(Path(source_checkpoint or model_dir).resolve())
         if len(endpoints) == 1:
             endpoint = endpoints[0]
             env["WM_VQA_API_KEY"] = endpoint.api_key
