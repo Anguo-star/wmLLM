@@ -1054,6 +1054,15 @@ MUJOCO_GL=osmesa OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 LP_NUM_THREADS=1 \
       <p><b>纠错也要有对照。</b> 模型先自行尝试。监测器可读仿真真值定位失败点，回退后只给可见提示，再由策略出动作。保留无提示分支，比较是否真的救回。仿真真值、未来画面和参考答案都不能放入当轮策略输入。所有分支按父场景和起点整体划分。</p>
       <p><b>明确证据来源。</b> 同一段真机录像只能证明实际执行的分支。不同动作的结果标为仿真。PiPER 当前可验放稳，不能给出真机毫米级落点标签。现有训练起点还需扩展和复验，<a href="cot.html#cot-sources">3,000 条反事实和 1,500 条仿真恢复</a>是规划量。<a href="experiments.html#cot-eval">查看对照方案 ↗</a></p>
     </details>
+    <details id="cot-leak-test" open><summary>动作没变，结果却不同，能查出标注提前泄露吗？</summary>
+      <p><span class="pill gold">待验证</span>　固定抓取前的画面、历史和动作，只改变模型看不到的接触摩擦。找一对重复执行后仍能稳定复现“一次抓稳、一次滑落”的仿真样本。</p>
+      <ol class="timeline">
+        <li class="a"><b>① 先比输入</b>两份输入逐项相同。去掉分支编号、摩擦参数、未来帧和结果提示。若指尖或物体已经动了，重新选起点。</li>
+        <li class="b"><b>② 再比预期</b>在独立会话中先保存意图和预测。固定解码时两边应一致。随机采样时多次比较，看模型是否总能提前认出失败分支。</li>
+        <li class="c"><b>③ 最后看结果</b>用后续抬升和保持记录区分抓稳与滑落。确认后两边才可以给出不同结论，分别继续搬运或重新抓取。</li>
+      </ol>
+      <p>两条分支留在同一数据划分中。若改小仿真步长就改变成败，剔除这组样本。<a href="cot.html#cot-labeling">回到打标规则 ↗</a></p>
+    </details>
     <details id="piper-prepare"><summary>怎样生成下一批，交给打标 Agent 或 RL？</summary>
       <p>当前机器已保留首批任务，可以直接读取。换到其他机器后，按下方命令构建或同步对应的资产与索引。</p>
       <div class="codebox"><div class="spread">直接读第一题 · 不重新建模<button class="copy" data-target="batch-read">复制命令</button></div><pre id="batch-read">export BATCH="${WM_RUNTIME:-$(realpath ../../wm_runtime)}/offline/inspatio/piper_retail_v1"

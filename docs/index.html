@@ -279,6 +279,7 @@ a:hover{color:white}.reference pre{white-space:pre-wrap;overflow-wrap:anywhere}
 </section>
 <section class="block directions">
 <div class="spread"><h2>模型怎么学，环境怎么用</h2><span class="sub">双臂先验证，再换任务和机器人</span></div>
+<p class="lead"><b>真机示范</b>提供真实动作和后果。<b>仿真环境</b>从同一起点试不同做法，生成反事实样本，也用于 RL 和评测。<a href="cot.html#cot-sampling">FAST 直接输出动作</a>，用它找出示范缺口，再对照加入推理后能否做得更好。</p>
 <ol class="timeline">
 <li class="a"><b>01　用示范学推演</b>普通动作直接学。接触、换目标或出错时，A 说明依据和短计划，B 再预测物体位置和抓持状态。两版共用语言动作原语。</li>
 <li class="b"><b>02　看反馈学纠错</b>两种推演都可以接入 RUA。执行一段，再看新画面调整计划。需要时，先在仿真副本中试一次。</li>

@@ -170,6 +170,7 @@ nav a{flex:none}
 .reference{overflow-wrap:anywhere}.reference :is(p,li){font-size:14px;color:var(--muted)}
 .reference .tablebox,.reference .codebox,.reference ul,.reference ol{margin:12px 0 15px}
 .reference ul,.reference ol{padding-left:23px}.reference li+li{margin-top:6px}
+#cot-audit .timeline{padding-left:0}#cot-audit .timeline li{margin-top:0}
 .reference strong{color:var(--text)}.reference summary{font-size:16px}
 .reference details[open]>summary{color:var(--a)}.reference pre code{font-size:inherit;color:inherit}
 #benchmarks{font-variant-numeric:tabular-nums;font-size:13px}#benchmarks :is(td,th){padding:10px}
@@ -270,10 +271,29 @@ a:hover{color:white}.reference pre{white-space:pre-wrap;overflow-wrap:anywhere}
 <h1 class="chapter-title">版本对比与实验复盘</h1>
 <p class="lead">先看任务是否完成，再看动作、验证损失和通用能力。各版本的训练数据和损失函数不同，单个分数无法说明整体进步。</p>
 <div class="shortcuts"><a href="#cot-eval">CoT 与 Qwen4 对照</a><a href="#results-日志与评测路径">日志与评测路径</a><a href="#results-各版改动">各版改动</a><a href="#results-v7-数据筛选对照">V7 数据对照</a><a href="#results-v5-失效位置和-v6-对照">V5 失效分析</a><a href="https://swanlab.cn/@ag666/wmLLM">SwanLab ↗</a><a href="../reports/experiments/training_log.jsonl">训练日志 ↗</a></div>
+<section class="panel" style="margin-bottom:18px" id="cot-audit" aria-labelledby="cot-audit-heading">
+  <div class="spread"><h2 id="cot-audit-heading">FineART · 历史里有没有提前写答案？</h2><span class="pill c">已核对引用与时间</span></div>
+  <p class="lead">核对 <code>global100_20261214</code> 的训练导出。100 条轨迹只有 3 项任务，适合检查标注流程，尚不能代表完整训练分布。</p>
+  <div class="metrics">
+    <div class="item a"><b class="val">3,908 段</b><p>都有事后演化解释，导出中没有独立的动作前理由。</p></div>
+    <div class="item c"><b class="val">0 / 79,981</b><p>提前引用的条数 / 历史引用总数。逐条对过源动作、确认时间和记忆内容。</p></div>
+    <div class="item b"><b class="val">15 段</b><p>结果确认晚于动作结束。确认前，下一步不能使用这条结果。</p></div>
+    <div class="item gold"><b class="val">20 条轨迹</b><p>编号 0–9、11–20 未留复核员署名，无法确认是否逐条独立复核。</p></div>
+  </div>
+  <details open><summary>第 2 号轨迹 · 推完烛台，要再等 29 帧才能确认</summary>
+    <ol class="timeline">
+      <li class="a"><b>第 958 帧 · 下一步开始</b>右手刚推完烛台。A19 开始时，历史只到 A17，暂时没有 A18 的结果。</li>
+      <li class="b"><b>第 987 帧 · 结果确认</b>右手让开，能确认烛台移近了后排，仍然直立。A18 的结果从此刻才可用。</li>
+      <li class="c"><b>第 1,030 帧 · 再次决策</b>A20 开始时，历史已包含 A18 和 A19。记忆按确认时间更新。</li>
+    </ol>
+    <p><b>替换未来再试一次。</b> 固定第 958 帧及之前的画面和实测状态，替换后续轨迹数值、结果、记忆、动作描述和控制目标。两次生成的前向复核输入逐字节相同。只测了这一个时刻，仍需让没看过后续的人复核文字。</p>
+  </details>
+  <div class="links"><a href="cot.html#cot-labeling">四种任务能看什么 ↗</a><a href="simulation.html#cot-leak-test">待测 · 同一动作，一稳一滑 ↗</a></div>
+</section>
 <section class="panel" style="margin-bottom:18px" id="cot-eval" aria-labelledby="cot-eval-heading">
   <div class="spread"><h2 id="cot-eval-heading">FineART · 换 Qwen4 能少用多少数据？</h2><span class="pill gold">对照方案 · 待跑</span></div>
   <p class="lead">先做小规模监督微调，暂不单独做中训练。让两个模型在相同任务上达到同一成功率，再比需要多少合格示范、监督 token 和训练时间。<a href="cot.html#cot-plan">看首轮配额与真机示例 ↗</a></p>
-  <div class="note gold"><b>为什么从接触事件开始</b>　9B V7 全参第 3,000 步，放杯任务 450 轮均可解析，424 轮全部动作执行通过，最终成功 0/10。60 个固定状态中，去掉上轮对话和回执，最大单步平移不足 5 毫米的次数从 46 降至 13，近处合爪仍仅 1 次。历史会影响动作幅度，抓取还要单测。V8 已跑通 6 步流程，正式效果待测。</div>
+  <div class="note gold" id="fast-timing"><b>为什么单测合爪和松手？</b> 9B V7 全参第 3,000 步，放杯任务 450 轮均可解析，424 轮动作全部执行通过，最终 0/10。V8 第 500 步有一局杯子倒了才完全合爪。第 2,000 步有 4 局靠近到 50 毫米内，放杯仍为 0/10。其中一局杯子已移近杯垫，第 14 轮才发出完全松开的指令，第 15 轮杯子已倒。<a href="cot.html#cot-sampling">查看 CoT 抽样缺口 ↗</a></div>
   <details><summary>先验教师，再验学生。什么结果才值得扩量？</summary>
     <p><b>教师校准</b>　固定 Astra 实际模型版本、medium 设置、输入视角和模板。两人独立看<a href="cot.html#cot-pilot">384 个窗口</a>，先不看教师答案，分歧再裁决。先标决策时能否看清，再看后续判真值。分别报点命中率、框重叠、抓持与到位的宏平均 F1、错报成功率、未知比例和每条合格样本成本。缺证据不判对。自报置信度另算 Brier 分数。</p>
     <p><b>首轮建议门槛</b>　在开发集确定判据，再封存。两组盲测分别检查，可判窗口中至少 80% 给出明确结果，明确报成功的样本里至少 95% 有证据支持。公布分子、分母和按轨迹重采样的 95% 区间。没有成功预测、样本不足、某类系统性误判或置信下限未过门槛时，保留人工复核，先补证据。</p>

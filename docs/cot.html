@@ -312,6 +312,10 @@ a:hover{color:white}.reference pre{white-space:pre-wrap;overflow-wrap:anywhere}
 .cot-count em{color:var(--muted);font-size:12px;font-style:normal;display:inline-block;min-width:52px;text-align:right}
 .cot-label{margin:24px 0 10px}
 .cot-table{margin-top:12px}
+.cot-checks{margin-top:16px}
+.cot-checks .item{display:flex;flex-direction:column;border-top:2px solid var(--ink);padding:16px}
+.cot-checks .b{border-top-style:dashed}
+.cot-checks a{margin-top:auto}
 .cot-table table{font-variant-numeric:tabular-nums}
 .cot-table td:first-child{white-space:nowrap}
 .cot-table a{color:var(--a)}
@@ -346,7 +350,7 @@ summary noscript{position:absolute}
     <div id="cot-plan" class="spread"><div class="kicker"><i></i>FineART　/　双臂真机示范</div><span class="pill gold">首轮方案 · 待验收</span></div>
     <h1 class="chapter-title">CoT 数据构造</h1>
     <div class="toolbar-nav"><a href="#cot-pilot">校准任务</a><noscript><label for="loc-cot-pilot">校准任务</label></noscript><a href="#cot-sampling">抽样分布</a><noscript><label for="loc-cot-sampling">抽样分布</label></noscript><a href="#cot-labeling">怎么打标</a><noscript><label for="loc-cot-labeling">怎么打标</label></noscript><a href="#cot-sources">数据与下载</a><noscript><label for="loc-cot-sources">数据与下载</label></noscript><a href="#examples">A / B 样本</a><noscript><label for="loc-examples">A / B 样本</label></noscript><a href="#camera-views">缺视角验证</a><noscript><label for="loc-camera-views">缺视角验证</label></noscript><a href="#rua-data">RUA 数据</a><noscript><label for="loc-rua-data">RUA 数据</label></noscript></div>
-    <p class="lead">常规动作直接沿用真机记录。在接触、换目标和出错时，让模型指出证据、预测后果，再用后续画面核对。</p>
+    <p class="lead"><b>真机示范</b>教模型怎么做、做完会怎样。<a href="simulation.html#cot-fork">仿真</a>从同一起点试另一种做法，补充反事实样本，也供 <a href="rl.html#rl-data">RL 训练和评测</a>使用。FAST 直接输出动作，作为对照，帮我们找出 CoT 该补哪些场景。</p>
     <p class="lead">先用 384 个窗口校准 GPT-6.3 Astra（medium）。再从其他轨迹选 1 万条，最多 6,000 条交给教师标注，首轮用 Qwen4-35B-A3B 试训。</p>
     <div class="cot-pair">
       <article class="panel">
@@ -423,7 +427,7 @@ summary noscript{position:absolute}
     </details>
     <details open><summary><noscript><input class="locator" type="radio" name="location" id="loc-cot-sampling" tabindex="-1" aria-hidden="true"></noscript>6,000 条分给哪些任务、动作和手臂？</summary>
       <span id="cot-sampling" class="anchor"></span>
-      <p>三种角度看同一批窗口。先按事件找候选，再核对任务和左右手比例。配额不足时报告实际数，禁止把连续近邻帧拆开凑量。</p>
+      <p><b>合爪和松手都要看时机。</b> <a href="experiments.html#fast-timing">FAST V8 放杯实验</a>里，一局杯子倒了才完全合爪，另一局移近杯垫后迟迟不松手。按本体和任务，交叉统计起手姿态、主导手、接触时机和结果。下面从三种角度统计同一批窗口，缺额按实报告，不拆相邻帧凑数。</p>
       <div class="tablebox cot-table"><table><thead><tr><th>抽样角度</th><th>建议分布</th><th>需要排查的偏差</th></tr></thead><tbody>
         <tr><td data-col="抽样角度">任务族</td><td data-col="建议分布">刚体取放 2,100 · 双臂协作 1,500 · 精细接触 1,200 · 柔性 1,200</td><td data-col="需要排查的偏差">按主要难点归一类。每类跨物体和任务，保留遮挡与不同起点。</td></tr>
         <tr><td data-col="抽样角度">主导手</td><td data-col="建议分布">左主导 1,800 · 右主导 1,800 · 双手配合 1,800 · 无明显主手 600</td><td data-col="需要排查的偏差">按两手实际作用认定。双爪都有指令也可能各做各的。</td></tr>
@@ -431,19 +435,32 @@ summary noscript{position:absolute}
         <tr><td data-col="抽样角度">后果 3,500</td><td data-col="建议分布">闭合 1,000 · 抬起或操作 1,000 · 松手 1,000 · 无变化 500</td><td data-col="需要排查的偏差">保留正常等待和成功对照，防止看见停顿就报错。</td></tr>
         <tr><td data-col="抽样角度">恢复 ≤500</td><td data-col="建议分布">抓空 200 · 滑落 150 · 放偏 100 · 中断续做 50</td><td data-col="需要排查的偏差">只见失败可标后果。看不到如何修正，不能当作恢复示范。</td></tr>
       </tbody></table></div>
-      <p><b>为什么要重采样？</b> 本地 FineART V8 训练索引有 360,000 个候选窗口，来自 34,352 条轨迹、145 项任务。按夹爪事件分，右侧 116,093，左侧 99,524，两侧 17,027，均无 127,356。筛到双爪起始开度均 &gt;0.8、某侧有闭合到 &lt;0.3 的指令且该侧移动 ≥40 mm 的只有 379 个。这个组合只描述动作，抓取成败要另看后续。</p>
+      <p><b>为什么要看条件组合？</b> FineART V8 的 36 万个窗口覆盖 34,352 条轨迹、145 项任务。夹爪事件仅右侧 116,093 个，仅左侧 99,524 个，两侧都有 17,027 个，两侧都没有 127,356 个。加上双爪起始开度均 &gt;0.8、同一只手移动 ≥40 mm 且目标开度 &lt;0.3 的条件，只找到 <b>379 个候选</b>。抓稳、抓空还是滑落，要另看后续画面。</p>
       <p>4,000 条常规示范按任务族分层，保留顺畅移动、等待与正常停止。根据开合、停顿、方向突变、手腕转动或子任务切换找到分段点，接触附近多留几步。用原始轨迹号和时间段合并重复切片，控制单任务与长轨迹的占比。另留自然频率评测，按任务报告均值，避免重采样掩盖真实错误率。</p>
     </details>
     <details open><summary><noscript><input class="locator" type="radio" name="location" id="loc-cot-labeling" tabindex="-1" aria-hidden="true"></noscript>Astra 看什么、标什么？如何防止提前看到答案？</summary>
       <span id="cot-labeling" class="anchor"></span>
-      <div class="grid3">
-        <div class="item a"><h3>① 决策前</h3><p>只给当时已知的目标、当前和此前 0.5 秒、1 秒的画面、历史动作和可用状态。去掉提前写好的后续子任务。标出视角、目标点或框、可见证据和下一步原语。看不清就填 <code>unknown</code>。</p></div>
-        <div class="item b"><h3>② 给定动作做预测</h3><p>另开独立对话，给出实际执行的动作段，先预测 0.5 秒后物体、夹持和相对位置会怎样。封存预测后，独立复核者再看第 15 个时间步的多视角记录。未执行的建议动作没有真机结果。</p></div>
-        <div class="item c"><h3>③ 看到结果再纠错</h3><p>把新画面交给下一轮，比较预测与观察。抓空、滑落和到位分开标。迟发滑落单记确认时间，不能倒填到更早的窗口。图中 1.4 秒和 2.9 秒是事后检查点。</p></div>
+      <p><b>看全片认物体，做决定只看当时。</b> 全片统一物体和部件编号。动作前另开会话，只给任务、当前观测、过去的动作和已确认的事实。两只杯子分不清就记为未知。</p>
+      <div class="tablebox cot-table"><table aria-label="四种任务分别能看到哪些信息"><thead><tr><th>训练任务</th><th>能看这一步的动作吗？</th><th>用什么作答案？</th></tr></thead><tbody>
+        <tr><td>自主规划</td><td data-col="能看动作吗"><b class="a ink">不能</b>　只看决策前的信息</td><td data-col="答案">选哪个目标、下一步怎么做。选目标、接触、双手分工变化或纠错时才补理由。</td></tr>
+        <tr><td>解释指定动作</td><td data-col="能看动作吗"><b class="b ink">能</b>　只给不含结果的动作原语</td><td data-col="答案">根据当时证据推断意图。允许判断动作不合理或意图不明。解释不能用作规划输入。</td></tr>
+        <tr><td>预测后果</td><td data-col="能看动作吗"><b class="b ink">能</b>　给候选动作，先不看结果</td><td data-col="答案">用匹配示范的实际变化训练。盲测先保存预测，再看后续画面。换动作要另做仿真。</td></tr>
+        <tr><td>判断与恢复</td><td data-col="能看动作吗"><b class="c ink">已执行</b>　可以看新观测</td><td data-col="答案">抓稳、抓空或滑落，确认后才写入记忆。保留失败历史，只模仿有证据的修正动作。</td></tr>
+      </tbody></table></div>
+      <div class="grid3 cot-checks">
+        <div class="item a"><h3 class="ink">已有 · 真机标注</h3><p>3 项任务、100 条轨迹、3,908 段动作。每段都有事后解释，导出中没有独立的动作前理由。保留原标注，只补关键决策。</p></div>
+        <div class="item c"><h3 class="ink">已查 · 历史引用</h3><p>79,981 条引用中，未发现提前使用结果。15 段动作结束后，还要等后续画面才能确认结果。</p><a href="experiments.html#cot-audit">看第 958 帧的核查 ↗</a></div>
+        <div class="item b"><h3 class="ink">待测 · 仿真对照</h3><p>画面和动作相同，只改看不见的摩擦。一次抓稳、一次滑落。揭晓结果前，模型能提前分辨吗？</p><a href="simulation.html#cot-leak-test">看一稳一滑怎么测 ↗</a></div>
       </div>
-      <p>教师提议的动作只做记录。离线复盘时，比较“看到新画面”和“仍看旧画面”两组能否作出正确的继续、重试或停止决定。真正救回任务要靠执行验证。</p>
-      <p>保留原轨迹、时刻、相机、动作区间、证据帧、模型版本、提示模板和复核状态。框和点按单视角 0–1000 归一化。裁剪同步变换坐标，丢掉对应视角时移除依赖它的监督。沿用外部两路各自 50% 随机丢弃、保留双腕的基线。另测单腕缺失。</p>
-      <p>动作以通过回放的示范为准，后果用复核过的观测训练。仅屏蔽不确定字段和错误动作的损失，保留有用的失败上下文。先离线缓存通过验收的标签，训练读取时无需调用教师或仿真器。<a href="experiments.html#cot-eval">查看盲审与对照实验 ↗</a></p>
+      <div class="note gold"><b>文字也要单独审。</b> 第 3 号轨迹第 573 帧，复核后保留“左爪张开，低悬在架子左前方”，删去“朝向下一个要抓的物体”。时间戳正确，文字仍可能暗示下一步。</div>
+      <details><summary>怎样从现有记录拼出训练样本？</summary>
+        <p><b>对齐动作。</b> 按轨迹和帧号连接语言原语与标注。例如演示轨迹 21404 的 A05 抓灯泡共 16 帧，关联的 7 个动作窗口去重后只覆盖 9 帧。按原始轨迹补齐后回放检查，无需让教师重写动作。</p>
+        <p><b>检查输入。</b> 抽查的 FineART 动作值与下一帧关节状态相同，不能用它预测同一组数值。物体编号不写入后续用途，属性从首次确认时才可用。</p>
+        <p><b>分开用字段。</b> <code>result</code> 作实际后果的答案，<code>transition_reasoning</code> 解释事后变化。两者都不能当作这一步的决策依据。前向标注可看当前和此前 0.5 秒、1 秒的画面，不能看离线划分的后续子任务。</p>
+        <p><b>预测多久，就核对多久。</b> 30 Hz 下预测 0.5 秒后的变化，就看往后第 15 帧。图中 1.4 秒和 2.9 秒仅供事后复核。对比新旧画面下的继续、重试或停止决定，恢复成功还要看执行结果。</p>
+        <p><b>按需定位。</b> 只在容易指错目标时试用框或点，按单视角 0–1000 归一化。裁剪时同步变换，缺视角时去掉对应监督。保留双腕，两路外部相机各随机丢弃 50%，另测单腕缺失。</p>
+        <p>按轨迹保留时刻、相机、动作区间、证据帧、模型版本、提示模板和复核状态。存疑字段和错误动作不计模仿损失。离线缓存合格样本，训练时直接读取。<a href="experiments.html#cot-eval">查看盲审与对照 ↗</a></p>
+      </details>
     </details>
   </section>
 
