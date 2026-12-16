@@ -405,7 +405,7 @@ summary noscript{position:absolute}
     <h1 class="chapter-title">CoT 数据构造</h1>
     <div class="toolbar-nav"><a href="#cot-flow">标注流程图</a><noscript><label for="loc-cot-flow">标注流程图</label></noscript><a href="#cot-pilot">校准任务</a><noscript><label for="loc-cot-pilot">校准任务</label></noscript><a href="#cot-sampling">抽样分布</a><noscript><label for="loc-cot-sampling">抽样分布</label></noscript><a href="#cot-labeling">怎么打标</a><noscript><label for="loc-cot-labeling">怎么打标</label></noscript><a href="#cot-sources">数据与下载</a><noscript><label for="loc-cot-sources">数据与下载</label></noscript><a href="#examples">A / B 样本</a><noscript><label for="loc-examples">A / B 样本</label></noscript><a href="#camera-views">缺视角验证</a><noscript><label for="loc-camera-views">缺视角验证</label></noscript><a href="#rua-data">RUA 数据</a><noscript><label for="loc-rua-data">RUA 数据</label></noscript></div>
     <figure class="label-flow" id="cot-flow"><noscript><input class="locator" type="radio" name="location" id="loc-cot-flow" tabindex="-1" aria-hidden="true"></noscript>
-      <figcaption class="spread"><h2>一段录像，怎样分开标、再合起来？</h2><span class="pill a">标注方案 · 以放骰子为例</span></figcaption>
+      <figcaption class="spread"><h2>怎样把一段录像做成训练样本？</h2><span class="pill a">以放骰子为例</span></figcaption>
       <div class="label-task" role="group" aria-label="同一段录像，切换训练任务，查看输入和答案的变化">
       <input id="flow-plan" type="radio" name="flow-task"><label for="flow-plan">自主规划</label>
       <input id="flow-why" type="radio" name="flow-task"><label for="flow-why">解释动作</label>
@@ -423,15 +423,15 @@ summary noscript{position:absolute}
           <path d="M0 50H12Q26 50 26 57V68Q26 75 40 75H60m-7-3 7 3-7 3" stroke="var(--c)"/>
         </svg>
         <div class="label-split">
-          <div class="a"><h3>② 动作前 · 独立会话</h3>
+          <div class="a"><h3>② 动作前 · 选取已知信息</h3>
             <p>只看任务、松手前的画面和已确认历史。隐藏后续画面与结果。</p>
             <b data-task="plan">不给示范动作。下一步该怎么做？</b>
             <b data-task="why">只补充“张开右爪”。为什么这样做？</b>
-            <b data-task="predict">给定“张开右爪”，预测骰子会落在哪里。</b>
+            <b data-task="predict">从示范中取出“张开右爪”，作为已知动作。</b>
             <b data-task="review">先记下目标。此刻还不知道放好了没有。</b>
           </div>
-          <small>两次标注不共享对话记录</small>
-          <div class="c"><h3>③ 动作后 · 独立复核</h3>
+          <small>前后分开处理，不共享对话记录</small>
+          <div class="c"><h3>③ 动作后 · 核实实际结果</h3>
             <p>看实际动作和后续画面。夹爪张开时先记为待确认，等它撤开再看落点。</p>
             <b>第 3,886 帧，骰子仍在黄盒内。</b>
           </div>
@@ -450,16 +450,16 @@ summary noscript{position:absolute}
           <div data-task="why"><b>输入</b>目标＋松手前画面＋张开右爪</div>
           <div data-task="why"><b>答案</b>松开夹持，让骰子落进黄盒。</div>
           <small data-task="why">这是推断的意图。理由不清楚可以标未知，动作也可能选错。</small>
-          <div data-task="predict"><b>输入</b>松手前画面＋张开右爪</div>
-          <div data-task="predict"><b>答案</b>撤手后，骰子留在黄盒内。</div>
-          <small data-task="predict">用后续画面提供训练答案。盲测时先保存预测，再揭晓结果。</small>
+          <div data-task="predict"><b>模型输入</b>松手前的画面＋张开右爪</div>
+          <div data-task="predict"><b>训练答案</b>撤手后，骰子留在黄盒内。</div>
+          <small data-task="predict">直接用已核实的结果作答案，打标时无需让模型再预测一次。</small>
           <div data-task="review"><b>输入</b>目标＋松手动作＋撤手后画面</div>
           <div data-task="review"><b>答案</b>骰子在盒内，这次放置到位。</div>
           <small data-task="review">如果目标还要求持续稳定，需要再看一段。偏离目标时才检查如何纠正。</small>
         </div>
       </div>
       </div>
-      <div class="flow-return"><span aria-hidden="true">↶</span><b>下一轮记忆</b>　确认后才写入结果。与预期相符就继续，发现偏差再修正。<a href="simulation.html#cot-leak-test">看抓稳与滑落的对照 ↗</a></div>
+      <div class="flow-return"><span aria-hidden="true">↶</span><b>下一轮记忆</b>　看到骰子留在盒内，才记下“已放入黄盒”。只看到夹爪张开时，落点仍是未知。<a href="simulation.html#cot-leak-test">看抓稳与滑落的对照 ↗</a></div>
     </figure>
     <p class="lead">先用 384 个窗口校准 GPT-6.3 Astra（medium）。再从其他轨迹选 1 万条，最多 6,000 条交给教师标注，首轮用 Qwen4-35B-A3B 试训。</p>
     <div class="cot-pair">
@@ -554,13 +554,13 @@ summary noscript{position:absolute}
       <div class="tablebox cot-table"><table aria-label="四种任务分别能看到哪些信息"><thead><tr><th>训练任务</th><th>能看这一步的动作吗？</th><th>用什么作答案？</th></tr></thead><tbody>
         <tr><td>自主规划</td><td data-col="能看动作吗"><b class="a ink">不能</b>　只看决策前的信息</td><td data-col="答案">选哪个目标、下一步怎么做。选目标、接触、双手分工变化或纠错时才补理由。</td></tr>
         <tr><td>解释指定动作</td><td data-col="能看动作吗"><b class="b ink">能</b>　只给不含结果的动作原语</td><td data-col="答案">根据当时证据推断意图。允许判断动作不合理或意图不明。解释不能用作规划输入。</td></tr>
-        <tr><td>预测后果</td><td data-col="能看动作吗"><b class="b ink">能</b>　给候选动作，先不看结果</td><td data-col="答案">用匹配示范的实际变化训练。盲测先保存预测，再看后续画面。换动作要另做仿真。</td></tr>
+        <tr><td>预测后果</td><td data-col="能看动作吗"><b class="b ink">能</b>　给动作前的画面和示范动作</td><td data-col="答案">用这次动作的实际结果。换个动作，就要在仿真中重新执行，不能沿用原答案。</td></tr>
         <tr><td>判断与恢复</td><td data-col="能看动作吗"><b class="c ink">已执行</b>　可以看新观测</td><td data-col="答案">抓稳、抓空或滑落，确认后才写入记忆。保留失败历史，只模仿有证据的修正动作。</td></tr>
       </tbody></table></div>
       <div class="grid3 cot-checks">
         <div class="item a"><h3 class="ink">已有 · 真机标注</h3><p>3 项任务、100 条轨迹、3,908 段动作。每段都有事后解释，导出中没有独立的动作前理由。保留原标注，只补关键决策。</p></div>
         <div class="item c"><h3 class="ink">已查 · 历史引用</h3><p>79,981 条引用中，未发现提前使用结果。15 段动作结束后，还要等后续画面才能确认结果。</p><a href="experiments.html#cot-audit">看第 958 帧的核查 ↗</a></div>
-        <div class="item b"><h3 class="ink">待测 · 仿真对照</h3><p>画面和动作相同，只改看不见的摩擦。一次抓稳、一次滑落。揭晓结果前，模型能提前分辨吗？</p><a href="simulation.html#cot-leak-test">看一稳一滑怎么测 ↗</a></div>
+        <div class="item b"><h3 class="ink">待测 · 仿真对照</h3><p>画面和动作相同，只改看不见的摩擦。如果模型总能提前分出哪次会滑落，就要检查输入是否泄露了结果。</p><a href="simulation.html#cot-leak-test">看一稳一滑怎么测 ↗</a></div>
       </div>
       <div class="note gold"><b>文字也要单独审。</b> 第 3 号轨迹第 573 帧，复核后保留“左爪张开，低悬在架子左前方”，删去“朝向下一个要抓的物体”。时间戳正确，文字仍可能暗示下一步。</div>
       <details><summary>怎样从现有记录拼出训练样本？</summary>
@@ -572,7 +572,7 @@ summary noscript{position:absolute}
         </figure>
         <p><b>检查输入。</b> 抽查的 FineART 动作值与下一帧关节状态相同，不能用它预测同一组数值。物体编号不写入后续用途，属性从首次确认时才可用。</p>
         <p><b>分开用字段。</b> <code>result</code> 作实际后果的答案，<code>transition_reasoning</code> 解释事后变化。两者都不能当作这一步的决策依据。前向标注可看当前和此前 0.5 秒、1 秒的画面，不能看离线划分的后续子任务。</p>
-        <p><b>预测多久，就核对多久。</b> 30 Hz 下预测 0.5 秒后的变化，就看往后第 15 帧。图中 1.4 秒和 2.9 秒仅供事后复核。对比新旧画面下的继续、重试或停止决定，恢复成功还要看执行结果。</p>
+        <p><b>答案要对应提问的时刻。</b> 如果问“0.5 秒后骰子在哪”，30 帧/秒的录像就向后查 15 帧。图中第 3,886 帧能回答“撤手后骰子在哪”，不能代替 0.5 秒时的答案。</p>
         <p><b>按需定位。</b> 只在容易指错目标时试用框或点，按单视角 0–1000 归一化。裁剪时同步变换，缺视角时去掉对应监督。保留双腕，两路外部相机各随机丢弃 50%，另测单腕缺失。</p>
         <p>按轨迹保留时刻、相机、动作区间、证据帧、模型版本、提示模板和复核状态。存疑字段和错误动作不计模仿损失。离线缓存合格样本，训练时直接读取。<a href="experiments.html#cot-eval">查看盲审与对照 ↗</a></p>
       </details>
