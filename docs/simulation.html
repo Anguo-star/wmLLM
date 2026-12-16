@@ -249,6 +249,33 @@ a:hover{color:white}.reference pre{white-space:pre-wrap;overflow-wrap:anywhere}
 @media(max-width:420px){.top #chapters a{font-size:12px;padding:6px 3px}}
 @media(max-width:365px){.top #chapters a{font-size:11.5px;padding:6px 2px}.home-cover h1{font-size:21px}}
 
+.slip-demo{margin:12px 0;color:var(--muted);font-size:14px}
+.slip-test{display:grid;grid-template-columns:29% 22% 49%;align-items:center;margin-top:14px;padding:14px 4%;border:1px solid var(--line);background:var(--deep);border-radius:13px}
+.slip-test b{display:block;color:var(--ink,var(--a));font-size:16px}
+.slip-test svg{width:96px;flex:none}
+.slip-start,.slip-results>div{display:flex;align-items:center;gap:14px}
+.slip-start{flex-direction:column;text-align:center}
+.slip-start svg{width:138px}
+.slip-change{display:grid;place-items:center;position:relative;color:var(--b);text-align:center;line-height:1.4}
+.slip-change span{width:70px;height:70px;display:grid;place-items:center;font-weight:bold;position:relative}
+.slip-change span:before{content:"";position:absolute;inset:0;border:1px solid var(--b);background:#c7a2ff10;transform:rotate(45deg);border-radius:10px}
+.slip-change:before,.slip-change:after{content:"";position:absolute;width:calc(50% - 47px);border-top:1px solid #907fb6;left:0}
+.slip-change:after{left:auto;right:0}
+.slip-results{position:relative;display:grid;gap:12px;padding-left:34px}
+.slip-results:before{content:"";position:absolute;top:25%;bottom:25%;width:1px;border-left:1px dashed #ceae78}
+.slip-results>div{position:relative;padding:9px 12px;border-radius:10px;border:1px dashed #655d4b}
+.slip-results>div:before{content:"→";position:absolute;left:-34px;width:32px;text-align:center;color:var(--gold);font-size:21px}
+@media(max-width:840px){
+ .slip-test{grid-template-columns:1fr;gap:0;padding:12px}
+ .slip-start{flex-direction:row;justify-content:center;text-align:left}.slip-start svg{width:90px}
+ .slip-change{height:138px;font-size:13px}.slip-change span{height:61px;width:61px}
+ .slip-change:before,.slip-change:after{height:29px;width:0;border:0;border-left:1px solid var(--b);left:50%;top:0}.slip-change:after{top:auto;bottom:0}
+ .slip-results{grid-template-columns:1fr 1fr;gap:8px;padding:20px 0 0}
+ .slip-results:before{inset:0 25% auto;width:auto;border:0;border-top:1px dashed #ceae78}
+ .slip-results>div{flex-direction:column;text-align:center;padding:8px;gap:4px;font-size:13px}
+ .slip-results>div:before{content:"↓";left:50%;top:-29px;transform:translateX(-50%);font-size:17px}
+ .slip-results b{font-size:14px;margin-bottom:5px}.slip-results svg{width:min(100%,96px)}
+}
 </style>
 <style>
 .landing{display:grid;grid-template-columns:minmax(190px,30%) minmax(0,1fr);gap:20px;align-items:center}
@@ -1055,12 +1082,33 @@ MUJOCO_GL=osmesa OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 LP_NUM_THREADS=1 \
       <p><b>明确证据来源。</b> 同一段真机录像只能证明实际执行的分支。不同动作的结果标为仿真。PiPER 当前可验放稳，不能给出真机毫米级落点标签。现有训练起点还需扩展和复验，<a href="cot.html#cot-sources">3,000 条反事实和 1,500 条仿真恢复</a>是规划量。<a href="experiments.html#cot-eval">查看对照方案 ↗</a></p>
     </details>
     <details id="cot-leak-test" open><summary>动作没变，结果却不同，能查出标注提前泄露吗？</summary>
-      <p><span class="pill gold">待验证</span>　固定抓取前的画面、历史和动作，只改变模型看不到的接触摩擦。找一对重复执行后仍能稳定复现“一次抓稳、一次滑落”的仿真样本。</p>
-      <ol class="timeline">
-        <li class="a"><b>① 先比输入</b>两份输入逐项相同。去掉分支编号、摩擦参数、未来帧和结果提示。若指尖或物体已经动了，重新选起点。</li>
-        <li class="b"><b>② 再比预期</b>在独立会话中先保存意图和预测。固定解码时两边应一致。随机采样时多次比较，看模型是否总能提前认出失败分支。</li>
-        <li class="c"><b>③ 最后看结果</b>用后续抬升和保持记录区分抓稳与滑落。确认后两边才可以给出不同结论，分别继续搬运或重新抓取。</li>
-      </ol>
+      <figure class="slip-demo" aria-label="同一抓取计划，改变隐藏摩擦，分别核对抓稳与滑落。实验示意，尚未运行。">
+        <figcaption><span class="pill gold">实验示意 · 未实测</span>　画面、历史和抓取动作全部一样，预测也应一致。只让仿真器知道摩擦变了。</figcaption>
+        <svg width="0" height="0" aria-hidden="true" style="position:absolute">
+          <defs>
+            <g id="grip-demo"><path d="M52 0v17h16V0M37 16h46v12H37z" fill="#385779" stroke="#b5d6ef" stroke-width="1.6"/><path d="M38 28l-5 12v21h8V42l7-14M82 28l5 12v21h-8V42l-7-14" stroke="#b5d6ef" stroke-width="1.8" fill="#203d5c"/><path d="M41 49v12m38-12v12" stroke="#59ceff" stroke-width="3.2"/></g>
+            <g id="slip-cube"><rect x="43" y="42" width="34" height="31" rx="5" fill="#e79642" stroke="#ffcf84" stroke-width="1.5"/><path d="M44 51h32M67 52v20" stroke="#b56031" stroke-width="1.5"/><circle cx="55" cy="62" r="3" fill="#ffe2af"/></g>
+          </defs>
+        </svg>
+        <div class="slip-test">
+          <div class="slip-start">
+            <svg viewBox="0 0 120 124" aria-hidden="true"><use href="#grip-demo" y="34"/><use href="#slip-cube" y="34"/><path d="M7 108h106" stroke="#6784a6" stroke-width="2"/><path d="M15 90V36m-6 7 6-7 6 7" fill="none" stroke="#55caff" stroke-width="2"/></svg>
+            <div><b>同一条指令</b>夹住方块，向上提起</div>
+          </div>
+          <div class="slip-change"><span>只改<br>摩擦</span></div>
+          <div class="slip-results">
+            <div class="c">
+              <svg viewBox="0 0 120 124" aria-hidden="true"><use href="#grip-demo"/><use href="#slip-cube"/><path d="M7 108h106" stroke="#6784a6" stroke-width="2"/><path d="M48 88l7 7 14-15" stroke="#49e0b5" stroke-width="3" fill="none"/></svg>
+              <div><b>抓稳 → 继续搬运</b>提起后，方块仍留在两指之间。</div>
+            </div>
+            <div class="gold">
+              <svg viewBox="0 0 120 124" aria-hidden="true"><use href="#grip-demo"/><use href="#slip-cube" y="34"/><path d="M7 108h106" stroke="#6784a6" stroke-width="2"/><path d="M60 44v23" stroke="#ffce73" stroke-width="2.5" stroke-dasharray="4 3"/><path d="M54 62l6 7 6-7" fill="none" stroke="#ffce73" stroke-width="2.5"/></svg>
+              <div><b>滑落 → 重新抓取</b>提起后，方块脱离夹爪，落回桌面。</div>
+            </div>
+          </div>
+        </div>
+      </figure>
+      <p><b>怎么判？</b> 去掉分支编号、摩擦参数和未来帧，逐项核对两份输入。独立保存预测后，再看提起和保持阶段。固定解码时两份预测应相同，随机采样时比较多次的预测分布。若总能提前识别失败，就要排查泄露。</p>
       <p>两条分支留在同一数据划分中。若改小仿真步长就改变成败，剔除这组样本。<a href="cot.html#cot-labeling">回到打标规则 ↗</a></p>
     </details>
     <details id="piper-prepare"><summary>怎样生成下一批，交给打标 Agent 或 RL？</summary>
