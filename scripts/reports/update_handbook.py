@@ -1,4 +1,4 @@
-"""Sync the common theme, navigation and two Markdown chapters of the four-page manual.
+"""Sync the common theme, navigation and two Markdown chapters of the manual.
 
 Run python3 scripts/reports/update_handbook.py [--check] with markdown-it-py
 and beautifulsoup4. No simulator, model or network access is required.
@@ -79,14 +79,14 @@ def main():
     # The overview owns the common theme and navigation. The other pages work offline.
     home = (DOCS / "index.html").read_text(encoding="utf-8")
     common = [('<style id="theme">', '</style>'), ('<header class="top">', '</header>')]
-    for name in ("simulation", "rl", "experiments"):
+    for name in ("simulation", "cot", "rl", "experiments"):
         path = DOCS / f"{name}.html"
         current = path.read_text(encoding="utf-8")
         page = current
         for start, end in common:
             before, _, after = split_block(page, start, end)
             page = before + split_block(home, start, end)[1] + after
-        if name != "rl":
+        if name in ("simulation", "experiments"):
             source, prefix = (GUIDE, "guide") if name == "simulation" else (RESULTS, "results")
             before, _, after = split_block(page, f"<!-- begin {prefix} -->", f"<!-- end {prefix} -->")
             page = before + "\n" + chapter(source, prefix) + "\n" + after

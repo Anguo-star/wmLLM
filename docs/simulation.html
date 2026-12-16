@@ -141,7 +141,7 @@ nav a{flex:none}
 @media(max-width:880px){.trial{grid-template-columns:1fr;gap:12px}.trial svg{max-width:310px}}
 @media(max-width:520px){.trial .tabs{display:grid;grid-template-columns:1fr 1fr}.trial output{display:block}.trial output b{display:block}}
 
-/* Four chapters share the same navigation and typography. */
+/* Shared navigation and typography. */
 #chapters a{font-weight:600;padding:8px 18px}
 
 
@@ -231,7 +231,7 @@ a:hover{color:white}.reference pre{white-space:pre-wrap;overflow-wrap:anywhere}
 @media(max-width:880px){.home-cover .intro{grid-template-columns:1fr;gap:17px}.tiles{grid-template-columns:1fr}.home-cover .intro p{max-width:none}.top .brand small{display:inline}.top #chapters{justify-content:space-between;gap:0}.top>.wrap{gap:5px}.top .logjump{top:9px}.cover-shot{max-width:590px}.tile{padding:15px}.tile p{margin-bottom:5px}}
 @media(max-width:600px){.top #chapters a{padding:5px 6px;font-size:13px}.cover-shot{padding:7px}.cover-shot .spread{font-size:12px;margin:6px 1px 0}.coverpair span{font-size:10px}.tile{padding:13px 11px;gap:9px}.tile h3{font-size:16px}.tile p{font-size:13px}.tile i{font-size:13px}.tile div>span{font-size:11.5px}.toolbar-nav{font-size:13px;gap:6px 13px}.chapter-bar{margin-bottom:10px}.home-cover .kicker{letter-spacing:0}.directions h2{font-size:18px}.tiles{gap:9px}.home-cover .facts{gap:5px}.home-cover .pill{font-size:11px;padding:4px 6px}}
 @media(max-width:380px){.top #chapters a{font-size:12px;padding:5px 3px}.cover-shot .spread span{display:none}.home-cover .pill{font-size:10px}.directions .sub{display:none}}
-.tiles{grid-template-columns:repeat(3,1fr)}
+.tiles{grid-template-columns:repeat(2,minmax(0,1fr))}
 .top #chapters{justify-content:flex-end}
 .top #chapters a{font-size:14px;padding:7px 17px}
 .top #chapters a.active{color:var(--a)}
@@ -246,7 +246,8 @@ a:hover{color:white}.reference pre{white-space:pre-wrap;overflow-wrap:anywhere}
 #benchmarks td:target,#benchmarks tr:target{background:#18394c}
 @media(max-width:880px){.top #chapters{justify-content:space-between}.top #chapters a{padding:5px 9px}.tiles{grid-template-columns:1fr}.home-cover .intro{grid-template-columns:1fr}.home-cover .cover-shot{max-width:none}}
 @media(max-width:600px){.top #chapters a{font-size:13px;padding:5px 7px}.home-cover h1{font-size:clamp(22px,6.25vw,30px)}.subtoc,.toolbar-nav{font-size:13px}.chapter-bar{font-size:12px}#overview .metrics p{font-size:13px}.reference table td:first-child{white-space:normal}}
-@media(max-width:365px){.top #chapters a{font-size:12px;padding:6px 4px}.home-cover h1{font-size:21px}}
+@media(max-width:420px){.top #chapters a{font-size:12px;padding:6px 3px}}
+@media(max-width:365px){.top #chapters a{font-size:11.5px;padding:6px 2px}.home-cover h1{font-size:21px}}
 
 </style>
 <style>
@@ -324,6 +325,7 @@ a:hover{color:white}.reference pre{white-space:pre-wrap;overflow-wrap:anywhere}
 <nav id="chapters" aria-label="技术报告">
   <a href="index.html">总规划</a>
   <a href="simulation.html">仿真设计</a>
+  <a href="cot.html">CoT 数据<span>构造</span></a>
   <a href="rl.html">RL 设计</a>
   <a href="experiments.html">实验记录</a>
 </nav></div></header>
@@ -914,7 +916,7 @@ python3 -m wmllm.real2sim verify --spec &quot;$SPEC&quot; --gates all
       </details>
     </div>
     <ol class="timeline" id="scene-transfer">
-      <li class="a"><b>现在 · 同一双臂换布局</b>留出没见过的物体位置、目标和遮挡。先固定相机测新布局，再固定布局<a href="rl.html#camera-views">测视角变化</a>。</li>
+      <li class="a"><b>现在 · 同一双臂换布局</b>留出没见过的物体位置、目标和遮挡。先固定相机测新布局，再固定布局<a href="cot.html#camera-views">测视角变化</a>。</li>
       <li class="b"><b>下一步 · 同一双臂换任务</b>用分拣做对照。换掉场景搭建、成败判定和出错后的恢复规则，检查原有训练和评测流程能否复用。</li>
       <li class="c"><b>以后 · 再换机器人</b>单臂或移动机器人各自声明传感器、可执行动作、单位和约束。先做回放和失败对照，再单独测任务表现。</li>
     </ol>
@@ -1045,6 +1047,12 @@ MUJOCO_GL=osmesa OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 LP_NUM_THREADS=1 \
       <p>每轮使用同一批起点、物体和随机参数。每个起点重新运行官方参考策略，在该轮内重放指令。控制频率固定为 50 Hz。接触时间常数是刚体仿真假设。原始四个开发布局仍保留上游 4 毫秒设置。这里用同一批布局检查过参数，最终泛化测试还需另留数据。</p>
       <p><b>本批验收条件</b>　初始水平偏差不超过 2 毫米，桌面间隙绝对值不超过 1 毫米。控制过程中及上游静置判分期间，商品最深穿入不超过 2 毫米。抬升、入篮、松爪、双臂归位且无违规。商品超出篮子内壁不超过 0.5 毫米，底部距篮底不超过 1 毫米。再过 1 秒仍满足上述位置条件，物体原点移动不超过 2 毫米。</p>
       <p><b>可用范围</b>　可核对是否抓起、入篮、放稳。即使是通过的布局，步长从 1 改成 0.5 毫秒后，落点最多相差 63.2 毫米。精确落点、滑落时刻和接触力仍不能作为真机标签。换策略后也要独立检查新轨迹。</p>
+    </details>
+    <details id="cot-fork"><summary>同一状态换个动作，什么条件下能用作 CoT 标签？</summary>
+      <p><b>先确认动作能复现。</b> 从取放、杯子操作和插接各选一组有参考动作的场景。锁定初态、控制周期和判分，比较原始控制、事件分段原语、接触附近加密原语。记录末端位置与朝向、夹爪开度、接触起止时间、任务成败及延迟。若基础回放已错，先查标定、同步和控制器。</p>
+      <p><b>只改一个决定。</b> 例如在松手前保存物体、关节、速度、控制器和随机状态。分别照原动作、提前松手、等待后再松手。每次恢复同一状态，先复跑基准确认一致，再用独立判分器检查离爪、入区、静置和滑落。重复执行或缩短步长后结论变化的样本保留诊断记录，剔除不稳定标签。</p>
+      <p><b>纠错也要有对照。</b> 模型先自行尝试。监测器可读仿真真值定位失败点，回退后只给可见提示，再由策略出动作。保留无提示分支，比较是否真的救回。仿真真值、未来画面和参考答案都不能放入当轮策略输入。所有分支按父场景和起点整体划分。</p>
+      <p><b>明确证据来源。</b> 同一段真机录像只能证明实际执行的分支。不同动作的结果标为仿真。PiPER 当前可验放稳，不能给出真机毫米级落点标签。现有训练起点还需扩展和复验，<a href="cot.html#cot-sources">3,000 条反事实和 1,500 条仿真恢复</a>是规划量。<a href="experiments.html#cot-eval">查看对照方案 ↗</a></p>
     </details>
     <details id="piper-prepare"><summary>怎样生成下一批，交给打标 Agent 或 RL？</summary>
       <p>当前机器已保留首批任务，可以直接读取。换到其他机器后，按下方命令构建或同步对应的资产与索引。</p>
