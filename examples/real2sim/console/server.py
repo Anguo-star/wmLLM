@@ -67,6 +67,8 @@ class Session:
         self.id = 0
         self.selection = {}
         self.reference = None
+        self.ending = False
+        self.turn_revision = self.turn_number = 0
 
     def control(self, command, data):
         with self.lock:
@@ -106,7 +108,7 @@ class Session:
                 if command == "hint":
                     if (
                         self.state not in ("running", "paused")
-                        or turn > self.selection.get("rounds", 12)
+                        or self.ending
                         or any(e["kind"] in ("review", "result") for e in self.events)
                     ):
                         raise ValueError("本局没有剩余决策，请用带记录重试")
@@ -142,6 +144,7 @@ class Session:
                             }
                         )
                 self.reference = None
+                self.ending = False
                 self.id += 1
                 self.state = "running"
                 threading.Thread(target=self._run, daemon=True).start()
@@ -166,13 +169,20 @@ class Session:
     def emit(self, kind, **data):
         with self.lock:
             self.checkpoint()
+            if kind == "action":
+                revision = sum(e["kind"] in ("hint", "history") for e in self.events)
+                if revision != self.turn_revision:
+                    return revision
+                self.ending = data.get(
+                    "name"
+                ) == "stop" or self.turn_number >= self.selection.get("rounds", 12)
             self.events.append(dict(kind=kind, **data))
-            if kind == "action" and data.get("name") == "run":
-                return sum(e["kind"] in ("hint", "history") for e in self.events)
             if kind == "feedback" and data.get("hold"):
                 self.state = "paused"
             if kind == "turn":
                 notes = [e for e in self.events if e["kind"] in ("hint", "history")]
+                self.turn_revision = len(notes)
+                self.turn_number = data["number"]
                 if self.reference is None:
                     marks = next(
                         (e["marks"] for e in reversed(notes) if "marks" in e), None

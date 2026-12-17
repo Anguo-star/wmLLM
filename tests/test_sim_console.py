@@ -316,6 +316,54 @@ def test_explicitly_idle_arm_is_an_omission(idle):
         waypoints(json.dumps([{"right": idle}]), ["left", "right"], 89)
 
 
+@pytest.mark.parametrize(
+    "decision", ['[{"left":[null,null,null,null,null,null,40]}]', "stop"]
+)
+def test_new_hint_supersedes_inflight_move_or_stop(decision):
+    session = Session(None)
+    session.state = "running"
+    session.selection = {"model": "api", "rounds": 1}
+    hints = session.emit("turn", number=1)
+    session.control("hint", {"id": 0, "hint": "取消之前操作，只调右爪"})
+    with pytest.raises(episode.Superseded):
+        episode.submit(session.emit, hints, decision)
+    assert not any(e["kind"] == "action" for e in session.events)
+    latest = session.emit("turn", number=1)
+    assert latest[-1]["text"].endswith("只调右爪")
+    episode.submit(session.emit, latest, "stop")
+    with pytest.raises(ValueError, match="没有剩余决策"):
+        session.control("hint", {"id": 0, "hint": "不能悄悄丢掉"})
+
+
+def test_gripper_settling_depends_on_speed_not_update_rate():
+    pytest.importorskip("r2s2r")
+    import numpy as np
+
+    from wmllm.env.inspatio.worker import PiperWorker
+
+    w = PiperWorker(high_rate=True)
+    w.sides = ["left"]
+    before = SimpleNamespace(gripper_pos={"left": 0.055})
+    w.obs = SimpleNamespace(q_vel={"left": np.zeros(6)}, gripper_pos={})
+    for w.hz in (50, 1000):
+        for speed, settled in ((0.045, False), (0.001, True)):
+            w.obs.gripper_pos["left"] = 0.055 - speed / w.hz
+            assert w._settled(before) is settled
+
+
+def test_disconnected_stream_never_commits_a_valid_prefix(monkeypatch):
+    import io
+
+    text = "观察 未动\n预期 结束\n动作 stop"
+    raw = json.dumps({"choices": [{"delta": {"content": text}}]})
+    response = io.BytesIO(f"data: {raw}\n".encode())
+    response.headers = SimpleNamespace(get_content_type=lambda: "text/event-stream")
+    monkeypatch.setattr("urllib.request.urlopen", lambda *args, **kwargs: response)
+    model = episode.api_model("http://127.0.0.1:19784/v1", "fixture")
+    with pytest.raises(ConnectionError, match="中断"):
+        episode.decide(model, "测试", {"images": {}}, [], lambda *a, **k: None)
+
+
 def test_release_duration_uses_drive_state_not_blocked_finger_gap():
     pytest.importorskip("r2s2r")
     import numpy as np
@@ -328,7 +376,7 @@ def test_release_duration_uses_drive_state_not_blocked_finger_gap():
     w.env = SimpleNamespace(_fidelity=SimpleNamespace(_grip_state={"left": 0.0}))
     w.obs = SimpleNamespace(step=0)
     w.sides = ["left"]
-    w.grip_delta, w.opening, w.max_delta, w.max_steps = 0.045, 89, 1, 5000
+    w.hz, w.grip_delta, w.opening, w.max_delta, w.max_steps = 1000, 0.045, 89, 1, 5000
     w.command = {"left": np.zeros(6)}
     arm = ArmState((0, 0, 0), (0, 0, 0, 1), 64, ())
     w._arm = lambda side: arm
@@ -562,17 +610,22 @@ def test_plans_are_separate_from_native_and_expire_on_new_guidance():
     worker = SimpleNamespace(opening=89, sides=["left"])
     start = {"left": [1, 2, 3, 0, 0, 0, 55]}
 
-    def emit(*args, **kwargs):
-        return 0
-
-    op, rows = episode.prepare(act, worker, start, None, [], emit)
+    op, rows = episode.prepare(act, worker, start, None, [])
     assert op == "plan" and rows[0]["left"][2] == 13
     for prior, hints in [(None, []), ((0, rows), [{"kind": "hint"}])]:
         with pytest.raises(ValueError):
-            episode.prepare("run", worker, start, prior, hints, emit)
-    with pytest.raises(ValueError, match="提示已变"):
-        episode.prepare("run", worker, start, (0, rows), [], lambda *a, **k: 1)
-    assert episode.prepare("run", worker, start, (0, rows), [], emit) == ("run", rows)
+            episode.prepare("run", worker, start, prior, hints)
+    with pytest.raises(episode.Superseded, match="提示已变"):
+        episode.submit(lambda *a, **k: 1, [], "run", rows)
+    assert episode.prepare("run", worker, start, (0, rows), []) == ("run", rows)
+
+
+def test_missing_model_never_falls_back_to_preset():
+    task = SimpleNamespace(instruction="默认指令")
+    with pytest.raises(ValueError, match="显式指定"):
+        episode.run(task, task.instruction, None, None, None, 1)
+    with pytest.raises(ValueError, match="不能混用"):
+        episode.run(task, task.instruction, object(), None, None, 1, policy="inspatio")
 
 
 def test_policy_registry_is_scoped_to_the_selected_scene():
@@ -617,15 +670,148 @@ def test_query_has_no_physical_effect_and_identifies_orientation_failure():
         import numpy as np
         from scipy.spatial.transform import Rotation
 
-        goal = [-252, -133, 100, 0, 135, 90, None]
-        batch, _ = motion.batch([{"left": goal}], o.arms, {})
-        actions = w._plan(batch)
-        assert w.preview(batch) == len(actions)
-        p, r = w.kin["left"].fk(actions[-1].joint_targets["left"])
-        target = Rotation.from_euler("xyz", goal[3:6], degrees=True)
-        assert np.linalg.norm(p * 1000 - goal[:3]) <= 0.25
-        assert (target.inv() * Rotation.from_matrix(r)).magnitude() <= 0.003
+        trials = [
+            ("left", [[-252, -133, 100, 0, 135, 90, None]]),
+            (
+                "left",
+                [
+                    [-252, -215, 180, 0, 125, 90, 89],
+                    [-252, -170, 115, 0, 125, 90, None],
+                ],
+            ),
+            ("right", [[0, -64, 190, 0, 115, 90, None]]),
+        ]
+        for side, goals in trials:
+            batch, _ = motion.batch([{side: g} for g in goals], o.arms, {})
+            actions = w._plan(batch)
+            assert w.preview(batch) == len(actions)
+            goal = goals[-1]
+            q = actions[-1].joint_targets[side]
+            kin = w.kin[side]
+            assert np.all((kin.q_min <= q) & (q <= kin.q_max))
+            p, r = kin.fk(q)
+            target = Rotation.from_euler("xyz", goal[3:6], degrees=True)
+            assert np.linalg.norm(p * 1000 - goal[:3]) <= 0.25
+            assert (target.inv() * Rotation.from_matrix(r)).magnitude() <= 0.003
         assert w.obs.step == 0 and motion.state(w._observe().arms) == start
+    finally:
+        w.close()
+
+
+def test_park_feedback_uses_actual_backend_limits():
+    pytest.importorskip("r2s2r")
+    metrics = {
+        "park_err_deg_left": 0.035,
+        "park_err_deg_right": 13.621,
+        "final_grip_mm_left": 69.99,
+        "final_grip_mm_right": 69.99,
+    }
+    limits = episode.park_requirements(89)
+    assert "75.65 mm" in limits and "6°" in limits
+    detail = episode.park_requirements(89, metrics)
+    assert detail.startswith(limits) and "13.621°" in detail and "69.99 mm" in detail
+
+
+def test_last_turn_hint_during_ik_cancels_before_first_tick(monkeypatch):
+    pytest.importorskip("r2s2r")
+    from wmllm.env.inspatio import task_dir
+    from wmllm.env.inspatio.worker import PiperWorker
+
+    if not (task_dir() / "task_contract.yaml").is_file():
+        pytest.skip("optional PiPER task")
+    session = Session(None)
+    session.selection = {"model": "api", "rounds": 1}
+    session.state = "running"
+    plan = PiperWorker._plan
+
+    def delayed(self, batch, **kwargs):
+        actions = plan(self, batch, **kwargs)
+        session.control("hint", {"id": 0, "hint": "撤销，直接结束"})
+        return actions
+
+    def generate(messages):
+        text = messages[0]["content"][0]["text"]
+        if "请检查任务是否完成" in text:
+            yield "结果 成功\n原因 没有移动"
+        else:
+            action = (
+                "stop"
+                if "撤销" in text
+                else '[{"left":[null,null,262,null,null,null,null]}]'
+            )
+            yield f"观察 初始画面\n预期 检查\n动作 {action}"
+
+    monkeypatch.setattr(PiperWorker, "_plan", delayed)
+    model = SimpleNamespace(generate=generate)
+    task = next(iter(episode.scenes(None).values()))
+    episode.run(task, "上移", model, session.emit, session.checkpoint, 25, rounds=1)
+    assert [e["name"] for e in session.events if e["kind"] == "action"] == ["stop"]
+    assert [e["ticks"] for e in session.events if e["kind"] == "feedback"] == [0, 0]
+    assert [e["number"] for e in session.events if e["kind"] == "turn"] == [1, 1]
+
+
+def test_in_place_rotation_stays_at_the_requested_point():
+    pytest.importorskip("r2s2r")
+    import numpy as np
+
+    from examples.real2sim.console import motion
+    from wmllm.env.inspatio import task_dir
+    from wmllm.env.inspatio.worker import PiperWorker
+
+    if not (task_dir() / "task_contract.yaml").is_file():
+        pytest.skip("optional PiPER task")
+    w = PiperWorker(high_rate=True)
+    try:
+        obs = w.reset(next(iter(episode.scenes(None).values())))
+        start = motion.state(obs.arms)["left"]
+        point = np.array(start[:3]) + [0, 0, 100]
+        rows = [
+            {"left": [None, None, point[2], None, None, None, None]},
+            {"left": [None, None, None, None, None, start[5] + 8, None]},
+        ]
+        batch, _ = motion.batch(rows, obs.arms, {})
+        ticks = w.preview(batch)
+        assert w.obs.step == 0
+        previous = w.command["left"]
+        waypoints, errors = [], []
+
+        def sample(env, cmd, measured):
+            nonlocal previous
+            current = cmd.joint_targets["left"]
+            assert np.max(np.abs(current - previous)) <= w.max_delta + 1e-10
+            previous = current
+            waypoint = cmd.metadata.get("waypoint")
+            if waypoint and waypoints[-1:] != [waypoint]:
+                waypoints.append(waypoint)
+            if waypoints:
+                pos, _ = w.kin["left"].fk(measured.q_pos["left"])
+                errors.append(np.linalg.norm(pos * 1000 - point))
+
+        w.on_tick = sample
+        result = w.step(batch)
+        assert result.executed_steps >= ticks
+        assert waypoints == [1, 2] and max(errors) < 2
+        end = motion.state(result.observation.arms)["left"]
+        assert end[5] - start[5] == pytest.approx(8, abs=0.5)
+
+        # The commanded and measured positions can differ under load.
+        w.on_tick = None
+        w.command["left"] = w.command["left"].copy()
+        w.command["left"][0] += 0.01
+        back = [{"left": [None] * 5 + [start[5], None]}]
+        turn, _ = motion.batch(back, result.observation.arms, {})
+        pos, _ = w.kin["left"].fk(w.command["left"])
+        assert (
+            np.linalg.norm(pos * 1000 - result.observation.arms["left"].position_mm)
+            > 1.3
+        )
+        ticks = w.preview(turn)
+        step = w.obs.step
+        w.max_steps = step + ticks + 2
+        for attempt in (w.preview, w.step):
+            with pytest.raises(ValueError, match="收稳"):
+                attempt(turn)
+        assert w.obs.step == step
     finally:
         w.close()
 
@@ -671,3 +857,20 @@ def test_local_vl_receives_full_response_budget(monkeypatch):
     assert list(
         episode.api_model("http://127.0.0.1:19784/v1", "Qwen4-35B-A3B").generate([])
     ) == ["ok"]
+
+
+def test_provider_timeout_is_not_an_invalid_action(tmp_path):
+    import subprocess
+    import sys
+
+    from examples.real2sim.console.accounts import rpc
+
+    with (
+        rpc(
+            [sys.executable, "-c", "import time; time.sleep(5)"],
+            tmp_path,
+            timeout_s=0.3,
+        ) as call,
+        pytest.raises(subprocess.TimeoutExpired),
+    ):
+        call(1, "initialize", {})

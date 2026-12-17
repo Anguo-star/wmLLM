@@ -240,20 +240,22 @@ class PiperWorker:
             "stagnation_tol": 1e-7, "damping": 0.01, "max_iters": 160,
         }
 
-        def matches(result):
-            if not result.success:
-                return False
-            # The backend can accept a relaxed tolerance on its last iteration.
-            pos, actual = kin.fk(result.q)
-            angle = Rotation.from_matrix(rot @ actual.T).magnitude()
-            return np.linalg.norm(xyz - pos) <= options["pos_tol"] and angle <= options["rot_tol"]
+        def residual(q):
+            pos, actual = kin.fk(q)
+            turn = Rotation.from_matrix(rot @ actual.T).as_rotvec()
+            return np.concatenate(((xyz - pos) / options["pos_tol"], turn / options["rot_tol"]))
+
+        def matches(q):
+            # Check both tolerances independently, even after a solver reports success.
+            error = residual(q)
+            return np.linalg.norm(error[:3]) <= 1 and np.linalg.norm(error[3:]) <= 1
 
         result = kin.solve_ik(xyz, rot, q_init=previous, **options)
         if not self.high_rate:
             if not result.success:
                 raise Unreachable(side, index)
             return result.q
-        if matches(result):
+        if result.success and matches(result.q):
             return result.q
 
         # A position-only solution is a numerical seed, never a commanded pose.
@@ -261,8 +263,17 @@ class PiperWorker:
         position_ok = free.success and free.pos_err_m <= options["pos_tol"]
         if position_ok:
             result = kin.solve_ik(xyz, rot, q_init=free.q, **options)
-            if matches(result):
+            if result.success and matches(result.q):
                 return result.q
+
+        # Joint clipping can stall even on a reachable target. Retry the same 6D
+        # pose within bounds, preferring the branch near the last commanded joints.
+        from scipy.optimize import least_squares
+
+        for seed in (previous, (kin.q_min + kin.q_max) / 2):
+            fit = least_squares(residual, seed, bounds=(kin.q_min, kin.q_max), max_nfev=64)
+            if matches(fit.x):
+                return fit.x
         limits = [
             f"J{i + 1}={math.degrees(q):.1f}°"
             for i, q in enumerate(result.q)
@@ -270,8 +281,43 @@ class PiperWorker:
         ]
         raise Unreachable(side, index, position_ok, limits, rot[:, 2].round(3).tolist())
 
+    def _pivot_path(self, start, end, pivots, index, depth=0):
+        """Refine joint interpolation only when a requested in-place turn moves the tool."""
+        mid = {s: (start[s] + end[s]) / 2 for s in self.sides}
+        refine = False
+        for side, pose in pivots.items():
+            kin = self.kin[side]
+            # The last drive command can differ from the measured pivot under load.
+            # Refine toward the requested position without moving the starting command.
+            origin, first = kin.fk(start[side])
+            target, last = kin.fk(end[side])
+            point = np.asarray(pose.position_mm)
+            if any(np.linalg.norm(1000 * p - point) > 0.25 for p in (origin, target)):
+                point = (origin + target) * 500  # chord midpoint, metres to millimetres
+            pos, _ = kin.fk(mid[side])
+            if np.linalg.norm(1000 * pos - point) <= 0.5:
+                continue
+            if depth >= 7:
+                raise ValueError(f"第 {index} 个目标点无法保持原位旋转，整段未执行")
+            first = Rotation.from_matrix(first)
+            last = Rotation.from_matrix(last)
+            half = Rotation.from_rotvec((last * first.inv()).as_rotvec() / 2) * first
+            anchor = replace(pose, position_mm=tuple(point), quaternion_xyzw=tuple(half.as_quat()))
+            mid[side] = self._solve_pose(side, index, anchor, mid[side])
+            refine = True
+        if not refine:
+            return [end]
+        return self._pivot_path(start, mid, pivots, index, depth + 1) + self._pivot_path(
+            mid, end, pivots, index, depth + 1
+        )
+
+    def _settle_ticks(self, batch):
+        if batch and any(c.kind != "wait" for cmds in batch.steps[-1].values() for c in cmds):
+            return round(0.4 * self.hz)
+        return 0
+
     def preview(self, batch):
-        """Check the exact same IK and drive limits without advancing simulation."""
+        """Return motion ticks, reserving the same settling budget as step()."""
         return self._plan(batch, preview=True)
 
     def _plan(self, batch, *, preview=False):
@@ -287,10 +333,13 @@ class PiperWorker:
         previous = self.command
         actions = []
         duration = 0
+        if self.high_rate:
+            budget = self.max_steps - self.obs.step - self._settle_ticks(batch)
         for index, waypoint in enumerate(batch.steps, 1):
             if set(waypoint) != set(self.sides):
                 raise ValueError("Missing or unknown arm")
             target = dict(previous)
+            pivots = {}
             grips = {}
             ticks = 1
             for side, commands in waypoint.items():
@@ -306,21 +355,37 @@ class PiperWorker:
                 pose = compose_arm_step(arm, commands)
                 if any(c.kind in ("move", "rotate") for c in commands):
                     target[side] = self._solve_pose(side, index, pose, previous[side])
+                    if self.high_rate and not any(c.kind == "move" for c in commands):
+                        pivots[side] = pose
                 states[side] = pose
-            distance = max(np.max(np.abs(target[s] - previous[s])) for s in self.sides)
-            ticks = max(ticks, math.ceil(distance / self.max_delta))
-            duration += ticks
-            if self.high_rate and duration > self.max_steps - self.obs.step:
-                raise ValueError(f"Episode time budget exceeded at waypoint {index}")
-            if preview:
-                previous = target
-                continue
-            for tick in range(1, ticks + 1):
-                q = {s: previous[s] + (target[s] - previous[s]) * (tick / ticks) for s in self.sides}
-                actions.append(Action(joint_targets=q, gripper_targets=grips))
-            if self.high_rate:
+            if index > 1 and any(
+                c.kind == "move" for side in pivots for c in batch.steps[index - 2][side]
+            ):
+                # Let the PiPER servo finish the incoming translation before rotating.
+                settle = math.ceil(0.10 * self.hz)
+                duration += settle
+                if not preview:
+                    last = actions[-1]
+                    last.metadata.pop("waypoint", None)
+                    actions.extend(
+                        Action(joint_targets=previous, gripper_targets=last.gripper_targets)
+                        for _ in range(settle)
+                    )
+                    actions[-1].metadata["waypoint"] = index - 1
+            path = self._pivot_path(previous, target, pivots, index) if pivots else [target]
+            for dest in path:
+                distance = max(np.max(np.abs(dest[s] - previous[s])) for s in self.sides)
+                count = max(math.ceil(ticks / len(path)), math.ceil(distance / self.max_delta))
+                duration += count
+                if self.high_rate and duration > budget:
+                    raise ValueError(f"第 {index} 个目标点含收稳时间将超出本局剩余时间，整段未执行")
+                if not preview:
+                    for tick in range(1, count + 1):
+                        q = {s: previous[s] + (dest[s] - previous[s]) * (tick / count) for s in self.sides}
+                        actions.append(Action(joint_targets=q, gripper_targets=grips))
+                previous = dest
+            if self.high_rate and not preview:
                 actions[-1].metadata["waypoint"] = index
-            previous = target
         return duration if preview else actions
 
     def _tick(self, cmd):
@@ -337,11 +402,12 @@ class PiperWorker:
         # Keep the actual measurement, never clamp it to a fabricated successful grasp.
         return all(
             np.max(np.abs(self.obs.q_vel[s])) < 0.01
-            and abs(self.obs.gripper_pos[s] - previous.gripper_pos[s]) < 0.00005
+            # The 50 Hz tolerance of 0.05 mm per tick is 2.5 mm/s at any rate.
+            and abs(self.obs.gripper_pos[s] - previous.gripper_pos[s]) * self.hz < 0.0025
             for s in self.sides
         )
 
-    def step(self, action: ActionBatch | ActionChunk, *, retry_rejected=False):
+    def step(self, action: ActionBatch | ActionChunk, *, retry_rejected=False, before_execute=None):
         if self.obs is None or self.result is not None:
             raise RuntimeError("Reset before stepping a new episode")
         chunk = action if isinstance(action, ActionChunk) else ActionChunk.from_batch(action)
@@ -360,28 +426,31 @@ class PiperWorker:
         if not actions:
             raise ValueError("Empty action")
         finish = chunk.metadata.get("done") is True or chunk.progress == "done"
-        actions[-1] = replace(actions[-1], done=finish, hold=chunk.metadata.get("hold") is True)
+        settle = self._settle_ticks(chunk.batch)
+        defer_done = finish and self.high_rate and settle > 0
+        actions[-1] = replace(
+            actions[-1], done=finish and not defer_done, hold=chunk.metadata.get("hold") is True
+        )
+        if before_execute is not None:
+            before_execute()
         for count, cmd in enumerate(actions, 1):
             done = self._tick(cmd)
             expired = self.obs.step >= self.max_steps and not done
             if done or expired:
                 break
-        # Only the language controller owns the duration of a waypoint. Preserve
-        # native trajectories and explicit waits tick for tick.
-        if (
-            chunk.batch
-            and not (done or expired)
-            and any(c.kind != "wait" for cmds in chunk.batch.steps[-1].values() for c in cmds)
-        ):
+        # Joint trajectories and explicit waits retain their exact timing.
+        if settle and not (done or expired):
             stable = 0
-            for _ in range(min(round(0.4 * self.hz), self.max_steps - self.obs.step)):
+            for tick in range(min(settle, self.max_steps - self.obs.step)):
+                if defer_done and (stable >= 2 or tick + 1 == settle):
+                    cmd = replace(cmd, done=True)
                 previous = self.obs
-                self._tick(cmd)
+                done = self._tick(cmd)
                 count += 1
                 stable = stable + 1 if self._settled(previous) else 0
-                if stable == 2:
+                if done or cmd.done or (stable >= 2 and not defer_done):
                     break
-            expired = self.obs.step >= self.max_steps
+            expired = self.obs.step >= self.max_steps and not done
         # Materialize lazy images before grade() advances physics for the settle window.
         obs = self._observe()
         if done or expired:

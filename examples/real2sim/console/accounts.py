@@ -23,7 +23,13 @@ def rpc(command, folder, timeout_s=180):
         stderr=subprocess.DEVNULL,
         text=True,
     ) as process:
-        timeout = threading.Timer(timeout_s, process.kill)
+        expired = threading.Event()
+
+        def expire():
+            expired.set()
+            process.kill()
+
+        timeout = threading.Timer(timeout_s, expire)
         timeout.start()
 
         def call(index, method, params, receive=None):
@@ -60,6 +66,8 @@ def rpc(command, folder, timeout_s=180):
                             f"{command[0]} 拒绝了 {method}，请检查模型权限、登录和额度"
                         )
                     return message["result"]
+            if expired.is_set():
+                raise subprocess.TimeoutExpired(command, timeout_s)
             raise ValueError(f"{command[0]} 未响应，请检查登录状态或重试")
 
         try:
@@ -193,6 +201,7 @@ class AccountModel:
         with rpc(
             ["agy", "acp", "--sandbox", "--include-default-customizations=false"],
             folder,
+            timeout_s=600,
         ) as call:
             info = call(
                 1, "initialize", {"protocolVersion": 1, "clientCapabilities": {}}

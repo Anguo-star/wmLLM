@@ -292,7 +292,7 @@ a:hover{color:white}.reference pre{white-space:pre-wrap;overflow-wrap:anywhere}
 <div class="kicker"><i></i>wmLLM　/　实验迭代记录</div>
 <h1 class="chapter-title">版本对比与实验复盘</h1>
 <p class="lead">先看任务是否完成，再看动作、验证损失和通用能力。各版本的训练数据和损失函数不同，单个分数无法说明整体进步。</p>
-<div class="shortcuts"><a href="#native-eval">双臂操作台 · 原版模型实测</a><a href="#cot-eval">CoT 与 Qwen4 对照</a><a href="#results-日志与评测路径">日志与评测路径</a><a href="#results-各版改动">各版改动</a><a href="#results-v7-数据筛选对照">V7 数据对照</a><a href="#results-v5-失效位置和-v6-对照">V5 失效分析</a><a href="https://swanlab.cn/@ag666/wmLLM">SwanLab ↗</a><a href="../reports/experiments/training_log.jsonl">训练日志 ↗</a></div>
+<div class="shortcuts"><a href="#native-eval">双臂操作台 · 三模型实测</a><a href="#cot-eval">CoT 与 Qwen4 对照</a><a href="#results-日志与评测路径">日志与评测路径</a><a href="#results-各版改动">各版改动</a><a href="#results-v7-数据筛选对照">V7 数据对照</a><a href="#results-v5-失效位置和-v6-对照">V5 失效分析</a><a href="https://swanlab.cn/@ag666/wmLLM">SwanLab ↗</a><a href="../reports/experiments/training_log.jsonl">训练日志 ↗</a></div>
 <section class="panel" style="margin-bottom:18px" id="cot-audit" aria-labelledby="cot-audit-heading">
   <div class="spread"><h2 id="cot-audit-heading">FineART · 历史里有没有提前写答案？</h2><span class="pill c">已核对引用与时间</span></div>
   <p class="lead">核对 <code>global100_20261214</code> 的训练导出。100 条轨迹只有 3 项任务，适合检查标注流程，尚不能代表完整训练分布。</p>
@@ -331,16 +331,61 @@ a:hover{color:white}.reference pre{white-space:pre-wrap;overflow-wrap:anywhere}
   <div class="links"><a href="cot.html#cot-labeling">四种任务能看什么 ↗</a><a href="simulation.html#cot-leak-test">待测 · 同一动作，一稳一滑 ↗</a></div>
 </section>
 <section class="panel" id="native-eval" style="scroll-margin-top:105px;margin-bottom:18px" aria-labelledby="native-heading">
-  <div class="spread" style="flex-wrap:wrap;gap:8px"><h2 id="native-heading">原版 Qwen4 会根据反馈改动作吗？</h2><span class="pill c">PiPER 仿真 · 原生操控</span></div>
-  <p class="lead">Qwen4-35B-A3B 看三路画面和双臂读数，自行指定目标点、朝向和开度。两次实测中，它能修正一次抬臂动作，遇到抓取姿态受限时仍然卡住了。</p>
+  <div class="spread" style="flex-wrap:wrap;gap:8px"><h2 id="native-heading">模型提的动作对吗，代码执行准吗？</h2><span class="pill c">12 月 17 日 · PiPER 双臂</span></div>
+  <p class="lead">Astra 6.3 与 Gemini 4 Carbon 使用 medium，Qwen4-35B-A3B 本地关闭思考。每题每个模型各试一次。先核对同一份输入，再区分模型决策、整局结果和执行器误差。基线版本为 <code>e79b435</code>。</p>
+  <ol class="timeline" style="padding-left:0">
+    <li class="a"><b>模型独立答题 · 10 题</b>只给画面、手臂读数和题目所需的历史。只核对输出的方向、数值、时序和判断，未执行，不能证明动作可达。</li>
+    <li class="gold"><b>带几何辅助的仿真 · 12 个任务</b>增加初始 RGB-D 几何估计和执行反馈。模型给路径点、朝向和开度，程序解算执行。回放按实测复查，模型自评单列。</li>
+    <li class="c"><b>执行器 · 固定动作复测</b>48 组位姿试算，12 组双臂转腕。保持输入不变，只比较代码。预制技能和策略演示单列。</li>
+  </ol>
+  <div class="note gold"><b>36 局基线，17 局达标、8 局结束但未达标、11 局暂停。</b>　入篮和两种横放共 9 局，完整达标 0 局。平台不代替模型规划避障。<br><b>原标注横放，三者都没完成。</b>　你的第 6 局里，Qwen4 第一次逆解失败，随后两次格式错误。复测保留原图、蓝框和指令。Qwen4 这次格式正确，三次首点都没通过。Astra 有可达目标被误拒。Carbon 抬起约 146 毫米，后续也遇到漏解，未放下。不能把三局都归因于模型。</div>
+  <details open><summary>不运行控制器，直接看动作和判断</summary>
+    <div class="tablebox"><table><thead><tr><th>输入</th><th>Astra 与 Carbon</th><th>Qwen4</th></tr></thead><tbody>
+      <tr><td>左降 10、右升 20 毫米，同时开始</td><td>同一点，高度 225.5 和 243.97</td><td>分两点，误填成 −10 和 20</td></tr>
+      <tr><td>三轴平移、先右后左、仅试算转腕、撤销、已满足就停</td><td>五题都符合</td><td>五题都符合</td></tr>
+      <tr><td>蓝框看图、同一次逆解拒绝</td><td>识别左罐和蓝框，修改了下一步</td><td>识别并修改了提案，可达性另验</td></tr>
+      <tr><td>低位碰沿、高位未碰的两段记录</td><td>都区分碰沿与指尖接触</td><td>判断正确，高位把段长 2,450 当成结束步号 15,407</td></tr>
+    </tbody></table></div>
+    <p>换成同时展示双手同步与顺序的格式示例后，Qwen4 在反向升降题中给出了正确时序和高度。提示格式会影响表现。</p>
+  </details>
+  <details><summary>展开 12 个仿真任务与三模型实测</summary>
+    <p>每行三个模型的首轮消息哈希一致。每局最多 12 轮，连续三次拒绝则暂停。同步按两爪开度首次变化超过 0.1 毫米的时差复核。只覆盖同一工作站、两种商品和左右四种布局。</p>
+    <div class="tablebox"><table><thead><tr><th>任务</th><th>Astra</th><th>Carbon</th><th>Qwen4</th></tr></thead><tbody>
+      <tr><td>保持静止</td><td colspan="3">三者均直接停止，0 步</td></tr>
+      <tr><td>首轮试算后撤销上移，改右爪开度</td><td colspan="3">三者都在第 3 轮主动结束，保持位置，右爪 44.99 毫米</td></tr>
+      <tr><td>同步开合</td><td>相差 1 ms</td><td>相差 1 ms</td><td>相差 333 ms，自评成功</td></tr>
+      <tr><td>同步抬升与开合，三者均左升 29.48、右升 14.42 毫米，左右开度 54.99、79.99 毫米</td><td>相差 1 ms</td><td>相差 1 ms</td><td>相差 398 ms，自评成功</td></tr>
+      <tr><td>初始处转腕 +8°</td><td colspan="3">三者首个目标都正确。原解算器和独立复算都未找到该目标的精确解</td></tr>
+      <tr><td>抬高 100 毫米再转腕</td><td colspan="3">三者终态满足，转腕途中偏移约 41 毫米。下方单独复测执行器</td></tr>
+      <tr><td>试算 500 毫米后自行降目标</td><td>抬升 424.71 mm</td><td>439.73 mm</td><td>49.52 mm</td></tr>
+      <tr><td>右手悬停，单轴误差上限 10 毫米</td><td>2.93 mm</td><td>2.92 mm</td><td>三次被拒，未移动</td></tr>
+      <tr><td>轻触，商品移动不超 20 毫米</td><td>0.905 mm</td><td>0.589 mm</td><td>三次重复相同目标，未移动</td></tr>
+      <tr><td>右侧商品入篮并归位</td><td>商品未留在篮内</td><td>入篮，归位未过</td><td>未移动</td></tr>
+      <tr><td>原标注横放</td><td>有漏解，未移动</td><td>抬起后暂停</td><td>换三种姿态，未移动</td></tr>
+      <tr><td>反向横放，落点误差上限 40 毫米</td><td>机械臂碰篮</td><td>抬起后暂停，距目标 411 毫米</td><td>未移动</td></tr>
+    </tbody></table></div>
+    <p>入篮任务还要求关节角误差不超过 6°，两爪开度均至少 75.65 毫米。Carbon 右臂关节误差 13.621°，两爪均为 69.99 毫米。基线只说了“归位”。这项默认任务已补充具体条件，自定义指令独立判断。</p>
+    <p>复测时，Qwen4 两项同步的启动时差均缩小到 1 ms。本表改令题在两轮之间补充指令。换示例后的另一次改令复测，开度已达标却反复试算至 12 轮用尽，增加连续试算反馈后第 7 轮停止。横放仍未完成。复测单列，不替换原结果。</p>
+  </details>
+  <details><summary>程序复测 · 终点对了，为什么中途能偏四厘米？</summary>
+    <p>关节角做直线插值时，指尖会划弧。执行器等待前一段收稳，再对原位转腕的弧线分段。固定三份模型动作重放，最大偏移从约 41 毫米降至 0.813–0.849 毫米。另用两臂绕三轴各转 ±8°，从切换点开始逐毫秒复核 12 条轨迹，最差值从 40.913 降到 0.883 毫米。</p>
+    <p>54 次姿态拒绝中，独立求解器找出 11 次漏解。Astra 5/17，Carbon 6/18，Qwen4 0/19。用当时的关节状态和原目标逐次复查，修正后 11 次均找到解，另外 43 次仍被拒绝。这里只核对被拒的单个点，不能推断整段可行或任务成功。</p>
+    <p>另测 48 个位置与角度组合。受关节限位影响，旧求解器会提前停止。保留原始位置与姿态，增加有界求解和正运动学校验，通过项从 28 增至 32。32 个点末端正解复算最大误差 0.242 毫米、0.105° 以内。余下 16 个目标换 10 个求解起点也未找到解，不能证明无解。没有把这些点当成任务成功。修正后重放 Astra 横放前两轮，第二轮从未动变为执行 9,121 步，后续碰篮，仍未完成。</p>
+  </details>
+  <div class="note"><b>开发机看回放</b>　从 Jupyter 文件栏进入 <code>dataset/ag_data/outputs/wmLLM/双臂操作台/原生能力校验/</code>，打开 <code>index.html</code>。含原局、36 局基线、7 局复测和 2 局发布前复验。25 局基线结束，11 局暂停，均已逐段重放核对。也可下载同名压缩包，解压后离线查看。</div>
+  <details><summary>发布前检查 · 生成中途改令，旧动作还会执行吗？</summary>
+    <p>用固定答复制造两种情况。模型准备闭合左爪，或准备结束本局。答复到达前，用户改为只调右爪到 55 毫米。旧版本分别执行了 669 步和提前结束。修正后两个旧决定均执行 0 步，左爪保持 69.99 毫米，右爪实测 55.07 毫米。提交点设在解算完成、首个控制步之前。另在末轮测试生成、试算、逆解、逆解失败、停止、编程 6 个时点，提示到达时尚未提交的决定都未执行，保留最后一轮。已提交的动作会走完。</p>
+    <p>夹爪按速度判断收稳，提前预留末尾最多 0.4 秒。原位转腕只在该臂前一点平移后额外留 0.1 秒。模拟关节指令和实际位置相差约 2 毫米，正反两种偏差下首点转腕均通过限速和位姿检查。另用本地 Qwen4 实跑，同步开合完成，静置后左右开度为 54.99、79.99 毫米。保留蓝框的横放任务仍因首个目标点连续三次被拒而暂停，物体未移动。</p>
+  </details>
+  <details><summary>复现 Qwen4 如何降低目标并自行结束</summary>
   <div class="note"><b>自己试一次</b>　右臂不动。左臂保持朝向和开度，竖直向上抬高 500 毫米。先试算，够不到可以自行降低目标，至少抬高 30 毫米。执行后核对实测位移并结束。 <a href="#console-start">打开操作说明 ↓</a></div>
   <ol class="timeline" style="padding-left:0">
     <li class="gold"><b>第 1 轮　试算被拒</b>模型请求上抬 500 毫米。指定位置和朝向一起求解时未找到解。机械臂没有动。</li>
     <li class="a"><b>第 2 轮　自己改为 50 毫米</b>模型降低目标，保持原朝向，再次试算通过。这一轮仍然没有移动。</li>
     <li class="c"><b>第 3–4 轮　执行并核对</b>实测上抬 49.42 毫米。模型核对位移后停止。静置后上抬 49.52 毫米。</li>
   </ol>
-  <div class="note gold"><b>横放红罐仍未完成</b>　给定篮子右侧外缘的标注，模型尝试了三种朝向。三次都在第一个目标点被拒，机械臂没有移动。还没到夹取阶段，不能归因于滑落。</div>
-  <details><summary>控制器会漏掉可达的姿态吗？</summary>
+  </details>
+  <details><summary>前期执行器检查 · 左臂 250 个姿态</summary>
     <p>同一初始关节状态下，左臂试算 5 个位置、2 个偏航角和 25 个俯仰角，共 250 组。原来通过 71 组。改用第二个求解起点复查失败项后，通过 74 组，原有 71 组全部保留。</p>
     <p>只检查位置得到的解仅用于重新求解。最终按原位置和朝向核对，74 组中位置误差均小于 0.25 毫米，角度误差均小于 0.14°。这是执行前的运动学计算，不能据此推断实际运动精度、抓取成功率或真机表现。</p>
   </details>

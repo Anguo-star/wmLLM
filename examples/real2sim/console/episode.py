@@ -8,6 +8,7 @@ import os
 import subprocess
 import urllib.request
 from dataclasses import dataclass
+from functools import partial
 from urllib.parse import urlsplit
 
 from PIL import Image
@@ -43,10 +44,9 @@ PROMPT = """你操作双臂仿真机器人。根据用户的最新要求、画�
 每个点用世界系绝对值 [x,y,z,roll,pitch,yaw,开度]，单位 mm 和度，固定轴依次绕 X/Y/Z。正面图向右为+x，向远为+y，向上为+z，桌面约 z=0。位置是两指间夹持点，工具局部+Z为伸出方向，局部Y为开合轴。roll=0° 时，pitch 从 0° 到 90° 到 180° 对应指尖从朝上到水平再到朝下。水平时 yaw=0° 指向 +x，yaw=90° 指向 +y。
 每轮 1 到 8 个点，按顺序执行，同一点内双臂同步。省略手臂维持原指令。开度 0 为闭合。相邻点间按关节插值，末端不一定走直线。接触不等于夹住。任何一点逆解失败，整段不动。位置有解仍可能因手腕角度或臂长限制被拒绝。末端角与关节角含义不同，调整时须遵守用户约束。试算只检查运动学和时间预算，不能预言碰撞或任务结果。
 输出公开操作记录。第一行“观察 当前画面或实测反馈”，第二行“预期 本轮要验证什么”，第三行“动作 ”后按以下规则写。每轮只能有一行以“动作”开头。决定结束整局时，仅用 stop 代替本轮指令，不可在其他动作后追加 stop。"""
-NATIVE = """直接执行时写动作及一行 JSON 数组，外层每个元素是一个时间点，只写需要动作的手。每只手用七项数值，null 表示该项保持。以下仅展示语法：
-动作 [{"left":[null,null,null,null,null,null,50]},{"left":[null,null,null,null,null,null,60]}]
-仅试算、不移动时，在数组前加 check 和空格。
-每轮只选一种，勿照抄数值。不变的项写 null，简洁表达观察和预期，务必写完 JSON。"""
+NATIVE = """直接执行时输出一行 JSON 数组。数组从左到右按时间执行，一个对象是一个时间点，双手同时动作必须在同一对象中并列写 left 和 right，分成两个对象会先后执行。只写要动的手。每只手恰好七项 [x,y,z,roll,pitch,yaw,开度]，不变的项用 null。以下只演示格式，先双手同步，再单动一只手：
+动作 [{"left":[null,null,230,null,null,null,42],"right":[null,null,null,null,null,null,66]},{"left":[null,null,null,null,null,null,53]}]
+仅试算、不移动时，在数组前加 check 和空格。不要照抄数值，每轮只选一种，写完 JSON。"""
 POLICIES = {"inspatio": "InSpatio · 入篮归位", "upright": "wmLLM · 直立入篮归位"}
 
 
@@ -80,6 +80,7 @@ class Model:
             if response.headers.get_content_type() != "text/event-stream":
                 yield content(json.load(response)["choices"][0], "message")
                 return
+            complete = False
             for line in response:
                 if not line.startswith(b"data:"):
                     continue
@@ -88,6 +89,9 @@ class Model:
                     return
                 for choice in json.loads(data).get("choices", []):
                     yield content(choice, "delta")
+                    complete |= choice.get("finish_reason") == "stop"
+            if not complete:
+                raise ConnectionError("模型流式响应中断，未执行不完整的决定")
 
 
 def api_model(base, name):
@@ -322,7 +326,7 @@ def assess(model, instruction, frame, history, notes, angle, reference=None):
 任务目标 {instruction}
 操作提示 {notes}
 执行记录 {history}
-按实测复核。若要求相对移动 D 毫米且容差 T，实际位移在 [D-T,D+T] 区间内即达标。error_mm 是每轴实际与指令位置的绝对差。
+按实测复核。若任务要求同步或先后，须核对执行顺序，不能仅凭最终位置判定。若要求相对移动 D 毫米且容差 T，实际位移在 [D-T,D+T] 区间内即达标。error_mm 是每轴实际与指令位置的绝对差。
 最终夹爪开度（毫米）{frame["grip"]}。物体起初朝上的方向与最终朝向相差 {angle} 度。
 用户最新补充优先于原目标。仅核对用户要求的属性，不能默认必须入篮或保持直立。预期不是结果，拒绝的指令没有执行。任何一项明确未满足就判失败。
 只有全部条件有证据才判成功。证据不足时写无法确认。以下是执行后的画面。"""
@@ -335,12 +339,36 @@ def assess(model, instruction, frame, history, notes, angle, reference=None):
             label, reason = (line[2:].strip(" ：:。") for line in rows)
             if label in ("成功", "失败", "无法确认") and reason:
                 return label, reason[:220]
-    except (OSError, KeyError, ValueError, TypeError, subprocess.TimeoutExpired):
+    except subprocess.TimeoutExpired:
+        return "无法确认", "动作已结束，模型复核超时。请查看实测记录"
+    except (OSError, KeyError, ValueError, TypeError):
         pass
     return "无法确认", "模型没有返回有效的复核结果，已保留执行记录"
 
 
-def verdict(worker, task, instruction, model, history, guidance, emit, peak, initial):
+def park_requirements(opening, metrics=None):
+    """Read the same tolerances as the PiPER backend, without choosing a pose."""
+    from inspect import signature
+
+    from r2s2r.code_policy.sim_helpers import check_end_of_episode_park
+
+    limits = signature(check_end_of_episode_park).parameters
+    degrees = limits["max_joint_err_deg"].default
+    gap = opening * limits["min_open_ratio"].default
+    text = f"归位要求每臂相对起始或停放关节角的最大误差 ≤ {degrees:g}°，两爪开度均 ≥ {gap:.2f} mm"
+    if metrics is not None:
+        arms = []
+        for side, label in (("left", "左"), ("right", "右")):
+            error = metrics[f"park_err_deg_{side}"]
+            grip = metrics[f"final_grip_mm_{side}"]
+            arms.append(f"{label}臂 {error:g}°、开度 {grip:g} mm")
+        text += "。实测" + "，".join(arms)
+    return text
+
+
+def verdict(
+    worker, task, instruction, model, history, guidance, emit, peak, initial, audit
+):
     from wmllm.env.inspatio.trace import evidence
 
     from . import motion
@@ -379,9 +407,10 @@ def verdict(worker, task, instruction, model, history, guidance, emit, peak, ini
         checks = {
             "lift_ok": "未稳定抬起",
             "placed_in_bin": "商品未留在篮内",
-            "park_ok": "双臂未归位或夹爪未打开",
         }
         missing = [why for k, why in checks.items() if not grade["metrics"][k]]
+        if not grade["metrics"]["park_ok"]:
+            missing.append(park_requirements(worker.opening, grade["metrics"]))
         return (
             "失败",
             "，".join(missing or ["未满足场景目标"]) + "　" + detail,
@@ -394,6 +423,7 @@ def verdict(worker, task, instruction, model, history, guidance, emit, peak, ini
     final_pose = motion.state({s: worker._arm(s, settled) for s in worker.sides})
     notes += [
         f"双臂 [x,y,z,roll,pitch,yaw,开度]（毫米、度）初始 {initial}，最后实测 {final_pose}，相对起点实际位移 xyz 毫米 {motion.displacement(initial, final_pose)}。",
+        *audit,
         "独立仿真测量 " + detail,
     ]
     label, reason = assess(model, instruction, final, history, notes, angle, reference)
@@ -413,36 +443,46 @@ def mark_xy(reference, worker):
     return [round(float(v * 1000), 1) for v in xy]
 
 
-def prepare(action, worker, start, previous, guidance, emit):
+class Superseded(Exception):
+    """A newer hint arrived before the first control step."""
+
+
+def submit(emit, guidance, action, rows=None):
+    op = action.split(maxsplit=1)[0]
+    label = {"plan": "程序试算 · ", "check": "位姿试算 · ", "run": "执行程序 · "}.get(
+        op, ""
+    )
+    if rows:
+        from .motion import summary
+
+        label += summary(rows)
+    else:
+        label = "结束操作" if action == "stop" else "指令有误"
+    revision = emit(
+        "action",
+        name=action[:650],
+        targets=rows,
+        code=action[5:] if op == "plan" else None,
+        label=label,
+    )
+    if revision is not None and revision != len(guidance):
+        raise Superseded("提示已变，旧决定未执行。按新提示重新决策。")
+
+
+def prepare(action, worker, start, previous, guidance):
     """Parse a single decision. A program is executable only on its next unchanged turn."""
     from . import motion, program
 
     op = action.split(maxsplit=1)[0]
-    code = action[5:] if op == "plan" else None
-    rows = None
-    label = {"plan": "程序试算 · ", "check": "位姿试算 · ", "run": "执行程序 · "}.get(
-        op, ""
-    )
-    try:
-        if op == "plan":
-            rows = program.compile_steps(code, start, worker.opening)
-        elif op == "run":
-            if previous is None or previous[0] != len(guidance):
-                raise ValueError("没有有效预览或提示已变，请重新提交程序")
-            rows = previous[1]
-        else:
-            raw = action[6:] if op == "check" else action
-            rows = motion.waypoints(raw, worker.sides, worker.opening)
-    finally:
-        revision = emit(
-            "action",
-            name=action[:650],
-            targets=rows,
-            code=code,
-            label=label + (motion.summary(rows) if rows else "指令有误"),
-        )
-    if op == "run" and revision is not None and revision != len(guidance):
-        raise ValueError("提示已变，旧程序未执行。请重新提交程序")
+    if op == "plan":
+        rows = program.compile_steps(action[5:], start, worker.opening)
+    elif op == "run":
+        if previous is None or previous[0] != len(guidance):
+            raise ValueError("没有有效预览或提示已变，请重新提交程序")
+        rows = previous[1]
+    else:
+        raw = action[6:] if op == "check" else action
+        rows = motion.waypoints(raw, worker.sides, worker.opening)
     return op, rows
 
 
@@ -476,28 +516,32 @@ def run(
     policy=None,
     rounds=12,
 ):
-    from wmllm.env.inspatio.trace import contact_changes, describe_contacts
-    from wmllm.env.inspatio.worker import PiperWorker
-
-    from . import motion
-
     if model is None and policy is None:
-        policy = "inspatio"
+        raise ValueError("模型不可用，请选择模型或显式指定已有策略")
     if model is None and (
         programming or policy not in POLICIES or instruction != task.instruction
     ):
         raise ValueError("已有策略只执行对应场景的默认任务")
     if model is not None and policy is not None:
         raise ValueError("模型决策与已有策略不能混用")
+
+    from wmllm.env.inspatio.judges import PLACE
+    from wmllm.env.inspatio.trace import contact_changes, describe_contacts
+    from wmllm.env.inspatio.worker import PiperWorker
+
+    from . import motion
+
     placement = (0.0, 0.0) if model is None and policy == "upright" else None
     min_up = 1.0
+    max_travel = 0.0
 
     def on_tick(env, command, obs):
-        nonlocal min_up
+        nonlocal min_up, max_travel
         impacts = len(trace.impacts)
         trace(env, command, obs)
         b = env._bundle
         min_up = min(min_up, b.data.xmat[b.item_bid, 8])
+        max_travel = max(max_travel, math.dist(item_start, b.data.xipos[b.item_bid]))
         index = command.metadata.get("waypoint")
         if index and index > len(samples):
             samples.append(
@@ -515,6 +559,10 @@ def run(
     )
     try:
         observed = worker.reset(task)
+        # Simulator measurements stay out of the policy input, until the final review.
+        bundle = worker.env._bundle
+        item_start = bundle.data.xipos[bundle.item_bid].copy()
+        schedule = []
         stride = max(1, round(stride * worker.hz / 50))
         worker.views = []
         frame = capture(worker.obs)
@@ -524,11 +572,14 @@ def run(
         last_touch = {}
         initial = None
         refusals = 0
-        if model:
+        if model is not None:
             scene = motion.tabletop(worker)
             initial = motion.state(observed.arms)
         pending = None
-        for turn in range(1, rounds + 1):
+        turn = 0
+        while turn < rounds:
+            turn += 1
+            cancelled = False
             checkpoint()
             guidance = emit("turn", number=turn) or []
             trace = ContactTrace()
@@ -541,7 +592,7 @@ def run(
             preview = ""
             ticks = 0
             ended = False
-            if model:
+            if model is not None:
                 reference = guidance[-1].get("reference") if guidance else None
                 point = mark_xy(reference, worker)
                 start = motion.state(observed.arms)
@@ -549,6 +600,12 @@ def run(
                     f"{instruction}\n初始视觉估计（毫米）{scene}。初始双臂 {initial}。\n"
                     f"第 {frame['step']} 步双臂实测 {start}，开度范围 0 到 {worker.opening:g} mm。"
                 )
+                if (
+                    worker.judge == PLACE
+                    and instruction == task.instruction
+                    and not any(e["kind"] == "hint" for e in guidance)
+                ):
+                    context += park_requirements(worker.opening) + "。"
                 if point is not None:
                     context += f"用户标记在桌面平面上的投影 xy 约 {point} mm。请结合画面和当前要求决定如何操作。"
                 previous, pending = pending, None
@@ -574,35 +631,48 @@ def run(
                     action = "无有效指令"
                     error = str(exc)
                 checkpoint()
-                if error or action == "stop":
-                    ended = not error
-                    emit(
-                        "action", name=action, label="结束操作" if ended else "指令有误"
-                    )
-                else:
+                try:
                     try:
-                        op, rows = prepare(
-                            action, worker, start, previous, guidance, emit
-                        )
-                        batch, desired = motion.batch(rows, observed.arms, held)
-                        if op in ("plan", "check"):
-                            duration = worker.preview(batch)
-                            preview = f"试算通过，预计 {duration / worker.hz:.2f} 秒。机械臂未动，未检查碰撞。"
-                            if op == "plan":
-                                pending = (len(guidance), rows)
-                        else:
-                            outcome = worker.step(batch)
-                            held = desired
-                            ticks = outcome.executed_steps
-                            observed = outcome.observation
-                            ended = outcome.terminated or outcome.truncated
-                            warning = contact_changes(
-                                trace, last_touch, worker.obs.step, held
+                        if not error and action != "stop":
+                            op, rows = prepare(
+                                action, worker, start, previous, guidance
                             )
+                            batch, desired = motion.batch(rows, observed.arms, held)
+                            if op in ("plan", "check"):
+                                duration = worker.preview(batch)
+                            else:
+                                outcome = worker.step(
+                                    batch,
+                                    before_execute=partial(
+                                        submit, emit, guidance, action, rows
+                                    ),
+                                )
+                                ticks = outcome.executed_steps
                     except ValueError as exc:
                         if worker.obs.step != frame["step"]:
                             raise
                         error = execution_error(exc)
+                    if not ticks:
+                        submit(emit, guidance, action, rows)
+                except Superseded as exc:
+                    cancelled = True
+                    error, warning = "", str(exc)
+                if ticks:
+                    held = desired
+                    schedule.extend(
+                        "+".join(sorted(row)) for row in rows[: len(samples)]
+                    )
+                    observed = outcome.observation
+                    ended = outcome.terminated or outcome.truncated
+                    warning = contact_changes(trace, last_touch, worker.obs.step, held)
+                elif not (cancelled or error):
+                    ended = action == "stop"
+                    if op in ("plan", "check"):
+                        preview = f"试算通过，指令段 {duration / worker.hz:.2f} 秒，末尾最多另等 0.4 秒收稳。机械臂未动，未检查碰撞。"
+                        if op == "check" and history and history[-1].get("preview"):
+                            preview += " 上一轮也只做了试算，实测没有变化。请核对最新指令，已满足可用 stop 结束。"
+                        if op == "plan":
+                            pending = (len(guidance), rows)
             else:
                 side = worker.cases[task.seed]["side"]
                 action = [side, "grasp", "carry", "release", "park"][turn - 1]
@@ -621,7 +691,7 @@ def run(
             if ticks:
                 frame = capture(worker.obs)
             emit("frame", **frame)
-            if model:
+            if model is not None:
                 actual = motion.state(observed.arms)
                 diagnosis = describe_contacts(trace, worker.hz)
                 receipt = {
@@ -632,7 +702,9 @@ def run(
                 if preview:
                     receipt["preview"] = preview
                 if samples:
-                    receipt["via"] = samples[:-1]
+                    receipt["via"] = (
+                        samples[:-1] if len(samples) == len(rows) else samples
+                    )
                     receipt["error_mm"] = motion.residual(rows, actual)
                 refusals = (refusals % 3) + 1 if error else 0
             emit(
@@ -645,6 +717,9 @@ def run(
                 hold=refusals == 3 and not ended and turn < rounds,
                 **receipt,
             )
+            if cancelled:
+                turn -= 1
+                continue
             history.append(
                 {
                     "动作": action[:2505],
@@ -659,10 +734,23 @@ def run(
                 break
         checkpoint()
         peak = round(math.degrees(math.acos(max(-1, min(1, min_up)))), 1)
+        audit = [
+            f"执行阶段物体中心相对起点最大位移 {max_travel * 1000:.2f} mm。",
+            f"已走完的目标点顺序 {schedule}。+ 表示同点下发，是否同步运动须看实测。",
+        ]
         label, reason, source = verdict(
-            worker, task, instruction, model, history, guidance, emit, peak, initial
+            worker,
+            task,
+            instruction,
+            model,
+            history,
+            guidance,
+            emit,
+            peak,
+            initial,
+            audit,
         )
-        if model and not ended:
+        if model is not None and not ended:
             reason = f"已用完 {rounds} 轮。" + reason
         emit("result", label=label, reason=reason, source=source)
     finally:

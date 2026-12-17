@@ -196,7 +196,7 @@ button#connect{color:var(--a)}
 <p>切换到视觉模型，点小图选主视角，再点「标注画面」。框选物体、点位置、拖出箭头或画线。应用后，点运行或提示并继续，模型会额外看到一张标注图。每次限一个视角，后续决策只带最近一次标注图。已发出的指令仍会执行，重试请重新标注初始帧。</p>
 <p>已有策略只执行策略库中选定的程序，不调用模型。选择 GPT 或 Gemini 后可调整该型号支持的推理强度。自定义 API 需支持多图输入和 Chat Completions。若需要密钥，在启动前设置匹配的 WM_VL_URL 和 WM_VL_KEY。</p>
 <p>点暂停可以停在当前控制步与下一步之间。已经发出的模型请求可能仍在计算。拖动时间轴查看之前的画面，点最新帧回到现场。结束后保存的 HTML 可离线播放。</p>
-<p>例如选择左侧商品，把目标改成“仅让左臂靠近商品，不要夹紧，然后结束”。模型自主安排双臂动作和中间路径。原生模式可先试算位姿。试算通过只代表有逆解且时间足够，实际接触要看执行回执。</p>
+<p>例如选择左侧商品，把目标改成“仅让左臂靠近商品，不要夹紧，然后结束”。原生模式下，模型看到三路画面、初始几何估计、手臂读数与历史反馈。模型选择双臂目标点和顺序，可先试算位姿。代码负责求解关节角、插值、限速和执行。试算通过只代表有逆解且时间足够，实际接触要看执行回执。</p>
 <p>可以说“放进篮子，保持直立”，也可以说“把它横放在篮子外的桌面上”。模型根据画面和标记给出每只手的位置、旋转和开度。执行器检查可达性并限速。标记点投到桌面作为参考，高于桌面的物体可能有投影偏差。</p>
 <p><b>探索编程</b>　模型可先试算，再用数值、变量、有限循环和 step、shift、rotate、grip 写动作。每段最多 8 个点。下一轮模型确认后才执行。补充提示会使待执行的程序失效。</p>
 <p>决策上限包括试算、写程序和执行。已提交的动作会执行完，后续轮次采用最新要求。可以随时提示模型调整路线或重新抓取。仿真记录位置、倾角和漂移，自定义要求交给模型结合画面复核。</p>
@@ -223,7 +223,7 @@ function setControl(value,policy){
   $('roundSettings').hidden=!config.policies;
   $('policies').hidden=!fixed;
   $('modeHint').textContent={
-    native:'模型逐步决策，可先查位姿能否到达',
+    native:'模型决定路径和姿态，程序解算执行',
     program:'模型写程序 → 试算 → 确认执行 → 观察结果',
     policy:'运行选定的固定程序，不调用模型'
   }[value];
@@ -468,7 +468,7 @@ function ingest(event){
       last.end=frames.length-1;last.feedback=event;
       if(event.error||event.warning){
         const failed=event.error&&!event.ticks;
-        const description=failed?last.action.label+'被拒，机械臂未动':'接触变化';
+        const description=failed?last.action.label+'被拒，机械臂未动':(event.ticks?'接触变化':'旧决定已取消');
         const alert=el('button','↶ 第 '+last.number+' 轮 · '+description+'。'+(event.warning||event.error));
         alert.onclick=()=>jump(last.end,last);
         $('alerts').append(alert);$('alerts').scrollTop=$('alerts').scrollHeight;
@@ -538,10 +538,10 @@ function renderLog(){
     log.append(empty);
   }
   const current=follow?turns.length-1:selectedTurn?turns.indexOf(selectedTurn):turns.findLastIndex(t=>t.start<=cursor);
-  $('round').textContent=String(current+1).padStart(2,'0')+' 轮';
+  $('round').textContent=String(turns[current]?.number||0).padStart(2,'0')+' 轮';
   turns.forEach((turn,i)=>{
     const rejected=turn.feedback?.error&&!turn.feedback.ticks;
-    const title=(turn.action?.label||'读取画面')+(rejected?' · 被拒':turn.feedback?.warning?' · 接触变化':'');
+    const title=(turn.action?.label||(turn.feedback?'提示已更新':'读取画面'))+(rejected?' · 被拒':turn.feedback?.warning?(turn.feedback.ticks?' · 接触变化':' · 已取消'):'');
     const chapter=el('button',turn.number+' · '+title,i===current?'selected':'');
     chapter.onclick=()=>jump(turn.start,turn);$('chapters').append(chapter);
     if(i>current)return;
@@ -549,7 +549,7 @@ function renderLog(){
     const at=el('button','↶ '+(frames[turn.start]?.time||0).toFixed(2)+' s');
     at.onclick=()=>jump(turn.start,turn);at.title='查看动作前的画面';
     head.append(el('b',String(turn.number).padStart(2,'0')+'　'+title),at);box.append(head);
-    for(const note of events.filter(e=>e.kind==='hint'&&e.turn===turn.number)){
+    for(const note of events.filter(e=>e.kind==='hint'&&e.turn===i+1)){
       box.append(row('提示',note.text,'hint'));
       if(note.marks){
         const b=el('button','查看标注 · '+config.views[note.marks.view],'compact');
@@ -589,18 +589,19 @@ function render(){
   showFrame();renderLog();
   const busy=['running','paused','stopping'].includes(state);
   const queued=events.some(e=>e.kind==='hint'&&e.turn>turns.length);
+  const lastCommitted=turns.at(-1)?.number>=budget()&&!!turns.at(-1).action;
   $('coach').hidden=!!recording||method==='script'||state==='idle'||state==='stopping'||(busy&&reviewing);
   const mark=$('mark');
   mark.hidden=!!recording||method==='script'||!config.marking;
-  mark.disabled=pending||!(frames.length||preview)||state==='stopping'||(busy&&(reviewing||turns.length>=budget()));
+  mark.disabled=pending||!(frames.length||preview)||state==='stopping'||(busy&&(reviewing||lastCommitted));
   mark.classList.toggle('ready',!!draft);
   mark.textContent=draft?'已标注 · '+config.views[draft.view]+' '+draft.shapes.length+' 处':state==='running'?'暂停标注':state==='paused'?'标注最新帧':frames.length?'标注初始帧':'标注画面';
   mark.title='标注当前主视角。操作结束后只可标注重新运行的初始帧';
-  $('sendHint').disabled=pending||(busy&&turns.length>=budget());
+  $('sendHint').disabled=pending||(busy&&lastCommitted);
   $('sendHint').textContent=!busy?'带记录重试':state==='paused'?'提示并继续':'补充提示';
   $('tip').textContent=!busy?'保留目标和最近两局的文字记录，从初始位置重试。请先保存需要的回放。':
-    turns.length>=budget()?'最后一轮正在执行。结束后可带记录重试。':
-    queued?'提示已收到，将随下一次决策发送。':'下一次决策会看到你的提示。已发出的指令仍会执行。';
+    lastCommitted?'最后一轮正在执行。结束后可带记录重试。':
+    queued?'提示已收到，将随下一次决策发送。':'新提示会取消尚未提交的决定。已提交的动作会执行完。';
   $('run').disabled=!!recording||pending||state==='stopping'||(reviewing&&state==='running');
   $('stop').disabled=!busy||pending||state==='stopping';
   $('save').disabled=busy||!frames.length;
