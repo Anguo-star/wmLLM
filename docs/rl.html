@@ -326,12 +326,12 @@ a:hover{color:white}.reference pre{white-space:pre-wrap;overflow-wrap:anywhere}
         <h3>看执行结果，再决定</h3><p id="route-c">左爪闭合后，看新画面和夹爪开度，确认夹住再抬起。拿不准时，还能提前在仿真副本里试抓。</p>
         <div class="tail"><b>外部反馈</b>把工具返回交给下一轮决策</div></article>
     </div>
-    <div class="handoff"><span><strong>先用双臂验证</strong>　先核对 <a href="simulation.html#sec-accuracy">Real2Sim 误差</a>，再测<a href="cot.html#camera-views">视角变化</a>和<a href="simulation.html#sec-generalize">新场景</a>。RUA 多轮交互待接入。<a href="cot.html#examples">查看 A / B 训练样本 ↗</a></span><a class="backref" href="simulation.html#chart-6">查看原版 A / B 架构图 ↗</a></div>
+    <div class="handoff"><span><strong>先用双臂验证</strong>　先核对 <a href="simulation.html#sec-accuracy">Real2Sim 误差</a>，再测<a href="cot.html#camera-views">视角变化</a>和<a href="simulation.html#sec-generalize">新场景</a>。操作台已支持按反馈重选技能，多轮纠错训练待验证。<a href="cot.html#examples">查看 A / B 训练样本 ↗</a></span><a class="backref" href="simulation.html#chart-6">查看原版 A / B 架构图 ↗</a></div>
   </section>
 
   <section class="block" id="sec-rua">
-    <div class="section-title"><span class="num c">01</span><h2>拿到反馈后，怎么改计划？</h2><span class="pill c">RUA 设计示例 · 待接入</span></div>
-    <p class="lead">RUA（Robot-Use Agent）会调用工具，读完结果再做决定。试算看可能的结果，执行后看新画面。仿真反馈来自模拟器，现场反馈来自真机传感器。</p>
+    <div class="section-title"><span class="num c">01</span><h2>拿到反馈后，怎么改计划？</h2><span class="pill c">试抓与滑落补救 · 待接入</span></div>
+    <p class="lead">RUA（Robot-Use Agent）会调用工具，读完结果再做决定。仿真反馈来自模拟器，现场反馈来自真机传感器。<a href="experiments.html#native-eval">看原版 Qwen4 如何在被拒后改动作，或自己试一轮 ↗</a></p>
     <div class="grid2">
       <div class="item"><h3>离线建模 · 先让仿真更像现场</h3><p>用视频和机器人参数搭场景。回放对不上就调整桌高、相机位置或物体尺寸，再换一段没参与校准的记录复查。</p></div>
       <div class="item"><h3>在线决策 · 做一段，再看一眼</h3><p>需要时先在副本里试抓。执行一小段后再观察。目标被挡住，就看其他可用画面。没有足够信息时先停下。</p></div>

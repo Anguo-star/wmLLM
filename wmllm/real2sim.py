@@ -11,6 +11,17 @@ from pathlib import Path
 _WM_ROOT = Path(__file__).resolve().parents[1]
 
 
+def inspatio_runtime() -> Path:
+    default = Path.home() if os.name == "nt" else _WM_ROOT.parent.parent
+    data = Path(os.environ.get("WM_AG_DATA") or default)
+    return Path(os.environ.get("WM_RUNTIME") or data / "wm_runtime").resolve()
+
+
+def inspatio_python() -> Path:
+    exe = "Scripts/python.exe" if os.name == "nt" else "bin/python"
+    return inspatio_runtime() / "envs/inspatio-py312" / exe
+
+
 def discover_mujoco_python() -> str | None:
     """Resolve the isolated headless MuJoCo Python interpreter under `$WM_RUNTIME`."""
     explicit = os.environ.get("MUJOCO_PY_EXECUTABLE")
@@ -59,7 +70,7 @@ def mujoco_environment(py: str) -> dict[str, str]:
     env["PYTHONPATH"] = os.pathsep.join(filter(None, (root, env.get("PYTHONPATH"))))
     if native_lib := discover_mujoco_native_libdir(py):
         env["LD_LIBRARY_PATH"] = os.pathsep.join(filter(None, (native_lib, env.get("LD_LIBRARY_PATH"))))
-    env.setdefault("MUJOCO_GL", "osmesa")
+    env.setdefault("MUJOCO_GL", "glfw" if os.name == "nt" else "osmesa")
     env.update(_SINGLE_THREAD_DEFAULTS)
     return env
 
@@ -89,14 +100,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("options", nargs=argparse.REMAINDER)
     args = parser.parse_args(argv)
     if args.command == "prepare":
-        from wmllm.env.inspatio import runtime
-
-        py = runtime() / "envs/inspatio-py312/bin/python"
+        py = inspatio_python()
         if not py.is_file():
             parser.error("Run bash scripts/env/setup_inspatio_env.sh first")
         return subprocess.run(
             [str(py), "-m", "tools.sim.prepare_inspatio", *args.options],
             env=mujoco_environment(str(py)),
+            check=False,
         ).returncode
     if args.command == "tasks":
         from wmllm.env.inspatio import DEFAULT_SCENE, public_tasks

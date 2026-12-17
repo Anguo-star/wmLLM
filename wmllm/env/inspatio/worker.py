@@ -49,8 +49,9 @@ def _frame(obs, role):
 class PiperWorker:
     name = NAME
 
-    def __init__(self):
-        self.env = self.scene_ref = self.obs = self.result = None
+    def __init__(self, *, on_tick=None):
+        self.on_tick = on_tick
+        self.env = self.scene_ref = self.obs = self.result = self.skills = None
 
     def _load(self, ref, batch):
         # A task can name a registered scene, never a path to executable third-party code.
@@ -65,6 +66,7 @@ class PiperWorker:
         root, contract, manifest = package(cfg, path, batch)
         self.close()
         self.env = load_backend(root, contract)
+        self.controller_ref = root, cfg.get("policy_sha256")
         cases = manifest["cases"]
         self.cases = {c["seed"]: c for c in cases}
         self.tasks = {t.seed: t for t in case_tasks(cfg, cases, batch=batch)}
@@ -118,12 +120,15 @@ class PiperWorker:
             raise ValueError(f"Expected unique camera roles from {sorted(self.roles)}")
         self.judge = opts["judge_ref"]
         self.views = views
+        self.skill_mode = False
         self.command = dict.fromkeys(self.sides, self.startup)
         self.obs = (
             reset_case(self.env, self.cases[task.seed])
             if batch
             else self.env.reset(opts["regime"], task.seed)
         )
+        if self.skills is not None:
+            self.skills.reset(self.env)
         return self._observe()
 
     def _arm(self, side):
@@ -245,6 +250,13 @@ class PiperWorker:
             previous = target
         return actions
 
+    def _tick(self, cmd):
+        self.obs, done = self.env.step(cmd)
+        self.command = cmd.joint_targets
+        if self.on_tick is not None:
+            self.on_tick(self.env, cmd, self.obs)
+        return done
+
     def _settled(self, previous):
         # The finger encoders can transiently exceed the command range during arm motion.
         # Keep the actual measurement, never clamp it to a fabricated successful grasp.
@@ -254,18 +266,28 @@ class PiperWorker:
             for s in self.sides
         )
 
-    def step(self, action: ActionBatch | ActionChunk):
+    def step(self, action: ActionBatch | ActionChunk, *, retry_rejected=False):
         if self.obs is None or self.result is not None:
             raise RuntimeError("Reset before stepping a new episode")
         chunk = action if isinstance(action, ActionChunk) else ActionChunk.from_batch(action)
+        if "skill" in chunk.metadata:
+            from .skills import RetailSkills
+
+            if self.judge != PLACE or chunk.horizon or (self.obs.step and not self.skill_mode):
+                raise ValueError("Use a fresh placement task with skills only")
+            if self.skills is None:
+                self.skills = RetailSkills(*self.controller_ref, self.env)
+            self.skill_mode = True
+            return self.skills.run(self, chunk.metadata["skill"], retry_rejected=retry_rejected)
+        if self.skill_mode:
+            raise ValueError("Cannot mix joint or delta commands into a skill episode")
         actions = self._plan(chunk.batch) if chunk.batch else self._joints(chunk)
         if not actions:
             raise ValueError("Empty action")
         finish = chunk.metadata.get("done") is True or chunk.progress == "done"
         actions[-1] = replace(actions[-1], done=finish, hold=chunk.metadata.get("hold") is True)
         for count, cmd in enumerate(actions, 1):
-            self.obs, done = self.env.step(cmd)
-            self.command = cmd.joint_targets
+            done = self._tick(cmd)
             expired = self.obs.step >= self.max_steps and not done
             if done or expired:
                 break
@@ -279,7 +301,7 @@ class PiperWorker:
             stable = 0
             for _ in range(min(round(0.4 * self.hz), self.max_steps - self.obs.step)):
                 previous = self.obs
-                self.obs, _ = self.env.step(cmd)
+                self._tick(cmd)
                 count += 1
                 stable = stable + 1 if self._settled(previous) else 0
                 if stable == 2:
@@ -332,6 +354,9 @@ class PiperWorker:
         return self.result or {"evaluated": False}
 
     def close(self):
+        if self.skills is not None:
+            self.skills.controller.close()
+            self.skills = None
         if self.env is not None:
             self.env.close()
             self.env = self.scene_ref = None

@@ -292,7 +292,7 @@ a:hover{color:white}.reference pre{white-space:pre-wrap;overflow-wrap:anywhere}
 <div class="kicker"><i></i>wmLLM　/　实验迭代记录</div>
 <h1 class="chapter-title">版本对比与实验复盘</h1>
 <p class="lead">先看任务是否完成，再看动作、验证损失和通用能力。各版本的训练数据和损失函数不同，单个分数无法说明整体进步。</p>
-<div class="shortcuts"><a href="#cot-eval">CoT 与 Qwen4 对照</a><a href="#results-日志与评测路径">日志与评测路径</a><a href="#results-各版改动">各版改动</a><a href="#results-v7-数据筛选对照">V7 数据对照</a><a href="#results-v5-失效位置和-v6-对照">V5 失效分析</a><a href="https://swanlab.cn/@ag666/wmLLM">SwanLab ↗</a><a href="../reports/experiments/training_log.jsonl">训练日志 ↗</a></div>
+<div class="shortcuts"><a href="#native-eval">双臂操作台 · 原版模型实测</a><a href="#cot-eval">CoT 与 Qwen4 对照</a><a href="#results-日志与评测路径">日志与评测路径</a><a href="#results-各版改动">各版改动</a><a href="#results-v7-数据筛选对照">V7 数据对照</a><a href="#results-v5-失效位置和-v6-对照">V5 失效分析</a><a href="https://swanlab.cn/@ag666/wmLLM">SwanLab ↗</a><a href="../reports/experiments/training_log.jsonl">训练日志 ↗</a></div>
 <section class="panel" style="margin-bottom:18px" id="cot-audit" aria-labelledby="cot-audit-heading">
   <div class="spread"><h2 id="cot-audit-heading">FineART · 历史里有没有提前写答案？</h2><span class="pill c">已核对引用与时间</span></div>
   <p class="lead">核对 <code>global100_20261214</code> 的训练导出。100 条轨迹只有 3 项任务，适合检查标注流程，尚不能代表完整训练分布。</p>
@@ -330,9 +330,52 @@ a:hover{color:white}.reference pre{white-space:pre-wrap;overflow-wrap:anywhere}
   </details>
   <div class="links"><a href="cot.html#cot-labeling">四种任务能看什么 ↗</a><a href="simulation.html#cot-leak-test">待测 · 同一动作，一稳一滑 ↗</a></div>
 </section>
+<section class="panel" id="native-eval" style="scroll-margin-top:105px;margin-bottom:18px" aria-labelledby="native-heading">
+  <div class="spread" style="flex-wrap:wrap;gap:8px"><h2 id="native-heading">原版 Qwen4 会根据反馈改动作吗？</h2><span class="pill c">PiPER 仿真 · 单局实测</span></div>
+  <p class="lead">把左边的红罐放进篮子，再让双臂归位。原版 Qwen4-35B-A3B 看正面、左腕、右腕三张图和夹爪开度，每轮选一个技能。没做微调，也没有接 VLA 或额外的世界模型。</p>
+  <ol class="timeline" style="padding-left:0">
+    <li class="gold"><b>第 1 轮　合爪被拒</b>模型以为已靠近罐子。控制器拒绝了指令，机械臂没有动，左爪开度仍是 70 毫米。</li>
+    <li class="a"><b>第 2 轮　改成先接近</b>模型看到上次指令未执行，改选左臂接近。执行 470 步后，左爪开度为 89 毫米。</li>
+    <li class="c"><b>第 3–6 轮　抓起、入篮、归位</b>模型依次选择夹紧、搬运、松手和归位。仿真判定完成。共 1,671 个控制步，记录了 82 组三视角画面。</li>
+  </ol>
+  <div class="note gold"><b>换一个目标，结论会变。</b>　这局搬运时左爪开度从 64.1 毫米降到 0，罐子横倒在篮内。按默认目标，入篮、松爪、归位都已完成。若要求罐子保持直立，这次放置就失败了。</div>
+  <div class="links"><a href="#console-start">云开发机怎么打开 ↓</a><a href="http://127.0.0.1:8765/" target="_blank" rel="noopener">本机已启动，打开操作台 ↗</a><a href="../configs/real2sim/scenes/inspatio/piper_retail.yaml">查看场景 YAML ↗</a></div>
+  <details id="piper-slip"><summary>夹爪一直在合拢，红罐为什么还是倒了？</summary>
+    <p><strong>另一次实测 · 左侧红罐</strong>　要求直立放到篮子右前角。模型选了接近、夹紧、搬运和停止，没有执行松手。用相同场景和指令重放，48 组三视角画面逐一吻合。以下接触顺序来自重放时每 4 毫秒一次的物理记录。</p>
+    <ol class="timeline">
+      <li class="a"><b>第 541 步 · 已夹住</b>左爪开度 64.1 毫米。搬运途中一直发闭爪指令，罐子却逐渐下滑。</li>
+      <li class="gold"><b>第 968 步 · 脱手</b>手指最后一次触碰红罐。第 972 步夹爪开度已不足 5 毫米，机械臂没有碰篮。</li>
+      <li class="c"><b>第 973 步 · 碰到篮底</b>距手指最后接触约 88 毫秒。罐子最终横倒，原控制器到下降阶段才检测到夹空。</li>
+    </ol>
+    <p><strong>两个对照</strong>　关闭篮子碰撞，仍在第 972 步夹空。保持 4 毫秒步长，将这局的规划抓取高度从约 64 降到 36 毫米，罐子能夹到主动放手，最终站稳。但途中仍倾斜约 34°，落点靠近篮心。这个高度不能直接套给其他物体。</p>
+    <p><strong>四个公开起点</strong>　用原控制器跑完放手和归位。默认 4 毫秒下，两个提前脱手，一个松手后倒下，一个站稳。只将步长改为 1 毫秒，四个都夹到松手，三个最终站稳。两组都通过了默认入篮判分。它不检查全程直立和指定落点，四个样例也不足以估计泛化成功率。</p>
+    <p><strong>自己复盘</strong>　展开操作台每轮的「接触记录」，按控制步看接触和中断。在线每 20 毫秒采样一次，短暂碰撞可能漏记。要判断先后接近的事件，需另做逐物理步重放。以上试验没有改动场景默认参数。</p>
+  </details>
+  <details id="console-start"><summary>怎样自己试？先选场景，再给一句目标</summary>
+    <p><strong>云开发机 · 只有浏览器</strong>　在 JupyterLab 文件栏打开仓库里的 <code>examples/real2sim/console/操作台.ipynb</code>。选中代码格按 <b>Shift + Enter</b>，再点右上角「全屏」。画面和指令经 JupyterLab 传输，无需开放端口。内核重启后再运行一次即可。</p>
+    <p><strong>自己的电脑</strong>　Windows x64 和 Linux x64 共用一套 uv 配置。先安装 Git 和 uv，在仓库根目录运行下方命令。浏览器打开终端显示的本机地址。使用参考程序、云模型或已有 API 时，无需本地部署模型。</p>
+    <div class="codebox"><div class="spread">准备环境、下载场景并启动<button class="copy" data-target="console-command">复制命令</button></div><pre id="console-command"><code>uv run --no-project --python 3.12 scripts/env/setup_inspatio_env.py --start</code></pre></div>
+    <p>Linux 使用 OSMesa，需系统提供该库。Windows 使用 GLFW，需要支持 OpenGL 的驱动。Linux 已新建环境实测，Windows 只完成依赖解析，尚未在真机上启动。首次运行需联网。已安装的机器可直接运行 <code>python -m examples.real2sim.console.server</code>。</p>
+    <p><strong>GPT / Gemini</strong>　选择已登录的型号，旁边的 Effort 只列该型号可用的推理档位。点「模型接入」查看 <a href="https://developers.openai.com/codex/auth/">Codex</a> 和 <a href="https://antigravity.google/docs/cli/reference/">Antigravity</a> 状态。调用云模型会发送任务、画面、读数和相关操作记录。</p>
+    <p><strong>自定义 API</strong>　填兼容 OpenAI 的服务地址和模型名。例子是 <code>http://127.0.0.1:8000/v1</code> 与 <code>Qwen4-35B-A3B</code>。地址以运行仿真的电脑为准。需要密钥时，在启动服务前成对设置 <code>WM_VL_URL</code> 和 <code>WM_VL_KEY</code>，密钥不写入页面。</p>
+    <p><strong>场景</strong>　一个 YAML 绑定一套工位、资产、默认目标和判分规则。当前支持 PiPER 商品入篮，两个商品各有左右两种摆法。也能用 <code>--tasks</code> 载入同类任务清单。切换工位类型还需要对应的控制接口。</p>
+    <p><strong>操作</strong>　选视觉模型，把目标改成「让左臂接近红罐，先别夹紧，然后结束」。点运行，可暂停、继续或回看任一轮。对照预期和画面，找出从哪一步开始出错。保存的 HTML 可直接离线播放。</p>
+    <p><strong>遇到问题</strong>　控制器拒绝指令，或搬运中夹爪突然合拢，操作台会标出异常轮次，在下一次决策前暂停。点击提示回看现场。点「提示并继续」保留当前位置。结束后「带记录重试」会复位场景，带上最近两局的文字记录。「重新运行」清空上下文。</p>
+    <p><strong>看结论</strong>　默认目标由仿真规则检查。自定义目标在结束后多调用一次当前模型，核对最终三路画面、物体朝向变化和执行记录。模型可能看错，证据不足时显示「无法确认」。现有搬运技能不能指定精确落点，也不能从篮子里重新抓取。</p>
+  </details>
+  <details><summary>ORA 已经做了什么？我们还保留什么？</summary>
+    <p><a href="https://github.com/Open-RUA/uni-robot-agent">ORA · uni-robot-agent</a> 已经能调工具、回传画面、记录轨迹并回放。<a href="https://github.com/Open-RUA/uni-robot-agent/blob/main/docs/integrations.md">Clean 模式</a>只给四个机器人工具，拍照、移动、保持和结束。<a href="https://github.com/Open-RUA/uni-robot-agent/blob/main/docs/robotwin.md">RoboTwin 的双臂接口</a>可做外部对照。<a href="https://arxiv.org/html/2611.01560v1">论文附录 F</a>展示了试抬失败后改用滑动的案例。</p>
+    <p><strong>本地核对</strong>　PyPI 0.2.0 与主分支 <a href="https://github.com/Open-RUA/uni-robot-agent/tree/69707e71365e935971015fe293f43637ddd0a713">69707e7</a> 均无 InSpatio 入口。主分支的 Piper-X 接的是真机。临时适配验证了拍照、保持、移动和结束。故意提交成功时，商品仍在桌面，判分仍为失败。</p>
+    <p><strong>当前选择</strong>　操作台复用 wmLLM 的场景和控制器，直接接视觉模型。上面的六轮实测走这条路径。ORA 单独用于对照，暂未并入运行依赖。<a href="rl.html#sec-rua">查看交互设计 →</a></p>
+  </details>
+  <details><summary>怎样区分看图纠错和重复试指令？</summary>
+    <p><strong>先测原版</strong>　B 让模型事先说明预期。RUA 让它读到执行反馈后再选动作。两者可以同时用。下一步在同一起点成对设置正常抓稳与意外滑落，允许重新抓取。固定动作预算，分别给新画面、旧画面和固定脚本，核对救回多少次、正常时误改多少次。</p>
+    <p><strong>再决定怎么训练</strong>　先排查动作协议和相机。用同一批题复测更大的模型。缺少有效示范时，补少量经过核验的纠错样本。等同一题能产生可区分的成功和失败，再试 RL。<a href="cot.html#cot-plan">FineART 打标</a>和 <a href="cot.html#cot-sampling">FAST 对照</a>可以并行。</p>
+  </details>
+</section>
 <section class="panel" style="margin-bottom:18px" id="cot-eval" aria-labelledby="cot-eval-heading">
   <div class="spread"><h2 id="cot-eval-heading">FineART · 换 Qwen4 能少用多少数据？</h2><span class="pill gold">对照方案 · 待跑</span></div>
-  <p class="lead">先做小规模监督微调，暂不单独做中训练。让两个模型在相同任务上达到同一成功率，再比需要多少合格示范、监督 token 和训练时间。<a href="cot.html#cot-plan">看首轮配额与真机示例 ↗</a></p>
+  <p class="lead">记录原版模型表现后，再做小规模监督微调，暂不单独做中训练。让两个模型在相同任务上达到同一成功率，再比需要多少合格示范、监督 token 和训练时间。<a href="cot.html#cot-plan">看首轮配额与真机示例 ↗</a></p>
   <div class="note gold" id="fast-timing"><b>为什么单测合爪和松手？</b> 9B V7 全参第 3,000 步，放杯任务 450 轮均可解析，424 轮动作全部执行通过，最终 0/10。V8 第 500 步有一局杯子倒了才完全合爪。第 2,000 步有 4 局靠近到 50 毫米内，放杯仍为 0/10。其中一局杯子已移近杯垫，第 14 轮才发出完全松开的指令，第 15 轮杯子已倒。<a href="cot.html#cot-sampling">查看 CoT 抽样缺口 ↗</a></div>
   <details id="outcome-eval"><summary>怎样评测标注和模型？什么结果才值得扩量？</summary>
     <p><b>怎样评测后果预测？</b> 用没参加训练的录像。以放骰子为例，只给模型松手前的画面和“张开右爪”这个动作，让它回答撤手后骰子会在哪里。评测程序把回答与录像中核实的落点对比，模型作答时看不到后续画面。<a href="cot.html#cot-flow">看训练样本怎么做 ↗</a></p>

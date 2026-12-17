@@ -1,0 +1,567 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>双臂操作台 · wmLLM</title>
+<style>
+:root{color-scheme:dark;--fg:#edf5ff;--dim:#99aec7;--line:#25364d;--bg:#0e192a;--a:#65d7ff;--c:#60e1bd;--b:#c6acff;--gold:#ffc579;--mono:ui-monospace,Consolas,monospace}
+*{box-sizing:border-box}body{margin:0;color:var(--fg);font:14px/1.6 system-ui,"PingFang SC","Microsoft Yahei",sans-serif;background:radial-gradient(ellipse at 12% 4%,#102339,transparent 46%),#080f1c;min-height:100vh}
+main{max-width:1510px;margin:auto;padding:0 clamp(14px,3vw,46px) 24px}
+h1,h2,p,figure{margin:0}h1{font-size:20px;letter-spacing:1px}h2{font-size:16px;font-weight:640}
+button,select{color:inherit;background:#122238;border:1px solid #314661;border-radius:9px;font:inherit;cursor:pointer;padding:9px 14px}
+button{transition:background .15s,border-color .15s;white-space:nowrap}
+button:enabled:hover,select:enabled:hover{background:#1a3553;border-color:var(--a)}button:disabled,select:disabled{opacity:.48;cursor:default}
+:focus-visible{outline:2px solid var(--a);outline-offset:3px}button svg{vertical-align:-3px;margin-right:5px}
+[hidden]{display:none!important}.row,header,.brand,.controls,.title,.stats,.transport,.track-head{display:flex;align-items:center;gap:12px}
+header,.title,.stats,.track-head{justify-content:space-between}header{padding:22px 0}
+.brand{color:var(--a);font-weight:750;font-size:20px;letter-spacing:-.5px}.brand svg{width:33px;height:33px}
+h1{border-left:1px solid #43536a;padding-left:16px;margin-left:5px;color:white;font-weight:580;font-size:17px}
+small,.muted,footer{font-size:13px;color:var(--dim)}.mono,time,.chip{font:13px var(--mono);font-variant-numeric:tabular-nums}
+.badge,.chip{display:inline-flex;gap:8px;align-items:center;border-radius:40px;color:var(--c);background:#0c302f;padding:5px 12px;font-size:13px}
+.badge:before,.light:before{content:"";height:7px;width:7px;display:inline-block;border-radius:50%;background:currentColor}
+.badge[data-state=paused],.badge[data-state=error],.badge[data-state=stopping],.badge[data-state=stopped]{color:var(--gold);background:#332b23}
+.panel,.controls{background:var(--bg);border:1px solid var(--line);border-radius:15px}
+.controls{padding:15px 18px;margin-bottom:17px;gap:15px;align-items:end;flex-wrap:wrap}
+label{flex:1;min-width:190px;color:var(--dim);font-size:12px}select{display:block;height:41px;color:var(--fg);width:100%;margin-top:4px;font-size:14px;background:#0a1423}
+.controls label:first-child{flex:1.2}.actions{display:flex;gap:9px}
+#run{font-weight:700;color:#041c2d;border-color:transparent;background:var(--a);min-width:96px}#run:hover{background:#a5edff}#stop:enabled{color:#ffadab}
+.layout{display:grid;grid-template-columns:minmax(0,1.97fr) minmax(356px,1fr);gap:17px}
+.panel{min-width:0;padding:17px 18px}.title{gap:8px;margin-bottom:14px}.title small{font-size:12px}
+.task{display:flex;gap:12px;align-items:center;margin-bottom:14px;color:#daeaf8;min-height:26px}
+.task b{padding:2px 9px;border-radius:5px;background:#153249;color:var(--a);font-size:12px;white-space:nowrap}
+#time{color:var(--a)}.cams{display:grid;grid-template-columns:2.04fr 1fr;gap:10px}
+.cam{min-width:0;padding:0;background:#09101c;border:0;position:relative;aspect-ratio:4/3;overflow:hidden;border-radius:10px;text-align:left}
+.cam:first-child{grid-row:span 2;align-self:center}.cam img{display:block;width:100%;height:100%;object-fit:contain}
+.cam span{position:absolute;top:10px;left:10px;padding:3px 10px;border:1px solid #ffffff23;background:#091427dc;border-radius:7px;font-size:12px;display:flex;align-items:center;gap:7px}
+.cam span:before{color:var(--a)}.cam:first-child span:before{color:var(--c)}.cam i{position:absolute;right:9px;bottom:8px;background:#111c2ccc;padding:0 6px;font-size:15px;color:white;font-style:normal;border-radius:5px}
+#cameras.zoom{grid-template-columns:1fr}#cameras.zoom .cam:not(:first-child){display:none}
+.stats{padding:12px 0 16px;gap:7px;flex-wrap:wrap;color:var(--dim);font-size:12px}.stats b{color:var(--fg);font-weight:520}
+.transport{border-top:1px solid var(--line);padding-top:14px;gap:10px}.compact{padding:5px 11px;font-size:13px}
+input[type=range]{min-width:55px;flex:1;accent-color:var(--a);cursor:pointer}.transport time{font-size:12px;color:var(--dim)}
+#chapters{display:flex;gap:6px;margin-top:12px;flex-wrap:wrap}#chapters button{font-size:12px;flex:auto;padding:6px 7px;border-color:transparent;color:var(--dim)}
+#chapters .selected{background:#163649;border-color:#31627b;color:var(--a)}
+#log{display:flex;flex-direction:column;min-height:0}#log .title{margin-bottom:10px}.chip{background:#192c4b;color:var(--a)}
+#feed{flex:1;overflow:auto;height:0;max-height:100%;scrollbar-width:thin;scrollbar-color:#324767 transparent;padding-right:5px}
+.turn{border-top:1px solid var(--line);padding:12px 2px;overflow-wrap:anywhere}
+.track-head{margin-bottom:8px;font-size:14px}.track-head b{color:var(--a)}
+.track-head button{color:var(--dim);font:12px var(--mono);background:transparent;border:0;padding:5px}
+.turn p{display:grid;grid-template-columns:40px 1fr;color:#d9e6f6;margin-top:6px;font-size:14px;line-height:1.65}
+.turn p span{font-size:12px;padding-top:2px;color:var(--dim)}
+.turn .plan span{color:var(--b)}.turn .receipt span{color:var(--c)}.turn .receipt{color:#a6c9cd;font-size:13px}
+#summary{padding:11px 13px;background:#12263c;border-radius:9px;font-size:13px;margin-top:10px;color:var(--a);overflow-wrap:anywhere}
+#summary.ok{background:#0d302e;color:var(--c)}#summary.warn,#notice{background:#382a1f;color:var(--gold)}
+#notice{margin-bottom:14px;padding:10px 16px;border-radius:10px}
+.empty{display:grid;place-content:center;gap:12px;height:100%;text-align:center;color:var(--dim);line-height:1.95}
+.empty svg{margin:auto;max-width:90%;width:276px}.empty strong{color:var(--fg);font-size:16px}
+footer{margin-top:16px;display:flex;gap:10px;flex-wrap:wrap;justify-content:space-between;font-size:12px}
+details{font-size:13px;color:var(--dim);margin-top:16px}summary{cursor:pointer;color:#bad1e7}
+details p{padding:6px 0;overflow-wrap:anywhere}
+@media(max-width:1020px){.layout{grid-template-columns:1fr}#log{height:480px}.actions{flex:1 0 100%}.actions button{flex:1}}
+@media(max-width:620px){main{padding:0 11px 18px}.controls,.panel{padding:12px}.controls{gap:9px}header{padding:14px 0}.brand{font-size:16px;gap:6px}.brand svg{width:26px;height:26px}h1{padding-left:9px;font-size:15px}header small,.title small{display:none}.actions{gap:5px}.actions button{padding:8px 3px;font-size:13px}#run{min-width:0}.cams{grid-template-columns:1fr 1fr;gap:6px}.cam:first-child{grid-column:span 2}.transport{gap:6px}.compact{padding:5px 7px}.transport time{font-size:11px}.cam span{left:6px;top:6px;padding:2px 6px}.stats{font-size:11px}#log{height:420px}label{flex-basis:100%!important}.task{font-size:13px}.layout{gap:12px}}
+.task textarea{resize:vertical;flex:1;min-width:0;padding:7px 10px;border-radius:8px;border:1px solid #354860;background:#0b1424;color:var(--fg);font-family:inherit;font-size:14px;line-height:1.6}
+#log{contain:size}
+.task textarea:disabled,select:disabled{opacity:1;background:transparent;border-color:transparent}
+.task button{color:var(--a);background:transparent;border:0;padding:3px;font-size:12px}
+#accounts{background:#0e1c30;color:var(--fg);border:1px solid #3c5272;border-radius:16px;padding:22px;width:min(94vw,560px)}
+#accounts::backdrop{background:#020815b9}#accounts p{color:var(--dim);font-size:13px;margin:11px 0}
+#accounts code{display:inline-block;padding:2px 8px;border-radius:4px;background:#071222;color:var(--a)}
+#accounts .account{padding:14px 0;border-top:1px solid var(--line);display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.account span{color:var(--c);margin-right:auto}.account a,details a{color:var(--a)}
+button#connect{color:var(--a)}
+.turn p.rejected,.turn p.rejected span{color:var(--gold)}.cam img:not([src]){visibility:hidden}
+#privacy{margin:-4px 0 14px;color:var(--gold);font-size:13px}
+@media(max-width:620px){#connect{font-size:12px;padding:4px 7px}.task{flex-wrap:wrap;gap:5px}.task textarea{flex:1 1 100%;order:3}.task b{margin-right:auto}.badge{font-size:12px;padding:4px 8px}header .row{gap:6px}h1{white-space:nowrap}}
+#level{flex:.58;min-width:142px}
+.methods{display:flex;align-items:center;gap:5px;margin:0 0 12px}
+.methods button{font-size:13px;color:var(--dim);background:none;border-color:transparent;padding:6px 12px}
+.methods [aria-pressed=true]{background:#14354c;color:var(--a);border-color:#305879;opacity:1}
+.controls input{width:100%;font:14px var(--mono);padding:10px 12px;border-radius:9px;border:1px solid #314661;color:var(--fg);background:#0a1423;display:block;height:41px;margin-top:4px}
+#apiURL{flex:1.35;min-width:240px}
+#coach{border-top:1px solid var(--line);margin-top:11px;padding-top:10px}
+#coach p{color:var(--dim);font-size:12px;margin:0 0 8px}
+#coach .row{gap:7px}
+#hint{min-width:0;flex:1;background:#0a1423;color:var(--fg);border:1px solid #314661;border-radius:8px;font:13px/1.5 system-ui;padding:8px;resize:vertical}
+#sendHint,.turn .hint span{color:var(--gold)}
+#past{max-height:130px;overflow:auto;margin:0 0 10px}
+#past pre{white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.65 system-ui}
+#alerts{display:grid;gap:5px;max-height:124px;overflow:auto;margin-bottom:8px}
+#alerts:empty{margin:0}
+#alerts button{white-space:normal;text-align:left;background:#30271d;color:#ffd591;border-color:#6f512e;font-size:13px;padding:7px 10px}
+.turn details{font-size:12px;color:var(--dim);margin:6px 0;line-height:1.7;overflow-wrap:anywhere}
+.turn summary{cursor:pointer;color:var(--gold)}
+#summary.failed{background:#391e29;color:#ffbdba}
+#summary b{display:block;margin-bottom:3px}
+.turn h3{font-size:13px;color:var(--gold)}
+@media(max-width:620px){#level{flex-basis:100%}}
+</style>
+<main>
+<header>
+<div class="brand"><svg viewBox="0 0 36 36" fill="none"><rect x=".75" y=".75" width="34.5" height="34.5" rx="10" stroke="#42637d" fill="#15293e"/><path d="m7 22 6-11 6 13 6-13 4 8" stroke="#65d7ff" stroke-width="2.5" stroke-linejoin="round"/><circle cx="29" cy="19" r="3" fill="#60e1bd"/></svg>wmLLM<h1>双臂操作台</h1></div>
+<div class="row"><small id="mode">PiPER　/　MuJoCo</small><button id="expand" class="compact" hidden>全屏</button><button id="connect" class="compact" disabled>模型接入</button><span class="badge" id="status">正在连接</span></div>
+</header>
+<dialog id="accounts">
+<div class="title"><h2>模型接入</h2><button class="compact" id="close">关闭</button></div>
+<p>读取运行操作台这台电脑上的登录状态。初次使用，安装客户端后点登录，在官方页面完成授权，再刷新模型。</p>
+<div id="clients"></div>
+<button id="refresh" class="compact">刷新模型</button>
+<p id="loginResult" role="status"></p>
+<details><summary>远程机器、本地服务与 API</summary>
+<p>远程机器可在服务端终端运行 <code>codex login --device-auth</code> 或 <code>agy login --no-browser</code>。只在官方客户端中完成授权。</p>
+<p>自部署服务通过 WM_VL_URL 和 WM_VL_MODELS 指定。API 可设置 OPENAI_MODEL 和 OPENAI_API_KEY，或 GEMINI_MODEL 和 GEMINI_API_KEY。多个型号用逗号分隔。环境变量修改后重启操作台。</p>
+</details>
+</dialog>
+<div class="methods" aria-label="模型来源">
+<button data-method="account" disabled>GPT / Gemini</button>
+<button data-method="api" disabled>自定义 API</button>
+<button data-method="script" disabled>参考演示</button>
+</div>
+<section class="controls" aria-label="实验设置">
+<label id="accountModel">决策模型<select id="model" disabled></select></label>
+<label id="level" hidden>推理强度 · Effort<select id="effort" disabled></select></label>
+<label id="apiURL" hidden>API 地址 · OpenAI 兼容<input id="endpoint" type="url" placeholder="http://127.0.0.1:8000/v1" autocomplete="off" spellcheck="false"></label>
+<label id="apiName" hidden>模型名<input id="apiModel" placeholder="服务端模型 ID" autocomplete="off" spellcheck="false"></label>
+<label>仿真场景<select id="scene" disabled></select></label>
+<div class="actions">
+<button id="run" disabled>▶　运行</button><button id="stop" disabled>■　停止</button>
+<button id="save" disabled>↓　保存回放</button>
+</div>
+</section>
+<p id="privacy" hidden>将通过所选云端账号发送任务、三路仿真画面和动作记录。点击运行后开始调用，消耗对应额度。</p>
+<div id="notice" role="alert" hidden></div>
+<div class="layout">
+<section class="panel" id="stage">
+<div class="title"><h2>同步画面</h2><small>点击小图切换主视角，再点主图放大</small><time id="time">0.00 s</time></div>
+<div class="task"><b>目标</b><textarea aria-label="目标指令" id="task" maxlength="500" rows="1" disabled placeholder="输入想让机器人完成的任务"></textarea><button id="default">恢复默认</button></div>
+<div class="cams" id="cameras"></div>
+<div class="stats"><span>左爪开度　<b class="mono" id="left">—</b></span><span>右爪开度　<b class="mono" id="right">—</b></span><span>控制步　<b class="mono" id="step">—</b></span></div>
+<div class="transport"><button id="play" class="compact" disabled>▶ 回放</button><input id="seek" type="range" min="0" max="0" value="0" aria-label="查看任一帧" disabled><time id="counter">0 / 0</time><button id="latest" class="compact" disabled>最新帧</button></div>
+<div id="chapters"></div>
+</section>
+<section id="log" class="panel">
+<div class="title"><h2 id="logTitle">决策与反馈</h2><button id="follow" class="compact">跟随输出</button><span class="chip" id="round">00 轮</span></div>
+<details hidden id="past"><summary>已带入的历史记录</summary></details>
+<div id="alerts" role="alert"></div>
+<div id="feed" role="log" aria-label="逐轮决策"></div>
+<div id="summary" role="status">等待运行</div>
+<div id="coach" hidden>
+<p id="tip"></p>
+<div class="row"><textarea id="hint" rows="2" maxlength="500" aria-label="补充提示" placeholder="例如，夹爪已合到底，先看清商品在哪里。"></textarea><button class="compact" id="sendHint">补充提示</button></div>
+</div>
+</section>
+</div>
+<footer><span id="boundary"></span><span>仿真时间与实际用时不同</span></footer>
+<details id="guide"><summary>怎样切换模型、继续运行和查看记录？</summary>
+<p>参考演示可直接运行。选择 GPT 或 Gemini 后可调整该型号支持的推理强度。自定义 API 需支持多图输入和 Chat Completions。若需要密钥，在启动前设置匹配的 WM_VL_URL 和 WM_VL_KEY。</p>
+<p>点暂停可以停在当前控制步与下一步之间。已经发出的模型请求可能仍在计算。拖动时间轴查看之前的画面，点最新帧回到现场。结束后保存的 HTML 可离线播放。</p>
+<p>例如选择左侧商品，把目标改成“仅让左臂靠近商品，不要夹紧，然后结束”。自定义任务仍使用当前场景的接近、夹取、搬运、松开、归位与停止技能。参考程序只接受默认目标。</p>
+<p>每局最多 12 轮，搬运路径由控制器规划，暂不支持指定精确落点、姿态或篮内重抓。被拒或疑似滑落时会在下一步决策前暂停。暂停时可以补充提示。结束后带记录重试会复位，保留最近两局的文字记录。</p>
+</details>
+</main>
+<script id="record" type="application/json"></script>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const recording=$('record').textContent;
+const source=recording?'':document.documentElement.outerHTML;
+const statuses={idle:'就绪',running:'运行中',paused:'已暂停',stopping:'停止中',stopped:'已停止',finished:'已结束',error:'运行中断'};
+let config, state='idle', session=0, pending=false, version=0, events=[], frames=[], turns=[], failure, result, reviewing;
+let cursor=0, follow=true, timer, preview, selectedTurn, cameras=[];
+let method='account';
+const methods=document.querySelectorAll('[data-method]');
+function activeModel(){return method==='account'?$('model').value:method}
+function setMethod(value){
+  method=value;
+  for(const button of methods)button.setAttribute('aria-pressed',button.dataset.method===method);
+  $('accountModel').hidden=method!=='account';
+  $('apiURL').hidden=$('apiName').hidden=method!=='api';
+  $('privacy').hidden=!!recording||method==='script';
+  $('privacy').textContent=(method==='api'?'画面发往所填 API，地址以开发机为准，密钥在服务端配置。':'运行后将向云模型发送任务、三路画面和动作记录，消耗对应额度。')+'自定义目标结束时会再调用一次模型复核。';
+}
+function el(tag,text,cls){
+  const node=document.createElement(tag);
+  if(text!=null)node.textContent=text;
+  if(cls)node.className=cls;
+  return node;
+}
+async function request(url,body){
+  if(window.name==='wmllm-lab'&&parent!==window){
+    const {port1,port2}=new MessageChannel();
+    return new Promise((resolve,reject)=>{
+      port1.onmessage=({data})=>{
+        port1.close();
+        if(data.error)reject(new Error(data.error));
+        else resolve(data);
+      };
+      parent.postMessage({url,body},'*',[port2]);
+    });
+  }
+  const response=await fetch(url,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{});
+  const data=await response.json();
+  if(!response.ok)throw new Error(data.error||'服务未响应');
+  return data;
+}
+function notice(text){
+  $('notice').textContent=text;
+  $('notice').hidden=!text;
+}
+function reset(){
+  pausePlayer();
+  events=[];frames=[];turns=[];failure=preview=null;cursor=0;follow=true;
+  $('feed').replaceChildren();$('chapters').replaceChildren();
+  $('alerts').replaceChildren();result=null;reviewing=false;
+  $('past').hidden=true;$('past').open=false;
+  $('past').querySelectorAll('pre').forEach(node=>node.remove());
+  $('hint').value='';
+  for(const {img} of cameras)img.removeAttribute('src');
+}
+function setEffort(value){
+  const levels=config.efforts?.[activeModel()], field=$('effort');
+  $('level').hidden=!levels;
+  field.replaceChildren();
+  if(!levels)return;
+  for(const name of levels.choices){
+    field.add(new Option(name+(name===levels.default?' · 默认':''),name));
+  }
+  field.value=levels.choices.includes(value)?value:levels.default;
+}
+function selection(){
+  const data={scene:$('scene').value,model:activeModel(),instruction:$('task').value.trim()};
+  if($('effort').value)data.effort=$('effort').value;
+  if(method==='api'){
+    data.endpoint=$('endpoint').value.trim();
+    data.name=$('apiModel').value.trim();
+  }
+  return data;
+}
+function selectScene(goal){
+  $('task').value=goal||config.scenes[$('scene').value];
+  $('task').rows=Math.min(4,Math.max(1,Math.ceil($('task').value.length/(innerWidth<650?19:39))));
+  $('logTitle').textContent=method==='script'?'参考程序 · 动作记录':'模型决策与反馈';
+  $('boundary').textContent=method==='script'?'参考程序按场景选择手臂，后续技能顺序固定。本轮没有模型推理。':'模型根据三路画面和夹爪读数选择动作，控制器负责规划轨迹。';
+}
+function createCameras(){
+  for(const [name,title] of Object.entries(config.views)){
+    const button=el('button',null,'cam'), img=el('img');
+    img.alt=title+'相机';
+    button.append(img,el('span',title,'light'),el('i','⤢'));
+    button.onclick=()=>{
+      const box=$('cameras');
+      if(box.firstChild===button)box.classList.toggle('zoom');
+      else box.prepend(button);
+    };
+    $('cameras').append(button);cameras.push({img,name});
+  }
+}
+function showFrame(){
+  const frame=frames[cursor]||preview;
+  for(const {img,name} of cameras){
+    if(img.frame===frame)continue;
+    img.frame=frame;
+    if(frame?.images[name])img.src='data:image/jpeg;base64,'+frame.images[name];
+    else img.removeAttribute('src');
+  }
+  for(const side of ['left','right'])$(side).textContent=frame?frame.grip[side].toFixed(1)+' mm':'—';
+  $('time').textContent=(frame?.time||0).toFixed(2)+' s';
+  $('step').textContent=frame?.step??'—';
+  $('counter').textContent=(frames.length?cursor+1:0)+' / '+frames.length;
+  $('seek').max=Math.max(0,frames.length-1);$('seek').value=cursor;
+  $('seek').disabled=$('play').disabled=frames.length<2;
+  $('latest').disabled=follow||!frames.length;
+}
+function ingest(event){
+  events.push(event);
+  const last=turns.at(-1);
+  switch(event.kind){
+    case 'history':
+      $('past').hidden=false;
+      $('past').append(el('pre','第 '+event.run+' 局\n'+event.text));break;
+    case 'frame':frames.push(event);break;
+    case 'turn':turns.push({number:event.number,start:Math.max(0,frames.length-1)});break;
+    case 'text':last.text=event.text;break;
+    case 'action':last.action=event;break;
+    case 'feedback':{
+      last.end=frames.length-1;last.feedback=event;
+      if(event.error||event.warning){
+        const failed=event.error&&!event.ticks;
+        const description=failed?last.action.label+'被拒，机械臂未动':last.action.label+'异常';
+        const alert=el('button','↶ 第 '+last.number+' 轮 · '+description+'。'+(event.warning||event.error)+(event.diagnosis||''));
+        alert.onclick=()=>jump(last.end,last);
+        $('alerts').append(alert);$('alerts').scrollTop=$('alerts').scrollHeight;
+      }
+      break;
+    }
+    case 'review':reviewing=true;break;
+    case 'result':result=event;reviewing=false;break;
+    case 'error':failure=event.text;break;
+  }
+}
+function jump(index,turn){
+  pausePlayer();follow=false;cursor=index;selectedTurn=turn;render();
+}
+function row(tag,text,cls){
+  const r=el('p',null,cls);
+  r.append(el('span',tag),el('bdi',text));return r;
+}
+function contactLog(turn){
+  const names={left_pad_item:'左指与商品',right_pad_item:'右指与商品',arm_item:'机械臂其他部位与商品',
+    arm_table:'机械臂与桌面',arm_bin:'机械臂与篮子',item_table:'商品与桌面',item_bin:'商品与篮子'};
+  const details=el('details');
+  details.open=!!turn.showContacts;
+  details.ontoggle=()=>{if(details.isConnected)turn.showContacts=details.open};
+  details.append(el('summary','接触记录 · 按控制步采样'));
+  for(const [kind,spans] of Object.entries(turn.feedback.contacts)){
+    const steps=spans.map(([a,b])=>a===b?a:a+'–'+b).join('、');
+    details.append(el('div',(names[kind]||kind)+'　'+steps+' 步'));
+  }
+  details.append(el('div','相邻采样之间的短暂接触可能漏记。'));
+  return details;
+}
+function renderLog(){
+  const log=$('feed'), old=log.scrollTop, nearBottom=log.scrollHeight-old-log.clientHeight<42;
+  log.replaceChildren();$('chapters').replaceChildren();
+  if(!turns.length){
+    const empty=el('div',null,'empty');
+    empty.innerHTML='<svg viewBox="0 0 276 85" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g stroke="#335270"><path d="M66 42h39m-6-5 6 5-6 5M170 42h39m-6-5 6 5-6 5"/><circle cx="32" cy="42" r="28"/><circle cx="138" cy="42" r="28"/><circle cx="244" cy="42" r="28"/></g><g stroke="#65d7ff"><rect x="18" y="33" width="28" height="19" rx="3"/><circle cx="32" cy="42" r="5"/></g><path stroke="#c6acff" d="M125 48l5 5 18-18-5-5-18 18zm0 0-2 7 7-2m9-19 5 5"/><path stroke="#60e1bd" d="M233 55h17m-13 0-5-13 12-11 10 9m-4 3v6m8-6v6m-8-6h8"/></svg>';
+    empty.append(el('strong','观察　→　决策　→　执行'),el('div',state==='running'?'正在复位环境，准备第一帧':'运行后，逐轮对照动作与执行结果'));
+    log.append(empty);
+  }
+  const current=follow?turns.length-1:selectedTurn?turns.indexOf(selectedTurn):turns.findLastIndex(t=>t.start<=cursor);
+  $('round').textContent=String(current+1).padStart(2,'0')+' 轮';
+  turns.forEach((turn,i)=>{
+    const rejected=turn.feedback?.error&&!turn.feedback.ticks;
+    const title=(turn.action?.label||'读取画面')+(rejected?' · 被拒':turn.feedback?.warning?' · 异常':'');
+    const chapter=el('button',turn.number+' · '+title,i===current?'selected':'');
+    chapter.onclick=()=>jump(turn.start,turn);$('chapters').append(chapter);
+    if(i>current)return;
+    const box=el('article',null,'turn'), head=el('div',null,'track-head');
+    const at=el('button','↶ '+(frames[turn.start]?.time||0).toFixed(2)+' s');
+    at.onclick=()=>jump(turn.start,turn);at.title='查看动作前的画面';
+    head.append(el('b',String(turn.number).padStart(2,'0')+'　'+title),at);box.append(head);
+    for(const note of events.filter(e=>e.kind==='hint'&&e.turn===turn.number)){
+      box.append(row('提示',note.text,'hint'));
+    }
+    for(const line of (turn.text||'').split('\n')){
+      const tag=line.slice(0,2);
+      if(['观察','预期'].includes(tag))box.append(row(tag,line.slice(2).replace(/^[：: ]+/,''),tag==='预期'?'plan':''));
+    }
+    if(turn.action)box.append(row('指令',turn.action.name,'mono'));
+    if(turn.feedback&&turn.end<=cursor){
+      const {ticks,error,warning}=turn.feedback, grip=frames[turn.end].grip;
+      box.append(row('反馈',error||warning?ticks+' 步 · '+(error||warning):ticks+' 步　左爪 '+grip.left+' / 右爪 '+grip.right+' mm',error||warning?'rejected':'receipt'));
+      if(turn.feedback.diagnosis)box.append(row('复盘',turn.feedback.diagnosis,'receipt'));
+      if(Object.keys(turn.feedback.contacts||{}).length)box.append(contactLog(turn));
+    }
+    log.append(box);
+  });
+  log.scrollTop=(!follow||nearBottom)?log.scrollHeight:old;
+}
+function render(){
+  if(follow)cursor=Math.max(0,frames.length-1);
+  showFrame();renderLog();
+  const busy=['running','paused','stopping'].includes(state);
+  const queued=events.some(e=>e.kind==='hint'&&e.turn>turns.length);
+  $('coach').hidden=!!recording||method==='script'||state==='idle'||state==='stopping'||(busy&&reviewing);
+  $('sendHint').disabled=pending||(busy&&turns.length>=12);
+  $('sendHint').textContent=!busy?'带记录重试':state==='paused'?'提示并继续':'补充提示';
+  $('tip').textContent=!busy?'保留目标和最近两局的文字记录，从初始位置重试。请先保存需要的回放。':
+    turns.length>=12?'最后一轮正在执行。结束后可带记录重试。':
+    queued?'提示已收到，将随下一次决策发送。':'下一次决策会看到你的提示。已发出的指令仍会执行。';
+  $('run').disabled=!!recording||pending||state==='stopping'||(reviewing&&state==='running');
+  $('stop').disabled=!busy||pending||state==='stopping';
+  $('save').disabled=busy||!frames.length;
+  $('scene').disabled=$('model').disabled=$('effort').disabled=busy||pending||!!recording;
+  $('endpoint').disabled=$('apiModel').disabled=$('model').disabled;
+  for(const button of methods)button.disabled=$('model').disabled||(button.dataset.method==='account'&&!$('model').length);
+  $('default').hidden=busy||pending||!!recording;
+  $('task').disabled=busy||pending||!!recording;
+  $('connect').disabled=busy||pending;
+  $('run').textContent=state==='running'?'Ⅱ　暂停':state==='paused'?'▶　继续':frames.length?'▶　重新运行':'▶　运行';
+  $('status').textContent=recording?'离线回放':statuses[state];
+  $('status').dataset.state=state;
+  const last=turns.at(-1), summary=$('summary');
+  summary.className='';
+  if(!follow&&cursor<frames.length-1)summary.textContent=timer?'正在回放已记录的画面':'正在查看历史画面，点击最新帧返回';
+  else if(failure||state==='error'){summary.textContent=failure||'运行异常';summary.className='warn'}
+  else if(result){
+    summary.className=result.label==='成功'?'ok':result.label==='失败'?'failed':'warn';
+    summary.replaceChildren(el('b',result.label+' · '+result.source),el('span',result.reason));
+  }else if(state==='finished'){
+    summary.textContent='本局已结束，旧记录没有自动复核结果。';
+  }else if(state==='paused'&&last?.feedback?.hold){
+    summary.className='warn';
+    summary.textContent='已暂停，尚未执行下一步。可补充提示、直接继续，或停止本局。';
+  }else if(reviewing&&state==='running'){
+    summary.textContent='正在对照目标和最终画面复核…';
+  }else if(state==='running')summary.textContent=!last?'正在加载场景':last.feedback?'正在更新画面':last.action?'正在执行 · '+last.action.label:'等待模型输出…';
+  else summary.textContent=({paused:'仿真已暂停。已发出的推理请求可能仍在计算。',stopping:'正在结束本轮…',stopped:'已停止，保留本次画面和记录。'})[state]||'等待运行';
+}
+function pausePlayer(){clearInterval(timer);timer=null;$('play').textContent='▶ 回放'}
+$('play').onclick=()=>{
+  if(timer){pausePlayer();render();return}
+  follow=false;selectedTurn=null;
+  if(cursor>=frames.length-1)cursor=0;
+  $('play').textContent='Ⅱ 暂停';
+  timer=setInterval(()=>{
+    if(cursor<frames.length-1)cursor++;
+    if(cursor===frames.length-1)pausePlayer();
+    render();
+  },400);
+  render();
+};
+$('seek').oninput=()=>jump(Number($('seek').value));
+$('latest').onclick=$('follow').onclick=()=>{pausePlayer();follow=true;render();$('feed').scrollTop=$('feed').scrollHeight};
+async function loadPreview(goal){
+  const tag=++version;
+  reset();selectScene(goal);notice('');state='idle';render();
+  $('summary').textContent='正在加载三路相机…';
+  try{
+    const data=await request('/preview?scene='+encodeURIComponent($('scene').value));
+    if(tag===version&&!sessionActive()){preview=data;render()}
+  }catch(e){if(tag===version)notice(e.message)}
+}
+function sessionActive(){return ['running','paused','stopping'].includes(state)}
+async function control(command){
+  if(pending)return;
+  ++version;pending=true;notice('');render();
+  const data=command==='run'?selection():{id:session};
+  if(command==='hint'||command==='retry')data.hint=$('hint').value.trim();
+  try{
+    await request('/'+command,data);
+    pausePlayer();follow=true;
+    if(command==='run'||command==='retry')reset();
+    if(command==='hint')$('hint').value='';
+    state=({run:'running',hint:'running',retry:'running',stop:'stopping',resume:'running',pause:'paused'})[command];
+    await sync();
+  }catch(e){notice(e.message)}finally{pending=false;render()}
+}
+$('run').onclick=()=>control(({running:'pause',paused:'resume'})[state]||'run');
+$('stop').onclick=()=>control('stop');
+$('sendHint').onclick=()=>control(sessionActive()?'hint':'retry');
+$('scene').onchange=$('default').onclick=()=>loadPreview();
+for(const button of methods)button.onclick=()=>{
+  if(method===button.dataset.method)return;
+  setMethod(button.dataset.method);setEffort();loadPreview($('task').value);
+};
+$('model').onchange=()=>{setEffort();loadPreview($('task').value)};
+$('effort').onchange=()=>loadPreview($('task').value);
+$('endpoint').oninput=$('apiModel').oninput=$('task').oninput=()=>{
+  if(state!=='idle'){const shot=frames[0];reset();preview=shot;state='idle';render()}
+  $('task').rows=Math.min(4,Math.max(1,Math.ceil($('task').value.length/(innerWidth<650?19:39))));
+};
+function update(data){
+  if(data.id!==session){
+    ++version;reset();session=data.id;
+    const {model,scene,endpoint,name}=data.selection;
+    setMethod(['script','api'].includes(model)?model:'account');
+    if(method==='account')$('model').value=model;
+    if(method==='api'){$('endpoint').value=endpoint;$('apiModel').value=name}
+    $('scene').value=scene;
+    setEffort(data.selection.effort);selectScene(data.selection.instruction);
+  }
+  if(data.start!==events.length)return;
+  if(data.events.length||data.state!==state){
+    data.events.forEach(ingest);
+    state=data.more?'running':data.state;render();
+  }
+}
+async function sync(){
+  const tag=version;
+  let data;
+  do{
+    const offset=state==='idle'&&session?-1:events.length;
+    data=await request('/events?id='+session+'&from='+offset);
+    if(tag!==version||(data.id===session&&state==='idle'&&session))return;
+    update(data);
+  }while(data.more);
+}
+async function poll(){
+  try{
+    if(!pending)await sync();
+    if($('notice').dataset.disconnect){notice('');delete $('notice').dataset.disconnect}
+  }catch{notice('连接中断，正在重试…');$('notice').dataset.disconnect='1'}
+  setTimeout(poll,sessionActive()?190:900);
+}
+$('save').onclick=()=>{
+  const model=activeModel(),scene=$('scene').value;
+  const record={config:{models:{[model]:config.models[model]},efforts:{[model]:config.efforts?.[model]},scenes:{[scene]:config.scenes[scene]},views:config.views},
+    data:{selection:selection(),state,id:1,events,start:0}};
+  const json=JSON.stringify(record).replaceAll('<','\\u003c');
+  const page=source.replace('<script id="record" type="application/json">',s=>s+json);
+  const url=URL.createObjectURL(new Blob(['<!doctype html>',page],{type:'text/html;charset=utf-8'}));
+  const link=el('a');link.href=url;link.download='wmLLM-'+scene.replaceAll('/','-')+'-'+session+'.html';link.click();
+  setTimeout(()=>URL.revokeObjectURL(url),30000);
+};
+function populate(){
+  for(const key of ['scene','model']){
+    const current=$(key).value;
+    $(key).replaceChildren();
+    const groups=new Map();
+    for(const [id,label] of Object.entries(config[key+'s'])){
+      if(key==='model'&&['script','api'].includes(id))continue;
+      const [ref,layout]=id.split('/');
+      const group=key==='scene'?ref.split('@')[0]+'.yaml':label.split(' · ')[0];
+      if(!groups.has(group)){
+        const g=el('optgroup');g.label=group;groups.set(group,g);$(key).append(g);
+      }
+      const name=key==='scene'?'PiPER · '+(layout||ref).replace('obj_000','').replace('-left',' 左侧').replace('-right',' 右侧'):label;
+      groups.get(group).append(new Option(name,id));
+    }
+    if(current in config[key+'s'])$(key).value=current;
+  }
+  if(!$('model').length&&method==='account')method='script';
+  setMethod(method);setEffort($('effort').value);
+}
+function accounts(){
+  $('clients').replaceChildren();
+  for(const [provider,name,url] of [['codex','Codex','https://developers.openai.com/codex/cli/'],['agy','Gemini · Antigravity','https://antigravity.google/download']]){
+    const status=config.accounts[provider], n=Object.keys(config.models).filter(k=>k.startsWith(provider+':')).length;
+    const card=el('div',null,'account');
+    card.append(el('b',name),el('span',status+(n?' · '+n+' 个选项':'')));
+    if(status==='未登录'){
+      const login=el('button','登录','compact');
+      login.onclick=async()=>{
+        try{await request('/login',{provider});$('loginResult').textContent='请在服务端打开的浏览器中完成登录，再刷新模型。'}
+        catch(e){$('loginResult').textContent=e.message}
+      };
+      card.append(login);
+    }
+    if(status==='未安装'){
+      const link=el('a','安装客户端 ↗');link.href=url;link.target='_blank';link.rel='noreferrer';card.append(link);
+    }
+    $('clients').append(card);
+  }
+}
+$('connect').onclick=()=>{accounts();$('accounts').showModal()};
+$('close').onclick=()=>$('accounts').close();
+$('refresh').onclick=async()=>{
+  $('refresh').disabled=true;$('loginResult').textContent='正在检查登录状态…';
+  try{config=await request('/refresh',{});populate();accounts();$('loginResult').textContent='已更新可选模型。'}
+  catch(e){$('loginResult').textContent=e.message}finally{$('refresh').disabled=false}
+};
+async function init(){
+  if(window.name==='wmllm-lab'&&parent!==window&&HTMLElement.prototype.showPopover){
+    $('expand').hidden=false;
+    $('expand').onclick=async()=>$('expand').textContent=(await request('/expand')).full?'退出全屏':'全屏';
+  }else if(document.fullscreenEnabled&&parent===window){
+    $('expand').hidden=false;
+    $('expand').onclick=()=>document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen();
+    document.onfullscreenchange=()=>$('expand').textContent=document.fullscreenElement?'退出全屏':'全屏';
+  }
+  const archive=recording?JSON.parse(recording):null;
+  config=archive?.config||await request('/config');
+  $('endpoint').value=config.api?.endpoint||'';
+  $('apiModel').value=config.api?.name||'';
+  populate();
+  createCameras();
+  if(archive){
+    document.querySelector('.actions').hidden=$('guide').hidden=$('connect').hidden=true;
+    $('mode').textContent='PiPER　/　已保存';
+    update(archive.data);return;
+  }
+  await sync();
+  if(!session)loadPreview();
+  poll();
+}
+init().catch(e=>notice(window.name==='wmllm-lab'?e.message:'请先启动本地操作台，再通过终端显示的地址打开。'));
+</script>
+</html>

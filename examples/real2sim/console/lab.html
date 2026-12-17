@@ -1,0 +1,67 @@
+<div id="wm-__VIEW__" style="width:100%;padding:0;border:0">正在连接双臂操作台… 若一直没有画面，请在 JupyterLab 中重新运行此格。</div>
+<script>
+(()=>{
+  const box=document.getElementById('wm-__VIEW__');
+  const cfg=document.getElementById('jupyter-config-data');
+  if(!cfg){box.textContent='请在 JupyterLab 中打开此 Notebook。';return}
+  const base=JSON.parse(cfg.textContent).baseUrl;
+  const url=new URL(base+'api/kernels/__KERNEL__/channels',location.origin);
+  url.protocol=location.protocol==='https:'?'wss:':'ws:';
+  const session='__VIEW__', ports=new Map();
+  url.searchParams.set('session_id',session);
+  const socket=new WebSocket(url),frame=document.createElement('iframe');
+  frame.name='wmllm-lab';
+  frame.title='wmLLM 双臂操作台';
+  frame.style='display:block;width:100%;height:88vh;border:0;border-radius:12px';
+  frame.sandbox='allow-scripts allow-downloads allow-popups allow-popups-to-escape-sandbox';
+  let count=0;
+  function send(msg_type,data){
+    const header={session,msg_type,msg_id:session+'-'+(++count),version:'5.3',username:'wmllm',date:new Date().toISOString()};
+    const content={comm_id:session,target_name:'wmllm.console',data};
+    socket.send(JSON.stringify({header,content,parent_header:{},metadata:{},channel:'shell',buffers:[]}));
+  }
+  function relay(e){
+    if(e.source!==frame.contentWindow||!e.ports.length)return;
+    const [port]=e.ports;
+    if(e.data.url==='/expand'){
+      const full=!box.hasAttribute('popover');
+      if(full){
+        box.setAttribute('popover','manual');box.showPopover();
+      }else{
+        box.hidePopover();box.removeAttribute('popover');
+      }
+      frame.style.height=full?'100dvh':'88vh';
+      port.postMessage({full});port.close();return;
+    }
+    const id=count+1;
+    ports.set(id,port);
+    send('comm_msg',{id,...e.data});
+  }
+  socket.onopen=()=>send('comm_open',{});
+  socket.onmessage=e=>{
+    if(typeof e.data!=='string')return;
+    const {header,content}=JSON.parse(e.data);
+    if(header.msg_type!=='comm_msg'||content.comm_id!==session)return;
+    const {page,id,response}=content.data;
+    if(page){
+      window.addEventListener('message',relay);
+      frame.srcdoc=page;
+      box.replaceChildren(frame);
+    }else if(ports.has(id)){
+      const port=ports.get(id);
+      port.postMessage(response);port.close();ports.delete(id);
+    }
+  };
+  const removed=new MutationObserver(()=>{
+    if(!box.isConnected){
+      if(socket.readyState===1)send('comm_close',{});
+      socket.close();removed.disconnect();
+    }
+  });
+  removed.observe(document.body,{childList:true,subtree:true});
+  socket.onclose=()=>{
+    removed.disconnect();window.removeEventListener('message',relay);
+    box.textContent='操作台连接已断开。请确认内核仍在运行，再次运行本单元格。';
+  };
+})();
+</script>

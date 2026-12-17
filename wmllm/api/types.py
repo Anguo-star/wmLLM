@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import json
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from decimal import Decimal
 from enum import Enum
+from pathlib import Path
 from typing import Any, Protocol
 
 
@@ -55,6 +58,24 @@ class TaskSpec:
             "init_kwargs": dict(self.init_kwargs),
             "metadata": dict(self.metadata),
         }
+
+    @classmethod
+    def iter_manifest(cls, path: str | Path, *, default_env: str = "mock") -> Iterator[TaskSpec]:
+        """Resolve cached camera frames relative to the manifest, without opening images."""
+        manifest = Path(path)
+        with manifest.open(encoding="utf-8") as stream:
+            for lineno, line in enumerate(stream, 1):
+                if not line.strip():
+                    continue
+                row = json.loads(line)
+                row.setdefault("env_name", default_env)
+                opts = row.get("init_kwargs") or {}
+                if isinstance(opts.get("images"), list):
+                    opts["images"] = [str((manifest.parent / img).resolve()) for img in opts["images"]]
+                try:
+                    yield cls.from_dict(row)
+                except KeyError as exc:
+                    raise ValueError(f"Task manifest {manifest}:{lineno} missing required key {exc}") from exc
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> TaskSpec:

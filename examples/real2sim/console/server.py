@@ -1,0 +1,407 @@
+"""Run python3 -m examples.real2sim.console.server from the project root."""
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+import threading
+import traceback
+import urllib.error
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
+from functools import lru_cache
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+PAGE = Path(__file__).with_name("index.html")
+
+
+class Stopped(Exception):
+    pass
+
+
+def attempt_summary(events):
+    """Keep evidence and command receipts, without replaying images as current input."""
+    lines = []
+    grip = {}
+    text = ""
+    for event in events:
+        kind = event["kind"]
+        if kind == "frame":
+            grip = event["grip"]
+        elif kind == "text":
+            text = event["text"].replace("\n", " ")[:180]
+        elif kind == "action":
+            lines.append(f"{event['name']} · {text}")
+            text = ""
+        elif kind == "feedback":
+            result = event["error"] or event.get("warning") or f"{event['ticks']} 步"
+            lines.append(f"执行反馈 {result}，夹爪毫米 {grip}")
+        elif kind == "result":
+            lines.append(f"本局{event['label']}，{event['reason']}")
+        elif kind in ("hint", "error"):
+            lines.append(("用户提示 " if kind == "hint" else "中断 ") + event["text"])
+    return "\n".join(lines)[-3500:]
+
+
+class Session:
+    def __init__(self, execute):
+        self.execute = execute
+        self.lock = threading.Condition()
+        self.state = "idle"
+        self.events = []
+        self.id = 0
+        self.selection = {}
+
+    def control(self, command, data):
+        with self.lock:
+            if command != "run" and data.get("id") != self.id:
+                raise ValueError("场次已切换，请刷新")
+            if command in ("hint", "retry"):
+                note = data.get("hint")
+                if self.selection.get("model") in (None, "script"):
+                    raise ValueError("请先选择视觉模型")
+                if not isinstance(note, str) or not 1 <= len(note.strip()) <= 500:
+                    raise ValueError("请输入 1 至 500 字的提示")
+                turn = 1 + sum(e["kind"] == "turn" for e in self.events)
+                hint = {
+                    "kind": "hint",
+                    "text": note.strip(),
+                    "turn": turn if command == "hint" else 1,
+                }
+                if command == "hint":
+                    if (
+                        self.state not in ("running", "paused")
+                        or turn > 12
+                        or any(e["kind"] in ("review", "result") for e in self.events)
+                    ):
+                        raise ValueError("本局没有剩余决策，请用带记录重试")
+                    self.events.append(hint)
+                    self.state = "running"
+                    self.lock.notify_all()
+                    return
+            if command in ("run", "retry"):
+                if self.state in ("running", "paused", "stopping"):
+                    raise ValueError("已有任务运行中")
+                if command == "retry":
+                    previous = [e for e in self.events if e["kind"] == "history"][-1:]
+                    previous.append(
+                        {
+                            "kind": "history",
+                            "run": self.id,
+                            "text": attempt_summary(self.events),
+                        }
+                    )
+                    self.events = [*previous, hint]
+                else:
+                    self.selection = data
+                    self.events = []
+                self.id += 1
+                self.state = "running"
+                threading.Thread(target=self._run, daemon=True).start()
+                return
+            transition = {
+                ("running", "pause"): "paused",
+                ("paused", "resume"): "running",
+                ("running", "stop"): "stopping",
+                ("paused", "stop"): "stopping",
+            }
+            if (self.state, command) not in transition:
+                raise ValueError("当前状态不支持此操作")
+            self.state = transition[self.state, command]
+            self.lock.notify_all()
+
+    def checkpoint(self):
+        with self.lock:
+            self.lock.wait_for(lambda: self.state != "paused")
+            if self.state == "stopping":
+                raise Stopped
+
+    def emit(self, kind, **data):
+        with self.lock:
+            self.checkpoint()
+            self.events.append(dict(kind=kind, **data))
+            if kind == "feedback" and data.get("hold"):
+                self.state = "paused"
+            if kind == "turn":
+                return [e for e in self.events if e["kind"] in ("hint", "history")]
+
+    def _run(self):
+        end = "finished"
+        try:
+            self.execute(self.selection, self.emit, self.checkpoint)
+        except Stopped:
+            end = "stopped"
+        except Exception as exc:  # noqa: BLE001 - always release the session on worker failure
+            traceback.print_exc()
+            end = "error"
+            message = "仿真异常，请检查终端日志"
+            if isinstance(exc, urllib.error.HTTPError):
+                message = f"模型服务返回 HTTP {exc.code}，请检查模型名、密钥和调用额度"
+            elif isinstance(exc, subprocess.TimeoutExpired):
+                message = "模型响应超时，未继续执行动作"
+            elif isinstance(exc, OSError):
+                message = "连接失败，请检查模型服务地址和仿真依赖"
+            elif isinstance(exc, ValueError):
+                message = str(exc)[:180]
+            with self.lock:
+                self.events.append({"kind": "error", "text": message})
+        with self.lock:
+            self.state = "stopped" if self.state == "stopping" else end
+
+    def read(self, run_id=0, offset=0):
+        with self.lock:
+            # While editing the next run, only fetch frames if another tab starts it.
+            if offset == -1:
+                offset = len(self.events)
+            start = (
+                offset if self.id == run_id and 0 <= offset <= len(self.events) else 0
+            )
+            return {
+                "id": self.id,
+                "state": self.state,
+                "start": start,
+                "selection": self.selection,
+                "events": self.events[start : start + 80],
+                "more": start + 80 < len(self.events),
+            }
+
+
+def create_server(port, catalog, session, preview, refresh):
+    logins = {}
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def reply(self, value, status=200):
+            html = isinstance(value, bytes)
+            data = value if html else json.dumps(value, ensure_ascii=False).encode()
+            self.send_response(status)
+            self.send_header(
+                "Content-Type",
+                ("text/html" if html else "application/json") + "; charset=utf-8",
+            )
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Frame-Options", "DENY")
+            self.end_headers()
+            try:
+                self.wfile.write(data)
+            except (ConnectionResetError, BrokenPipeError):
+                pass
+
+        def allowed(self):
+            host = self.headers.get("Host", "")
+            return (
+                host.split(":")[0] in ("127.0.0.1", "localhost")
+                and self.headers.get("Origin", "http://" + host) == "http://" + host
+            )
+
+        def do_GET(self):
+            if not self.allowed():
+                return self.reply({}, 403)
+            url = urlsplit(self.path)
+            params = parse_qs(url.query)
+            if url.path == "/":
+                return self.reply(PAGE.read_bytes())
+            if url.path == "/config":
+                return self.reply(catalog)
+            if url.path == "/events":
+                try:
+                    return self.reply(
+                        session.read(int(params["id"][0]), int(params["from"][0]))
+                    )
+                except (ValueError, KeyError):
+                    return self.reply({}, 400)
+            if (
+                url.path == "/preview"
+                and params.get("scene", [""])[0] in catalog["scenes"]
+            ):
+                try:
+                    return self.reply(preview(params["scene"][0]))
+                except Exception:  # noqa: BLE001 - report native simulation errors to the browser
+                    traceback.print_exc()
+                    return self.reply({"error": "场景加载失败，请检查终端日志"}, 500)
+            self.reply({}, 404)
+
+        def do_POST(self):
+            if (
+                not self.allowed()
+                or self.headers.get_content_type() != "application/json"
+            ):
+                return self.reply({}, 403)
+            try:
+                length = int(self.headers.get("Content-Length", 0))
+                if not 0 < length <= 8192:
+                    raise ValueError("请求长度异常")
+                data = json.loads(self.rfile.read(length))
+                if not isinstance(data, dict):
+                    raise TypeError("请求格式错误")
+                if self.path == "/refresh":
+                    refresh()
+                    return self.reply(catalog)
+                if self.path == "/login":
+                    name = data.get("provider")
+                    if (
+                        name not in ("codex", "agy")
+                        or catalog["accounts"][name] != "未登录"
+                    ):
+                        raise ValueError("请先检查客户端状态")
+                    if name not in logins or logins[name].poll() is not None:
+                        logins[name] = subprocess.Popen(
+                            [name, "login"], stdin=subprocess.DEVNULL
+                        )
+                    return self.reply({"ok": True})
+                if self.path == "/run":
+                    from .episode import api_model
+
+                    custom = data.get("model") == "api"
+                    fields = {"model", "scene", "instruction"}
+                    if custom:
+                        fields.update(("endpoint", "name"))
+                    if (
+                        set(data) - {"effort"} != fields
+                        or data["scene"] not in catalog["scenes"]
+                        or data["model"] not in catalog["models"]
+                    ):
+                        raise ValueError("请选择有效的模型和场景")
+                    if custom:
+                        api_model(data["endpoint"], data["name"])
+                    levels = catalog["efforts"].get(data["model"])
+                    if levels:
+                        data.setdefault("effort", levels["default"])
+                    if "effort" in data and (
+                        not levels or data["effort"] not in levels["choices"]
+                    ):
+                        raise ValueError("当前型号不支持该推理强度，请刷新模型")
+                    goal = data["instruction"]
+                    if not isinstance(goal, str) or not 1 <= len(goal.strip()) <= 500:
+                        raise ValueError("请输入 1 至 500 字的任务目标")
+                    data["instruction"] = goal.strip()
+                    if (
+                        data["model"] == "script"
+                        and goal.strip() != catalog["scenes"][data["scene"]]
+                    ):
+                        raise ValueError("参考程序只执行默认任务，请先选择视觉模型")
+                session.control(self.path[1:], data)
+                self.reply({"ok": True})
+            except (TypeError, ValueError) as exc:
+                self.reply({"error": str(exc)}, 400)
+
+    return ThreadingHTTPServer(("127.0.0.1", port), Handler)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument(
+        "--tasks", type=Path, help="PiPER placement task manifest (JSONL)"
+    )
+    parser.add_argument(
+        "--stride", type=int, default=25, help="Control ticks between display frames"
+    )
+    args = parser.parse_args()
+    if args.stride < 1:
+        parser.error("--stride must be positive")
+
+    from wmllm.real2sim import inspatio_python, mujoco_environment
+
+    python = str(inspatio_python())
+    if os.environ.get("WM_CONSOLE_PYTHON") != python:
+        if not Path(python).is_file():
+            parser.error(
+                "先运行 uv run --no-project --python 3.12 scripts/env/setup_inspatio_env.py 或指定 WM_RUNTIME"
+            )
+        env = dict(
+            mujoco_environment(python),
+            WM_CONSOLE_PYTHON=python,
+            LP_NUM_THREADS=os.getenv("LP_NUM_THREADS", "8"),
+        )
+        command = [python, "-m", __spec__.name, *sys.argv[1:]]
+        if os.name == "nt":
+            raise SystemExit(subprocess.call(command, env=env))
+        os.execve(python, command, env)
+
+    from wmllm.env.inspatio.worker import PiperWorker
+
+    from .accounts import discover
+    from .episode import VIEWS, api_model, capture, run, scenes
+
+    tasks, providers = scenes(args.tasks), {}
+    if not tasks:
+        parser.error("没有可选场景")
+    catalog = {"views": VIEWS, "scenes": {k: t.instruction for k, t in tasks.items()}}
+    catalog["api"] = {
+        "endpoint": os.getenv("WM_VL_URL", "http://127.0.0.1:8000/v1"),
+        "name": os.getenv("WM_VL_MODELS", "Qwen4-35B-A3B").split(",")[0].strip(),
+    }
+    refreshing = threading.Lock()
+
+    def refresh():
+        if not refreshing.acquire(blocking=False):
+            return
+        try:
+            clients = ("codex", "agy")
+            with ThreadPoolExecutor(2) as pool:
+                accounts = dict(zip(clients, pool.map(discover, clients)))
+            active = {}
+            for _, found in accounts.values():
+                active.update(found)
+            providers.update(active)
+            names = {"codex": "Codex", "agy": "Gemini"}
+            catalog.update(
+                accounts={k: status for k, (status, _) in accounts.items()},
+                efforts={
+                    k: {"choices": p.efforts, "default": p.effort}
+                    for k, p in active.items()
+                    if p.efforts
+                },
+                models={
+                    "script": "参考演示",
+                    "api": "自定义 API",
+                    **{k: f"{names[p.provider]} · {p.name}" for k, p in active.items()},
+                },
+            )
+        finally:
+            refreshing.release()
+
+    refresh()
+
+    @lru_cache(maxsize=8)
+    def preview(scene):
+        worker = PiperWorker()
+        try:
+            worker.reset(tasks[scene])
+            return capture(worker.obs)
+        finally:
+            worker.close()
+
+    def execute(selection, emit, checkpoint):
+        key = selection["model"]
+        if key == "api":
+            provider = api_model(selection["endpoint"], selection["name"])
+        else:
+            provider = None if key == "script" else providers[key]
+        if "effort" in selection:
+            provider = replace(provider, effort=selection["effort"])
+        run(
+            tasks[selection["scene"]],
+            selection["instruction"],
+            provider,
+            emit,
+            checkpoint,
+            args.stride,
+        )
+
+    with create_server(
+        args.port, catalog, Session(execute), preview, refresh
+    ) as server:
+        print(f"wmLLM · http://127.0.0.1:{server.server_port}", flush=True)
+        server.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

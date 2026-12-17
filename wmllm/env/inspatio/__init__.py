@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
 
 from wmllm.api.types import TaskSpec
-from wmllm.real2sim import mujoco_environment
+from wmllm.real2sim import inspatio_python, mujoco_environment
+from wmllm.real2sim import inspatio_runtime as runtime
 
 from ..registry import register_env_backend
 from ..rpc.client import SubprocessRpcEnvBackend
@@ -15,11 +15,6 @@ from ..rpc.client import SubprocessRpcEnvBackend
 NAME = "inspatio_mujoco"
 SCENES = Path(__file__).resolve().parents[3] / "configs/real2sim/scenes/inspatio"
 DEFAULT_SCENE = SCENES / "piper_retail.yaml"
-
-
-def runtime() -> Path:
-    data = Path(os.environ.get("WM_AG_DATA") or Path(__file__).resolve().parents[5])
-    return Path(os.environ.get("WM_RUNTIME") or data / "wm_runtime").resolve()
 
 
 def scene_config(scene=DEFAULT_SCENE) -> dict:
@@ -79,7 +74,7 @@ class InSpatioEnvBackend(SubprocessRpcEnvBackend):
     carriage_bounds_mm = None
 
     def __init__(self, *, timeout_s: float = 60.0) -> None:
-        py = runtime() / "envs/inspatio-py312/bin/python"
+        py = inspatio_python()
         if not py.is_file():
             raise RuntimeError("Run bash scripts/env/setup_inspatio_env.sh first")
         env = mujoco_environment(str(py))
