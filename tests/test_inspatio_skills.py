@@ -32,6 +32,7 @@ def setup_episode():
 
     worker = SimpleNamespace(
         _tick=step,
+        placement=None,
         obs=SimpleNamespace(step=0),
         result=None,
         rpc_finalize=finalize,
@@ -96,6 +97,28 @@ def test_skip_blocked_without_moving_and_reset_discards_queued_motion():
     assert len(log) == 1
     engine.reset(SimpleNamespace(task_info=dict))
     assert engine.pending is None and not engine.loose
+
+
+def test_early_drop_during_merged_carry_never_sends_queued_release():
+    engine, w, log = setup_episode()
+    w.placement = (0, 0)
+    engine.controller.phase = "carry"
+    engine.controller.arm = "left"
+    engine.controller.act = lambda obs: Tick({"phase": "carry"}, {"left": 0}, {})
+    engine.controller._abort_drop = lambda *args: Tick({"phase": "release"}, {"left": 0.08}, {})
+    tick = w._tick
+
+    def slipping(cmd):
+        tick(cmd)
+        w.obs.gripper_pos = {"left": 0.0}
+        w.obs.sim_time_s = w.obs.step / 250
+        return False
+
+    w._tick = slipping
+    outcome = engine.run(w, "carry")
+    assert outcome.executed_steps == 4 and not outcome.terminated
+    assert all(cmd.metadata["phase"] == "carry" for cmd in log)
+    assert engine.pending.metadata["phase"] == "release"
 
 
 def test_skill_rpc_stops_at_boundary_and_rejects_mixed_controls():

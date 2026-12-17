@@ -76,6 +76,7 @@ button#connect{color:var(--a)}
 .methods button{font-size:13px;color:var(--dim);background:none;border-color:transparent;padding:6px 12px}
 .methods [aria-pressed=true]{background:#14354c;color:var(--a);border-color:#305879;opacity:1}
 .controls input{width:100%;font:14px var(--mono);padding:10px 12px;border-radius:9px;border:1px solid #314661;color:var(--fg);background:#0a1423;display:block;height:41px;margin-top:4px}
+#controlLabel{min-width:145px}#level{min-width:100px}
 #apiURL{flex:1.35;min-width:240px}
 #coach{border-top:1px solid var(--line);margin-top:11px;padding-top:10px}
 #coach p{color:var(--dim);font-size:12px;margin:0 0 8px}
@@ -121,6 +122,7 @@ button#connect{color:var(--a)}
 <label id="apiURL" hidden>API 地址 · OpenAI 兼容<input id="endpoint" type="url" placeholder="http://127.0.0.1:8000/v1" autocomplete="off" spellcheck="false"></label>
 <label id="apiName" hidden>模型名<input id="apiModel" placeholder="服务端模型 ID" autocomplete="off" spellcheck="false"></label>
 <label>仿真场景<select id="scene" disabled></select></label>
+<label id="controlLabel" hidden>控制器与落点<select id="controller" disabled></select></label>
 <div class="actions">
 <button id="run" disabled>▶　运行</button><button id="stop" disabled>■　停止</button>
 <button id="save" disabled>↓　保存回放</button>
@@ -154,7 +156,8 @@ button#connect{color:var(--a)}
 <p>参考演示可直接运行。选择 GPT 或 Gemini 后可调整该型号支持的推理强度。自定义 API 需支持多图输入和 Chat Completions。若需要密钥，在启动前设置匹配的 WM_VL_URL 和 WM_VL_KEY。</p>
 <p>点暂停可以停在当前控制步与下一步之间。已经发出的模型请求可能仍在计算。拖动时间轴查看之前的画面，点最新帧回到现场。结束后保存的 HTML 可离线播放。</p>
 <p>例如选择左侧商品，把目标改成“仅让左臂靠近商品，不要夹紧，然后结束”。自定义任务仍使用当前场景的接近、夹取、搬运、松开、归位与停止技能。参考程序只接受默认目标。</p>
-<p>每局最多 12 轮，搬运路径由控制器规划，暂不支持指定精确落点、姿态或篮内重抓。被拒或疑似滑落时会在下一步决策前暂停。暂停时可以补充提示。结束后带记录重试会复位，保留最近两局的文字记录。</p>
+<p>稳放支持篮心、左前、右前。按指令模式识别这三个词，未写落点时用篮心。以正面相机为准，前区向前 52 毫米，向左或向右 22 毫米，留出松爪空间。两种模式都不能在篮内重抓。</p>
+<p>稳放采用 250 Hz 控制和 1 毫秒物理步长，入篮任务还会检查松手前接触、最大倾角 ≤ 10°、最终倾角 ≤ 5° 和偏差 ≤ 15 毫米。原版按 50 Hz 和原场景参数执行，只检查默认入篮任务。每局最多 12 轮。被拒或疑似滑落时会在下一步决策前暂停。暂停时可以补充提示。结束后带记录重试会复位，保留最近两局的文字记录。</p>
 </details>
 </main>
 <script id="record" type="application/json"></script>
@@ -226,6 +229,7 @@ function setEffort(value){
 }
 function selection(){
   const data={scene:$('scene').value,model:activeModel(),instruction:$('task').value.trim()};
+  if(config.controllers)data.controller=$('controller').value;
   if($('effort').value)data.effort=$('effort').value;
   if(method==='api'){
     data.endpoint=$('endpoint').value.trim();
@@ -369,7 +373,7 @@ function render(){
   $('run').disabled=!!recording||pending||state==='stopping'||(reviewing&&state==='running');
   $('stop').disabled=!busy||pending||state==='stopping';
   $('save').disabled=busy||!frames.length;
-  $('scene').disabled=$('model').disabled=$('effort').disabled=busy||pending||!!recording;
+  $('controller').disabled=$('scene').disabled=$('model').disabled=$('effort').disabled=busy||pending||!!recording;
   $('endpoint').disabled=$('apiModel').disabled=$('model').disabled;
   for(const button of methods)button.disabled=$('model').disabled||(button.dataset.method==='account'&&!$('model').length);
   $('default').hidden=busy||pending||!!recording;
@@ -443,7 +447,7 @@ for(const button of methods)button.onclick=()=>{
   setMethod(button.dataset.method);setEffort();loadPreview($('task').value);
 };
 $('model').onchange=()=>{setEffort();loadPreview($('task').value)};
-$('effort').onchange=()=>loadPreview($('task').value);
+$('controller').onchange=$('effort').onchange=()=>loadPreview($('task').value);
 $('endpoint').oninput=$('apiModel').oninput=$('task').oninput=()=>{
   if(state!=='idle'){const shot=frames[0];reset();preview=shot;state='idle';render()}
   $('task').rows=Math.min(4,Math.max(1,Math.ceil($('task').value.length/(innerWidth<650?19:39))));
@@ -456,6 +460,7 @@ function update(data){
     if(method==='account')$('model').value=model;
     if(method==='api'){$('endpoint').value=endpoint;$('apiModel').value=name}
     $('scene').value=scene;
+    $('controller').value=data.selection.controller||'native';
     setEffort(data.selection.effort);selectScene(data.selection.instruction);
   }
   if(data.start!==events.length)return;
@@ -483,7 +488,7 @@ async function poll(){
 }
 $('save').onclick=()=>{
   const model=activeModel(),scene=$('scene').value;
-  const record={config:{models:{[model]:config.models[model]},efforts:{[model]:config.efforts?.[model]},scenes:{[scene]:config.scenes[scene]},views:config.views},
+  const record={config:{controllers:config.controllers,models:{[model]:config.models[model]},efforts:{[model]:config.efforts?.[model]},scenes:{[scene]:config.scenes[scene]},views:config.views},
     data:{selection:selection(),state,id:1,events,start:0}};
   const json=JSON.stringify(record).replaceAll('<','\\u003c');
   const page=source.replace('<script id="record" type="application/json">',s=>s+json);
@@ -492,6 +497,13 @@ $('save').onclick=()=>{
   setTimeout(()=>URL.revokeObjectURL(url),30000);
 };
 function populate(){
+  const previous=$('controller').value;
+  $('controlLabel').hidden=!config.controllers;
+  $('controller').replaceChildren();
+  for(const [key,label] of Object.entries(config.controllers||{})){
+    $('controller').add(new Option(label,key));
+  }
+  if(previous in (config.controllers||{}))$('controller').value=previous;
   for(const key of ['scene','model']){
     const current=$(key).value;
     $(key).replaceChildren();

@@ -14,6 +14,7 @@ from r2s2r.code_policy.evaluate import load_backend, load_policy
 from wmllm.api.types import ActionChunk, TaskSpec
 from wmllm.env import create_env
 from wmllm.env.inspatio import NAME, public_tasks, task_dir
+from wmllm.env.inspatio.skills import PLACEMENTS, skill
 
 
 def compare(native, policy, env, task, limit, output):
@@ -144,13 +145,56 @@ def replay_batch(batch, output):
     (output / "results.json").write_text(json.dumps(records, indent=2) + "\n")
 
 
+def check_placement(zone, output):
+    """Audit four public starts without a language model or a live camera stream."""
+    from wmllm.env.inspatio.audit import contacts
+    from wmllm.env.inspatio.worker import PiperWorker
+
+    records = []
+    worker = PiperWorker(placement=PLACEMENTS[zone])
+    try:
+        for task in public_tasks(views=[]):
+            worker.reset(task)
+            side = worker.cases[task.seed]["side"]
+            with contacts(worker.env) as (physics, phase):
+                for action in (side, "grasp", "carry", "release", "park"):
+                    phase[0] = action
+                    step = worker.step(skill(action))
+                    if step.terminated or step.truncated:
+                        break
+                grade = worker.rpc_finalize()
+            depth = -min(physics["contact_mm"].values())
+            passed = grade["task_success"] and depth <= 2.0
+            row = {
+                "case": task.task_id,
+                **grade["metrics"]["placement"],
+                "zone": zone,
+                "passed": passed,
+                "rejection": step.execution_error,
+                "max_overlap_mm": depth,
+                "arm_bin_force_n": worker.env._max_robot_bin,
+                "violations": grade["violations"],
+            }
+            records.append(row)
+            print(json.dumps(row), flush=True)
+    finally:
+        worker.close()
+    (output / f"{zone}.json").write_text(json.dumps(records, indent=2) + "\n")
+    if not records or not all(r["passed"] for r in records):
+        raise SystemExit("Placement check failed")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", required=True, type=Path)
-    parser.add_argument("--batch", type=Path, help="Replay both manifests from a prepared directory")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--batch", type=Path, help="Replay both manifests from a prepared directory")
+    group.add_argument("--placement", choices=PLACEMENTS, help="Audit upright placement")
     args = parser.parse_args()
     output = args.out
     output.mkdir(parents=True, exist_ok=True)
+    if args.placement:
+        return check_placement(args.placement, output)
     if args.batch:
         return replay_batch(args.batch, output)
     root = task_dir()

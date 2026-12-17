@@ -15,7 +15,7 @@ from PIL import Image
 from wmllm.agent.backends.openai_api import build_openai_messages
 from wmllm.api.types import CameraFrame, TaskSpec
 from wmllm.env.inspatio import SCENES, public_tasks
-from wmllm.env.inspatio.skills import SKILLS, skill
+from wmllm.env.inspatio.skills import PLACEMENTS, SKILLS, skill
 from wmllm.env.inspatio.trace import ContactTrace
 
 VIEWS = {"front": "正面", "left_wrist": "左腕", "right_wrist": "右腕"}
@@ -31,19 +31,49 @@ ACTIONS = {
 }
 REJECTIONS = {
     "skill_precondition": "前置条件不满足，指令未执行",
-    "no_target": "尚未定位到商品",
+    "no_target": "尚未定位到商品或篮子",
+    "unsupported_shape": "稳放只支持能被夹住的直立商品，请切换原版对照",
+    "unreachable": "当前姿态下无法安全到达目标，请换落点或切换原版",
+    "joint_speed": "规划路径超过关节速度限制，已取消执行",
     "no_target_on_selected_side": "所选一侧没有定位到商品",
 }
 PROMPT = """你操作双臂机器人。
 根据当前图像和夹爪读数决定下一段动作。核对上次预期，抓空或滑落时不要声称成功。
 如果指令被拒绝，检查缺少的前置条件，不要原样重复。
-搬运按控制器规划的固定轨迹入篮，不能指定精确落点或姿态，也不能在篮内重新抓取。
+搬运按本局控制器预先规划的路径入篮。不能在篮内重新抓取。
 遇到当前技能无法完成的要求，要说明限制，不得把预期当作结果。
 每次只选一个可用指令。接近只定位，不闭爪。夹紧只闭爪，不移动。搬运不松爪。
 输出三行公开操作记录，每行简短，不写其他内容。
 观察 说明当前可见证据和选择依据
 预期 说明执行后应该看到什么
 动作 填一个英文指令名"""
+
+
+ZONES = {
+    "篮心": PLACEMENTS["center"],
+    "左前": PLACEMENTS["front_left"],
+    "右前": PLACEMENTS["front_right"],
+}
+CONTROLLERS = {
+    "auto": "稳放 · 按指令",
+    **{k: "稳放 · " + k for k in ZONES},
+    "native": "InSpatio 原版",
+}
+
+
+def zone_for(controller, instruction):
+    if controller == "native":
+        return None
+    if controller not in CONTROLLERS:
+        raise ValueError("请选择有效的控制器")
+    targets = [k for k in ZONES if k in instruction]
+    if len(targets) > 1 or any(k in instruction for k in ("左后", "右后")):
+        raise ValueError("每次请选择篮心、左前或右前中的一个目标")
+    if controller == "auto":
+        return targets[0] if targets else "篮心"
+    if targets and targets[0] != controller:
+        raise ValueError("指令与所选落点不一致，请选「按指令」或修改目标")
+    return controller
 
 
 @dataclass(frozen=True)
@@ -250,7 +280,10 @@ def feedback(worker, action, outcome, before, after, trace):
     if action == "carry" and outcome.executed_steps:
         for side, start in before["grip"].items():
             width = after["grip"][side]
-            guarded = side == meta.get("arm") and meta.get("status") == "drop_guard_open_in_place"
+            guarded = (
+                side == meta.get("arm")
+                and meta.get("status") == "drop_guard_open_in_place"
+            )
             if start >= 15 and (width < 5 or guarded):
                 arm = "左" if side == "left" else "右"
                 warning = f"搬运时{arm}爪开度从 {start} 变为 {width} 毫米，疑似滑落。"
@@ -282,12 +315,24 @@ def assess(model, instruction, frame, history, notes, angle):
     return "无法确认", "模型没有返回有效的复核结果，已保留执行记录"
 
 
-def verdict(worker, task, instruction, model, history, notes, start_up, emit):
+def verdict(worker, task, instruction, model, history, notes, start_up, emit, zone):
     grade = worker.rpc_finalize()
     final = capture(worker.env._make_obs())
     emit("frame", **final)
     if not grade["safety_passed"] or grade["violations"]:
         return "失败", "仿真安全检查未通过", "仿真检查"
+    measured = grade["metrics"].get("placement")
+    detail = ""
+    if measured:
+        held = "夹到松手" if measured["held_until_release"] else "未持续夹到松手"
+        detail = (
+            f"{zone}区 · {held} · 最大倾角 {measured['max_tilt_deg']}°"
+            f" · 最终 {measured['final_tilt_deg']}° · 落点偏差 {measured['error_mm']} mm"
+        )
+        if worker.review.carried and not measured["passed"]:
+            return "失败", detail, "稳放检查"
+        if instruction == task.instruction and grade["task_success"]:
+            return "成功", detail + " · 双臂已归位", "稳放检查"
     if instruction == task.instruction:
         if grade["task_success"]:
             return "成功", "商品曾抬起，最终在篮内，夹爪已打开，双臂已归位", "仿真检查"
@@ -302,11 +347,15 @@ def verdict(worker, task, instruction, model, history, notes, start_up, emit):
     cosine = float(start_up @ bundle.data.xmat[bundle.item_bid, 6:9])
     angle = round(math.degrees(math.acos(min(1.0, max(-1.0, cosine)))))
     emit("review")
+    if detail and worker.review.carried:
+        notes = [*notes, "独立仿真测量 " + detail]
     label, reason = assess(model, instruction, final, history, notes, angle)
+    if detail and worker.review.carried:
+        return label, f"{reason}　{detail}", "模型复核与稳放检查"
     return label, reason, f"模型复核 · 物体倾角变化 {angle}°"
 
 
-def run(task, instruction, model, emit, checkpoint, stride):
+def run(task, instruction, model, emit, checkpoint, stride, controller="native"):
     from wmllm.env.inspatio.worker import PiperWorker
 
     def on_tick(env, command, obs):
@@ -315,9 +364,16 @@ def run(task, instruction, model, emit, checkpoint, stride):
             emit("frame", **capture(obs))
         checkpoint()
 
-    worker = PiperWorker(on_tick=on_tick)
+    zone = zone_for(controller, instruction)
+    control = (
+        f"稳放模式，目标为{zone}区，前方指靠近正面相机的一侧。目标点与篮心偏移（右、后为正，米）{ZONES[zone]}，不能紧贴篮壁。"
+        if zone
+        else "原版模式，只能按固定轨迹入篮，不能指定落点或姿态。"
+    )
+    worker = PiperWorker(on_tick=on_tick, placement=ZONES.get(zone))
     try:
         worker.reset(task)
+        stride = max(1, round(stride * worker.hz / 50))
         bundle = worker.env._bundle
         start_up = bundle.data.xmat[bundle.item_bid, 6:9].copy()
         worker.views = []
@@ -329,7 +385,12 @@ def run(task, instruction, model, emit, checkpoint, stride):
             guidance = emit("turn", number=turn)
             if model:
                 action, expected = decide(
-                    model, instruction, frame, history, emit, guidance or ()
+                    model,
+                    instruction + "\n控制器 " + control,
+                    frame,
+                    history,
+                    emit,
+                    guidance or (),
                 )
             else:
                 side = worker.cases[task.seed]["side"]
@@ -350,6 +411,7 @@ def run(task, instruction, model, emit, checkpoint, stride):
                 outcome.terminated
                 or outcome.truncated
                 or (action == "park" and not error)
+                or (not model and bool(error))
             )
             hold = bool(model and (error or warning) and not ended and turn < 12)
             emit(
@@ -374,7 +436,7 @@ def run(task, instruction, model, emit, checkpoint, stride):
         checkpoint()
         notes = [e["text"] for e in guidance or () if e["kind"] == "hint"]
         label, reason, source = verdict(
-            worker, task, instruction, model, history, notes, start_up, emit
+            worker, task, instruction, model, history, notes, start_up, emit, zone
         )
         emit("result", label=label, reason=reason, source=source)
     finally:

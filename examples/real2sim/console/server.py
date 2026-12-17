@@ -256,10 +256,11 @@ def create_server(port, catalog, session, preview, refresh):
                         )
                     return self.reply({"ok": True})
                 if self.path == "/run":
-                    from .episode import api_model
+                    from .episode import api_model, zone_for
 
                     custom = data.get("model") == "api"
-                    fields = {"model", "scene", "instruction"}
+                    data.setdefault("controller", "native")
+                    fields = {"model", "scene", "instruction", "controller"}
                     if custom:
                         fields.update(("endpoint", "name"))
                     if (
@@ -280,6 +281,7 @@ def create_server(port, catalog, session, preview, refresh):
                     goal = data["instruction"]
                     if not isinstance(goal, str) or not 1 <= len(goal.strip()) <= 500:
                         raise ValueError("请输入 1 至 500 字的任务目标")
+                    zone_for(data["controller"], goal)
                     data["instruction"] = goal.strip()
                     if (
                         data["model"] == "script"
@@ -328,12 +330,13 @@ def main():
     from wmllm.env.inspatio.worker import PiperWorker
 
     from .accounts import discover
-    from .episode import VIEWS, api_model, capture, run, scenes
+    from .episode import CONTROLLERS, VIEWS, api_model, capture, run, scenes
 
     tasks, providers = scenes(args.tasks), {}
     if not tasks:
         parser.error("没有可选场景")
     catalog = {"views": VIEWS, "scenes": {k: t.instruction for k, t in tasks.items()}}
+    catalog["controllers"] = CONTROLLERS
     catalog["api"] = {
         "endpoint": os.getenv("WM_VL_URL", "http://127.0.0.1:8000/v1"),
         "name": os.getenv("WM_VL_MODELS", "Qwen4-35B-A3B").split(",")[0].strip(),
@@ -394,6 +397,7 @@ def main():
             emit,
             checkpoint,
             args.stride,
+            selection.get("controller", "native"),
         )
 
     with create_server(

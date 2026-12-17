@@ -5,6 +5,8 @@ from hashlib import sha256
 
 from wmllm.api import ActionChunk, StepOutcome
 
+# World XY offsets in metres for the calibrated PiPER basket. Front faces the camera.
+PLACEMENTS = {"center": (0.0, 0.0), "front_left": (-0.022, -0.052), "front_right": (0.022, -0.052)}
 SKILLS = ("left", "right", "grasp", "carry", "release", "park", "loose", "stop")
 # The native controller may emit the next trajectory's first tick during a blend.
 _SEGMENT = {
@@ -49,7 +51,15 @@ class RetailSkills:
         error = None
         cmd = self.pending
         part = {"left": "approach", "right": "approach", "loose": "grasp"}.get(name, name)
-        while not done and worker.obs.step < worker.max_steps:
+        if not done and worker.placement is not None and self.controller.phase == "scan":
+            from .placement import plan
+
+            try:
+                plan(self.controller, worker.obs, worker.placement)
+            except ValueError as exc:
+                error = str(exc)
+        empty = 0
+        while not done and not error and worker.obs.step < worker.max_steps:
             if cmd is None:
                 cmd = self.controller.act(worker.obs)
             phase = cmd.metadata["phase"]
@@ -69,6 +79,14 @@ class RetailSkills:
             done = worker._tick(cmd)
             count += 1
             cmd = None
+            # The upstream guard only covers reach/lower. Catch loss during merged carry too.
+            if part == "carry" and worker.placement is not None:
+                side = self.controller.arm
+                gap = worker.obs.gripper_pos[side]
+                empty = empty + 1 if gap < 0.005 else 0
+                if empty >= 4:
+                    cmd = self.controller._abort_drop(side, gap, worker.obs.sim_time_s)
+                    break
         self.pending = cmd
         expired = not done and worker.obs.step >= worker.max_steps
         obs = worker._observe()

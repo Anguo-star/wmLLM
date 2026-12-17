@@ -235,7 +235,58 @@ def test_drop_warning_reports_measured_order_without_assuming_a_collision():
     outcome = SimpleNamespace(execution_error=None, executed_steps=515)
     before = {"grip": {"left": 64.1}}
     after = {"grip": {"left": 0.0}}
-    error, warning, diagnosis = episode.feedback(worker, "carry", outcome, before, after, trace)
+    error, warning, diagnosis = episode.feedback(
+        worker, "carry", outcome, before, after, trace
+    )
     assert not error and "疑似滑落" in warning and "碰篮" not in warning
     assert "967" in diagnosis and "973" in diagnosis and "未测到机械臂碰篮" in diagnosis
     assert not episode.feedback(worker, "release", outcome, before, after, trace)[1]
+
+
+def test_placement_zone_comes_from_target_not_pickup_side():
+    assert episode.zone_for("auto", "把左边的商品直立放到右前侧角落") == "右前"
+    assert episode.zone_for("auto", "拿右边的罐子入篮") == "篮心"
+    assert episode.zone_for("左前", "入篮") == "左前"
+    assert episode.zone_for("native", "放到右前") is None
+    for controller, goal in [("右前", "放到左前"), ("auto", "右后角"), ("x", "入篮")]:
+        with pytest.raises(ValueError):
+            episode.zone_for(controller, goal)
+
+
+def test_upright_final_pose_cannot_hide_loss_tilt_or_wrong_zone():
+    import numpy as np
+
+    from wmllm.env.inspatio.trace import PlacementReview
+
+    data = SimpleNamespace(
+        xpos=np.zeros((2, 3)),
+        xipos=np.zeros((2, 3)),
+        xmat=np.ones((2, 9)),
+        contact=SimpleNamespace(geom=[(1, 2)]),
+    )
+    b = SimpleNamespace(
+        data=data, bin_bid=0, item_bid=1, pad_gids={"left": [1]}, item_gids=[2]
+    )
+    offset = episode.ZONES["右前"]
+    data.xipos[1, :2] = offset
+    carry = SimpleNamespace(metadata={"phase": "carry", "arm": "left"})
+    release = SimpleNamespace(metadata={"phase": "release"})
+    review = PlacementReview(b, offset)
+    review.sample(b, carry)
+    assert not review.result(b)["passed"]
+    review.sample(b, release)
+    assert review.result(b)["passed"]
+    data.xipos[1, 0] += 0.016
+    assert not review.result(b)["passed"]
+    data.xipos[1, 0] -= 0.016
+    data.xmat[1, 8] = 0.8
+    review.sample(b, carry)
+    data.xmat[1, 8] = 1
+    assert not review.result(b)["passed"]
+    review = PlacementReview(b, offset)
+    data.contact.geom = []
+    review.sample(b, carry)
+    data.contact.geom = [(1, 2)]
+    review.sample(b, carry)
+    review.sample(b, release)
+    assert not review.result(b)["held_until_release"]

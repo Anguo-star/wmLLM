@@ -49,7 +49,8 @@ def _frame(obs, role):
 class PiperWorker:
     name = NAME
 
-    def __init__(self, *, on_tick=None):
+    def __init__(self, *, on_tick=None, placement=None):
+        self.placement = placement
         self.on_tick = on_tick
         self.env = self.scene_ref = self.obs = self.result = self.skills = None
 
@@ -65,6 +66,10 @@ class PiperWorker:
         path = batch_path(batch) if batch is not None else None
         root, contract, manifest = package(cfg, path, batch)
         self.close()
+        if self.placement is not None:
+            from .placement import configure
+
+            configure(contract)
         self.env = load_backend(root, contract)
         self.controller_ref = root, cfg.get("policy_sha256")
         cases = manifest["cases"]
@@ -122,11 +127,23 @@ class PiperWorker:
         self.views = views
         self.skill_mode = False
         self.command = dict.fromkeys(self.sides, self.startup)
+        if self.placement is not None:
+            from .placement import IMP_RATIO, STEP_MS
+
+            if self.judge != PLACE:
+                raise ValueError("Upright placement requires a placement task")
+            physics = self.env._get_bundle(self.cases[task.seed]["product"]).model.opt
+            physics.timestep = STEP_MS / 1000
+            physics.impratio = IMP_RATIO
         self.obs = (
             reset_case(self.env, self.cases[task.seed])
             if batch
             else self.env.reset(opts["regime"], task.seed)
         )
+        if self.placement is not None:
+            from .trace import PlacementReview
+
+            self.review = PlacementReview(self.env._bundle, self.placement)
         if self.skills is not None:
             self.skills.reset(self.env)
         return self._observe()
@@ -253,6 +270,8 @@ class PiperWorker:
     def _tick(self, cmd):
         self.obs, done = self.env.step(cmd)
         self.command = cmd.joint_targets
+        if self.placement is not None:
+            self.review.sample(self.env._bundle, cmd)
         if self.on_tick is not None:
             self.on_tick(self.env, cmd, self.obs)
         return done
@@ -279,7 +298,7 @@ class PiperWorker:
                 self.skills = RetailSkills(*self.controller_ref, self.env)
             self.skill_mode = True
             return self.skills.run(self, chunk.metadata["skill"], retry_rejected=retry_rejected)
-        if self.skill_mode:
+        if self.skill_mode or self.placement is not None:
             raise ValueError("Cannot mix joint or delta commands into a skill episode")
         actions = self._plan(chunk.batch) if chunk.batch else self._joints(chunk)
         if not actions:
@@ -336,6 +355,11 @@ class PiperWorker:
                 reason = "" if complete else "unsafe" if not grade.safety_passed else "not_held"
             elif complete and self.scene_ref[1] and not stable(*settled(env._bundle)):
                 complete, reason = False, "unstable_or_outside_basket"
+            if self.placement is not None:
+                placement = self.review.result(env._bundle)
+                grade.metrics["placement"] = placement
+                if complete and not placement["passed"]:
+                    complete, reason = False, "placement_tolerance"
             self.result = {
                 "evaluated": True,
                 "task_success": complete,

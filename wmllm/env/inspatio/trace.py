@@ -39,3 +39,45 @@ class ContactTrace:
                 spans[-1][1] = obs.step
             else:
                 spans.append([obs.step, obs.step])
+
+
+class PlacementReview:
+    """Judge after the run. No simulator poses or contacts are inputs to the planner."""
+
+    def __init__(self, bundle, offset):
+        self.goal = bundle.data.xpos[bundle.bin_bid, :2].copy() + offset
+        self.min_up = 1.0
+        self.carried = self.released = self.lost = False
+
+    def sample(self, bundle, command):
+        phase = command.metadata["phase"]
+        self.min_up = min(self.min_up, bundle.data.xmat[bundle.item_bid, 8])
+        if phase in ("carry", "lower"):
+            self.carried = True
+            pads = bundle.pad_gids[command.metadata["arm"]]
+            if not any(
+                (a in pads and g in bundle.item_gids)
+                or (g in pads and a in bundle.item_gids)
+                for a, g in bundle.data.contact.geom
+            ):
+                self.lost = True
+        if phase == "release":
+            self.released = True
+
+    def result(self, bundle):
+        import math
+
+        def tilt(up):
+            return math.degrees(math.acos(max(-1, min(1, up))))
+
+        final = tilt(bundle.data.xmat[bundle.item_bid, 8])
+        peak = max(final, tilt(self.min_up))
+        error = 1000 * math.dist(self.goal, bundle.data.xipos[bundle.item_bid, :2])
+        held = self.carried and not self.lost and self.released
+        return {
+            "held_until_release": held,
+            "max_tilt_deg": round(peak, 2),
+            "final_tilt_deg": round(final, 2),
+            "error_mm": round(error, 2),
+            "passed": held and peak <= 10 and final <= 5 and error <= 15,
+        }
