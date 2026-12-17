@@ -6,3 +6,4 @@ node_modules/
 wm_plan/
 *.part
 *.part.json
+/.wm_runtime/

@@ -255,6 +255,9 @@ def test_training_preset_and_explicit_overrides(tmp_path):
         run_name = re.sub(r'^v[0-9]+_', '', recipe_path.stem)
         assert configured['output_dir'] == f'${{RUNTIME_DIR}}/outputs/{run_name}'
         assert 'datasets' in configured and 'train' in configured['datasets']
+    moe = yaml.safe_load(next(fast_action.glob('v8_qwen4_*_megatron_*.yaml')).read_text())
+    assert not moe['packing'] and moe['micro_batch_size'] == 1
+    assert moe['calculate_per_token_loss'] is False  # No token multiplier on the MoE auxiliary loss.
     production = argv(f'--TRAIN_CONFIG={production_recipe}', expected_order='tp_cp_ep_pp_dp')
     fsdp_recipe = production_recipe.with_name('qwen4_35b_a3b_fsdp2_bf16_fineart_honey_vqa_num_loss.yaml')
     fsdp_options = yaml.safe_load(fsdp_recipe.read_text())['fsdp']
@@ -293,10 +296,11 @@ def test_training_preset_and_explicit_overrides(tmp_path):
     assert customized[weights_index + 1:weights_index + 3] == ['0.9', '0.1']
     assert customized.count('--interleave_prob') == 1
     old_layout = argv(f'--TRAIN_CONFIG={production_recipe}', '--MODEL_PARALLEL_ORDER=tp_cp_ep_dp_pp',
-                      '--external_plugins=custom.py', MODEL_PARALLEL_ORDER='tp_cp_ep_pp_dp',
+                      '--external_plugins=custom.py', '${CODE_DIR}/extra.py', MODEL_PARALLEL_ORDER='tp_cp_ep_pp_dp',
                       expected_order='tp_cp_ep_dp_pp')
     assert old_layout.count('--external_plugins') == 1
     assert parallel_plugin in old_layout and 'custom.py' in old_layout
+    assert str(STARTUP.parents[2] / 'extra.py') in old_layout
     numeric_loss = argv('--NUM_LOSS_WEIGHT=0.3')
     assert numeric_loss[numeric_loss.index('--loss_type') + 1] == 'fineart_num_loss'
     assert str(STARTUP.parents[2] / 'wmllm/loss/num_loss_sft.py') in numeric_loss

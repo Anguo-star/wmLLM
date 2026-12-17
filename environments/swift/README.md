@@ -6,6 +6,8 @@
 FAST 样例审核后再少量试制慢数据，不同时批量合成两套标签，也不以收齐 nanoAstra 原始数据为前置。
 通用 Predictor 的多源混合比例保留为另一条规划，首轮不直接混入本实验。
 
+新机器请先按[统一安装入口](../README.md)准备环境。以下路径与版本说明用于已有的共享离线环境。
+
 ## 持久化位置与版本
 
 默认挂载根目录为 `/opt/huawei/explorer-env/dataset`：
@@ -92,8 +94,7 @@ Python 和已安装包，在节点临时目录恢复可运行的环境。此步�
 cd /opt/huawei/explorer-env/dataset/ag_data/code/wmLLM
 source scripts/env/wm_env.sh
 python scripts/env/check_swift_env.py --gpu
-cd "$SWIFT_DIR"
-swift sft --help
+python -m swift.cli.main sft --help
 ```
 
 激活本身是本地操作，不需要联网；可以直接使用 `python` / `swift`。
@@ -101,11 +102,7 @@ swift sft --help
 想经 uv 执行任意脚本时，用 `uv run --no-project --python "$WM_VENV/bin/python" python script.py`，
 不要在这个 pip-style 环境上误用 `uv sync` 创建另一套项目环境。
 
-`ms-swift` 不从 PyPI 安装发行版。`uv pip install --no-deps --no-build-isolation -e "$SWIFT_DIR"`
-仅将本地工作树登记到环境，生成 `swift` 命令和包元数据；修改源码即时生效。
-单纯 `cd ms-swift` 不能安装其依赖或登记元数据，所以保留 editable 注册。
-启动器显式运行 `python -m swift.cli.main`，并将本地仓库置于 `PYTHONPATH` 首位；
-检查脚本验证实际导入路径。
+统一安装入口使用指定提交构建的非 editable 包，不要求父目录有 Swift 仓库。只有需要调试外部工作树时才显式设置 `SWIFT_DIR`。
 
 ## 训练入口
 

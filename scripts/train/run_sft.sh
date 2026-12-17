@@ -88,7 +88,7 @@ prepare_runtime() {
     local mode=$1 trainer=$2 scripts_dir=${entry_file%/*}
     shift 2
     local wm_load_train_recipe=0
-    if [[ $mode == train && $trainer == sft && -z ${WM_RUN_SHELL_SCRIPT:-} ]]; then
+    if [[ $trainer == sft && -z ${WM_RUN_SHELL_SCRIPT:-} ]]; then
         wm_load_train_recipe=1
     fi
     export CODE_DIR="${CODE_DIR:-${WM_ROOT:-$(cd -- "$scripts_dir/../.." && pwd -P)}}"

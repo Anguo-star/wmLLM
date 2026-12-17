@@ -46,10 +46,12 @@ def _configure_stream_prefetch():
             depth = trainer.args.dataloader_prefetch_factor or 2
             if auto_depth:
                 depth = max(depth, trainer.args.gradient_accumulation_steps)
-            local = node_size()
+            group_by_length = getattr(trainer.args, "group_by_length", False)
+            local = node_size(group_by_length)
             # Sequence-parallel dispatchers share inputs across ranks and keep their own routing.
             if local and type(loader) is DataLoaderDispatcher and hasattr(reader.dataset, "_wm_stream"):
-                loader = NodeDispatcher(loader, local, depth)
+                steps = trainer.args.gradient_accumulation_steps if group_by_length else None
+                loader = NodeDispatcher(loader, local, depth, group_steps=steps)
             loader = checkpoint_stream(trainer, loader)
             if loader.rank != 0:
                 # These ranks only receive batches. Starting workers would read and discard the same images.
@@ -73,19 +75,23 @@ class _CoveragePreprocessor(EncodePreprocessor):
             spec = _REGISTERED_SPECS.get(dataset[0].get("dataset"))
             if _fixed_validation(spec):
                 # Accelerate shards map-style indices before Swift opens images and encodes.
-                return LazyLLMDataset(dataset, self.template.encode, strict=True, random_state=spec.seed)
+                return LazyLLMDataset(dataset, self.preprocess, strict=True, random_state=spec.seed)
         encoded = super().__call__(dataset, **kwargs)
-        if node_size() and kwargs.get("strict") and not hasattr(dataset, "__len__"):
+        if node_size(group_by_length=True) and kwargs.get("strict") and not hasattr(dataset, "__len__"):
             workers = max((s.options.get("read_workers") or s.read_workers or 4
                            for s in _REGISTERED_SPECS.values() if s.split == "train"), default=4)
             encoded._wm_stream = dataset, self.preprocess, workers
         return encoded
 
-    def preprocess(self, row):
+    def preprocess(self, row, *, return_length=True):
         from swift.template import MaxLengthError
 
+        # Arrow fills absent fields with null. Qwen4 checks key presence, including on user turns.
+        for message in row.get("messages", ()):
+            if message.get("loss") is None:
+                message.pop("loss", None)
         try:
-            return super().preprocess(row)
+            return self.template.encode(row, return_length=return_length)
         except MaxLengthError:
             source = _REGISTERED_SPECS.get(row.get("dataset"))
             if source is None or source.reader != "honey_vqa":

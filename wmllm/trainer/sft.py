@@ -841,7 +841,7 @@ def build_launch(env, swift_args, recipe_data=None, output=None):
         elif isinstance(custom_plugins, str):
             custom_plugins = [custom_plugins]
         args.extend(["--external_plugins", *plugins])
-        args.extend(custom_plugins or [])
+        args.extend(expand(plugin, env) for plugin in custom_plugins or [])
 
     for name, (swift_flag, megatron_flag) in OVERRIDES.items():
         if value := env.get(name):

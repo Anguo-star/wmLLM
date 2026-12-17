@@ -36,26 +36,30 @@ class ResidentInference:
         self.api_key = keys.api_key[0] if keys.api_key else (self.token if self.backend == "sglang" else "EMPTY")
         self.url = None
 
-    def request(self, path, body=None):
+    def request(self, path, body=None, *, timeout=600):
         key = self.api_key if path == "/v1/models" else self.token
         request = Request(
             self.url.removesuffix("/v1") + path,
             data=None if body is None else json.dumps(body).encode(),
             headers={"Content-Type": "application/json", "Authorization": f"Bearer {key}"},
         )
-        with build_opener(ProxyHandler({})).open(request, timeout=600) as response:
-            return json.loads(response.read() or b"null")
+        try:
+            with build_opener(ProxyHandler({})).open(request, timeout=timeout) as response:
+                return json.loads(response.read() or b"null")
+        except TimeoutError as exc:
+            raise TimeoutError(f"{self.backend} {path} timed out after {timeout}s") from exc
 
     def reload(self, checkpoint):
+        timeout = int(os.environ.get("WM_SGLANG_START_TIMEOUT", 600))
         if self.backend == "sglang":
-            self.request("/resume_memory_occupation", {})
+            self.request("/resume_memory_occupation", {}, timeout=timeout)
             reply = self.request("/update_weights_from_disk", {
                 "model_path": checkpoint, "weight_version": checkpoint, "flush_cache": True,
-            })
+            }, timeout=timeout)
             if not reply["success"]:
                 raise RuntimeError(f"SGLang could not load {checkpoint}: {reply['message']}")
         else:
-            self.request("/wm-eval/reload", {"checkpoint": checkpoint})
+            self.request("/wm-eval/reload", {"checkpoint": checkpoint}, timeout=timeout)
         return self.request("/v1/models")["data"][0]["id"]
 
     @contextmanager

@@ -201,7 +201,10 @@ def _serve(module, argv):
         parser = argparse.ArgumentParser()
         ServerArgs.add_cli_args(parser)
     else:
-        from vllm.entrypoints.openai.cli_args import make_arg_parser
+        try:
+            from vllm.entrypoints.common.cli_args import make_arg_parser
+        except ModuleNotFoundError:  # vLLM 0.19
+            from vllm.entrypoints.openai.cli_args import make_arg_parser
         from vllm.utils.argparse_utils import FlexibleArgumentParser
         parser = make_arg_parser(FlexibleArgumentParser())
     if token := os.environ.get("WM_EVAL_CONTROL_TOKEN"):

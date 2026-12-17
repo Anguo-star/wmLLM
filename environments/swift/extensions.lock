@@ -1,0 +1,4 @@
+# Public sources for packages supplied as prebuilt wheels on the offline cluster.
+flash-attn @ https://github.com/Dao-AILab/flash-attention/releases/download/v2.8.3/flash_attn-2.8.3+cu12torch2.8cxx11abiTRUE-cp312-cp312-linux_x86_64.whl#sha256=f25da18657a87fc83dc1bfb8b7751b82246e9db355510226b674fd437c34b5fb
+mcore-bridge @ https://github.com/modelscope/mcore-bridge/archive/a5597f095ec0e4bb6ebb6ac2cbf61241fdfaee96.tar.gz#sha256=b9c4db17722696b1e4f7e7d46e83d0de18776832f2d8e7407d0dcb3de235e903
+transformer-engine-torch==2.16.0

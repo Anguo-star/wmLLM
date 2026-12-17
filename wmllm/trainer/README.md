@@ -81,6 +81,19 @@ python3 tools/data/curate_rollout_trajectories.py \
 ```
 产出 `sft_chat.jsonl`（可直接作为 `name: chat_files` 配进 SFT YAML 混训）、`episodes.jsonl` 与分类统计 `summary.json`。
 
+### V8 · Qwen4-35B-A3B
+
+将下表中的配方路径传给 `TRAIN_CONFIG`。两套配方共用 V8 数据、BF16、全局 batch 192 和生成式评测。冻结稀疏注意力索引器与 CPU 上的 PLE 查找表，更新其余主干参数。
+
+| 配方 | 六节点，每节点八卡 | 关键设置 |
+| --- | --- | --- |
+| [FSDP2](../../configs/training/sft/fast_action/v8_qwen4_35b_a3b_fsdp2_bf16_action_events_honey_vqa_num_loss.yaml) | DP48，每次更新累积 4 个微批 | 逐微批分片梯度。Torch 2.8 的分组矩阵反向在空专家上可能卡住或产生错误梯度，插件为每个专家补一个零输入并裁掉补位输出。 |
+| [Megatron](../../configs/training/sft/fast_action/v8_qwen4_35b_a3b_megatron_bf16_action_events_honey_vqa_num_loss.yaml) | TP2、PP1、EP8、ETP1、DP24，累积 8 个微批 | 专家通信在节点内完成。每个微批固定 1 条样本，按微批平均可避免路由辅助损失额外乘以 token 数。 |
+
+单机 8 × H800 80 GiB 验证了 6 次更新、验证 loss、保存、SGLang 评测和训练状态恢复。每步 32 条，逐条核对 192 条输入。第 3～6 步 FSDP2 平均 14.35 秒，Megatron 平均 23.86 秒。本地因显存限制，FSDP2 在更新间临时移出约 10 GiB 的 Adam 状态，Megatron 卸载 70% 优化器到 CPU。六节点配方不含这两项测试调整，跨节点吞吐待实测。
+
+含优化器和 HF 导出的单份断点约 567 GiB（FSDP2）或 577 GiB（Megatron）。默认保留三份，另为写入中的新断点预留空间。
+
 ### SFT 断点续训
 
 `resume` 适用于 Swift DDP、FSDP2 和 Megatron，可用云侧环境变量 `RESUME` 或命令行 `--resume` 覆盖。默认 `false` 从头训练，同一个 `SAVE_DIR` 下自动新建版本。`True` 和 `auto` 均按版本号、步数从新到旧寻找同一后端和基座的完整训练断点，首次运行从第 0 步开始。也可直接指定 `checkpoint-N` 目录。恢复使用框架原生的模型、优化器和训练进度。实际使用的路径记在新作业的 `wm_launch.json` 中。
@@ -106,7 +119,9 @@ Swift 流式训练将已消费批次的混采状态保存在 `trainer_state.json
 训练内评测默认按实际卡数计算 DP。每个模型副本在一个节点内运行。普通数据并行下，节点内副本数为每节点卡数除以 TP × PP（vLLM 启用 prefill context parallel 时再乘以其并行度），各节点副本共同处理一份题集。6 个八卡节点在 TP1、PP1 下共 48 个副本，TP2、PP1 下共 24 个。任一配方都可以显式覆盖后端原生 DP 参数。
 `evaluation.concurrency` 省略或设为 `auto` 时，总请求并发为全局 DP 的两倍，至少 8 个；填整数即可固定。CV-Bench 分别报告 2D、3D 准确率。
 
-vLLM 使用共享的 `$WM_RUNTIME/envs/vllm-py312`。两份 9B 配方显式选择 Triton GDN，适配节点的 CUDA 12.3 工具链。
+Qwen4 MoE 根据模型目录里的 `config.json` 自动选择[独立离线包](../../environments/README.md#qwen4-moe-离线评测)。V8 默认推理 TP4，六个八卡节点共 12 个副本。训练并行度单独设置。单机八卡 SGLang 同图测试中，两个副本、并发 8、每请求 263 个输入 token 和 24 个输出 token，预热后 TP4 与 PP4 分别为 76.62 和 42.02 个输出 token/秒。
+
+9B 配方的 vLLM 使用共享的 `$WM_RUNTIME/envs/vllm-py312`。两份 9B 配方显式选择 Triton GDN，适配节点的 CUDA 12.3 工具链。
 需要重建该推理环境时运行 `bash scripts/env/setup_vqa_eval_env.sh vllm`。正常启动直接使用已准备好的解释器。
 
 评分端默认使用 `$WM_RUNTIME/envs/vqa-eval-py312/bin/python`，可用 `WM_BENCHMARK_PYTHON` 覆盖。

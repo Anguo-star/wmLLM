@@ -531,6 +531,20 @@ def test_fixed_validation_is_separate_from_indexed_test_split(tmp_path, records)
     assert json.loads(rows[0]["messages"][-1]["content"])["progress"] == "Grasp the can"
 
 
+def test_swift_omits_null_loss_and_keeps_explicit_masks():
+    pytest.importorskip("swift")
+    from wmllm.trainer.backends.swift.dataset_bridge import _CoveragePreprocessor
+
+    encoder = _CoveragePreprocessor(SimpleNamespace(encode=lambda row, **_: row["messages"]))
+    messages = [{"role": role, "loss": loss} for role, loss in [
+        ("system", None), ("user", None), ("assistant", False), ("assistant", True), ("assistant", None)
+    ]]
+    assert encoder.preprocess({"messages": messages}) == [
+        {"role": "system"}, {"role": "user"}, {"role": "assistant", "loss": False},
+        {"role": "assistant", "loss": True}, {"role": "assistant"},
+    ]
+
+
 def test_strict_encoding_only_skips_overlength_honey(monkeypatch):
     pytest.importorskip("swift")
     from swift.pipelines.train import sft
@@ -607,6 +621,7 @@ def test_fixed_validation_shards_before_encoding(tmp_path, monkeypatch):
 
     def encode(row, **kwargs):
         assert row["images"][0]["bytes"] is None
+        assert "loss" not in row["messages"][0]
         index = int(row["messages"][0]["content"])
         encoded.append(index)
         return index
@@ -810,6 +825,35 @@ def _check_node_dispatch(rank, rendezvous):
         cursor.restore(SimpleNamespace(state=saved, args=SimpleNamespace(gradient_accumulation_steps=1)), raw)
         assert loader.skip_batches == 0
         assert list(loader) == remaining == [expected[i + start:i + start + 2] for i in (8, 16)]
+
+        # Filter first, then sort within a fixed 16-sample update, including a partial final update.
+        def tokens(i):
+            return i * 17 % 37 + 1
+
+        def encoded(row):
+            sample = encode(row)
+            if sample is not None:
+                sample["input_ids"] = [1] * tokens(row["i"])
+            return sample
+
+        for width in (1, 2, 4):
+            raw = Dataset.from_dict({"i": list(range(33))}).to_iterable_dataset()
+            dataset._wm_stream = raw, encoded, 2
+            reader.batch_size = width
+            loader = NodeDispatcher(DataLoaderDispatcher(reader), 2, 3, group_steps=4 // width)
+            cursor.loader = loader
+            batches = iter(loader)
+            first = sorted(expected[:16], key=tokens, reverse=True)
+            for i in range(rank * width, 16, width * 4):
+                assert next(batches) == first[i:i + width]
+            saved = SimpleNamespace(global_step=1, stateful_callbacks={"StreamCursor": cursor.state()})
+            tail = sorted(expected[16:len(expected) // (4 * width) * (4 * width)], key=tokens, reverse=True)
+            remaining = [tail[i:i + width] for i in range(rank * width, len(tail), width * 4)]
+            assert list(batches) == remaining
+            loader.skip_batches = 4 // width
+            cursor.restore(SimpleNamespace(state=saved, args=SimpleNamespace(gradient_accumulation_steps=4 // width)), raw)
+            assert loader.skip_batches == 0
+            assert list(loader) == remaining
 
         from wmllm.trainer.backends.swift.step_timing import _rank_metrics
 

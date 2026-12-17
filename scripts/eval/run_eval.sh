@@ -9,6 +9,9 @@ set -euo pipefail
 entry_file=$(realpath -- "${BASH_SOURCE[0]}")
 WM_ROOT="${WM_ROOT:-$(cd -- "$(dirname -- "$entry_file")/../.." && pwd -P)}"
 export WM_ROOT
+if [[ -d "$WM_ROOT/.wm_runtime/envs" && -z ${WM_RUNTIME:-} ]]; then
+    export WM_RUNTIME="$WM_ROOT/.wm_runtime"
+fi
 
 SERVER_PID=""
 
@@ -258,16 +261,30 @@ main() {
 
     [[ -d "$model_dir" ]] || fail "MODEL_DIR does not exist: $model_dir"
     export WM_RUNTIME_PROFILE="${WM_RUNTIME_PROFILE:-areal}"
-    if [[ $backend == vllm ]]; then
-        local shared_runtime=${RUNTIME_DIR:-${WM_RUNTIME:-${WM_AG_DATA:-$WM_ROOT/../..}/wm_runtime}}
-        local server_python=${WM_EVAL_SERVER_PYTHON:-$shared_runtime/envs/vllm-py312/bin/python}
-        [[ -x "$server_python" ]] || fail "Missing vLLM interpreter: $server_python"
+    local shared_runtime=${RUNTIME_DIR:-${WM_RUNTIME:-${WM_AG_DATA:-$WM_ROOT/../..}/wm_runtime}}
+    local server_python=${WM_EVAL_SERVER_PYTHON:-} bundle=""
+    # Online installations include LiteLLM in the CPU scorer. Legacy bundles use AReaL.
+    if [[ -n "$router_config" && -n "$vqa_python" ]] && grep -qs '^uv-' "${vqa_python%/bin/python}/.wm-ready"; then
+        export WM_VENV="${vqa_python%/bin/python}"
+    elif [[ -z "$router_config" && -z "$server_python" ]]; then
+        if [[ -f "$model_dir/config.json" ]] && grep -Eq '"model_type"[[:space:]]*:[[:space:]]*"qwen4_moe"' "$model_dir/config.json"; then
+            bundle="$backend-qwen4-py312"
+            export WM_VENV="$shared_runtime/envs/$bundle"
+        elif [[ $backend == vllm ]]; then
+            server_python="$shared_runtime/envs/vllm-py312/bin/python"
+        fi
+    fi
+    if [[ -z "$router_config" && -n "$server_python" ]]; then
+        [[ -x "$server_python" ]] || fail "Missing $backend interpreter: $server_python"
         export WM_VENV="$(cd -- "$(dirname -- "$server_python")/.." && pwd -P)"
-    elif [[ $backend == sglang && -n ${WM_EVAL_SERVER_PYTHON:-} ]]; then
-        export WM_VENV="$(cd -- "$(dirname -- "$WM_EVAL_SERVER_PYTHON")/.." && pwd -P)"
     fi
     source "$WM_ROOT/scripts/env/wm_env.sh"
-    wm_stage_areal_local
+    if [[ -n "$bundle" ]]; then
+        wm_stage_local "$bundle"
+        [[ -x "$WM_VENV/bin/python" ]] || fail "Missing $bundle. Check $WM_RUNTIME/overlays and local disk space."
+    else
+        wm_stage_areal_local
+    fi
     wm_set_cuda_library_path
     export PYTHONUNBUFFERED=1
     export HF_HUB_OFFLINE="${HF_HUB_OFFLINE:-1}"

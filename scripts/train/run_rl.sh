@@ -7,6 +7,9 @@ set -euo pipefail
 entry_file=$(realpath -- "${BASH_SOURCE[0]}")
 WM_ROOT="${WM_ROOT:-$(cd -- "$(dirname -- "$entry_file")/../.." && pwd -P)}"
 export WM_ROOT
+if [[ -d "$WM_ROOT/.wm_runtime/envs" && -z ${WM_RUNTIME:-} ]]; then
+    export WM_RUNTIME="$WM_ROOT/.wm_runtime"
+fi
 
 RAY_STARTED=0
 RAY_BIN=""
@@ -204,7 +207,11 @@ main() {
     if [[ $mode == check ]]; then
         export WM_RUNTIME_PROFILE="${WM_RUNTIME_PROFILE:-areal}"
     else
-        resolved_rl=$(PYTHONPATH="$WM_ROOT${PYTHONPATH:+:$PYTHONPATH}" python3 -m wmllm.trainer.rl --recipe-runtime "${rl_args[@]}") || exit $?
+        local python=python3 path
+        for path in "${RUNTIME_DIR:-${WM_RUNTIME:-$WM_ROOT/../../wm_runtime}}"/envs/{areal,swift}*/bin/python; do
+            if [[ -x "$path" ]] && grep -qs '^uv-' "${path%/bin/python}/.wm-ready"; then python=$path; break; fi
+        done
+        resolved_rl=$(PYTHONPATH="$WM_ROOT${PYTHONPATH:+:$PYTHONPATH}" "$python" -m wmllm.trainer.rl --recipe-runtime "${rl_args[@]}") || exit $?
         mapfile -t rl_settings <<< "$resolved_rl"
         export WM_RUNTIME_PROFILE="${WM_RUNTIME_PROFILE:-${rl_settings[0]:-areal}}"
         if [[ -n ${rl_settings[1]:-} ]]; then

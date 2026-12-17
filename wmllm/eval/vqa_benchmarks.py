@@ -120,7 +120,7 @@ def main(argv=None, *, prog=None):
     result = simple_evaluate(
         model="openai",
         model_args=(f"model_version={args.model},base_url={args.base_url},"
-                    f"num_concurrent={args.concurrency},httpx_trust_env=false,"
+                    f"num_concurrent={args.concurrency},httpx_trust_env=false,timeout=300,"
                     "enable_thinking_kwarg=false,strict_generation=true,preserve_blank_content=true"),
         tasks=tasks,
         gen_kwargs="temperature=0", log_samples=True, bootstrap_iters=0,

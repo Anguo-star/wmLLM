@@ -1,0 +1,146 @@
+# V8 按动作阶段取样，沿用 V7 的混合比例和固定验证集。
+# Qwen4-35B-A3B 主干全参 SFT，Megatron。
+ENV:
+  TRAIN_BACKEND: megatron
+  TRAIN_PRECISION: bf16
+  WM_SGLANG_START_TIMEOUT: 1800  # 两种推理后端首次启动和后续换权的超时（秒）。
+  NGRAM_EMBEDDING_CPU_OFFLOAD: 1  # 冻结 PLE 的 n-gram 查找表，驻留 CPU。
+  MODEL_PARALLEL_ORDER: tp_cp_ep_pp_dp  # 每节点 8 卡，专家通信留在节点内。
+  TORCHDYNAMO_DISABLE: 1  # 避免 GDN 与 Transformer Engine 的追踪冲突。
+  prepared_data_dir: ${DATA_DIR}/processed/llm_wm/sft_arrow
+  rebuild_dataset: false  # Reuse matching completed datasets; build missing ones.
+  HF_DATASETS_CACHE: ${prepared_data_dir}/hf_cache
+  LOG_BACKEND: [swanlab]
+  SWANLAB_MODE: online
+
+loss:
+  - type: num_loss
+    weight: 0.3
+
+model: ${MODELS_DIR}/Qwen/Qwen4-35B-A3B
+output_dir: ${RUNTIME_DIR}/outputs/qwen4_35b_a3b_megatron_bf16_action_events_honey_vqa_num_loss
+resume: false  # false 从头训，auto 自动续训，也可填 checkpoint 路径。
+
+dataset_shuffle: false  # 动作数据已离线分层排序，保留文件顺序
+streaming: true  # 训练时按需读取数据
+strict: true  # 动作编码错误直接报告；Honey 超长对话按原策略跳过
+datasets:
+  read_workers: 32  # 各流式数据源并发预取，1 为串行
+  train:
+    - name: fineart
+      type: chat_files
+      split: train
+      path: ${DATA_DIR}/processed/llm_wm/fineart_events/train
+      weight: 0.6
+    - name: hy_umi
+      type: chat_files
+      split: train
+      path: ${DATA_DIR}/processed/llm_wm/hy_umi_events/train
+      weight: 0.2
+    - name: honey_vqa
+      split: train
+      path: ${DATA_DIR}/HoneyDataV2/Honey-Data-V2
+      weight: 0.2
+      options:
+        global_shuffle: true
+  validation:
+    - name: fineart
+      type: chat_files
+      split: validation
+      path: ${DATA_DIR}/processed/llm_wm/fineart_arm_frame/test/validation.jsonl
+      samples: 1920
+
+stopping_strategy: first_exhausted
+
+# Model and sequence
+tuner_type: full
+freeze_vit: false
+freeze_aligner: false
+enable_thinking: false
+add_non_thinking_prefix: true
+max_length: 8192
+packing: false  # One original sample per microbatch.
+attention_backend: unfused  # H800 上支持 QSA 的自定义 attention mask。
+padding_free: false
+mtp_num_layers: 0  # 与 Transformers SFT 对齐，仅训练主预测头。
+bf16: true
+
+# Parallelism and activation recomputation
+tensor_model_parallel_size: 2
+expert_model_parallel_size: 8
+expert_tensor_parallel_size: 1
+moe_grouped_gemm: true
+moe_aux_loss_coeff: 0.001
+pipeline_model_parallel_size: 1
+sequence_parallel: true
+linear_decoupled_in_proj: true
+recompute_granularity: full
+recompute_method: uniform
+recompute_num_layers: 1
+
+# Optimizer and batch
+num_train_epochs: 1
+train_iters: 3000
+calculate_per_token_loss: false  # 固定每微批的样本数，让主损失与 MoE 路由损失都按微批平均。
+micro_batch_size: 1
+global_batch_size: 192
+optimizer: adam
+use_precision_aware_optimizer: true
+optimizer_cpu_offload: false
+lr: 1e-5
+lr_decay_style: cosine
+lr_warmup_iters: 100
+weight_decay: 0.1
+
+# Logging, validation, and checkpointing
+logging_interval: 1
+eval_interval: 100
+eval_iters: 10  # Global batches per evaluation.
+save_interval: 500
+save_total_limit: 3
+save_safetensors: true
+swanlab_project: wmLLM
+swanlab_exp_name: qwen4_35b_a3b_megatron_bf16_action_events_honey_vqa_num_loss
+dataloader_num_workers: 1
+dataset_num_proc: 4
+seed: 42
+
+# 生成式 VQA 评测
+evaluation:
+  enabled: true
+  before_train: true
+  reuse_service: true  # 评测后释放显存，下轮复用进程并加载当前 checkpoint。
+  interval: ${save_interval}  # 与保存同步。
+  tasks: [mmmu, erqa, cv_bench]  # CV-Bench 分别报告 2D 和 3D
+  data_dir: ${DATA_DIR}/vqa_benchmarks
+  backend: sglang  # 可用 EVAL_BACKEND=vllm 切换。
+  # ERQA 原图的视觉 token 可超过训练长度 8192，评测使用 16384。
+  backend_args:
+    sglang:
+      dtype: bfloat16
+      trust_remote_code: true
+      context_length: 16384
+      tp_size: 4
+      reasoning_parser: qwen4
+      default_chat_template_kwargs: {reasoning_effort: 'off'}
+      mem_fraction_static: 0.75
+      max_running_requests: 8
+      ple_offload_embedding: false  # 推理时将 PLE 随模型一起分片到 GPU，支持休眠换权。
+      disable_decode_cuda_graph: true
+      disable_prefill_cuda_graph: true
+    vllm:
+      gpu_memory_utilization: 0.75  # 为同卡训练状态和换权预留显存。
+      dtype: bfloat16
+      trust_remote_code: true
+      max_model_len: 16384
+      tensor_parallel_size: 4
+      max_num_seqs: 8
+      max_num_batched_tokens: 4096
+      engram_config: {cpu_offload: false}
+      limit_mm_per_prompt: {image: 8, video: 0}
+      reasoning_parser: qwen4
+      default_chat_template_kwargs: {reasoning_effort: 'off'}
+      enable_prefix_caching: false
+      disable_flashinfer_autotune: true
+      enforce_eager: true
+  concurrency: auto  # 按推理 DP 副本总数计算；可填整数覆盖

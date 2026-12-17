@@ -6,6 +6,17 @@
 
 用浏览器打开 `docs/index.html`。各页共用导航，仿真回放、CoT 标注、训练示例和实验表都能离线查看。
 
+## 首次配置训练环境
+
+在 Linux x86_64 上安装 [uv](https://docs.astral.sh/uv/) 后，在仓库根目录指定训练配置。
+
+```bash
+export TRAIN_CONFIG=configs/training/sft/fast_action/v8_qwen4_35b_a3b_fsdp2_bf16_action_events_honey_vqa_num_loss.yaml
+uv run scripts/env/setup.py
+```
+
+同一份 YAML 同时选择训练、评分和推理环境。首次使用新配置时再运行一次，只安装缺少或已更新的环境。已装好的配置直接切换 YAML，无需手动激活。加 `--plan` 查看安装清单，加 `--check` 核对已安装版本。驱动、编译工具和多机部署见[运行环境](environments/README.md)。
+
 <details>
 <summary>开发与文档维护</summary>
 
@@ -28,10 +39,8 @@ python3 scripts/reports/update_handbook.py --check
 bash scripts/data/build_fineart_fast_batch.sh --group 0
 
 # 2. SFT 训练（torchrun / ms-swift & Megatron-SWIFT，云启动见 environments/swift/CLOUD_STARTUP.md）
-bash scripts/env/setup_swift_env.sh
 bash scripts/train/run_sft.sh --startup-check
-bash scripts/train/run_sft.sh \
-  --TRAIN_CONFIG=configs/training/sft/defaults/swift_sft.yaml --LEARNING_RATE=0.00002
+bash scripts/train/run_sft.sh
 
 # 3. RL 训练（同一入口支持 ms-swift 轻量单轮 GRPO 与 AReaL-v2 异步 RL；涵盖真机离线、自由 CoT 直接 RL、无头因果内化与 RoboTwin 闭环）
 bash scripts/train/run_rl.sh --dry-run \
@@ -57,7 +66,7 @@ bash scripts/run/serve_agent.sh --BACKEND=vlm --BASE_URL=http://127.0.0.1:30000/
 
 ### 统一数据源与 FineART FAST Dataset
 
-训练配方统一通过小写 `datasets` 配置项按 `name`（如 `fineart_fast`、`honey_vqa`、`chat_files`）与 `path` 声明数据源（详见 [CLOUD_STARTUP.md](environments/swift/CLOUD_STARTUP.md#混合训练数据)）；Python 侧也可直接复用单源渲染器：
+在 [训练配方](environments/swift/CLOUD_STARTUP.md#混合训练数据) 的 `datasets` 中用 `name` 标识数据集、`type` 指定读取器、`path` 指定路径。省略 `type` 时使用 `name` 查找读取器。Python 侧也可直接复用单源渲染器。
 
 ```python
 from wmllm.dataset import FineARTFastDataset

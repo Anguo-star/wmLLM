@@ -1,6 +1,7 @@
-"""Keep Swift's global sample order and send unencoded rows directly to each rank."""
+"""Distribute Swift streams without changing the samples in each optimizer step."""
 
 import os
+import pickle
 import traceback
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
@@ -18,14 +19,16 @@ from swift.utils import to_device
 from wmllm.dataset.materialize import prefetch, submit_images
 
 
-def node_size():
-    """Select ordinary multi-node Swift data parallelism. Leave single-node and Megatron alone."""
+def node_size(group_by_length=False):
+    """Single-node data parallelism only needs this dispatcher for length grouping."""
     enabled = os.environ.get("WM_NODE_DISPATCH", "1").lower() not in {"0", "false"}
     if not enabled or os.environ.get("TRAIN_BACKEND", "swift") != "swift":
         return None
     world = dist.get_world_size() if dist.is_initialized() else int(os.environ.get("WORLD_SIZE", 1))
     local = int(os.environ.get("LOCAL_WORLD_SIZE", world))
-    return local if 0 < local < world and world % local == 0 else None
+    if world == 1 or (local == world and not group_by_length):
+        return None
+    return local if 0 < local <= world and world % local == 0 else None
 
 
 @lru_cache(maxsize=1)
@@ -34,17 +37,19 @@ def _data_group(world):
     return dist.new_group(backend="gloo", timeout=timedelta(days=1))
 
 
-def _scatter_rows(source, pending, width, group, times):
+def _scatter_rows(source, pending, width, rounds, group, times):
     chunks = None
     if dist.get_rank(group) == 0:
         start = perf_counter()
         size = dist.get_world_size(group)
         try:
-            pending.extend(islice(source, width * size - len(pending)))
-            if len(pending) < width * size:
+            pending.extend(islice(source, width * size * rounds - len(pending)))
+            complete = len(pending) // (width * size)
+            if not complete:
                 chunks = [None] * size  # Drop only an incomplete global microbatch, as Swift does.
             else:
-                chunks = [pending[i:i + width] for i in range(0, len(pending), width)]
+                count = complete * width
+                chunks = [pending[i:i + count] for i in range(0, size * count, count)]
         except Exception as exc:
             chunks = [f"{type(exc).__name__}: {exc}"] * size
         times["sample_wait_s"] += perf_counter() - start
@@ -58,19 +63,61 @@ def _scatter_rows(source, pending, width, group, times):
     return received[0]
 
 
+def _length_batches(samples, width, group):
+    """Sort one update globally. Share only lengths and byte counts, then send each row to its owner."""
+    rank, world = dist.get_rank(group), dist.get_world_size(group)
+    metadata = [None] * world
+    dist.all_gather_object(metadata, [(length, len(data)) for length, data in samples], group=group)
+    order = [(length, src, i, size) for src, rows in enumerate(metadata)
+             for i, (length, size) in enumerate(rows)]
+    order.sort(key=lambda row: row[0], reverse=True)
+
+    incoming, transfers = [], []
+    for slot, (_, src, i, size) in enumerate(order):
+        dst = slot // width % world  # Adjacent lengths share a microbatch and a synchronization round.
+        if src == dst == rank:
+            incoming.append(samples[i][1])
+        elif src == rank:
+            data = torch.frombuffer(samples[i][1], dtype=torch.uint8)
+            transfers.append(dist.isend(data, dst, group=group, tag=slot))
+        elif dst == rank:
+            incoming.append(bytearray(size))
+            data = torch.frombuffer(incoming[-1], dtype=torch.uint8)
+            transfers.append(dist.irecv(data, src, group=group, tag=slot))
+    for transfer in transfers:
+        transfer.wait()
+    for start in range(0, len(incoming), width):
+        yield [pickle.loads(data) for data in incoming[start:start + width]]
+
+
+def _check_ranks(group, error, rejected=()):
+    retry = torch.tensor(int(bool(rejected or error)), device="cpu")
+    dist.all_reduce(retry, group=group)
+    if not retry.item():
+        return set()
+    reports = [None] * dist.get_world_size(group)
+    dist.all_gather_object(reports, (rejected, error), group=group)
+    for _, failure in reports:
+        if failure:
+            raise RuntimeError(f"Node encoding failed: {failure}")
+    return {i for indices, _ in reports for i in indices}
+
+
 class NodeDispatcher(DataLoaderDispatcher):
     """One global sampler. Each rank prefetches, encodes and collates its own rows on CPU."""
 
     position = None
 
-    def __init__(self, loader, local, depth):
+    def __init__(self, loader, local, depth, *, group_steps=None):
         super().__init__(loader.base_dataloader, loader.device, loader.skip_batches)
         self.depth = depth
+        self.group_by_length = group_steps is not None
+        self.rounds = group_steps or 1
         self.batch_times = Counter()
         self.cpu_group = _data_group(dist.group.WORLD)
         if self.rank == 0:
             print(f"[wm-data] node dispatch: {self.world_size // local} nodes x {local} ranks, "
-                  f"local encoding, prefetch={depth} rounds", flush=True)
+                  f"local encoding, prefetch={depth} rounds, group_by_length={self.group_by_length}", flush=True)
 
     def set_epoch(self, epoch):
         super().set_epoch(epoch)
@@ -82,7 +129,7 @@ class NodeDispatcher(DataLoaderDispatcher):
         reader = self.base_dataloader
         raw, encode, _ = reader.dataset._wm_stream
         window = reader.batch_size * self.world_size * self.depth
-        position = None
+        position = committed = None
 
         def samples():
             nonlocal position
@@ -93,7 +140,7 @@ class NodeDispatcher(DataLoaderDispatcher):
         source = enumerate(samples()) if self.rank == 0 else None
         pending, cache = [], {}
         times = Counter()
-        while rows := _scatter_rows(source, pending, reader.batch_size, self.cpu_group, times):
+        while rows := _scatter_rows(source, pending, reader.batch_size, self.rounds, self.cpu_group, times):
             start = perf_counter()
             error, rejected = None, []
             try:
@@ -105,29 +152,40 @@ class NodeDispatcher(DataLoaderDispatcher):
                     else:
                         cache[i] = sample
                 if not rejected:
-                    # Swift pops image fields. A rejection on another rank can reuse these samples.
-                    batch = reader.collate_fn([cache[i].copy() for i, _ in rows])
+                    # Swift pops image fields. Keep cached rows intact until all ranks accept the step.
+                    local = [cache[i] for i, _ in rows]
+                    if self.group_by_length:
+                        payloads = [(len(row["input_ids"]), bytearray(pickle.dumps(row, protocol=5))) for row in local]
+                    else:
+                        batches = [reader.collate_fn([row.copy() for row in local])]
             except Exception:
                 error = f"rank {self.rank} {traceback.format_exc()}"
 
             times["encode_s"] += perf_counter() - start
-            retry = torch.tensor(int(bool(rejected or error)), device="cpu")
-            dist.all_reduce(retry, group=self.cpu_group)
-            if not retry.item():
-                pending.clear()
-                cache.clear()
-                yield batch, times, position
-                times = Counter()
+            skipped = _check_ranks(self.cpu_group, error, rejected)
+            if skipped:
+                # Drop filtered rows globally and refill in order, retaining unaffected encodings.
+                pending = [(i, row) for i, row in pending if i not in skipped]
                 continue
 
-            reports = [None] * self.world_size
-            dist.all_gather_object(reports, (rejected, error), group=self.cpu_group)
-            for _, failure in reports:
-                if failure:
-                    raise RuntimeError(f"Node encoding failed: {failure}")
-            skipped = {i for indices, _ in reports for i in indices}
-            # Drop filtered rows globally and refill in order, retaining unaffected encodings.
-            pending = [(i, row) for i, row in pending if i not in skipped]
+            if self.group_by_length:
+                start = perf_counter()
+                try:
+                    groups = _length_batches(payloads, reader.batch_size, self.cpu_group)
+                    batches = [reader.collate_fn(group) for group in groups]
+                except Exception:
+                    error = f"rank {self.rank} {traceback.format_exc()}"
+                _check_ranks(self.cpu_group, error)
+                times["dispatch_s"] += perf_counter() - start
+
+            pending.clear()
+            cache.clear()
+            for index, batch in enumerate(batches, 1):
+                # Checkpoints only own a position after the last microbatch of the update.
+                if index == len(batches):
+                    committed = position
+                yield batch, times, committed
+                times = Counter()
 
     def __iter__(self):
         # Never run collectives in forked DataLoader workers.

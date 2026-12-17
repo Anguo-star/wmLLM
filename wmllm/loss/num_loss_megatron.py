@@ -79,8 +79,8 @@ def install(weight):
     def forward_step(self, *args, **kwargs):
         if self.args.task_type != "causal_lm":
             return original_forward(self, *args, **kwargs)
-        if self.args.context_parallel_size != 1 or not self.args.calculate_per_token_loss:
-            raise ValueError("Megatron num_loss needs CP=1 and calculate_per_token_loss=true for sample normalization.")
+        if self.args.context_parallel_size != 1:
+            raise ValueError("Megatron num_loss needs CP=1.")
         batch = LossBatch()
         token = active.set(batch)
         try:
@@ -89,6 +89,9 @@ def install(weight):
             active.reset(token)
         if batch.labels is None:
             return output, native_loss
+        # Native microbatch averaging gives every sample equal weight only for fixed counts.
+        if not self.args.calculate_per_token_loss and len(batch.samples) != self.args.micro_batch_size:
+            raise ValueError("Variable sample counts require calculate_per_token_loss=true for Megatron num_loss.")
         if batch.numeric_sum is None:
             raise RuntimeError("Megatron num_loss did not receive main-head logits from mcore-bridge.")
         return output, partial(sample_loss, batch=batch, weight=weight)

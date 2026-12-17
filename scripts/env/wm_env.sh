@@ -10,6 +10,9 @@ wm_code_path() {
 export WM_AG_DATA="$(wm_code_path "${WM_AG_DATA:-../..}")"
 export DATA_DIR="$(wm_code_path "${DATA_DIR:-$WM_AG_DATA/data}")"
 export MODELS_DIR="$(wm_code_path "${MODELS_DIR:-$WM_AG_DATA/models}")"
+if [[ -d "$WM_ROOT/.wm_runtime/envs" && -z ${WM_RUNTIME:-} ]]; then
+    export WM_RUNTIME="$WM_ROOT/.wm_runtime"
+fi
 export RUNTIME_DIR="$(wm_code_path "${RUNTIME_DIR:-${WM_RUNTIME:-$WM_AG_DATA/wm_runtime}}")"
 export WM_RUNTIME="$RUNTIME_DIR"
 
@@ -23,7 +26,11 @@ wm_apply_recipe_runtime() {
     done
     [[ -n $recipe ]] || return 0
 
-    resolved=$(python3 "$WM_ROOT/wmllm/trainer/sft.py" --recipe-runtime "$@") || return
+    local python=python3 path
+    for path in "$WM_RUNTIME"/envs/swift*/bin/python; do
+        if [[ -x "$path" ]] && grep -qs '^uv-' "${path%/bin/python}/.wm-ready"; then python=$path; break; fi
+    done
+    resolved=$("$python" "$WM_ROOT/wmllm/trainer/sft.py" --recipe-runtime "$@") || return
     mapfile -t settings <<< "$resolved"
     export WM_SWIFT_PROFILE="${WM_SWIFT_PROFILE:-${settings[0]}}"
     if [[ -n ${settings[1]:-} ]]; then export SWIFT_DIR="${settings[1]}"; fi
@@ -116,7 +123,8 @@ else
         *) echo "Unknown WM_SWIFT_PROFILE: $WM_SWIFT_PROFILE" >&2; return 2 ;;
     esac
     export WM_VENV="${WM_VENV:-$WM_RUNTIME/envs/$wm_venv_name}"
-    if [[ -z ${SWIFT_DIR:-} && -d "$WM_AG_DATA/code/$wm_swift_repo/swift" ]]; then
+    if [[ -z ${SWIFT_DIR:-} && -d "$WM_AG_DATA/code/$wm_swift_repo/swift" ]] &&
+       ! grep -qs '^uv-' "$WM_VENV/.wm-ready"; then
         export SWIFT_DIR="$WM_AG_DATA/code/$wm_swift_repo"
     fi
 fi
@@ -135,17 +143,20 @@ export TORCH_EXTENSIONS_DIR="${TORCH_EXTENSIONS_DIR:-/tmp/wm-torch-extensions-${
 export TOKENIZERS_PARALLELISM=false
 
 wm_stage_areal_local() {
-    # Stage areal-py312 + managed CPython onto node-local NVMe to avoid SFS Turbo
-    # metadata latency during multi-process SGLang/FSDP/Ray Python imports.
-    local mode="${WM_LOCAL_ENV_CACHE:-auto}"
-    [[ "$mode" != "0" && "$mode" != "false" && "$mode" != "off" ]] || return 0
-    [[ -z "${_WM_EXPLICIT_VENV:-}" ]] || return 0
-    [[ "${WM_RUNTIME_PROFILE:-}" == "areal" ]] || return 0
+    [[ -z "${_WM_EXPLICIT_VENV:-}" && "${WM_RUNTIME_PROFILE:-}" == areal ]] || return 0
+    wm_stage_local areal-py312
+}
 
-    local shared_venv="$WM_RUNTIME/envs/areal-py312"
-    local bundle="$WM_RUNTIME/overlays/areal-py312.tar"
-    local bundle_stamp="$WM_RUNTIME/overlays/areal-py312.stamp"
-    [[ -f "$shared_venv/.wm-ready" ]] || return 0
+# Share one cached interpreter and environment per runtime on each node.
+wm_stage_local() {
+    local name=$1 mode="${WM_LOCAL_ENV_CACHE:-auto}"
+    [[ "$mode" != "0" && "$mode" != "false" && "$mode" != "off" ]] || return 0
+    [[ "$name" =~ ^[a-z0-9_-]+$ ]] || return 1
+
+    local shared_venv="$WM_RUNTIME/envs/$name"
+    local bundle="$WM_RUNTIME/overlays/$name.tar"
+    local bundle_stamp="$WM_RUNTIME/overlays/$name.stamp"
+    [[ -f "$shared_venv/.wm-ready" || ( -s "$bundle" && -s "$bundle_stamp" ) ]] || return 0
 
     # In auto mode, stage only when a fast single-file bundle exists (or mode=1).
     if [[ "$mode" == "auto" && ! -s "$bundle" ]]; then
@@ -153,8 +164,8 @@ wm_stage_areal_local() {
     fi
 
     local cache_base="${WM_LOCAL_ENV_ROOT:-${TMPDIR:-/tmp}/wm-local-runtime-${UID}}"
-    local local_root="$cache_base/areal-py312"
-    local local_venv="$local_root/envs/areal-py312"
+    local local_root="$cache_base/$name"
+    local local_venv="$local_root/envs/$name"
     local expected_stamp
     if [[ -s "$bundle_stamp" ]]; then
         expected_stamp=$(<"$bundle_stamp")
@@ -185,21 +196,21 @@ wm_stage_areal_local() {
             exit 0
         fi
         local unpack
-        unpack=$(mktemp -d -- "$cache_base/.stage-areal.XXXXXX") || exit 1
+        unpack=$(mktemp -d -- "$cache_base/.stage-$name.XXXXXX") || exit 1
         trap 'rm -rf -- "$unpack"' EXIT
 
         if [[ -s "$bundle" ]]; then
-            printf '[wm-env] Staging local NVMe areal-py312 from %s -> %s ...\n' "$bundle" "$local_root" >&2
+            printf '[wm-env] Staging local NVMe %s from %s -> %s ...\n' "$name" "$bundle" "$local_root" >&2
             tar -xf "$bundle" -C "$unpack" || exit 1
         else
-            printf '[wm-env] Staging local NVMe areal-py312 directly from %s -> %s ...\n' "$WM_RUNTIME" "$local_root" >&2
+            printf '[wm-env] Staging local NVMe %s directly from %s -> %s ...\n' "$name" "$WM_RUNTIME" "$local_root" >&2
             local py_target py_name
             py_target=$(readlink -f -- "$shared_venv/bin/python")
             py_name=$(basename -- "$(dirname -- "$(dirname -- "$py_target")")")
-            tar -C "$WM_RUNTIME" -cf - "python/$py_name" "envs/areal-py312" | tar -C "$unpack" -xf - || exit 1
+            tar -C "$WM_RUNTIME" -cf - "python/$py_name" "envs/$name" | tar -C "$unpack" -xf - || exit 1
         fi
 
-        local staged_venv="$unpack/envs/areal-py312"
+        local staged_venv="$unpack/envs/$name"
         local py_dir
         py_dir=$(find "$unpack/python" -mindepth 1 -maxdepth 1 -type d | head -n 1)
         [[ -n "$py_dir" && -d "$staged_venv/bin" ]] || exit 1
@@ -215,13 +226,12 @@ wm_stage_areal_local() {
         if [[ -f "$staged_venv/pyvenv.cfg" ]]; then
             sed -i "s|^home = .*|home = $final_py_home|" "$staged_venv/pyvenv.cfg"
         fi
-        local old_venv_prefix="$shared_venv"
         local f first_line
         for f in "$staged_venv/bin"/*; do
             [[ -f "$f" && ! -L "$f" ]] || continue
             IFS= read -r first_line < "$f" || true
             case "$first_line" in
-                "#!"*"/areal-py312/bin/python"*)
+                "#!"*"/$name/bin/python"*)
                     sed -i "1s|^#!.*|#!$local_venv/bin/python|" "$f"
                     ;;
             esac
@@ -233,7 +243,7 @@ wm_stage_areal_local() {
         rm -rf -- "$local_root"
         mv -T -- "$unpack" "$local_root"
         trap - EXIT
-    ) 9>"$cache_base/.areal-stage.lock" || {
+    ) 9>"$cache_base/.$name-stage.lock" || {
         printf '[wm-env] Local staging failed; falling back to shared venv %s\n' "$shared_venv" >&2
         return 0
     }
@@ -252,6 +262,12 @@ wm_set_cuda_library_path() {
     for path in "$site_packages/torch/lib" "$site_packages"/nvidia/*/lib; do
         [[ ! -d "$path" ]] || library_paths+=("$path")
     done
+    if [[ -d "$WM_VENV/lib/compat" && -d "$site_packages/nvidia/cu13" ]]; then
+        export CUDA_HOME="$site_packages/nvidia/cu13"
+        export PATH="$CUDA_HOME/bin:$PATH"
+        export LIBRARY_PATH="$WM_VENV/lib/cuda-link:$CUDA_HOME/lib:$WM_VENV/lib/compat${LIBRARY_PATH:+:$LIBRARY_PATH}"
+        library_paths=("$WM_VENV/lib/compat" "${library_paths[@]}")
+    fi
     preferred=$(IFS=:; printf '%s' "${library_paths[*]}")
     IFS=: read -r -a inherited_paths <<< "${LD_LIBRARY_PATH:-}"
     for path in "${inherited_paths[@]}"; do

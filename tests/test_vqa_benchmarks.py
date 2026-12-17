@@ -102,6 +102,23 @@ def test_eval_parallelism_from_allocation(backend, flags, dp):
     assert env["WM_VQA_CONCURRENCY"] == "12"
 
 
+@pytest.mark.parametrize("backend", ["sglang", "vllm"])
+def test_qwen4_recipes_use_all_gpus_for_benchmarks(backend):
+    from wmllm.eval.serving import configure_eval_parallelism
+
+    for trainer in ("fsdp2", "megatron"):
+        name = f"v8_qwen4_35b_a3b_{trainer}_bf16_action_events_honey_vqa_num_loss.yaml"
+        env = {"TRAIN_CONFIG": f"configs/training/sft/fast_action/{name}", "EVAL_BACKEND": backend,
+               "NPROC_PER_NODE": "8", "NNODES": "6"}
+        read_recipe(env, ROOT)
+        configure_eval_parallelism(env)
+        flags = json.loads(env["WM_EVAL_BACKEND_ARGS"])[backend]
+        assert env["BENCHMARK_ENABLED"] == env["WM_EVAL_REUSE_SERVICE"] == "true"
+        assert env["BENCHMARK_INTERVAL"] == "500"
+        assert flags[flags.index("--data-parallel-size") + 1] == "2"
+        assert json.loads(flags[flags.index("--default-chat-template-kwargs") + 1]) == {"reasoning_effort": "off"}
+
+
 def test_eval_parallelism_rejects_partial_replica():
     from wmllm.eval.serving import configure_eval_parallelism
     with pytest.raises(ValueError, match="Cannot divide"):
@@ -379,6 +396,28 @@ def test_expandable_segments_disabled_only_for_resident_workers(tmp_path, monkey
     assert os.environ[key] == "max_split_size_mb:128,expandable_segments:True"
 
 
+@pytest.mark.parametrize("backend", ["sglang", "vllm"])
+@pytest.mark.parametrize("seconds", [None, 1800])
+def test_resident_weight_load_timeout(monkeypatch, backend, seconds):
+    from io import BytesIO
+    from wmllm.eval import resident_inference as inference
+
+    monkeypatch.setenv("EVAL_BACKEND", backend)
+    monkeypatch.delenv("WM_SGLANG_START_TIMEOUT", raising=False)
+    if seconds:
+        monkeypatch.setenv("WM_SGLANG_START_TIMEOUT", str(seconds))
+    opener = Mock()
+    monkeypatch.setattr(inference, "build_opener", lambda *_: opener)
+    service = inference.ResidentInference(None)
+    service.url = "http://localhost:30000/v1"
+    replies = [BytesIO()] if backend == "sglang" else []
+    opener.open.side_effect = [*replies, TimeoutError()]
+    endpoint = "/update_weights_from_disk" if backend == "sglang" else "/wm-eval/reload"
+    with pytest.raises(TimeoutError, match=f"{endpoint} timed out after {seconds or 600}s"):
+        service.reload("/checkpoint-500")
+    assert opener.open.call_args.kwargs["timeout"] == (seconds or 600)
+
+
 def test_resident_service_scores_only_after_current_weights_load(tmp_path, monkeypatch):
     from contextlib import contextmanager
     from wmllm.eval import resident_inference as inference
@@ -393,7 +432,7 @@ def test_resident_service_scores_only_after_current_weights_load(tmp_path, monke
         finally:
             events.append(("exit", None))
 
-    def request(self, path, body=None):
+    def request(self, path, body=None, *, timeout=600):
         if path == "/update_weights_from_disk":
             step = Path(body["model_path"]).name
             assert body["flush_cache"]
