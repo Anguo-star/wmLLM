@@ -9,7 +9,7 @@
 main{max-width:1510px;margin:auto;padding:0 clamp(14px,3vw,46px) 24px}
 h1,h2,p,figure{margin:0}h1{font-size:20px;letter-spacing:1px}h2{font-size:16px;font-weight:640}
 button,select{color:inherit;background:#122238;border:1px solid #314661;border-radius:9px;font:inherit;cursor:pointer;padding:9px 14px}
-button{transition:background .15s,border-color .15s;white-space:nowrap}
+button{touch-action:manipulation;transition:background .15s,border-color .15s;white-space:nowrap}
 button:enabled:hover,select:enabled:hover{background:#1a3553;border-color:var(--a)}button:disabled,select:disabled{opacity:.48;cursor:default}
 :focus-visible{outline:2px solid var(--a);outline-offset:3px}button svg{vertical-align:-3px;margin-right:5px}
 [hidden]{display:none!important}.row,header,.brand,.controls,.title,.stats,.transport,.track-head{display:flex;align-items:center;gap:12px}
@@ -76,7 +76,6 @@ button#connect{color:var(--a)}
 .methods button{font-size:13px;color:var(--dim);background:none;border-color:transparent;padding:6px 12px}
 .methods [aria-pressed=true]{background:#14354c;color:var(--a);border-color:#305879;opacity:1}
 .controls input{width:100%;font:14px var(--mono);padding:10px 12px;border-radius:9px;border:1px solid #314661;color:var(--fg);background:#0a1423;display:block;height:41px;margin-top:4px}
-#controlLabel{min-width:145px}#level{min-width:100px}
 #apiURL{flex:1.35;min-width:240px}
 #coach{border-top:1px solid var(--line);margin-top:11px;padding-top:10px}
 #coach p{color:var(--dim);font-size:12px;margin:0 0 8px}
@@ -94,12 +93,40 @@ button#connect{color:var(--a)}
 #summary b{display:block;margin-bottom:3px}
 .turn h3{font-size:13px;color:var(--gold)}
 @media(max-width:620px){#level{flex-basis:100%}}
+#mark{color:var(--a);border-color:#315b76}#mark.ready,#applyMarks{color:#041c2d;background:var(--a);font-weight:650}
+#annotator{width:min(94vw,900px);max-height:96dvh;background:var(--bg);border:1px solid #3c5272;color:var(--fg);padding:16px;border-radius:16px}
+#annotator::backdrop{background:#020815cc}#annotator .title{margin:0;flex-wrap:wrap}#markFrame{margin-right:auto;color:var(--c)}
+#tools{gap:6px;flex-wrap:wrap;margin:12px 0}#tools button{padding:6px 10px;font-size:13px}
+#tools svg{fill:none;stroke:var(--ink,var(--a));stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;width:16px;height:16px}
+#tools [aria-pressed=true]{border-color:var(--ink,var(--a));background:#19344b}
+[data-tool=arrow]{--ink:#ffbf47}[data-tool=point]{--ink:#50f5aa}
+#undoMark{margin-left:auto}#pad{display:block;width:auto;height:auto;max-width:100%;max-height:60dvh;margin:10px auto;touch-action:none;cursor:crosshair;border-radius:8px;user-select:none}
+#annotator p{color:var(--dim);font-size:12px;margin-top:8px}#markInfo{flex:1;min-width:125px}#stage .title{flex-wrap:wrap}
+#stage .title small{margin-right:auto}#stage .title button{max-width:100%;white-space:normal}
+@media(max-width:620px){#status{white-space:nowrap}#annotator{padding:12px}#annotator small{display:block}#markInfo{font-size:11px}#tools button{padding:6px}#tools svg{display:none}#undoMark{margin-left:0}}
+@media(max-width:440px){.brand{font-size:0;gap:0}header .row{gap:5px}}
+.turn .poses{margin:9px 0 4px;padding:7px 10px;border-radius:8px;background:#101e31;font-size:12px;line-height:1.85;font-variant-numeric:tabular-nums}
+.poses summary{color:var(--a)}.pose{display:grid;grid-template-columns:39px 1.15fr 1fr 48px;gap:4px;padding:3px 0;border-bottom:1px solid var(--line)}.pose span{overflow-wrap:normal}.pose span:last-child{text-align:right}.poses .measured{color:var(--c)}
+.turn .compact{margin:5px 5px 0 0}
 </style>
 <main>
 <header>
 <div class="brand"><svg viewBox="0 0 36 36" fill="none"><rect x=".75" y=".75" width="34.5" height="34.5" rx="10" stroke="#42637d" fill="#15293e"/><path d="m7 22 6-11 6 13 6-13 4 8" stroke="#65d7ff" stroke-width="2.5" stroke-linejoin="round"/><circle cx="29" cy="19" r="3" fill="#60e1bd"/></svg>wmLLM<h1>双臂操作台</h1></div>
 <div class="row"><small id="mode">PiPER　/　MuJoCo</small><button id="expand" class="compact" hidden>全屏</button><button id="connect" class="compact" disabled>模型接入</button><span class="badge" id="status">正在连接</span></div>
 </header>
+<dialog id="annotator" aria-labelledby="markHeading">
+<div class="title"><h2 id="markHeading">标注画面</h2><small id="markFrame"></small><button class="compact" id="markCancel">取消</button></div>
+<div id="tools" class="row">
+<button data-tool="box" aria-pressed="true"><svg viewBox="0 0 20 20"><rect x="2" y="4" width="16" height="12" rx="2"/></svg>框物体</button>
+<button data-tool="point"><svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="7"/><circle cx="10" cy="10" r="1"/></svg>点位置</button>
+<button data-tool="arrow"><svg viewBox="0 0 20 20"><path d="M3 17 17 3M7 3H17V13"/></svg>箭头</button>
+<button data-tool="pen"><svg viewBox="0 0 20 20"><path d="m3 13 11-11 4 4L7 17l-5 1zM11 5l4 4"/></svg>画笔</button>
+<button id="undoMark" title="撤销上一个标记">撤销</button><button id="clearMarks">清空</button>
+</div>
+<canvas id="pad" aria-label="在所选相机画面上点按或拖动标注"></canvas>
+<div class="title"><small id="markInfo" role="status"></small><button id="applyMarks" class="compact">应用标注</button></div>
+<p>绿点或箭头尖提示位置，蓝框和画笔提示物体。最后一个绿点优先，按桌面估算位置。模型结合指令决定怎么动。</p>
+</dialog>
 <dialog id="accounts">
 <div class="title"><h2>模型接入</h2><button class="compact" id="close">关闭</button></div>
 <p>读取运行操作台这台电脑上的登录状态。初次使用，安装客户端后点登录，在官方页面完成授权，再刷新模型。</p>
@@ -122,7 +149,6 @@ button#connect{color:var(--a)}
 <label id="apiURL" hidden>API 地址 · OpenAI 兼容<input id="endpoint" type="url" placeholder="http://127.0.0.1:8000/v1" autocomplete="off" spellcheck="false"></label>
 <label id="apiName" hidden>模型名<input id="apiModel" placeholder="服务端模型 ID" autocomplete="off" spellcheck="false"></label>
 <label>仿真场景<select id="scene" disabled></select></label>
-<label id="controlLabel" hidden>控制器与落点<select id="controller" disabled></select></label>
 <div class="actions">
 <button id="run" disabled>▶　运行</button><button id="stop" disabled>■　停止</button>
 <button id="save" disabled>↓　保存回放</button>
@@ -132,7 +158,7 @@ button#connect{color:var(--a)}
 <div id="notice" role="alert" hidden></div>
 <div class="layout">
 <section class="panel" id="stage">
-<div class="title"><h2>同步画面</h2><small>点击小图切换主视角，再点主图放大</small><time id="time">0.00 s</time></div>
+<div class="title"><h2>同步画面</h2><small>点击小图切换主视角，再点主图放大</small><button class="compact" id="mark" hidden>标注画面</button><time id="time">0.00 s</time></div>
 <div class="task"><b>目标</b><textarea aria-label="目标指令" id="task" maxlength="500" rows="1" disabled placeholder="输入想让机器人完成的任务"></textarea><button id="default">恢复默认</button></div>
 <div class="cams" id="cameras"></div>
 <div class="stats"><span>左爪开度　<b class="mono" id="left">—</b></span><span>右爪开度　<b class="mono" id="right">—</b></span><span>控制步　<b class="mono" id="step">—</b></span></div>
@@ -153,11 +179,12 @@ button#connect{color:var(--a)}
 </div>
 <footer><span id="boundary"></span><span>仿真时间与实际用时不同</span></footer>
 <details id="guide"><summary>怎样切换模型、继续运行和查看记录？</summary>
+<p>切换到视觉模型，点小图选主视角，再点「标注画面」。框选物体、点位置、拖出箭头或画线。应用后，点运行或提示并继续，模型会额外看到一张标注图。每次限一个视角，后续决策只带最近一次标注图。已发出的指令仍会执行，重试请重新标注初始帧。</p>
 <p>参考演示可直接运行。选择 GPT 或 Gemini 后可调整该型号支持的推理强度。自定义 API 需支持多图输入和 Chat Completions。若需要密钥，在启动前设置匹配的 WM_VL_URL 和 WM_VL_KEY。</p>
 <p>点暂停可以停在当前控制步与下一步之间。已经发出的模型请求可能仍在计算。拖动时间轴查看之前的画面，点最新帧回到现场。结束后保存的 HTML 可离线播放。</p>
-<p>例如选择左侧商品，把目标改成“仅让左臂靠近商品，不要夹紧，然后结束”。自定义任务仍使用当前场景的接近、夹取、搬运、松开、归位与停止技能。参考程序只接受默认目标。</p>
-<p>稳放支持篮心、左前、右前。按指令模式识别这三个词，未写落点时用篮心。以正面相机为准，前区向前 52 毫米，向左或向右 22 毫米，留出松爪空间。两种模式都不能在篮内重抓。</p>
-<p>稳放采用 250 Hz 控制和 1 毫秒物理步长，入篮任务还会检查松手前接触、最大倾角 ≤ 10°、最终倾角 ≤ 5° 和偏差 ≤ 15 毫米。原版按 50 Hz 和原场景参数执行，只检查默认入篮任务。每局最多 12 轮。被拒或疑似滑落时会在下一步决策前暂停。暂停时可以补充提示。结束后带记录重试会复位，保留最近两局的文字记录。</p>
+<p>例如选择左侧商品，把目标改成“仅让左臂靠近商品，不要夹紧，然后结束”。模型自主安排双臂动作和中间路径。参考程序只接受默认目标。</p>
+<p>可以说“放进篮子，保持直立”，也可以说“把它横放在篮子外的桌面上”。模型根据画面和标记给出每只手的位置、旋转和开度。执行器检查可达性并限速。标记点投到桌面作为参考，高于桌面的物体可能有投影偏差。</p>
+<p>每局最多 12 轮。已提交的动作会执行完，后续轮次采用最新要求。可以随时提示模型调整路线或重新抓取。仿真记录位置、倾角和漂移，自定义要求交给模型结合画面复核。</p>
 </details>
 </main>
 <script id="record" type="application/json"></script>
@@ -178,7 +205,7 @@ function setMethod(value){
   $('accountModel').hidden=method!=='account';
   $('apiURL').hidden=$('apiName').hidden=method!=='api';
   $('privacy').hidden=!!recording||method==='script';
-  $('privacy').textContent=(method==='api'?'画面发往所填 API，地址以开发机为准，密钥在服务端配置。':'运行后将向云模型发送任务、三路画面和动作记录，消耗对应额度。')+'自定义目标结束时会再调用一次模型复核。';
+  $('privacy').textContent=(method==='api'?'画面发往所填 API，地址以开发机为准，密钥在服务端配置。':'运行后将向云模型发送任务、三路画面和动作记录，消耗对应额度。')+'有标注时会额外发送一张参考图。自定义目标结束时会再调用一次模型复核。';
 }
 function el(tag,text,cls){
   const node=document.createElement(tag);
@@ -208,7 +235,7 @@ function notice(text){
   $('notice').hidden=!text;
 }
 function reset(){
-  pausePlayer();
+  pausePlayer();draft=null;editor.image=null;if(editor.open)editor.close();
   events=[];frames=[];turns=[];failure=preview=null;cursor=0;follow=true;
   $('feed').replaceChildren();$('chapters').replaceChildren();
   $('alerts').replaceChildren();result=null;reviewing=false;
@@ -229,7 +256,6 @@ function setEffort(value){
 }
 function selection(){
   const data={scene:$('scene').value,model:activeModel(),instruction:$('task').value.trim()};
-  if(config.controllers)data.controller=$('controller').value;
   if($('effort').value)data.effort=$('effort').value;
   if(method==='api'){
     data.endpoint=$('endpoint').value.trim();
@@ -241,7 +267,7 @@ function selectScene(goal){
   $('task').value=goal||config.scenes[$('scene').value];
   $('task').rows=Math.min(4,Math.max(1,Math.ceil($('task').value.length/(innerWidth<650?19:39))));
   $('logTitle').textContent=method==='script'?'参考程序 · 动作记录':'模型决策与反馈';
-  $('boundary').textContent=method==='script'?'参考程序按场景选择手臂，后续技能顺序固定。本轮没有模型推理。':'模型根据三路画面和夹爪读数选择动作，控制器负责规划轨迹。';
+  $('boundary').textContent=method==='script'?'参考程序按场景选择手臂，后续技能顺序固定。本轮没有模型推理。':'你给目标，模型决定双臂的位置、朝向和开合。可随时补充文字或标注。';
 }
 function createCameras(){
   for(const [name,title] of Object.entries(config.views)){
@@ -256,6 +282,118 @@ function createCameras(){
     $('cameras').append(button);cameras.push({img,name});
   }
 }
+// A sketch belongs to the selected camera and one frozen frame, even after the arm moves.
+const editor=$('annotator'),pad=$('pad'),ctx=pad.getContext('2d');
+const hints={box:'拖出蓝框，圈住要操作的物体',point:'点出目标位置，投影按桌面估算',arrow:'从物体拖向目标，箭头指向目的地',pen:'沿着要关注的区域画线'};
+let draft,sketch,stroke,tool='box',baseImage,readOnly;
+function drawMarks(){
+  if(!baseImage)return;
+  ctx.drawImage(baseImage,0,0);
+  const w=Math.max(2,Math.round(Math.min(pad.width,pad.height)/150));
+  ctx.lineJoin='round';
+  for(const {tool,points} of stroke?[...sketch.shapes,stroke]:sketch.shapes){
+    const xy=points.map(([x,y])=>[x*(pad.width-1)/1000,y*(pad.height-1)/1000]);
+    const [a,b]=xy[0],[x,y]=xy.at(-1);
+    ctx.beginPath();
+    if(tool==='box')ctx.rect(a,b,x-a,y-b);
+    else if(tool==='point'){
+      ctx.arc(x,y,4*w,0,2*Math.PI);ctx.moveTo(x+w/2,y);ctx.arc(x,y,w/2,0,2*Math.PI);
+    }else{
+      ctx.moveTo(a,b);
+      for(const p of xy)ctx.lineTo(...p);
+      if(tool==='arrow'){
+        const t=Math.atan2(y-b,x-a),s=Math.min(6*w,Math.hypot(x-a,y-b)*.55);
+        for(const d of [t-.52,t+.52]){ctx.moveTo(x,y);ctx.lineTo(x-s*Math.cos(d),y-s*Math.sin(d))}
+      }else if(xy.length===1)ctx.arc(x,y,w/3,0,2*Math.PI);
+    }
+    ctx.lineWidth=w+2;ctx.strokeStyle='#07121e';ctx.stroke();
+    ctx.lineWidth=w;ctx.strokeStyle=({point:'#50f5aa',arrow:'#ffbf47'})[tool]||'#44d9ff';ctx.stroke();
+  }
+  $('undoMark').disabled=$('clearMarks').disabled=!sketch.shapes.length;
+  $('markInfo').textContent=sketch.shapes.length+' / 8　'+(readOnly?'当时的标注图':hints[tool]);
+  $('applyMarks').textContent=sketch.shapes.length?'应用标注':draft?'移除标注':'不添加标注';
+}
+function openMarks(saved){
+  pausePlayer();
+  readOnly=!!saved;
+  const main=cameras.find(c=>c.img.parentNode===$('cameras').firstChild);
+  const frame=state==='paused'?frames.length-1:0;
+  sketch=structuredClone(saved||draft||{view:main.name,frame,shapes:[]});
+  const shot=frames[sketch.frame]||preview;
+  if(!shot?.images[sketch.view])return notice('没有找到对应的相机画面');
+  const label=readOnly?'查看标注':state==='paused'?'标注暂停帧':'标注初始帧';
+  $('markHeading').textContent=label;
+  $('markFrame').textContent=config.views[sketch.view]+' · 第 '+shot.step+' 步';
+  $('tools').hidden=$('applyMarks').hidden=readOnly;
+  $('markCancel').textContent=readOnly?'关闭':'取消';
+  const img=new Image();
+  baseImage=stroke=null;
+  img.onload=()=>{
+    if(img!==editor.image)return;
+    baseImage=img;pad.width=img.width;pad.height=img.height;
+    drawMarks();editor.showModal();
+  };
+  editor.image=img;
+  img.src='data:image/jpeg;base64,'+shot.images[sketch.view];
+}
+function coord(e){
+  const r=pad.getBoundingClientRect(),unit=x=>Math.round(Math.min(1,Math.max(0,x))*1000);
+  return [unit((e.clientX-r.left)/r.width),unit((e.clientY-r.top)/r.height)];
+}
+pad.onpointerdown=e=>{
+  if(readOnly||stroke||e.button!==0||!e.isPrimary)return;
+  const remaining=192-sketch.shapes.reduce((n,s)=>n+s.points.length,0);
+  if(sketch.shapes.length===8||remaining<(tool==='point'?1:2)){$('markInfo').textContent='标记已满，请撤销或清空';return}
+  pad.setPointerCapture(e.pointerId);
+  stroke={tool,points:[coord(e)]};
+  drawMarks();
+};
+pad.onpointermove=e=>{
+  if(!stroke||!pad.hasPointerCapture(e.pointerId)||stroke.tool==='point')return;
+  const p=coord(e),pts=stroke.points;
+  if(stroke.tool==='pen'){
+    if(Math.hypot(pts.at(-1)[0]-p[0],pts.at(-1)[1]-p[1])<5)return;
+    pts.push(p);
+    if(pts.length>192-sketch.shapes.reduce((n,s)=>n+s.points.length,0))
+      stroke.points=pts.filter((_,i)=>i%2===0||i===pts.length-1);
+  }else pts[1]=p;
+  drawMarks();
+};
+pad.onpointerup=e=>{
+  if(!stroke||!pad.hasPointerCapture(e.pointerId))return;
+  pad.onpointermove(e);
+  pad.releasePointerCapture(e.pointerId);
+  const [a,b]=stroke.points[0],[x,y]=stroke.points.at(-1);
+  const valid=stroke.tool==='box'?x!==a&&y!==b:stroke.tool!=='arrow'||x!==a||y!==b;
+  if(valid)sketch.shapes.push(stroke);
+  stroke=null;drawMarks();
+  if(!valid)$('markInfo').textContent='请按住并拖动，单击位置请选「点位置」';
+};
+pad.onlostpointercapture=()=>{if(stroke){stroke=null;drawMarks()}};
+// Some embedded browsers suppress the first synthetic click after a pen stroke.
+editor.addEventListener('touchend',e=>{
+  const button=e.target.closest('button'),p=e.changedTouches[0];
+  if(!button||e.touches.length||!e.cancelable)return;
+  e.preventDefault();
+  if(button.contains(document.elementFromPoint(p.clientX,p.clientY)))button.click();
+},{passive:false});
+for(const b of document.querySelectorAll('[data-tool]'))b.onclick=()=>{
+  tool=b.dataset.tool;
+  for(const t of document.querySelectorAll('[data-tool]'))t.setAttribute('aria-pressed',t===b);
+  drawMarks();
+};
+$('undoMark').onclick=()=>{sketch.shapes.pop();drawMarks()};
+$('clearMarks').onclick=()=>{sketch.shapes=[];drawMarks()};
+$('markCancel').onclick=()=>editor.close();
+$('applyMarks').onclick=()=>{
+  draft=sketch.shapes.length?sketch:null;
+  editor.close();render();
+};
+$('mark').onclick=async()=>{
+  if(state==='running'){await control('pause');if(state!=='paused')return}
+  if(state==='paused'&&!follow){follow=true;render()}
+  openMarks();
+};
 function showFrame(){
   const frame=frames[cursor]||preview;
   for(const {img,name} of cameras){
@@ -287,8 +425,8 @@ function ingest(event){
       last.end=frames.length-1;last.feedback=event;
       if(event.error||event.warning){
         const failed=event.error&&!event.ticks;
-        const description=failed?last.action.label+'被拒，机械臂未动':last.action.label+'异常';
-        const alert=el('button','↶ 第 '+last.number+' 轮 · '+description+'。'+(event.warning||event.error)+(event.diagnosis||''));
+        const description=failed?last.action.label+'被拒，机械臂未动':'接触变化';
+        const alert=el('button','↶ 第 '+last.number+' 轮 · '+description+'。'+(event.warning||event.error));
         alert.onclick=()=>jump(last.end,last);
         $('alerts').append(alert);$('alerts').scrollTop=$('alerts').scrollHeight;
       }
@@ -306,6 +444,33 @@ function row(tag,text,cls){
   const r=el('p',null,cls);
   r.append(el('span',tag),el('bdi',text));return r;
 }
+function poseLog(turn){
+  const panel=el('details',null,'poses');
+  panel.open=!!turn.showPoses;
+  panel.ontoggle=()=>{if(panel.isConnected)turn.showPoses=panel.open};
+  const receipt=turn.end<=cursor?turn.feedback:null;
+  panel.append(el('summary',receipt?'目标与实测 · 查看每个点':'查看目标点'));
+  const head=el('div',null,'pose');
+  for(const t of ['手臂','位置 XYZ  mm','旋转 XYZ  °','开度 mm'])head.append(el('span',t));
+  panel.append(head);
+  function poses(tag,arms){
+    for(const [arm,pose] of Object.entries(arms)){
+      const label=arm==='left'?'左':'右';
+      const v=pose.map(x=>x===null?'—':x);
+      const line=el('div',null,'pose'+(tag==='实测'?' measured':''));
+      for(const t of [tag+' '+label,v.slice(0,3).join(' '),v.slice(3,6).join(' '),v[6]])line.append(el('span',String(t)));
+      panel.append(line);
+    }
+  }
+  turn.action.targets.forEach((target,i)=>{
+    poses('点 '+(i+1),target);
+    const via=receipt?.via?.[i];
+    if(via)poses('实测',via.actual);
+  });
+  if(receipt)poses('实测',receipt.actual);
+  panel.append(el('div','— 表示保持。开度延续上一次指令。'));
+  return panel;
+}
 function contactLog(turn){
   const names={left_pad_item:'左指与商品',right_pad_item:'右指与商品',arm_item:'机械臂其他部位与商品',
     arm_table:'机械臂与桌面',arm_bin:'机械臂与篮子',item_table:'商品与桌面',item_bin:'商品与篮子'};
@@ -317,7 +482,7 @@ function contactLog(turn){
     const steps=spans.map(([a,b])=>a===b?a:a+'–'+b).join('、');
     details.append(el('div',(names[kind]||kind)+'　'+steps+' 步'));
   }
-  details.append(el('div','相邻采样之间的短暂接触可能漏记。'));
+  details.append(el('div',turn.feedback.actual?'每步 1 毫秒。接触先后只能说明时序。':'相邻采样之间的短暂接触可能漏记。'));
   return details;
 }
 function renderLog(){
@@ -333,7 +498,7 @@ function renderLog(){
   $('round').textContent=String(current+1).padStart(2,'0')+' 轮';
   turns.forEach((turn,i)=>{
     const rejected=turn.feedback?.error&&!turn.feedback.ticks;
-    const title=(turn.action?.label||'读取画面')+(rejected?' · 被拒':turn.feedback?.warning?' · 异常':'');
+    const title=(turn.action?.label||'读取画面')+(rejected?' · 被拒':turn.feedback?.warning?' · 接触变化':'');
     const chapter=el('button',turn.number+' · '+title,i===current?'selected':'');
     chapter.onclick=()=>jump(turn.start,turn);$('chapters').append(chapter);
     if(i>current)return;
@@ -343,16 +508,31 @@ function renderLog(){
     head.append(el('b',String(turn.number).padStart(2,'0')+'　'+title),at);box.append(head);
     for(const note of events.filter(e=>e.kind==='hint'&&e.turn===turn.number)){
       box.append(row('提示',note.text,'hint'));
+      if(note.marks){
+        const b=el('button','查看标注 · '+config.views[note.marks.view],'compact');
+        b.onclick=()=>openMarks(note.marks);box.append(b);
+      }
     }
     for(const line of (turn.text||'').split('\n')){
       const tag=line.slice(0,2);
       if(['观察','预期'].includes(tag))box.append(row(tag,line.slice(2).replace(/^[：: ]+/,''),tag==='预期'?'plan':''));
     }
-    if(turn.action)box.append(row('指令',turn.action.name,'mono'));
+    if(turn.action?.targets)box.append(poseLog(turn));
+    else if(turn.action)box.append(row('指令',turn.action.name,'mono'));
     if(turn.feedback&&turn.end<=cursor){
       const {ticks,error,warning}=turn.feedback, grip=frames[turn.end].grip;
       box.append(row('反馈',error||warning?ticks+' 步 · '+(error||warning):ticks+' 步　左爪 '+grip.left+' / 右爪 '+grip.right+' mm',error||warning?'rejected':'receipt'));
-      if(turn.feedback.diagnosis)box.append(row('复盘',turn.feedback.diagnosis,'receipt'));
+      for(const [arm,d] of Object.entries(turn.feedback.delta||{})){
+        if(d.some(x=>x!==0))box.append(row(arm==='left'?'左臂 Δ':'右臂 Δ',d.map((v,i)=>'XYZ'[i]+' '+(v>0?'+':'')+v).join('　')+' mm','receipt'));
+      }
+      if(turn.feedback.diagnosis)box.append(row('接触',turn.feedback.diagnosis,'receipt'));
+      for(const [kind,spans] of Object.entries(turn.feedback.contacts||{})){
+        if(!kind.includes('碰容器'))continue;
+        const first=spans[0][0],idx=frames.findIndex(f=>f.step===first);
+        if(idx<0)continue;
+        const link=el('button','↶ '+kind+' · 第 '+first+' 步','compact');
+        link.onclick=()=>jump(idx,turn);box.append(link);
+      }
       if(Object.keys(turn.feedback.contacts||{}).length)box.append(contactLog(turn));
     }
     log.append(box);
@@ -365,6 +545,12 @@ function render(){
   const busy=['running','paused','stopping'].includes(state);
   const queued=events.some(e=>e.kind==='hint'&&e.turn>turns.length);
   $('coach').hidden=!!recording||method==='script'||state==='idle'||state==='stopping'||(busy&&reviewing);
+  const mark=$('mark');
+  mark.hidden=!!recording||method==='script'||!config.marking;
+  mark.disabled=pending||!(frames.length||preview)||state==='stopping'||(busy&&(reviewing||turns.length>=12));
+  mark.classList.toggle('ready',!!draft);
+  mark.textContent=draft?'已标注 · '+config.views[draft.view]+' '+draft.shapes.length+' 处':state==='running'?'暂停标注':state==='paused'?'标注最新帧':frames.length?'标注初始帧':'标注画面';
+  mark.title='标注当前主视角。操作结束后只可标注重新运行的初始帧';
   $('sendHint').disabled=pending||(busy&&turns.length>=12);
   $('sendHint').textContent=!busy?'带记录重试':state==='paused'?'提示并继续':'补充提示';
   $('tip').textContent=!busy?'保留目标和最近两局的文字记录，从初始位置重试。请先保存需要的回放。':
@@ -373,13 +559,17 @@ function render(){
   $('run').disabled=!!recording||pending||state==='stopping'||(reviewing&&state==='running');
   $('stop').disabled=!busy||pending||state==='stopping';
   $('save').disabled=busy||!frames.length;
-  $('controller').disabled=$('scene').disabled=$('model').disabled=$('effort').disabled=busy||pending||!!recording;
+  $('scene').disabled=$('model').disabled=$('effort').disabled=busy||pending||!!recording;
   $('endpoint').disabled=$('apiModel').disabled=$('model').disabled;
   for(const button of methods)button.disabled=$('model').disabled||(button.dataset.method==='account'&&!$('model').length);
   $('default').hidden=busy||pending||!!recording;
   $('task').disabled=busy||pending||!!recording;
   $('connect').disabled=busy||pending;
   $('run').textContent=state==='running'?'Ⅱ　暂停':state==='paused'?'▶　继续':frames.length?'▶　重新运行':'▶　运行';
+  if(draft){
+    if(state==='paused')$('run').textContent='标注并继续';
+    $('tip').textContent=state==='paused'?'继续时将发送标注图和补充提示。':'标注取自初始帧，点击带记录重试时发送。';
+  }
   $('status').textContent=recording?'离线回放':statuses[state];
   $('status').dataset.state=state;
   const last=turns.at(-1), summary=$('summary');
@@ -393,7 +583,7 @@ function render(){
     summary.textContent='本局已结束，旧记录没有自动复核结果。';
   }else if(state==='paused'&&last?.feedback?.hold){
     summary.className='warn';
-    summary.textContent='已暂停，尚未执行下一步。可补充提示、直接继续，或停止本局。';
+    summary.textContent='连续三次指令未执行，已暂停。可补充提示或直接继续。';
   }else if(reviewing&&state==='running'){
     summary.textContent='正在对照目标和最终画面复核…';
   }else if(state==='running')summary.textContent=!last?'正在加载场景':last.feedback?'正在更新画面':last.action?'正在执行 · '+last.action.label:'等待模型输出…';
@@ -428,17 +618,18 @@ async function control(command){
   if(pending)return;
   ++version;pending=true;notice('');render();
   const data=command==='run'?selection():{id:session};
+  if(draft&&['run','hint','retry'].includes(command))data.marks=draft;
   if(command==='hint'||command==='retry')data.hint=$('hint').value.trim();
   try{
     await request('/'+command,data);
     pausePlayer();follow=true;
     if(command==='run'||command==='retry')reset();
-    if(command==='hint')$('hint').value='';
+    if(command==='hint'){$('hint').value='';draft=null}
     state=({run:'running',hint:'running',retry:'running',stop:'stopping',resume:'running',pause:'paused'})[command];
     await sync();
   }catch(e){notice(e.message)}finally{pending=false;render()}
 }
-$('run').onclick=()=>control(({running:'pause',paused:'resume'})[state]||'run');
+$('run').onclick=()=>control(({running:'pause',paused:draft?'hint':'resume'})[state]||'run');
 $('stop').onclick=()=>control('stop');
 $('sendHint').onclick=()=>control(sessionActive()?'hint':'retry');
 $('scene').onchange=$('default').onclick=()=>loadPreview();
@@ -447,9 +638,9 @@ for(const button of methods)button.onclick=()=>{
   setMethod(button.dataset.method);setEffort();loadPreview($('task').value);
 };
 $('model').onchange=()=>{setEffort();loadPreview($('task').value)};
-$('controller').onchange=$('effort').onchange=()=>loadPreview($('task').value);
+$('effort').onchange=()=>loadPreview($('task').value);
 $('endpoint').oninput=$('apiModel').oninput=$('task').oninput=()=>{
-  if(state!=='idle'){const shot=frames[0];reset();preview=shot;state='idle';render()}
+  if(state!=='idle'){const shot=frames[0], initial=draft;reset();draft=initial;preview=shot;state='idle';render()}
   $('task').rows=Math.min(4,Math.max(1,Math.ceil($('task').value.length/(innerWidth<650?19:39))));
 };
 function update(data){
@@ -460,12 +651,14 @@ function update(data){
     if(method==='account')$('model').value=model;
     if(method==='api'){$('endpoint').value=endpoint;$('apiModel').value=name}
     $('scene').value=scene;
-    $('controller').value=data.selection.controller||'native';
     setEffort(data.selection.effort);selectScene(data.selection.instruction);
   }
   if(data.start!==events.length)return;
   if(data.events.length||data.state!==state){
     data.events.forEach(ingest);
+    if(state==='paused'&&data.state!=='paused'){
+      draft=null;if(!readOnly){editor.image=null;if(editor.open)editor.close()}
+    }
     state=data.more?'running':data.state;render();
   }
 }
@@ -488,7 +681,7 @@ async function poll(){
 }
 $('save').onclick=()=>{
   const model=activeModel(),scene=$('scene').value;
-  const record={config:{controllers:config.controllers,models:{[model]:config.models[model]},efforts:{[model]:config.efforts?.[model]},scenes:{[scene]:config.scenes[scene]},views:config.views},
+  const record={config:{models:{[model]:config.models[model]},efforts:{[model]:config.efforts?.[model]},scenes:{[scene]:config.scenes[scene]},views:config.views},
     data:{selection:selection(),state,id:1,events,start:0}};
   const json=JSON.stringify(record).replaceAll('<','\\u003c');
   const page=source.replace('<script id="record" type="application/json">',s=>s+json);
@@ -497,13 +690,6 @@ $('save').onclick=()=>{
   setTimeout(()=>URL.revokeObjectURL(url),30000);
 };
 function populate(){
-  const previous=$('controller').value;
-  $('controlLabel').hidden=!config.controllers;
-  $('controller').replaceChildren();
-  for(const [key,label] of Object.entries(config.controllers||{})){
-    $('controller').add(new Option(label,key));
-  }
-  if(previous in (config.controllers||{}))$('controller').value=previous;
   for(const key of ['scene','model']){
     const current=$(key).value;
     $(key).replaceChildren();
@@ -561,6 +747,7 @@ async function init(){
   }
   const archive=recording?JSON.parse(recording):null;
   config=archive?.config||await request('/config');
+  if(archive)$('endpoint').placeholder='离线回放';
   $('endpoint').value=config.api?.endpoint||'';
   $('apiModel').value=config.api?.name||'';
   populate();

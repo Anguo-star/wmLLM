@@ -46,10 +46,17 @@ def _frame(obs, role):
     )
 
 
+class Unreachable(ValueError):
+    def __init__(self, side, index):
+        self.side, self.index = side, index
+        super().__init__(f"No IK solution for {side} at waypoint {index}. Try a different position or orientation.")
+
+
 class PiperWorker:
     name = NAME
 
-    def __init__(self, *, on_tick=None, placement=None):
+    def __init__(self, *, on_tick=None, placement=None, high_rate=False):
+        self.high_rate = high_rate
         self.placement = placement
         self.on_tick = on_tick
         self.env = self.scene_ref = self.obs = self.result = self.skills = None
@@ -66,10 +73,10 @@ class PiperWorker:
         path = batch_path(batch) if batch is not None else None
         root, contract, manifest = package(cfg, path, batch)
         self.close()
-        if self.placement is not None:
+        if self.high_rate or self.placement is not None:
             from .placement import configure
 
-            configure(contract)
+            configure(contract, every_substep=self.high_rate)
         self.env = load_backend(root, contract)
         self.controller_ref = root, cfg.get("policy_sha256")
         cases = manifest["cases"]
@@ -127,10 +134,10 @@ class PiperWorker:
         self.views = views
         self.skill_mode = False
         self.command = dict.fromkeys(self.sides, self.startup)
-        if self.placement is not None:
+        if self.high_rate or self.placement is not None:
             from .placement import IMP_RATIO, STEP_MS
 
-            if self.judge != PLACE:
+            if self.placement is not None and self.judge != PLACE:
                 raise ValueError("Upright placement requires a placement task")
             physics = self.env._get_bundle(self.cases[task.seed]["product"]).model.opt
             physics.timestep = STEP_MS / 1000
@@ -148,13 +155,14 @@ class PiperWorker:
             self.skills.reset(self.env)
         return self._observe()
 
-    def _arm(self, side):
-        q = self.obs.q_pos[side]
+    def _arm(self, side, obs=None):
+        obs = self.obs if obs is None else obs
+        q = obs.q_pos[side]
         pos, rot = self.kin[side].fk(q)
         return ArmState(
             tuple(1000 * pos),
             tuple(Rotation.from_matrix(rot).as_quat()),
-            1000 * self.obs.gripper_pos[side],
+            1000 * obs.gripper_pos[side],
             tuple(q),
         )
 
@@ -224,9 +232,15 @@ class PiperWorker:
         # Preflight every waypoint before moving either arm. Use measured pose for
         # the first delta, but limit slew relative to the previous servo command.
         states = {s: self._arm(s) for s in self.sides}
+        # The finite-speed drive can be fully closed while an object holds the pads apart.
+        # Plan drive time from its setpoint, but interpret deltas against measured openings.
+        drive = (
+            {s: 1000 * x for s, x in self.env._fidelity._grip_state.items()}
+            if self.high_rate else {}
+        )
         previous = self.command
         actions = []
-        for waypoint in batch.steps:
+        for index, waypoint in enumerate(batch.steps, 1):
             if set(waypoint) != set(self.sides):
                 raise ValueError("Missing or unknown arm")
             target = dict(previous)
@@ -239,7 +253,9 @@ class PiperWorker:
                     if not 0 <= opening <= self.opening:
                         raise ValueError(f"Opening outside [0, {self.opening}] mm")
                     grips[side] = opening / 1000
-                    ticks = max(ticks, math.ceil(abs(opening - arm.carriage_mm) / self.grip_delta))
+                    start = drive.get(side, arm.carriage_mm)
+                    ticks = max(ticks, math.ceil(abs(opening - start) / self.grip_delta))
+                    drive[side] = opening
                 pose = compose_arm_step(arm, commands)
                 if any(c.kind in ("move", "rotate") for c in commands):
                     result = self.kin[side].solve_ik(
@@ -254,16 +270,18 @@ class PiperWorker:
                         max_iters=160,
                     )
                     if not result.success:
-                        raise ValueError(
-                            f"No IK solution for {side} within tolerance. Try a different waypoint."
-                        )
+                        raise Unreachable(side, index)
                     target[side] = result.q
                 states[side] = pose
             distance = max(np.max(np.abs(target[s] - previous[s])) for s in self.sides)
             ticks = max(ticks, math.ceil(distance / self.max_delta))
+            if self.high_rate and len(actions) + ticks > self.max_steps - self.obs.step:
+                raise ValueError(f"Episode time budget exceeded at waypoint {index}")
             for tick in range(1, ticks + 1):
                 q = {s: previous[s] + (target[s] - previous[s]) * (tick / ticks) for s in self.sides}
                 actions.append(Action(joint_targets=q, gripper_targets=grips))
+            if self.high_rate:
+                actions[-1].metadata["waypoint"] = index
             previous = target
         return actions
 

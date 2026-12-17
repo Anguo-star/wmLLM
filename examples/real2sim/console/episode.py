@@ -15,7 +15,7 @@ from PIL import Image
 from wmllm.agent.backends.openai_api import build_openai_messages
 from wmllm.api.types import CameraFrame, TaskSpec
 from wmllm.env.inspatio import SCENES, public_tasks
-from wmllm.env.inspatio.skills import PLACEMENTS, SKILLS, skill
+from wmllm.env.inspatio.skills import skill
 from wmllm.env.inspatio.trace import ContactTrace
 
 VIEWS = {"front": "正面", "left_wrist": "左腕", "right_wrist": "右腕"}
@@ -24,7 +24,7 @@ ACTIONS = {
     "right": "右臂接近",
     "grasp": "夹紧商品",
     "loose": "轻夹商品",
-    "carry": "搬到篮中",
+    "carry": "搬到目标位置并调整姿态",
     "release": "松开夹爪",
     "park": "双臂归位",
     "stop": "结束操作",
@@ -32,48 +32,20 @@ ACTIONS = {
 REJECTIONS = {
     "skill_precondition": "前置条件不满足，指令未执行",
     "no_target": "尚未定位到商品或篮子",
-    "unsupported_shape": "稳放只支持能被夹住的直立商品，请切换原版对照",
-    "unreachable": "当前姿态下无法安全到达目标，请换落点或切换原版",
+    "unsupported_shape": "当前夹爪不适合该物体的尺寸或初始姿态",
+    "unreachable": "从当前姿态无法安全到达目标，请调整位置或姿态",
+    "outside_table": "目标超出可操作桌面，已保留当前位置",
     "joint_speed": "规划路径超过关节速度限制，已取消执行",
     "no_target_on_selected_side": "所选一侧没有定位到商品",
 }
-PROMPT = """你操作双臂机器人。
-根据当前图像和夹爪读数决定下一段动作。核对上次预期，抓空或滑落时不要声称成功。
-如果指令被拒绝，检查缺少的前置条件，不要原样重复。
-搬运按本局控制器预先规划的路径入篮。不能在篮内重新抓取。
-遇到当前技能无法完成的要求，要说明限制，不得把预期当作结果。
-每次只选一个可用指令。接近只定位，不闭爪。夹紧只闭爪，不移动。搬运不松爪。
-输出三行公开操作记录，每行简短，不写其他内容。
-观察 说明当前可见证据和选择依据
-预期 说明执行后应该看到什么
-动作 填一个英文指令名"""
-
-
-ZONES = {
-    "篮心": PLACEMENTS["center"],
-    "左前": PLACEMENTS["front_left"],
-    "右前": PLACEMENTS["front_right"],
-}
-CONTROLLERS = {
-    "auto": "稳放 · 按指令",
-    **{k: "稳放 · " + k for k in ZONES},
-    "native": "InSpatio 原版",
-}
-
-
-def zone_for(controller, instruction):
-    if controller == "native":
-        return None
-    if controller not in CONTROLLERS:
-        raise ValueError("请选择有效的控制器")
-    targets = [k for k in ZONES if k in instruction]
-    if len(targets) > 1 or any(k in instruction for k in ("左后", "右后")):
-        raise ValueError("每次请选择篮心、左前或右前中的一个目标")
-    if controller == "auto":
-        return targets[0] if targets else "篮心"
-    if targets and targets[0] != controller:
-        raise ValueError("指令与所选落点不一致，请选「按指令」或修改目标")
-    return controller
+PROMPT = """你操作双臂仿真机器人。根据用户的最新要求、画面、上一段的实际反馈逐步操作。
+你负责决定左右手、全部路径点、朝向和夹爪动作。系统只解逆运动学、限速和执行，不会替你抓取、保持直立、搬运、松爪或回位。
+每个点用世界系绝对值 [x,y,z,roll,pitch,yaw,开度]，单位 mm 和度，固定轴依次绕 X/Y/Z。正面图向右为+x，向远为+y，向上为+z，桌面约 z=0。位置是两指间夹持点，工具局部+Z为伸出方向，局部Y为开合轴。
+每轮第三行写一行 JSON 数组，1到8个点顺序执行，同一个点内的双臂同步。键 left 或 right，省略一只手表示维持。null 表示保持该项，开度0为闭合。不指定开度会延续前一开合指令。接触记录使用全局步号，先后顺序不能证明因果。不要把未执行的预期当作已完成。逆解失败时整段未动，请参考回执调整姿态或缩小位移。靠近物体、潜在碰撞和接触变化时分段核对。有风险时先停。结束写动作 stop。
+只写三行公开操作记录。格式示例仅展示语法，不要照抄数值。
+观察 当前画面或实测反馈
+预期 这段执行后预期看到什么
+动作 [{"left":[null,null,185,null,null,null,60]}]"""
 
 
 @dataclass(frozen=True)
@@ -174,8 +146,12 @@ def scenes(manifest):
 
 
 def capture(obs):
+    from .marks import camera_map
+
     images = {}
+    rays = {}
     for role in VIEWS:
+        rays[role] = camera_map(obs.get_camera(role))
         buffer = io.BytesIO()
         Image.fromarray(obs.get_camera(role).rgb).save(
             buffer, format="JPEG", quality=84
@@ -183,19 +159,35 @@ def capture(obs):
         images[role] = base64.b64encode(buffer.getvalue()).decode("ascii")
     return {
         "images": images,
+        "rays": rays,
         "step": obs.step,
         "time": round(obs.sim_time_s, 3),
         "grip": {k: round(v * 1000, 1) for k, v in obs.gripper_pos.items()},
     }
 
 
-def image_messages(prompt, frame):
+def image_messages(prompt, frame, reference=None):
     frames = [
         CameraFrame(camera=k, mime_type="image/jpeg", image_base64=v)
         for k, v in frame["images"].items()
     ]
     prompt = prompt.replace("<image>", "〈image〉") + "\n"
     prompt += "\n".join(VIEWS[k] + " <image>" for k in frame["images"])
+    if reference:
+        title = VIEWS[reference["view"]]
+        prompt += (
+            f"\n用户标注参考图（{title}，第 {reference['step']} 步）<image>\n"
+            "蓝框或蓝线标出关注对象，绿圈是目标点，橙箭头指向目标。"
+            "标记是人工提示，不是场景物体或运动轨迹。以未标记的实时图核对当前位置，"
+            "标记用于表达意图，不会自动移动机械臂。"
+        )
+        frames.append(
+            CameraFrame(
+                camera="reference",
+                mime_type="image/jpeg",
+                image_base64=reference["image"],
+            )
+        )
     return build_openai_messages([{"role": "user", "content": prompt}], frames)
 
 
@@ -208,13 +200,9 @@ def decide(model, instruction, frame, history, emit, guidance=()):
             else "用户补充提示"
         )
         text += prefix + "\n" + event["text"].replace("<image>", "〈image〉") + "\n"
-    text += f"\n夹爪开度（毫米）{frame['grip']}\n已执行记录 {history}\n可用指令\n"
-    text += "\n".join(f"{name} = {label}" for name, label in ACTIONS.items())
-    text += (
-        "\n第三行必须是“动作 ”后跟以下原词之一，禁止组合或添加后缀。\n"
-        + " | ".join(ACTIONS)
-    )
-    messages = image_messages(PROMPT + "\n" + text + "\n本轮实时画面", frame)
+    text += f"\n此前执行记录 {history}\nactual 为实测，delta 为本轮实际位移 xyz 毫米，step 是结束步号，via 是中途各点实测，error_mm 是最后指令位置 xyz 的绝对误差（毫米）。每步是手臂到绝对目标 [x,y,z,roll,pitch,yaw,开度] 的映射。第三行以“动作 ”开头，后面只写单行 JSON 数组或 stop。"
+    reference = guidance[-1].get("reference") if guidance else None
+    messages = image_messages(PROMPT + "\n" + text + "\n本轮实时画面", frame, reference)
     output = visible = ""
     for chunk in model.generate(messages):
         output += chunk
@@ -237,13 +225,11 @@ def decide(model, instruction, frame, history, emit, guidance=()):
             if line[:2] in fields:
                 raise ValueError("同一轮出现重复字段，未执行")
             fields[line[:2]] = line[2:].strip(" ：:。\t`")
-    if (
-        fields.get("动作") not in SKILLS
-        or not fields.get("观察")
-        or not fields.get("预期")
+    if not all(fields.get(k) for k in ("动作", "观察", "预期")) or not (
+        fields["动作"] == "stop" or fields["动作"].startswith("[")
     ):
-        raise ValueError("模型回复缺少观察、预期或唯一合法动作，未执行")
-    return fields["动作"], fields["预期"]
+        raise ValueError("模型回复缺少观察、预期或合法动作，未执行")
+    return fields["动作"], {k: fields[k][:180] for k in ("观察", "预期")}
 
 
 def contact_summary(trace, side):
@@ -272,7 +258,7 @@ def feedback(worker, action, outcome, before, after, trace):
             "approach": "当前要先接近商品，夹爪尚未到位",
             "close": "当前处于夹取阶段，须先闭合夹爪",
             "carry": "当前已夹紧，控制器正在等待搬运指令",
-            "release": "当前在篮子上方，只能先松爪，控制器不支持在篮内重新抓取",
+            "release": "当前已搬到目标，松爪前可再次搬运，松手后不能重抓",
             "retract": "当前已松爪，控制器只支持撤回归位",
         }
         error = required.get(phase, error)
@@ -291,20 +277,21 @@ def feedback(worker, action, outcome, before, after, trace):
     return error, warning, diagnosis
 
 
-def assess(model, instruction, frame, history, notes, angle):
+def assess(model, instruction, frame, history, notes, angle, reference=None):
     prompt = f"""请检查任务是否完成，只输出两行，禁止发出动作。
 结果 成功、失败或无法确认（三选一）
 原因 一句话指出决定结论的事实
 任务目标 {instruction}
 操作提示 {notes}
 执行记录 {history}
+按实测复核。若要求相对移动 D 毫米且容差 T，实际位移在 [D-T,D+T] 区间内即达标。error_mm 是每轴实际与指令位置的绝对差。
 最终夹爪开度（毫米）{frame["grip"]}。物体起初朝上的方向与最终朝向相差 {angle} 度。
-按原目标逐项检查。预期不是结果，拒绝的指令没有执行。任何一项明确未满足就判失败。
+用户最新补充优先于原目标。仅核对用户要求的属性，不能默认必须入篮或保持直立。预期不是结果，拒绝的指令没有执行。任何一项明确未满足就判失败。
 只有全部条件有证据才判成功。证据不足时写无法确认。以下是执行后的画面。"""
     try:
-        reply = "".join(model.generate(image_messages(prompt, frame))).rsplit(
-            "</think>", 1
-        )[-1]
+        reply = "".join(
+            model.generate(image_messages(prompt, frame, reference))
+        ).rsplit("</think>", 1)[-1]
         rows = [s.strip() for s in reply.strip().splitlines() if s.strip()]
         if len(rows) == 2 and rows[0].startswith("结果") and rows[1].startswith("原因"):
             label, reason = (line[2:].strip(" ：:。") for line in rows)
@@ -315,128 +302,233 @@ def assess(model, instruction, frame, history, notes, angle):
     return "无法确认", "模型没有返回有效的复核结果，已保留执行记录"
 
 
-def verdict(worker, task, instruction, model, history, notes, start_up, emit, zone):
+def verdict(worker, task, instruction, model, history, guidance, emit, peak, initial):
+    from wmllm.env.inspatio.trace import evidence
+
+    from . import motion
+
     grade = worker.rpc_finalize()
-    final = capture(worker.env._make_obs())
+    settled = worker.env._make_obs()
+    final = capture(settled)
     emit("frame", **final)
     if not grade["safety_passed"] or grade["violations"]:
-        return "失败", "仿真安全检查未通过", "仿真检查"
-    measured = grade["metrics"].get("placement")
-    detail = ""
-    if measured:
-        held = "夹到松手" if measured["held_until_release"] else "未持续夹到松手"
-        detail = (
-            f"{zone}区 · {held} · 最大倾角 {measured['max_tilt_deg']}°"
-            f" · 最终 {measured['final_tilt_deg']}° · 落点偏差 {measured['error_mm']} mm"
+        return (
+            "失败",
+            "仿真安全检查未通过 " + "、".join(grade["violations"]),
+            "仿真检查",
         )
-        if worker.review.carried and not measured["passed"]:
-            return "失败", detail, "稳放检查"
-        if instruction == task.instruction and grade["task_success"]:
-            return "成功", detail + " · 双臂已归位", "稳放检查"
-    if instruction == task.instruction:
+    notes = [e["text"] for e in guidance if e["kind"] == "hint"]
+    reference = guidance[-1].get("reference") if guidance else None
+    detail, angle, xy = evidence(worker, peak)
+    if instruction == task.instruction and not notes:
+        from wmllm.env.inspatio.judges import HOLD
+
+        if worker.judge == HOLD:
+            if grade["task_success"]:
+                return "成功", "已抬起并持续夹持　" + detail, "仿真检查"
+            return "失败", "未满足最终抬升高度或持续夹持时间　" + detail, "仿真检查"
         if grade["task_success"]:
-            return "成功", "商品曾抬起，最终在篮内，夹爪已打开，双臂已归位", "仿真检查"
+            return "成功", "已抬起、入篮、松爪并归位　" + detail, "仿真检查"
         checks = {
             "lift_ok": "未稳定抬起",
             "placed_in_bin": "商品未留在篮内",
             "park_ok": "双臂未归位或夹爪未打开",
         }
-        missing = [why for key, why in checks.items() if not grade["metrics"][key]]
-        return "失败", "，".join(missing) or "商品未稳定放入篮内", "仿真检查"
-    bundle = worker.env._bundle
-    cosine = float(start_up @ bundle.data.xmat[bundle.item_bid, 6:9])
-    angle = round(math.degrees(math.acos(min(1.0, max(-1.0, cosine)))))
+        missing = [why for k, why in checks.items() if not grade["metrics"][k]]
+        return (
+            "失败",
+            "，".join(missing or ["未满足场景目标"]) + "　" + detail,
+            "仿真检查",
+        )
+    point = mark_xy(reference, worker)
+    if point is not None:
+        detail += f" · 距标注投影 {math.dist(xy, point):.1f} mm"
     emit("review")
-    if detail and worker.review.carried:
-        notes = [*notes, "独立仿真测量 " + detail]
-    label, reason = assess(model, instruction, final, history, notes, angle)
-    if detail and worker.review.carried:
-        return label, f"{reason}　{detail}", "模型复核与稳放检查"
-    return label, reason, f"模型复核 · 物体倾角变化 {angle}°"
+    final_pose = motion.state({s: worker._arm(s, settled) for s in worker.sides})
+    notes += [
+        f"双臂 [x,y,z,roll,pitch,yaw,开度]（毫米、度）初始 {initial}，最后实测 {final_pose}，相对起点实际位移 xyz 毫米 {motion.displacement(initial, final_pose)}。",
+        "独立仿真测量 " + detail,
+    ]
+    label, reason = assess(model, instruction, final, history, notes, angle, reference)
+    return label, reason + "　" + detail, "模型复核，仅供参考"
 
 
-def run(task, instruction, model, emit, checkpoint, stride, controller="native"):
-    from wmllm.env.inspatio.worker import PiperWorker
+def mark_xy(reference, worker):
+    from .marks import project
+
+    if not reference or not reference.get("point") or not reference.get("rays"):
+        return None
+    z = worker.env.task_info()["task"]["workspace_roi"]["table_nominal_z_m"]
+    try:
+        xy = project(reference["rays"], reference["point"], z)
+    except ValueError:
+        return None
+    return [round(float(v * 1000), 1) for v in xy]
+
+
+def run(task, instruction, model, emit, checkpoint, stride):
+    from wmllm.env.inspatio.trace import contact_changes, describe_contacts
+    from wmllm.env.inspatio.worker import PiperWorker, Unreachable
+
+    from . import motion
+
+    min_up = 1.0
 
     def on_tick(env, command, obs):
+        nonlocal min_up
+        impacts = len(trace.impacts)
         trace(env, command, obs)
-        if obs.step % stride == 0:
+        b = env._bundle
+        min_up = min(min_up, b.data.xmat[b.item_bid, 8])
+        index = command.metadata.get("waypoint")
+        if index and index > len(samples):
+            samples.append(
+                {
+                    "step": obs.step,
+                    "actual": motion.state({s: worker._arm(s) for s in worker.sides}),
+                }
+            )
+        if obs.step % stride == 0 or len(trace.impacts) > impacts:
             emit("frame", **capture(obs))
         checkpoint()
 
-    zone = zone_for(controller, instruction)
-    control = (
-        f"稳放模式，目标为{zone}区，前方指靠近正面相机的一侧。目标点与篮心偏移（右、后为正，米）{ZONES[zone]}，不能紧贴篮壁。"
-        if zone
-        else "原版模式，只能按固定轨迹入篮，不能指定落点或姿态。"
-    )
-    worker = PiperWorker(on_tick=on_tick, placement=ZONES.get(zone))
+    worker = PiperWorker(on_tick=on_tick, high_rate=model is not None)
     try:
-        worker.reset(task)
+        observed = worker.reset(task)
         stride = max(1, round(stride * worker.hz / 50))
-        bundle = worker.env._bundle
-        start_up = bundle.data.xmat[bundle.item_bid, 6:9].copy()
         worker.views = []
         frame = capture(worker.obs)
         emit("frame", **frame)
         history = []
+        held = {}
+        last_touch = {}
+        initial = None
+        refusals = 0
+        if model:
+            scene = motion.tabletop(worker)
+            initial = motion.state(observed.arms)
         for turn in range(1, 13):
             checkpoint()
-            guidance = emit("turn", number=turn)
+            guidance = emit("turn", number=turn) or []
+            trace = ContactTrace()
+            error = warning = diagnosis = ""
+            plan = {}
+            receipt = {}
+            samples = []
+            rows = None
+            ticks = 0
+            ended = False
             if model:
-                action, expected = decide(
-                    model,
-                    instruction + "\n控制器 " + control,
-                    frame,
-                    history,
-                    emit,
-                    guidance or (),
+                reference = guidance[-1].get("reference") if guidance else None
+                point = mark_xy(reference, worker)
+                start = motion.state(observed.arms)
+                context = (
+                    f"{instruction}\n初始视觉估计（毫米）{scene}。初始双臂 {initial}。\n"
+                    f"第 {frame['step']} 步双臂实测 {start}，开度范围 0 到 {worker.opening:g} mm。"
                 )
+                if point is not None:
+                    context += f"用户标记在桌面平面上的投影 xy 约 {point} mm。请结合画面和当前要求决定如何操作。"
+                try:
+                    action, plan = decide(
+                        model, context, frame, history, emit, guidance
+                    )
+                except ValueError as exc:
+                    action = "无有效指令"
+                    error = str(exc)
+                checkpoint()
+                if action == "stop":
+                    emit("action", name="stop", label="结束操作")
+                    ended = True
+                else:
+                    if not error:
+                        try:
+                            rows = motion.waypoints(
+                                action, worker.sides, worker.opening
+                            )
+                        except ValueError as exc:
+                            error = str(exc)
+                    emit(
+                        "action",
+                        name=action[:650],
+                        targets=rows,
+                        label=motion.summary(rows) if rows else "动作格式有误",
+                    )
+                    if rows:
+                        try:
+                            batch, desired = motion.batch(rows, observed.arms, held)
+                            outcome = worker.step(batch)
+                        except ValueError as exc:
+                            if worker.obs.step != frame["step"]:
+                                raise
+                            error = str(exc)
+                            if isinstance(exc, Unreachable):
+                                arm = {"left": "左", "right": "右"}.get(
+                                    exc.side, exc.side
+                                )
+                                error = f"第 {exc.index} 个目标点的{arm}臂逆解失败，整段未执行。请调整位置或姿态"
+                        else:
+                            held = desired
+                            ticks = outcome.executed_steps
+                            observed = outcome.observation
+                            ended = outcome.terminated or outcome.truncated
+                            warning = contact_changes(
+                                trace, last_touch, worker.obs.step, held
+                            )
             else:
                 side = worker.cases[task.seed]["side"]
                 action = [side, "grasp", "carry", "release", "park"][turn - 1]
-                expected = ""
-            checkpoint()
-            emit("action", name=action, label=ACTIONS[action])
-            trace = ContactTrace()
-            outcome = worker.step(skill(action), retry_rejected=True)
-            before = frame
-            if outcome.executed_steps:
+                emit("action", name=action, label=ACTIONS[action])
+                outcome = worker.step(skill(action))
+                ticks = outcome.executed_steps
+                error, warning, diagnosis = feedback(
+                    worker, action, outcome, frame, capture(worker.obs), trace
+                )
+                ended = (
+                    outcome.terminated
+                    or outcome.truncated
+                    or action == "park"
+                    or bool(error)
+                )
+            if ticks:
                 frame = capture(worker.obs)
             emit("frame", **frame)
-            error, warning, diagnosis = feedback(
-                worker, action, outcome, before, frame, trace
-            )
-            ended = (
-                outcome.terminated
-                or outcome.truncated
-                or (action == "park" and not error)
-                or (not model and bool(error))
-            )
-            hold = bool(model and (error or warning) and not ended and turn < 12)
+            if model:
+                actual = motion.state(observed.arms)
+                diagnosis = describe_contacts(trace, worker.hz)
+                receipt = {
+                    "actual": actual,
+                    "delta": motion.displacement(start, actual),
+                    "step": frame["step"],
+                }
+                if samples:
+                    receipt["via"] = samples[:-1]
+                    receipt["error_mm"] = motion.residual(rows, actual)
+                refusals = (refusals % 3) + 1 if error else 0
             emit(
                 "feedback",
-                ticks=outcome.executed_steps,
+                ticks=ticks,
                 contacts=trace.contacts,
                 diagnosis=diagnosis,
-                error=error,
+                error=error or None,
                 warning=warning,
-                hold=hold,
+                hold=refusals == 3 and not ended and turn < 12,
+                **receipt,
             )
             history.append(
                 {
-                    "动作": action,
-                    "预期": expected,
-                    "执行后开度": frame["grip"],
-                    "结果": error or warning or "已执行，请看图核对",
+                    "动作": rows or action[:650],
+                    **plan,
+                    "结果": error or warning or f"执行 {ticks} 步",
+                    "接触": diagnosis,
+                    **receipt,
                 }
             )
             if ended:
                 break
         checkpoint()
-        notes = [e["text"] for e in guidance or () if e["kind"] == "hint"]
+        peak = round(math.degrees(math.acos(max(-1, min(1, min_up)))), 1)
         label, reason, source = verdict(
-            worker, task, instruction, model, history, notes, start_up, emit, zone
+            worker, task, instruction, model, history, guidance, emit, peak, initial
         )
         emit("result", label=label, reason=reason, source=source)
     finally:

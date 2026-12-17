@@ -12,11 +12,12 @@ STEP_MS = 1
 IMP_RATIO = 5
 
 
-def configure(contract):
+def configure(contract, *, every_substep=False):
     io, limits = contract["policy_io"], contract["evaluation"]
     seconds = limits["max_episode_steps"] / io["control_hz"]
-    io["control_hz"] = CONTROL_HZ
-    limits["max_episode_steps"] = round(seconds * CONTROL_HZ)
+    hz = 1000 // STEP_MS if every_substep else CONTROL_HZ
+    io["control_hz"] = hz
+    limits["max_episode_steps"] = round(seconds * hz)
 
 
 def trajectory(points, policy, speed):

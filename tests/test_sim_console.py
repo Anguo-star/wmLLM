@@ -30,7 +30,7 @@ def test_custom_goal_and_visible_frames_only():
         assert "仅接近" in str(blocks) and "hidden" not in str(blocks)
         assert sum(b["type"] == "image_url" for b in blocks) == 3
         yield "观察 左侧有罐子\n"
-        yield "预期 夹爪接近\n动作 left"
+        yield '预期 夹爪接近\n动作 [{"left":[null,null,140,null,null,null,60]}]'
 
     frame = {
         "images": dict.fromkeys(episode.VIEWS, "YQ=="),
@@ -39,8 +39,8 @@ def test_custom_goal_and_visible_frames_only():
     }
     model = SimpleNamespace(generate=generate)
     assert episode.decide(model, "仅接近", frame, [], lambda *a, **kw: None) == (
-        "left",
-        "夹爪接近",
+        '[{"left":[null,null,140,null,null,null,60]}]',
+        {"观察": "左侧有罐子", "预期": "夹爪接近"},
     )
 
 
@@ -56,7 +56,7 @@ def test_invalid_or_multiple_actions_are_not_executed(bad):
 def test_log_only_keeps_public_observation_and_expectation():
     chunks = [
         "<think>\n观察 hidden\n",
-        "</think>\n```\n  观察 罐子\n预期 接近\n动作 left\n```",
+        "</think>\n```\n  观察 罐子\n预期 接近\n动作 stop\n```",
     ]
     log = []
     episode.decide(
@@ -243,14 +243,114 @@ def test_drop_warning_reports_measured_order_without_assuming_a_collision():
     assert not episode.feedback(worker, "release", outcome, before, after, trace)[1]
 
 
-def test_placement_zone_comes_from_target_not_pickup_side():
-    assert episode.zone_for("auto", "把左边的商品直立放到右前侧角落") == "右前"
-    assert episode.zone_for("auto", "拿右边的罐子入篮") == "篮心"
-    assert episode.zone_for("左前", "入篮") == "左前"
-    assert episode.zone_for("native", "放到右前") is None
-    for controller, goal in [("右前", "放到左前"), ("auto", "右后角"), ("x", "入篮")]:
-        with pytest.raises(ValueError):
-            episode.zone_for(controller, goal)
+def test_dual_arm_commands_are_absolute_and_omissions_hold():
+    from scipy.spatial.transform import Rotation
+
+    from examples.real2sim.console import motion
+    from wmllm.api.protocol import compose_arm_step
+    from wmllm.api.types import ArmState
+
+    start = ArmState(
+        (11, 22, 33),
+        tuple(Rotation.from_euler("xyz", [40, 55, 60], degrees=True).as_quat()),
+        45,
+        (),
+    )
+    arms = dict.fromkeys(["left", "right"], start)
+    rows = motion.waypoints(
+        '[{"left":[10,20,30,40,50,60,0],"right":[5,6,7,12,34,-175,80]},{"left":[null,0,null,null,33,null,null]}]',
+        arms,
+        89,
+    )
+    batch, held = motion.batch(rows, arms, {})
+    assert held == {"left": 0, "right": 80}
+    for cmds, expected in zip(
+        batch.steps, [rows[0], dict(rows[0], left=[10, 0, 30, 40, 33, 60, 0])]
+    ):
+        arms = {s: compose_arm_step(a, cmds[s]) for s, a in arms.items()}
+        assert motion.state(arms) == expected
+    batch, _ = motion.batch(
+        [{"right": [None] * 6 + [25]}], {"left": start, "right": start}, held
+    )
+    assert compose_arm_step(start, batch.steps[0]["left"]).carriage_mm == 0
+    assert compose_arm_step(start, batch.steps[0]["right"]).carriage_mm == 25
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "[]",
+        "grasp",
+        '[{"left":[1,2,3,4,5,6,90]}]',
+        '[{"left":[0,0,0,0,0,0,NaN]}]',
+        '[{"left":[1,2,3,4,5,6,7],"left":[1,2,3,4,5,6,0]}]',
+        '[{"right":[null,null,null,null,null,null,null]}]',
+    ],
+)
+def test_invalid_waypoints(bad):
+    from examples.real2sim.console.motion import waypoints
+
+    with pytest.raises(ValueError):
+        waypoints(bad, ["left", "right"], 89)
+
+
+def test_release_duration_uses_drive_state_not_blocked_finger_gap():
+    pytest.importorskip("r2s2r")
+    import numpy as np
+
+    from examples.real2sim.console import motion
+    from wmllm.api.types import ArmState
+    from wmllm.env.inspatio.worker import PiperWorker
+
+    w = PiperWorker(high_rate=True)
+    w.env = SimpleNamespace(_fidelity=SimpleNamespace(_grip_state={"left": 0.0}))
+    w.obs = SimpleNamespace(step=0)
+    w.sides = ["left"]
+    w.grip_delta, w.opening, w.max_delta, w.max_steps = 0.045, 89, 1, 5000
+    w.command = {"left": np.zeros(6)}
+    arm = ArmState((0, 0, 0), (0, 0, 0, 1), 64, ())
+    w._arm = lambda side: arm
+    batch, _ = motion.batch([{"left": [None] * 6 + [85]}], {"left": arm}, {"left": 0})
+    commands = w._plan(batch)
+    assert len(commands) == 1889
+    assert commands[-1].gripper_targets["left"] == pytest.approx(0.085)
+    assert commands[-1].metadata["waypoint"] == 1
+
+
+def test_contact_loss_and_rim_evidence_survive_turns_and_retry():
+    from examples.real2sim.console.server import attempt_summary
+    from wmllm.env.inspatio.trace import contact_changes, describe_contacts
+
+    trace = episode.ContactTrace()
+    trace.contacts = {
+        "left_pad_item": [[15, 20]],
+        "item_bin": [[18, 19]],
+        "物体碰容器上沿": [[18, 19]],
+    }
+    trace.impacts = {"物体碰容器上沿": [12, 45, 93]}
+    last = {}
+    assert not contact_changes(trace, last, 20, {"left": 0})
+    earlier = describe_contacts(trace, 1000)
+    warning = contact_changes(episode.ContactTrace(), last, 25, {"left": 0})
+    assert "上沿 第18" in earlier and "[12, 45, 93]" in earlier
+    assert "第 20 步" in warning and "0 mm" in warning and "导致" not in warning
+    assert not contact_changes(episode.ContactTrace(), last, 30, {"left": 0})
+    events = [
+        {"kind": "feedback", "error": None, "ticks": 10, "diagnosis": earlier},
+        {"kind": "feedback", "error": None, "ticks": 5, "warning": warning},
+        *[{"kind": "action", "name": "x" * 600}] * 9,
+    ]
+    retry = attempt_summary(events)
+    assert earlier in retry and warning in retry
+
+
+def test_mark_maps_to_the_original_camera_plane():
+    from examples.real2sim.console.marks import project
+
+    rays = [[0.001, 0, 0, 0], [0, 0.001, 0, 0], [0, 0, -1, 1]]
+    assert project(rays, [140, 200], 0) == pytest.approx([0.14, 0.20])
+    with pytest.raises(ValueError, match="invalid_ray"):
+        project(rays, [140, 200], 2)
 
 
 def test_upright_final_pose_cannot_hide_loss_tilt_or_wrong_zone():
@@ -267,7 +367,7 @@ def test_upright_final_pose_cannot_hide_loss_tilt_or_wrong_zone():
     b = SimpleNamespace(
         data=data, bin_bid=0, item_bid=1, pad_gids={"left": [1]}, item_gids=[2]
     )
-    offset = episode.ZONES["右前"]
+    offset = (0.022, -0.052)
     data.xipos[1, :2] = offset
     carry = SimpleNamespace(metadata={"phase": "carry", "arm": "left"})
     release = SimpleNamespace(metadata={"phase": "release"})
@@ -290,3 +390,91 @@ def test_upright_final_pose_cannot_hide_loss_tilt_or_wrong_zone():
     review.sample(b, carry)
     review.sample(b, release)
     assert not review.result(b)["held_until_release"]
+
+
+def test_marks_use_frozen_reference_without_painting_live_cameras():
+    import base64
+    import io
+
+    from PIL import Image
+
+    jpg = io.BytesIO()
+    Image.new("RGB", (120, 80), "white").save(jpg, "JPEG")
+    original = base64.b64encode(jpg.getvalue()).decode("ascii")
+    frame = {"images": dict.fromkeys(episode.VIEWS, original), "step": 9, "grip": {}}
+    session = Session(None)
+    session.selection = {"model": "api"}
+    session.emit("frame", **frame)
+    session.emit("turn", number=1)
+    session.state = "paused"
+    marks = {
+        "view": "left_wrist",
+        "frame": 0,
+        "shapes": [
+            {"tool": "box", "points": [[400, 800], [50, 100]]},
+            {"tool": "point", "points": [[500, 500]]},
+            {"tool": "arrow", "points": [[400, 400], [500, 500]]},
+            {"tool": "pen", "points": [[0, 0], [20, 30], [1000, 1000]]},
+        ],
+    }
+    session.control("hint", {"id": 0, "marks": marks})
+    session.emit("frame", **dict(frame, step=16))
+    notes = session.emit("turn", number=2)
+    assert notes[0]["reference"]["step"] == 9
+    assert session.emit("turn", number=3)[0]["reference"] is notes[0]["reference"]
+    assert "reference" not in next(e for e in session.events if e["kind"] == "hint")
+
+    def generate(messages):
+        blocks = messages[0]["content"]
+        assert "左腕，第 9 步" in str(blocks)
+        photos = [
+            b["image_url"]["url"].split(",")[1]
+            for b in blocks
+            if b["type"] == "image_url"
+        ]
+        assert photos[:3] == [original] * 3 and len(photos) == 4
+        image = Image.open(io.BytesIO(base64.b64decode(photos[3])))
+        assert image.size == (120, 80) and min(image.getpixel((60, 40))) < 220
+        yield "观察 已标注\n预期 停止\n动作 stop"
+
+    assert (
+        episode.decide(
+            SimpleNamespace(generate=generate),
+            "看箭头",
+            frame,
+            [],
+            lambda *a, **kw: None,
+            notes,
+        )[0]
+        == "stop"
+    )
+    assert frame["images"] == dict.fromkeys(episode.VIEWS, original)
+
+
+def test_marks_must_match_current_frame_and_valid_tools():
+    from examples.real2sim.console.marks import validate
+
+    mark = {
+        "view": "front",
+        "frame": 0,
+        "shapes": [{"tool": "point", "points": [[10, 800]]}],
+    }
+    session = Session(None)
+    with pytest.raises(ValueError, match="参考演示"):
+        session.control("run", {"model": "script", "marks": mark})
+    with pytest.raises(ValueError, match="暂停"):
+        session.control("hint", {"id": 0, "marks": mark})
+    with pytest.raises(ValueError, match="重新标注"):
+        validate(mark, 1, episode.VIEWS)
+    for tool, points in [
+        ("other", [[1, 1]]),
+        ("box", [[1, 1], [1, 4]]),
+        ("pen", [[0, 0]] * 193),
+        ("point", [[1001, 12]]),
+        ("arrow", [[1, 2]]),
+        ("point", [[True, 0]]),
+    ]:
+        with pytest.raises(ValueError):
+            validate(
+                dict(mark, shapes=[{"tool": tool, "points": points}]), 0, episode.VIEWS
+            )

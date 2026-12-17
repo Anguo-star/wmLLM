@@ -34,16 +34,21 @@ def attempt_summary(events):
         elif kind == "text":
             text = event["text"].replace("\n", " ")[:180]
         elif kind == "action":
-            lines.append(f"{event['name']} · {text}")
+            lines.append(f"{event.get('targets') or event['name']} · {text}")
             text = ""
         elif kind == "feedback":
             result = event["error"] or event.get("warning") or f"{event['ticks']} 步"
-            lines.append(f"执行反馈 {result}，夹爪毫米 {grip}")
+            pose = (
+                f"实测 {event['actual']}" if event.get("actual") else f"夹爪毫米 {grip}"
+            )
+            if event.get("via"):
+                pose += f"，途经点 {event['via']}"
+            lines.append(f"执行反馈 {result}，{pose}。{event.get('diagnosis', '')}")
         elif kind == "result":
             lines.append(f"本局{event['label']}，{event['reason']}")
         elif kind in ("hint", "error"):
             lines.append(("用户提示 " if kind == "hint" else "中断 ") + event["text"])
-    return "\n".join(lines)[-3500:]
+    return "\n".join(lines)
 
 
 class Session:
@@ -54,13 +59,31 @@ class Session:
         self.events = []
         self.id = 0
         self.selection = {}
+        self.reference = None
 
     def control(self, command, data):
         with self.lock:
             if command != "run" and data.get("id") != self.id:
                 raise ValueError("场次已切换，请刷新")
+            marks = data.get("marks")
+            if marks is not None:
+                from .episode import VIEWS
+                from .marks import validate
+
+                if command == "run" and data.get("model") == "script":
+                    raise ValueError("参考演示不读取标注，请选择视觉模型")
+                if command == "hint" and self.state != "paused":
+                    raise ValueError("请暂停后标注最新帧")
+                idx = (
+                    sum(e["kind"] == "frame" for e in self.events) - 1
+                    if command == "hint"
+                    else 0
+                )
+                validate(marks, idx, VIEWS)
             if command in ("hint", "retry"):
                 note = data.get("hint")
+                if marks and not note:
+                    note = "请参考画面标注"
                 if self.selection.get("model") in (None, "script"):
                     raise ValueError("请先选择视觉模型")
                 if not isinstance(note, str) or not 1 <= len(note.strip()) <= 500:
@@ -71,6 +94,8 @@ class Session:
                     "text": note.strip(),
                     "turn": turn if command == "hint" else 1,
                 }
+                if marks:
+                    hint["marks"] = marks
                 if command == "hint":
                     if (
                         self.state not in ("running", "paused")
@@ -78,6 +103,8 @@ class Session:
                         or any(e["kind"] in ("review", "result") for e in self.events)
                     ):
                         raise ValueError("本局没有剩余决策，请用带记录重试")
+                    if marks:
+                        self.reference = None
                     self.events.append(hint)
                     self.state = "running"
                     self.lock.notify_all()
@@ -96,8 +123,18 @@ class Session:
                     )
                     self.events = [*previous, hint]
                 else:
-                    self.selection = data
+                    self.selection = {k: v for k, v in data.items() if k != "marks"}
                     self.events = []
+                    if marks:
+                        self.events.append(
+                            {
+                                "kind": "hint",
+                                "text": "请参考画面标注",
+                                "marks": marks,
+                                "turn": 1,
+                            }
+                        )
+                self.reference = None
                 self.id += 1
                 self.state = "running"
                 threading.Thread(target=self._run, daemon=True).start()
@@ -126,7 +163,19 @@ class Session:
             if kind == "feedback" and data.get("hold"):
                 self.state = "paused"
             if kind == "turn":
-                return [e for e in self.events if e["kind"] in ("hint", "history")]
+                notes = [e for e in self.events if e["kind"] in ("hint", "history")]
+                if self.reference is None:
+                    marks = next(
+                        (e["marks"] for e in reversed(notes) if "marks" in e), None
+                    )
+                    if marks:
+                        from .marks import reference
+
+                        frames = [e for e in self.events if e["kind"] == "frame"]
+                        self.reference = reference(marks, frames[marks["frame"]])
+                if self.reference:
+                    notes[-1] = dict(notes[-1], reference=self.reference)
+                return notes
 
     def _run(self):
         end = "finished"
@@ -256,15 +305,14 @@ def create_server(port, catalog, session, preview, refresh):
                         )
                     return self.reply({"ok": True})
                 if self.path == "/run":
-                    from .episode import api_model, zone_for
+                    from .episode import api_model
 
                     custom = data.get("model") == "api"
-                    data.setdefault("controller", "native")
-                    fields = {"model", "scene", "instruction", "controller"}
+                    fields = {"model", "scene", "instruction"}
                     if custom:
                         fields.update(("endpoint", "name"))
                     if (
-                        set(data) - {"effort"} != fields
+                        set(data) - {"effort", "marks"} != fields
                         or data["scene"] not in catalog["scenes"]
                         or data["model"] not in catalog["models"]
                     ):
@@ -281,7 +329,6 @@ def create_server(port, catalog, session, preview, refresh):
                     goal = data["instruction"]
                     if not isinstance(goal, str) or not 1 <= len(goal.strip()) <= 500:
                         raise ValueError("请输入 1 至 500 字的任务目标")
-                    zone_for(data["controller"], goal)
                     data["instruction"] = goal.strip()
                     if (
                         data["model"] == "script"
@@ -303,7 +350,7 @@ def main():
         "--tasks", type=Path, help="PiPER placement task manifest (JSONL)"
     )
     parser.add_argument(
-        "--stride", type=int, default=25, help="Control ticks between display frames"
+        "--stride", type=int, default=25, help="Display interval in 20 ms units"
     )
     args = parser.parse_args()
     if args.stride < 1:
@@ -330,13 +377,13 @@ def main():
     from wmllm.env.inspatio.worker import PiperWorker
 
     from .accounts import discover
-    from .episode import CONTROLLERS, VIEWS, api_model, capture, run, scenes
+    from .episode import VIEWS, api_model, capture, run, scenes
 
     tasks, providers = scenes(args.tasks), {}
     if not tasks:
         parser.error("没有可选场景")
     catalog = {"views": VIEWS, "scenes": {k: t.instruction for k, t in tasks.items()}}
-    catalog["controllers"] = CONTROLLERS
+    catalog["marking"] = True
     catalog["api"] = {
         "endpoint": os.getenv("WM_VL_URL", "http://127.0.0.1:8000/v1"),
         "name": os.getenv("WM_VL_MODELS", "Qwen4-35B-A3B").split(",")[0].strip(),
@@ -397,7 +444,6 @@ def main():
             emit,
             checkpoint,
             args.stride,
-            selection.get("controller", "native"),
         )
 
     with create_server(
