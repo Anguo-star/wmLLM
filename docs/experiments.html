@@ -340,6 +340,9 @@ a:hover{color:white}.reference pre{white-space:pre-wrap;overflow-wrap:anywhere}
   </ol>
   <div class="note gold"><b>换一个目标，结论会变。</b>　这局搬运时左爪开度从 64.1 毫米降到 0，罐子横倒在篮内。按默认目标，入篮、松爪、归位都已完成。若要求罐子保持直立，这次放置就失败了。</div>
   <div class="links"><a href="#console-start">云开发机怎么打开 ↓</a><a href="http://127.0.0.1:8765/" target="_blank" rel="noopener">本机已启动，打开操作台 ↗</a><a href="../configs/real2sim/scenes/inspatio/piper_retail.yaml">查看场景 YAML ↗</a></div>
+  <div class="note" id="bimanual-demo"><b>双罐装箱 · 两罐最后都站稳了，途中也一直直立吗？</b>　同样把红罐放在近端，两次参考程序的最大倾角分别为 12.43° 和 3.05°。切换指令可查看判定如何变化。模型实测另用 PiPER 单罐任务，保留成功与中断回放。
+    <div class="links"><a href="assets/experiments/bimanual/index.html">切换指令与查看回放 ↗</a><a href="assets/experiments/bimanual/preview.png">查看静态全图 ↗</a></div>
+  </div>
   <details id="steady-demo" style="scroll-margin-top:90px" open><summary>同一个起点，怎样让红罐稳稳站在右前区？</summary>
     <p>在操作台选「参考演示」→「022 左侧」→「稳放 · 右前」，点击运行。下面两次都用固定指令执行到归位，没有调用大模型。原版只要求入篮，稳放还指定了姿态和落点。</p>
     <ol class="timeline" style="padding-left:0">
