@@ -47,7 +47,10 @@ def _frame(obs, role):
 
 
 class Unreachable(ValueError):
-    def __init__(self, side, index):
+    def __init__(self, side, index, position_ok=False, limits=(), direction=None):
+        self.direction = direction
+        self.limits = limits
+        self.position_ok = position_ok
         self.side, self.index = side, index
         super().__init__(f"No IK solution for {side} at waypoint {index}. Try a different position or orientation.")
 
@@ -228,7 +231,50 @@ class PiperWorker:
             )
         return [self._joint_action(row) for row in rows]
 
-    def _plan(self, batch):
+    def _solve_pose(self, side, index, pose, previous):
+        kin = self.kin[side]
+        xyz = np.asarray(pose.position_mm) / 1000
+        rot = Rotation.from_quat(pose.quaternion_xyzw).as_matrix()
+        options = {
+            "pos_tol": 0.00025, "rot_tol": 0.003, "nullspace_weight": 0,
+            "stagnation_tol": 1e-7, "damping": 0.01, "max_iters": 160,
+        }
+
+        def matches(result):
+            if not result.success:
+                return False
+            # The backend can accept a relaxed tolerance on its last iteration.
+            pos, actual = kin.fk(result.q)
+            angle = Rotation.from_matrix(rot @ actual.T).magnitude()
+            return np.linalg.norm(xyz - pos) <= options["pos_tol"] and angle <= options["rot_tol"]
+
+        result = kin.solve_ik(xyz, rot, q_init=previous, **options)
+        if not self.high_rate:
+            if not result.success:
+                raise Unreachable(side, index)
+            return result.q
+        if matches(result):
+            return result.q
+
+        # A position-only solution is a numerical seed, never a commanded pose.
+        free = kin.solve_ik(xyz, None, q_init=previous, **options)
+        position_ok = free.success and free.pos_err_m <= options["pos_tol"]
+        if position_ok:
+            result = kin.solve_ik(xyz, rot, q_init=free.q, **options)
+            if matches(result):
+                return result.q
+        limits = [
+            f"J{i + 1}={math.degrees(q):.1f}°"
+            for i, q in enumerate(result.q)
+            if min(q - kin.q_min[i], kin.q_max[i] - q) < 1e-6
+        ]
+        raise Unreachable(side, index, position_ok, limits, rot[:, 2].round(3).tolist())
+
+    def preview(self, batch):
+        """Check the exact same IK and drive limits without advancing simulation."""
+        return self._plan(batch, preview=True)
+
+    def _plan(self, batch, *, preview=False):
         # Preflight every waypoint before moving either arm. Use measured pose for
         # the first delta, but limit slew relative to the previous servo command.
         states = {s: self._arm(s) for s in self.sides}
@@ -240,6 +286,7 @@ class PiperWorker:
         )
         previous = self.command
         actions = []
+        duration = 0
         for index, waypoint in enumerate(batch.steps, 1):
             if set(waypoint) != set(self.sides):
                 raise ValueError("Missing or unknown arm")
@@ -258,32 +305,23 @@ class PiperWorker:
                     drive[side] = opening
                 pose = compose_arm_step(arm, commands)
                 if any(c.kind in ("move", "rotate") for c in commands):
-                    result = self.kin[side].solve_ik(
-                        np.asarray(pose.position_mm) / 1000,
-                        Rotation.from_quat(pose.quaternion_xyzw).as_matrix(),
-                        q_init=previous[side],
-                        pos_tol=0.00025,
-                        rot_tol=0.003,
-                        nullspace_weight=0,
-                        stagnation_tol=1e-7,
-                        damping=0.01,
-                        max_iters=160,
-                    )
-                    if not result.success:
-                        raise Unreachable(side, index)
-                    target[side] = result.q
+                    target[side] = self._solve_pose(side, index, pose, previous[side])
                 states[side] = pose
             distance = max(np.max(np.abs(target[s] - previous[s])) for s in self.sides)
             ticks = max(ticks, math.ceil(distance / self.max_delta))
-            if self.high_rate and len(actions) + ticks > self.max_steps - self.obs.step:
+            duration += ticks
+            if self.high_rate and duration > self.max_steps - self.obs.step:
                 raise ValueError(f"Episode time budget exceeded at waypoint {index}")
+            if preview:
+                previous = target
+                continue
             for tick in range(1, ticks + 1):
                 q = {s: previous[s] + (target[s] - previous[s]) * (tick / ticks) for s in self.sides}
                 actions.append(Action(joint_targets=q, gripper_targets=grips))
             if self.high_rate:
                 actions[-1].metadata["waypoint"] = index
             previous = target
-        return actions
+        return duration if preview else actions
 
     def _tick(self, cmd):
         self.obs, done = self.env.step(cmd)

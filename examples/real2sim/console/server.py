@@ -34,10 +34,17 @@ def attempt_summary(events):
         elif kind == "text":
             text = event["text"].replace("\n", " ")[:180]
         elif kind == "action":
-            lines.append(f"{event.get('targets') or event['name']} · {text}")
+            lines.append(
+                f"{event.get('code') or event.get('targets') or event['name']} · {text}"
+            )
             text = ""
         elif kind == "feedback":
-            result = event["error"] or event.get("warning") or f"{event['ticks']} 步"
+            result = (
+                event["error"]
+                or event.get("warning")
+                or event.get("preview")
+                or f"{event['ticks']} 步"
+            )
             pose = (
                 f"实测 {event['actual']}" if event.get("actual") else f"夹爪毫米 {grip}"
             )
@@ -71,7 +78,7 @@ class Session:
                 from .marks import validate
 
                 if command == "run" and data.get("model") == "script":
-                    raise ValueError("参考演示不读取标注，请选择视觉模型")
+                    raise ValueError("已有策略不读取标注，请切换到模型操控")
                 if command == "hint" and self.state != "paused":
                     raise ValueError("请暂停后标注最新帧")
                 idx = (
@@ -99,7 +106,7 @@ class Session:
                 if command == "hint":
                     if (
                         self.state not in ("running", "paused")
-                        or turn > 12
+                        or turn > self.selection.get("rounds", 12)
                         or any(e["kind"] in ("review", "result") for e in self.events)
                     ):
                         raise ValueError("本局没有剩余决策，请用带记录重试")
@@ -160,6 +167,8 @@ class Session:
         with self.lock:
             self.checkpoint()
             self.events.append(dict(kind=kind, **data))
+            if kind == "action" and data.get("name") == "run":
+                return sum(e["kind"] in ("hint", "history") for e in self.events)
             if kind == "feedback" and data.get("hold"):
                 self.state = "paused"
             if kind == "turn":
@@ -216,6 +225,27 @@ class Session:
                 "events": self.events[start : start + 80],
                 "more": start + 80 < len(self.events),
             }
+
+
+def configure_mode(data, catalog):
+    """Policy selection is explicit. Never dispatch based on a goal or an image."""
+    if data.get("model") == "script":
+        policy = data.setdefault("policy", "inspatio")
+        if (
+            "programming" in data
+            or "rounds" in data
+            or not isinstance(policy, str)
+            or policy not in catalog["policies"].get(data.get("scene"), {})
+        ):
+            raise ValueError("请选择场景支持的已有策略")
+    elif "policy" in data or type(data.get("programming", False)) is not bool:
+        raise ValueError("模型决策不能指定已有策略")
+    elif type(data.get("rounds", 12)) is not int or data.get("rounds", 12) not in (
+        12,
+        24,
+        48,
+    ):
+        raise ValueError("决策轮数应为 12、24 或 48")
 
 
 def create_server(port, catalog, session, preview, refresh):
@@ -307,12 +337,15 @@ def create_server(port, catalog, session, preview, refresh):
                 if self.path == "/run":
                     from .episode import api_model
 
+                    configure_mode(data, catalog)
                     custom = data.get("model") == "api"
                     fields = {"model", "scene", "instruction"}
                     if custom:
                         fields.update(("endpoint", "name"))
                     if (
-                        set(data) - {"effort", "marks"} != fields
+                        set(data)
+                        - {"effort", "marks", "programming", "rounds", "policy"}
+                        != fields
                         or data["scene"] not in catalog["scenes"]
                         or data["model"] not in catalog["models"]
                     ):
@@ -334,7 +367,7 @@ def create_server(port, catalog, session, preview, refresh):
                         data["model"] == "script"
                         and goal.strip() != catalog["scenes"][data["scene"]]
                     ):
-                        raise ValueError("参考程序只执行默认任务，请先选择视觉模型")
+                        raise ValueError("已有策略只执行预设任务，请切换到模型操控")
                 session.control(self.path[1:], data)
                 self.reply({"ok": True})
             except (TypeError, ValueError) as exc:
@@ -374,16 +407,21 @@ def main():
             raise SystemExit(subprocess.call(command, env=env))
         os.execve(python, command, env)
 
+    from wmllm.env.inspatio.judges import PLACE
     from wmllm.env.inspatio.worker import PiperWorker
 
     from .accounts import discover
-    from .episode import VIEWS, api_model, capture, run, scenes
+    from .episode import POLICIES, VIEWS, api_model, capture, run, scenes
 
     tasks, providers = scenes(args.tasks), {}
     if not tasks:
         parser.error("没有可选场景")
     catalog = {"views": VIEWS, "scenes": {k: t.instruction for k, t in tasks.items()}}
     catalog["marking"] = True
+    catalog["policies"] = {
+        k: POLICIES if t.init_kwargs["judge_ref"] == PLACE else {}
+        for k, t in tasks.items()
+    }
     catalog["api"] = {
         "endpoint": os.getenv("WM_VL_URL", "http://127.0.0.1:8000/v1"),
         "name": os.getenv("WM_VL_MODELS", "Qwen4-35B-A3B").split(",")[0].strip(),
@@ -410,7 +448,7 @@ def main():
                     if p.efforts
                 },
                 models={
-                    "script": "参考演示",
+                    "script": "已有策略",
                     "api": "自定义 API",
                     **{k: f"{names[p.provider]} · {p.name}" for k, p in active.items()},
                 },
@@ -444,6 +482,9 @@ def main():
             emit,
             checkpoint,
             args.stride,
+            programming=selection.get("programming", False),
+            policy=selection.get("policy"),
+            rounds=selection.get("rounds", 12),
         )
 
     with create_server(

@@ -40,12 +40,14 @@ REJECTIONS = {
 }
 PROMPT = """你操作双臂仿真机器人。根据用户的最新要求、画面、上一段的实际反馈逐步操作。
 你负责决定左右手、全部路径点、朝向和夹爪动作。系统只解逆运动学、限速和执行，不会替你抓取、保持直立、搬运、松爪或回位。
-每个点用世界系绝对值 [x,y,z,roll,pitch,yaw,开度]，单位 mm 和度，固定轴依次绕 X/Y/Z。正面图向右为+x，向远为+y，向上为+z，桌面约 z=0。位置是两指间夹持点，工具局部+Z为伸出方向，局部Y为开合轴。
-每轮第三行写一行 JSON 数组，1到8个点顺序执行，同一个点内的双臂同步。键 left 或 right，省略一只手表示维持。null 表示保持该项，开度0为闭合。不指定开度会延续前一开合指令。接触记录使用全局步号，先后顺序不能证明因果。不要把未执行的预期当作已完成。逆解失败时整段未动，请参考回执调整姿态或缩小位移。靠近物体、潜在碰撞和接触变化时分段核对。有风险时先停。结束写动作 stop。
-只写三行公开操作记录。格式示例仅展示语法，不要照抄数值。
-观察 当前画面或实测反馈
-预期 这段执行后预期看到什么
-动作 [{"left":[null,null,185,null,null,null,60]}]"""
+每个点用世界系绝对值 [x,y,z,roll,pitch,yaw,开度]，单位 mm 和度，固定轴依次绕 X/Y/Z。正面图向右为+x，向远为+y，向上为+z，桌面约 z=0。位置是两指间夹持点，工具局部+Z为伸出方向，局部Y为开合轴。roll=0° 时，pitch 从 0° 到 90° 到 180° 对应指尖从朝上到水平再到朝下。水平时 yaw=0° 指向 +x，yaw=90° 指向 +y。
+每轮 1 到 8 个点，按顺序执行，同一点内双臂同步。省略手臂维持原指令。开度 0 为闭合。相邻点间按关节插值，末端不一定走直线。接触不等于夹住。任何一点逆解失败，整段不动。位置有解仍可能因手腕角度或臂长限制被拒绝。末端角与关节角含义不同，调整时须遵守用户约束。试算只检查运动学和时间预算，不能预言碰撞或任务结果。
+输出公开操作记录。第一行“观察 当前画面或实测反馈”，第二行“预期 本轮要验证什么”，第三行“动作 ”后按以下规则写。每轮只能有一行以“动作”开头。决定结束整局时，仅用 stop 代替本轮指令，不可在其他动作后追加 stop。"""
+NATIVE = """直接执行时写动作及一行 JSON 数组，外层每个元素是一个时间点，只写需要动作的手。每只手用七项数值，null 表示该项保持。以下仅展示语法：
+动作 [{"left":[null,null,null,null,null,null,50]},{"left":[null,null,null,null,null,null,60]}]
+仅试算、不移动时，在数组前加 check 和空格。
+每轮只选一种，勿照抄数值。不变的项写 null，简洁表达观察和预期，务必写完 JSON。"""
+POLICIES = {"inspatio": "InSpatio · 入篮归位", "upright": "wmLLM · 直立入篮归位"}
 
 
 @dataclass(frozen=True)
@@ -58,16 +60,25 @@ class Model:
     def generate(self, messages):
         payload = {"model": self.name, "messages": messages, "stream": True}
         if self.provider == "本地":
-            payload.update(temperature=0, max_tokens=512)
+            payload.update(temperature=0, max_tokens=4096)
         headers = {"Content-Type": "application/json"}
         if key := os.getenv(self.key_env):
             headers["Authorization"] = "Bearer " + key
         request = urllib.request.Request(
             self.url, json.dumps(payload).encode(), headers
         )
-        with urllib.request.urlopen(request, timeout=180) as response:
+
+        def content(choice, field):
+            if choice.get("finish_reason") == "length":
+                raise ValueError(
+                    "模型服务截断了输出，未执行。请缩短描述或减少本轮目标点"
+                )
+            return choice.get(field, {}).get("content") or ""
+
+        timeout = 600 if self.provider == "本地" else 180
+        with urllib.request.urlopen(request, timeout=timeout) as response:
             if response.headers.get_content_type() != "text/event-stream":
-                yield json.load(response)["choices"][0]["message"]["content"]
+                yield content(json.load(response)["choices"][0], "message")
                 return
             for line in response:
                 if not line.startswith(b"data:"):
@@ -76,7 +87,7 @@ class Model:
                 if data == b"[DONE]":
                     return
                 for choice in json.loads(data).get("choices", []):
-                    yield choice["delta"].get("content") or ""
+                    yield content(choice, "delta")
 
 
 def api_model(base, name):
@@ -177,7 +188,7 @@ def image_messages(prompt, frame, reference=None):
         title = VIEWS[reference["view"]]
         prompt += (
             f"\n用户标注参考图（{title}，第 {reference['step']} 步）<image>\n"
-            "蓝框或蓝线标出关注对象，绿圈是目标点，橙箭头指向目标。"
+            "蓝框或蓝线可标物体或区域，绿圈和橙箭头提示位置，含义以用户指令为准。"
             "标记是人工提示，不是场景物体或运动轨迹。以未标记的实时图核对当前位置，"
             "标记用于表达意图，不会自动移动机械臂。"
         )
@@ -191,7 +202,9 @@ def image_messages(prompt, frame, reference=None):
     return build_openai_messages([{"role": "user", "content": prompt}], frames)
 
 
-def decide(model, instruction, frame, history, emit, guidance=()):
+def decide(model, instruction, frame, history, emit, guidance=(), *, programming=False):
+    from . import program
+
     text = "任务目标 " + instruction.replace("<image>", "〈image〉") + "\n"
     for event in guidance:
         prefix = (
@@ -200,13 +213,16 @@ def decide(model, instruction, frame, history, emit, guidance=()):
             else "用户补充提示"
         )
         text += prefix + "\n" + event["text"].replace("<image>", "〈image〉") + "\n"
-    text += f"\n此前执行记录 {history}\nactual 为实测，delta 为本轮实际位移 xyz 毫米，step 是结束步号，via 是中途各点实测，error_mm 是最后指令位置 xyz 的绝对误差（毫米）。每步是手臂到绝对目标 [x,y,z,roll,pitch,yaw,开度] 的映射。第三行以“动作 ”开头，后面只写单行 JSON 数组或 stop。"
+    text += f"\n此前执行记录 {history}\nactual 为实测，delta 为本轮实际位移 xyz 毫米，step 是结束步号，via 是中途各点实测，error_mm 是最后指令位置 xyz 的绝对误差（毫米）。"
     reference = guidance[-1].get("reference") if guidance else None
-    messages = image_messages(PROMPT + "\n" + text + "\n本轮实时画面", frame, reference)
+    rules = program.PROMPT if programming else NATIVE
+    messages = image_messages(
+        PROMPT + "\n" + rules + "\n" + text + "\n本轮实时画面", frame, reference
+    )
     output = visible = ""
     for chunk in model.generate(messages):
         output += chunk
-        if len(output) > 8192:
+        if len(output) > 65536:
             raise ValueError("模型输出过长")
         # Display only the requested public fields, never provider reasoning tokens.
         public = output.rsplit("</think>", 1)[-1]
@@ -223,12 +239,34 @@ def decide(model, instruction, frame, history, emit, guidance=()):
     for line in lines:
         if line[:2] in ("观察", "动作", "预期"):
             if line[:2] in fields:
-                raise ValueError("同一轮出现重复字段，未执行")
+                if line.startswith("动作"):
+                    raise ValueError(
+                        "一轮只允许一条动作，整轮未执行。stop 只能单独用于结束整局"
+                    )
+                raise ValueError(f"本轮重复填写「{line[:2]}」，未执行")
             fields[line[:2]] = line[2:].strip(" ：:。\t`")
-    if not all(fields.get(k) for k in ("动作", "观察", "预期")) or not (
-        fields["动作"] == "stop" or fields["动作"].startswith("[")
+    if not all(fields.get(k) for k in ("动作", "观察", "预期")):
+        raise ValueError("模型回复缺少观察、预期或动作，未执行")
+    cmd = fields["动作"]
+    if programming and cmd == "plan":
+        source = public.splitlines()
+        index = next(
+            i for i, line in enumerate(source) if line.strip().startswith("动作")
+        )
+        code = "\n".join(source[index + 1 :]).strip()
+        if code.startswith("```") and code.endswith("```"):
+            code = code.partition("\n")[2][:-3].strip()
+        fields["动作"] = "plan\n" + code
+    elif not (
+        cmd == "stop"
+        or cmd.startswith("check ")
+        or (cmd == "run" if programming else cmd.startswith("["))
     ):
-        raise ValueError("模型回复缺少观察、预期或合法动作，未执行")
+        raise ValueError(
+            "请使用 check、plan、run 或 stop"
+            if programming
+            else "请用一行 JSON 目标点数组、check 或 stop"
+        )
     return fields["动作"], {k: fields[k][:180] for k in ("观察", "预期")}
 
 
@@ -321,6 +359,15 @@ def verdict(worker, task, instruction, model, history, guidance, emit, peak, ini
     reference = guidance[-1].get("reference") if guidance else None
     detail, angle, xy = evidence(worker, peak)
     if instruction == task.instruction and not notes:
+        if worker.placement is not None:
+            review = grade["metrics"]["placement"]
+            detail += f" · 目标误差 {review['error_mm']:.1f} mm"
+            if not review["passed"]:
+                return (
+                    "失败",
+                    "未通过直立放置的夹持、姿态或落点检查　" + detail,
+                    "仿真检查",
+                )
         from wmllm.env.inspatio.judges import HOLD
 
         if worker.judge == HOLD:
@@ -366,12 +413,83 @@ def mark_xy(reference, worker):
     return [round(float(v * 1000), 1) for v in xy]
 
 
-def run(task, instruction, model, emit, checkpoint, stride):
+def prepare(action, worker, start, previous, guidance, emit):
+    """Parse a single decision. A program is executable only on its next unchanged turn."""
+    from . import motion, program
+
+    op = action.split(maxsplit=1)[0]
+    code = action[5:] if op == "plan" else None
+    rows = None
+    label = {"plan": "程序试算 · ", "check": "位姿试算 · ", "run": "执行程序 · "}.get(
+        op, ""
+    )
+    try:
+        if op == "plan":
+            rows = program.compile_steps(code, start, worker.opening)
+        elif op == "run":
+            if previous is None or previous[0] != len(guidance):
+                raise ValueError("没有有效预览或提示已变，请重新提交程序")
+            rows = previous[1]
+        else:
+            raw = action[6:] if op == "check" else action
+            rows = motion.waypoints(raw, worker.sides, worker.opening)
+    finally:
+        revision = emit(
+            "action",
+            name=action[:650],
+            targets=rows,
+            code=code,
+            label=label + (motion.summary(rows) if rows else "指令有误"),
+        )
+    if op == "run" and revision is not None and revision != len(guidance):
+        raise ValueError("提示已变，旧程序未执行。请重新提交程序")
+    return op, rows
+
+
+def execution_error(exc):
+    from wmllm.env.inspatio.worker import Unreachable
+
+    if not isinstance(exc, Unreachable):
+        return str(exc)
+    arm = {"left": "左", "right": "右"}.get(exc.side, exc.side)
+    why = (
+        "只检查位置有解，加入指定朝向后未找到解"
+        if exc.position_ok
+        else "只检查位置也未找到解"
+    )
+    if exc.limits:
+        why += "。逆解迭代中触及关节限位 " + "、".join(exc.limits)
+    if exc.direction:
+        why += f"。所请求的指尖伸出方向 xyz 为 {exc.direction}，z 正朝上、负朝下"
+    return f"第 {exc.index} 个目标点的{arm}臂逆解失败，整段未执行。{why}"
+
+
+def run(
+    task,
+    instruction,
+    model,
+    emit,
+    checkpoint,
+    stride,
+    *,
+    programming=False,
+    policy=None,
+    rounds=12,
+):
     from wmllm.env.inspatio.trace import contact_changes, describe_contacts
-    from wmllm.env.inspatio.worker import PiperWorker, Unreachable
+    from wmllm.env.inspatio.worker import PiperWorker
 
     from . import motion
 
+    if model is None and policy is None:
+        policy = "inspatio"
+    if model is None and (
+        programming or policy not in POLICIES or instruction != task.instruction
+    ):
+        raise ValueError("已有策略只执行对应场景的默认任务")
+    if model is not None and policy is not None:
+        raise ValueError("模型决策与已有策略不能混用")
+    placement = (0.0, 0.0) if model is None and policy == "upright" else None
     min_up = 1.0
 
     def on_tick(env, command, obs):
@@ -392,7 +510,9 @@ def run(task, instruction, model, emit, checkpoint, stride):
             emit("frame", **capture(obs))
         checkpoint()
 
-    worker = PiperWorker(on_tick=on_tick, high_rate=model is not None)
+    worker = PiperWorker(
+        on_tick=on_tick, high_rate=model is not None, placement=placement
+    )
     try:
         observed = worker.reset(task)
         stride = max(1, round(stride * worker.hz / 50))
@@ -407,7 +527,8 @@ def run(task, instruction, model, emit, checkpoint, stride):
         if model:
             scene = motion.tabletop(worker)
             initial = motion.state(observed.arms)
-        for turn in range(1, 13):
+        pending = None
+        for turn in range(1, rounds + 1):
             checkpoint()
             guidance = emit("turn", number=turn) or []
             trace = ContactTrace()
@@ -416,6 +537,8 @@ def run(task, instruction, model, emit, checkpoint, stride):
             receipt = {}
             samples = []
             rows = None
+            op = ""
+            preview = ""
             ticks = 0
             ended = False
             if model:
@@ -428,45 +551,47 @@ def run(task, instruction, model, emit, checkpoint, stride):
                 )
                 if point is not None:
                     context += f"用户标记在桌面平面上的投影 xy 约 {point} mm。请结合画面和当前要求决定如何操作。"
+                previous, pending = pending, None
+                context += f"本局第 {turn}/{rounds} 轮。"
+                if programming:
+                    ready = previous is not None and previous[0] == len(guidance)
+                    context += (
+                        "上一轮程序已通过试算，可以 run 或改写。"
+                        if ready
+                        else "当前无可执行程序，请试算或编写 plan。"
+                    )
                 try:
                     action, plan = decide(
-                        model, context, frame, history, emit, guidance
+                        model,
+                        context,
+                        frame,
+                        history,
+                        emit,
+                        guidance,
+                        programming=programming,
                     )
                 except ValueError as exc:
                     action = "无有效指令"
                     error = str(exc)
                 checkpoint()
-                if action == "stop":
-                    emit("action", name="stop", label="结束操作")
-                    ended = True
-                else:
-                    if not error:
-                        try:
-                            rows = motion.waypoints(
-                                action, worker.sides, worker.opening
-                            )
-                        except ValueError as exc:
-                            error = str(exc)
+                if error or action == "stop":
+                    ended = not error
                     emit(
-                        "action",
-                        name=action[:650],
-                        targets=rows,
-                        label=motion.summary(rows) if rows else "动作格式有误",
+                        "action", name=action, label="结束操作" if ended else "指令有误"
                     )
-                    if rows:
-                        try:
-                            batch, desired = motion.batch(rows, observed.arms, held)
-                            outcome = worker.step(batch)
-                        except ValueError as exc:
-                            if worker.obs.step != frame["step"]:
-                                raise
-                            error = str(exc)
-                            if isinstance(exc, Unreachable):
-                                arm = {"left": "左", "right": "右"}.get(
-                                    exc.side, exc.side
-                                )
-                                error = f"第 {exc.index} 个目标点的{arm}臂逆解失败，整段未执行。请调整位置或姿态"
+                else:
+                    try:
+                        op, rows = prepare(
+                            action, worker, start, previous, guidance, emit
+                        )
+                        batch, desired = motion.batch(rows, observed.arms, held)
+                        if op in ("plan", "check"):
+                            duration = worker.preview(batch)
+                            preview = f"试算通过，预计 {duration / worker.hz:.2f} 秒。机械臂未动，未检查碰撞。"
+                            if op == "plan":
+                                pending = (len(guidance), rows)
                         else:
+                            outcome = worker.step(batch)
                             held = desired
                             ticks = outcome.executed_steps
                             observed = outcome.observation
@@ -474,6 +599,10 @@ def run(task, instruction, model, emit, checkpoint, stride):
                             warning = contact_changes(
                                 trace, last_touch, worker.obs.step, held
                             )
+                    except ValueError as exc:
+                        if worker.obs.step != frame["step"]:
+                            raise
+                        error = execution_error(exc)
             else:
                 side = worker.cases[task.seed]["side"]
                 action = [side, "grasp", "carry", "release", "park"][turn - 1]
@@ -500,6 +629,8 @@ def run(task, instruction, model, emit, checkpoint, stride):
                     "delta": motion.displacement(start, actual),
                     "step": frame["step"],
                 }
+                if preview:
+                    receipt["preview"] = preview
                 if samples:
                     receipt["via"] = samples[:-1]
                     receipt["error_mm"] = motion.residual(rows, actual)
@@ -511,14 +642,15 @@ def run(task, instruction, model, emit, checkpoint, stride):
                 diagnosis=diagnosis,
                 error=error or None,
                 warning=warning,
-                hold=refusals == 3 and not ended and turn < 12,
+                hold=refusals == 3 and not ended and turn < rounds,
                 **receipt,
             )
             history.append(
                 {
-                    "动作": rows or action[:650],
+                    "动作": action[:2505],
+                    **({"展开目标": rows} if op in ("plan", "run") and rows else {}),
                     **plan,
-                    "结果": error or warning or f"执行 {ticks} 步",
+                    "结果": error or warning or preview or f"执行 {ticks} 步",
                     "接触": diagnosis,
                     **receipt,
                 }
@@ -530,6 +662,8 @@ def run(task, instruction, model, emit, checkpoint, stride):
         label, reason, source = verdict(
             worker, task, instruction, model, history, guidance, emit, peak, initial
         )
+        if model and not ended:
+            reason = f"已用完 {rounds} 轮。" + reason
         emit("result", label=label, reason=reason, source=source)
     finally:
         worker.close()

@@ -53,6 +53,16 @@ def test_invalid_or_multiple_actions_are_not_executed(bad):
         )
 
 
+def test_stop_must_be_a_separate_decision():
+    model = SimpleNamespace(
+        generate=lambda _: [
+            '观察 A\n预期 B\n动作 [{"left":[1,2,3,4,5,6,7]}]\n动作 stop'
+        ]
+    )
+    with pytest.raises(ValueError, match="stop"):
+        episode.decide(model, "测试", {"images": {}}, [], lambda *a, **kw: None)
+
+
 def test_log_only_keeps_public_observation_and_expectation():
     chunks = [
         "<think>\n观察 hidden\n",
@@ -294,6 +304,18 @@ def test_invalid_waypoints(bad):
         waypoints(bad, ["left", "right"], 89)
 
 
+@pytest.mark.parametrize("idle", [None, [None] * 7])
+def test_explicitly_idle_arm_is_an_omission(idle):
+    from examples.real2sim.console.motion import waypoints
+
+    move = {"left": [None] * 6 + [35]}
+    assert waypoints(json.dumps([{**move, "right": idle}]), ["left", "right"], 89) == [
+        move
+    ]
+    with pytest.raises(ValueError):
+        waypoints(json.dumps([{"right": idle}]), ["left", "right"], 89)
+
+
 def test_release_duration_uses_drive_state_not_blocked_finger_gap():
     pytest.importorskip("r2s2r")
     import numpy as np
@@ -460,7 +482,7 @@ def test_marks_must_match_current_frame_and_valid_tools():
         "shapes": [{"tool": "point", "points": [[10, 800]]}],
     }
     session = Session(None)
-    with pytest.raises(ValueError, match="参考演示"):
+    with pytest.raises(ValueError, match="已有策略"):
         session.control("run", {"model": "script", "marks": mark})
     with pytest.raises(ValueError, match="暂停"):
         session.control("hint", {"id": 0, "marks": mark})
@@ -478,3 +500,174 @@ def test_marks_must_match_current_frame_and_valid_tools():
             validate(
                 dict(mark, shapes=[{"tool": tool, "points": points}]), 0, episode.VIEWS
             )
+
+
+def test_program_compiles_with_frozen_inputs_and_accumulates_relative_moves():
+    from examples.real2sim.console.program import compile_steps
+
+    arms = {"left": [10, 20, 30, 0, 0, 0, 50], "right": [50, 60, 70, 0, 0, 0, 80]}
+    steps = compile_steps(
+        """dz = left[2] / 10
+for i in range(2):
+    shift(left=[0,0,dz],right=[-1,0,0])
+rotate(left=[0,0,30])
+grip(left=40,right=left[6])
+step(right=[None,None,right[2]+5,None,None,None,None])""",
+        arms,
+        89,
+    )
+    assert [a["left"][2] for a in steps[:2]] == [33, 36]
+    assert steps[1]["right"][:3] == [48, None, None]
+    assert steps[2]["left"][3:6] == pytest.approx([0, 0, 30])
+    assert steps[3]["right"][6] == 50 and steps[4]["right"][2] == 75
+    assert arms["left"] == [10, 20, 30, 0, 0, 0, 50]
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "import pathlib",
+        "open('x')",
+        "shift(left=left.__class__)",
+        "while True: pass",
+        "left[0]=3",
+        "step(left=[True]*7)",
+        "for i in range(9): grip(left=i)",
+        "v=10**10000000",
+        "grip(left=90)",
+        "grip(left=1/0)",
+        "step()",
+        "grip(left=2,left=3)",
+    ],
+)
+def test_program_rejects_non_motion_code_or_unbounded_values(source):
+    from examples.real2sim.console.program import compile_steps
+
+    with pytest.raises(ValueError):
+        compile_steps(source, {"left": [0] * 7}, 89)
+
+
+def test_plans_are_separate_from_native_and_expire_on_new_guidance():
+    reply = "观察 当前状态\n预期 试算\n动作 plan\nshift(left=[0,0,10])"
+    args = (
+        SimpleNamespace(generate=lambda _: [reply]),
+        "测试",
+        {"images": {}},
+        [],
+        lambda *a, **k: None,
+    )
+    with pytest.raises(ValueError):
+        episode.decide(*args)
+    act, _ = episode.decide(*args, programming=True)
+    worker = SimpleNamespace(opening=89, sides=["left"])
+    start = {"left": [1, 2, 3, 0, 0, 0, 55]}
+
+    def emit(*args, **kwargs):
+        return 0
+
+    op, rows = episode.prepare(act, worker, start, None, [], emit)
+    assert op == "plan" and rows[0]["left"][2] == 13
+    for prior, hints in [(None, []), ((0, rows), [{"kind": "hint"}])]:
+        with pytest.raises(ValueError):
+            episode.prepare("run", worker, start, prior, hints, emit)
+    with pytest.raises(ValueError, match="提示已变"):
+        episode.prepare("run", worker, start, (0, rows), [], lambda *a, **k: 1)
+    assert episode.prepare("run", worker, start, (0, rows), [], emit) == ("run", rows)
+
+
+def test_policy_registry_is_scoped_to_the_selected_scene():
+    from examples.real2sim.console.server import configure_mode
+
+    catalog = {"policies": {"s": episode.POLICIES}}
+    configure_mode({"model": "script", "scene": "s", "policy": "upright"}, catalog)
+    configure_mode({"model": "api", "programming": True, "rounds": 24}, catalog)
+    for data in [
+        {"model": "script", "scene": "other", "policy": "upright"},
+        {"model": "script", "scene": "s", "programming": True},
+        {"model": "api", "policy": "inspatio"},
+        {"model": "api", "programming": "yes"},
+        {"model": "api", "rounds": 1000},
+    ]:
+        with pytest.raises(ValueError):
+            configure_mode(data, catalog)
+
+
+def test_query_has_no_physical_effect_and_identifies_orientation_failure():
+    pytest.importorskip("r2s2r")
+    from wmllm.env.inspatio import task_dir
+
+    if not (task_dir() / "task_contract.yaml").is_file():
+        pytest.skip("optional PiPER task")
+    from examples.real2sim.console import motion
+    from wmllm.env.inspatio.worker import PiperWorker, Unreachable
+
+    w = PiperWorker(high_rate=True)
+    try:
+        o = w.reset(next(iter(episode.scenes(None).values())))
+        start = motion.state(o.arms)
+        rows = [{"left": [None, None, 255, None, None, None, None]}]
+        assert w.preview(motion.batch(rows, o.arms, {})[0]) > 0
+        bad = [{"left": [-252, -133, 60, 3.4, 83.62, 98.33, 0]}]
+        with pytest.raises(Unreachable) as e:
+            w.preview(motion.batch(bad, o.arms, {})[0])
+        assert e.value.position_ok
+        assert "J5" in episode.execution_error(e.value)
+        assert e.value.direction[2] > 0
+        # Previously missed from the home joint seed. Verify the original 6D target.
+        import numpy as np
+        from scipy.spatial.transform import Rotation
+
+        goal = [-252, -133, 100, 0, 135, 90, None]
+        batch, _ = motion.batch([{"left": goal}], o.arms, {})
+        actions = w._plan(batch)
+        assert w.preview(batch) == len(actions)
+        p, r = w.kin["left"].fk(actions[-1].joint_targets["left"])
+        target = Rotation.from_euler("xyz", goal[3:6], degrees=True)
+        assert np.linalg.norm(p * 1000 - goal[:3]) <= 0.25
+        assert (target.inv() * Rotation.from_matrix(r)).magnitude() <= 0.003
+        assert w.obs.step == 0 and motion.state(w._observe().arms) == start
+    finally:
+        w.close()
+
+
+@pytest.mark.parametrize("stream", [True, False])
+def test_truncated_api_response_does_not_execute_a_valid_prefix(monkeypatch, stream):
+    import io
+
+    result = {
+        "choices": [
+            {
+                "finish_reason": "length",
+                "message": {"content": "动作 stop"},
+                "delta": {"content": "动作 stop"},
+            }
+        ]
+    }
+    raw = json.dumps(result).encode()
+    response = io.BytesIO(b"data: " + raw + b"\n" if stream else raw)
+    response.headers = SimpleNamespace(
+        get_content_type=lambda: "text/event-stream" if stream else "application/json"
+    )
+    monkeypatch.setattr("urllib.request.urlopen", lambda *args, **kwargs: response)
+    with pytest.raises(ValueError, match="截断"):
+        list(episode.api_model("http://127.0.0.1:19784/v1", "fixture").generate([]))
+
+
+def test_local_vl_receives_full_response_budget(monkeypatch):
+    import io
+
+    monkeypatch.setenv("WM_VL_URL", "http://127.0.0.1:19784/v1")
+
+    def receive(request, timeout):
+        assert json.loads(request.data)["max_tokens"] == 4096
+        assert timeout >= 4096 / 10
+        response = io.BytesIO(
+            json.dumps({"choices": [{"message": {"content": "ok"}}]}).encode()
+        )
+        response.headers = SimpleNamespace(get_content_type=lambda: "application/json")
+        return response
+
+    monkeypatch.setattr("urllib.request.urlopen", receive)
+    assert list(
+        episode.api_model("http://127.0.0.1:19784/v1", "Qwen4-35B-A3B").generate([])
+    ) == ["ok"]

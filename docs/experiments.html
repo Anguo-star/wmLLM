@@ -331,15 +331,27 @@ a:hover{color:white}.reference pre{white-space:pre-wrap;overflow-wrap:anywhere}
   <div class="links"><a href="cot.html#cot-labeling">四种任务能看什么 ↗</a><a href="simulation.html#cot-leak-test">待测 · 同一动作，一稳一滑 ↗</a></div>
 </section>
 <section class="panel" id="native-eval" style="scroll-margin-top:105px;margin-bottom:18px" aria-labelledby="native-heading">
-  <div class="spread" style="flex-wrap:wrap;gap:8px"><h2 id="native-heading">原版 Qwen4 会根据反馈改动作吗？</h2><span class="pill c">PiPER 仿真 · 单局实测</span></div>
-  <p class="lead">现在，模型看三路画面和双臂实测值，自己决定每个动作。下面的六轮记录来自早期实验，当时 Qwen4-35B-A3B 只能选技能。两种实验的难度不同。</p>
-  <div class="note"><b>现在怎么试</b>　选视觉模型，输入「把红罐横放在篮子外侧」。也可以框出红罐，用箭头指向空桌面。模型决定怎么接近、转腕、开合和重试。控制器只做逆解、限速和执行。<a href="#console-start">打开操作说明 ↓</a></div>
+  <div class="spread" style="flex-wrap:wrap;gap:8px"><h2 id="native-heading">原版 Qwen4 会根据反馈改动作吗？</h2><span class="pill c">PiPER 仿真 · 原生操控</span></div>
+  <p class="lead">Qwen4-35B-A3B 看三路画面和双臂读数，自行指定目标点、朝向和开度。两次实测中，它能修正一次抬臂动作，遇到抓取姿态受限时仍然卡住了。</p>
+  <div class="note"><b>自己试一次</b>　右臂不动。左臂保持朝向和开度，竖直向上抬高 500 毫米。先试算，够不到可以自行降低目标，至少抬高 30 毫米。执行后核对实测位移并结束。 <a href="#console-start">打开操作说明 ↓</a></div>
+  <ol class="timeline" style="padding-left:0">
+    <li class="gold"><b>第 1 轮　试算被拒</b>模型请求上抬 500 毫米。指定位置和朝向一起求解时未找到解。机械臂没有动。</li>
+    <li class="a"><b>第 2 轮　自己改为 50 毫米</b>模型降低目标，保持原朝向，再次试算通过。这一轮仍然没有移动。</li>
+    <li class="c"><b>第 3–4 轮　执行并核对</b>实测上抬 49.42 毫米。模型核对位移后停止。静置后上抬 49.52 毫米。</li>
+  </ol>
+  <div class="note gold"><b>横放红罐仍未完成</b>　给定篮子右侧外缘的标注，模型尝试了三种朝向。三次都在第一个目标点被拒，机械臂没有移动。还没到夹取阶段，不能归因于滑落。</div>
+  <details><summary>控制器会漏掉可达的姿态吗？</summary>
+    <p>同一初始关节状态下，左臂试算 5 个位置、2 个偏航角和 25 个俯仰角，共 250 组。原来通过 71 组。改用第二个求解起点复查失败项后，通过 74 组，原有 71 组全部保留。</p>
+    <p>只检查位置得到的解仅用于重新求解。最终按原位置和朝向核对，74 组中位置误差均小于 0.25 毫米，角度误差均小于 0.14°。这是执行前的运动学计算，不能据此推断实际运动精度、抓取成功率或真机表现。</p>
+  </details>
+  <details><summary>早期对照 · 模型只能选技能时，六轮完成入篮</summary>
   <ol class="timeline" style="padding-left:0">
     <li class="gold"><b>第 1 轮　合爪被拒</b>模型以为已靠近罐子。控制器拒绝了指令，机械臂没有动，左爪开度仍是 70 毫米。</li>
     <li class="a"><b>第 2 轮　改成先接近</b>模型看到上次指令未执行，改选左臂接近。执行 470 步后，左爪开度为 89 毫米。</li>
     <li class="c"><b>第 3–6 轮　抓起、入篮、归位</b>模型依次选择夹紧、搬运、松手和归位。仿真判定完成。共 1,671 个控制步，记录了 82 组三视角画面。</li>
   </ol>
   <div class="note gold"><b>换一个目标，结论会变。</b>　这局搬运时左爪开度从 64.1 毫米降到 0，罐子横倒在篮内。按默认目标，入篮、松爪、归位都已完成。若要求罐子保持直立，这次放置就失败了。</div>
+  </details>
   <div class="links"><a href="#console-start">云开发机怎么打开 ↓</a><a href="http://127.0.0.1:8765/" target="_blank" rel="noopener">本机已启动，打开操作台 ↗</a><a href="../configs/real2sim/scenes/inspatio/piper_retail.yaml">查看场景 YAML ↗</a></div>
   <div class="note" id="bimanual-demo"><b>双罐装箱 · 两罐最后都站稳了，途中也一直直立吗？</b>　同样把红罐放在近端，两次参考程序的最大倾角分别为 12.43° 和 3.05°。切换指令可查看判定如何变化。模型实测另用 PiPER 单罐任务，保留成功与中断回放。
     <div class="links"><a href="assets/experiments/bimanual/index.html">切换指令与查看回放 ↗</a><a href="assets/experiments/bimanual/preview.png">查看静态全图 ↗</a></div>
@@ -370,12 +382,15 @@ a:hover{color:white}.reference pre{white-space:pre-wrap;overflow-wrap:anywhere}
     <p><strong>采样间隔</strong>　上述历史实验每 20 毫秒或 4 毫秒采一次，短暂接触可能漏记。当前操作台在模型动作执行期间每 1 毫秒记录接触。点「物体碰容器上沿」可跳回第一次测到接触的画面。</p>
   </details>
   <details id="console-start"><summary>怎样自己试？先选场景，再给一句目标</summary>
-    <p><strong>云开发机 · 只有浏览器</strong>　在 JupyterLab 文件栏打开仓库里的 <code>examples/real2sim/console/操作台.ipynb</code>。选中代码格按 <b>Shift + Enter</b>，再点右上角「全屏」。画面和指令经 JupyterLab 传输，无需开放端口。内核重启后再运行一次即可。</p>
+    <p><strong>云开发机 · 只有浏览器</strong>　在 JupyterLab 文件栏打开仓库里的 <code>examples/real2sim/console/操作台.ipynb</code>。选中代码格按 <b>Shift + Enter</b>，再点右上角「全屏」。画面和指令经 JupyterLab 传输，无需开放端口。内核重启后再运行一次即可。旧版仍在运行时，新版会另用 8766 端口，旧局保留在 8765。</p>
     <p><strong>自己的电脑</strong>　Windows x64 和 Linux x64 共用一套 uv 配置。先安装 Git 和 uv，在仓库根目录运行下方命令。浏览器打开终端显示的本机地址。使用参考程序、云模型或已有 API 时，无需本地部署模型。</p>
     <div class="codebox"><div class="spread">准备环境、下载场景并启动<button class="copy" data-target="console-command">复制命令</button></div><pre id="console-command"><code>uv run --no-project --python 3.12 scripts/env/setup_inspatio_env.py --start</code></pre></div>
     <p>Linux 使用 OSMesa，需系统提供该库。Windows 使用 GLFW，需要支持 OpenGL 的驱动。Linux 已新建环境实测，Windows 只完成依赖解析，尚未在真机上启动。首次运行需联网。已安装的机器可直接运行 <code>python -m examples.real2sim.console.server</code>。</p>
     <p><strong>GPT / Gemini</strong>　选择已登录的型号，旁边的 Effort 只列该型号可用的推理档位。点「模型接入」查看 <a href="https://developers.openai.com/codex/auth/">Codex</a> 和 <a href="https://antigravity.google/docs/cli/reference/">Antigravity</a> 状态。调用云模型会发送任务、画面、读数和相关操作记录。</p>
     <p><strong>自定义 API</strong>　填兼容 OpenAI 的服务地址和模型名。例子是 <code>http://127.0.0.1:8000/v1</code> 与 <code>Qwen4-35B-A3B</code>。地址以运行仿真的电脑为准。需要密钥时，在启动服务前成对设置 <code>WM_VL_URL</code> 和 <code>WM_VL_KEY</code>，密钥不写入页面。</p>
+    <div class="note"><b>先测原生操控</b>　模型自己选路径、朝向和开合，试算只检查逆解与时间预算。每次失败先看实际有没有动，再看下一轮是否改了失败的动作。每局可选 12、24 或 48 轮。本地模型每轮最多请求 4096 个输出 token，服务报告截断时整轮不执行。</div>
+    <p><strong>探索编程</strong>　模型可试算后编写受限动作程序，支持数值运算、有限循环、绝对位姿、相对位移、转腕和开合。试算不移动，下一轮模型确认后才执行。改提示后旧程序失效。</p>
+    <p><strong>已有策略</strong>　明确选择 InSpatio 入篮归位或 wmLLM 直立入篮程序。用来检查环境和生成示范，固定任务，不调用视觉模型。三种模式分开记录，固定程序成功不能算作模型成绩。</p>
     <p><strong>场景</strong>　一个 YAML 绑定一套工位、资产、默认目标和判分规则。当前支持 PiPER 商品入篮，两个商品各有左右两种摆法。也能用 <code>--tasks</code> 载入同类任务清单。切换工位类型还需要对应的控制接口。</p>
     <ol class="timeline">
       <li class="a"><b>给目标</b>选视觉模型，写下要求。点「标注画面」，蓝框或画笔标物体，绿点或橙箭头指位置。最后一个绿点优先，其次用箭头终点。投影按桌面估算，物体表面可能有高度差。</li>

@@ -1,5 +1,6 @@
 """Display the loopback console through the existing Jupyter kernel connection."""
 
+import argparse
 import json
 import os
 import subprocess
@@ -14,6 +15,7 @@ from IPython import get_ipython
 from IPython.display import HTML, display
 
 HERE = Path(__file__).resolve().parent
+PORT = 8765
 READ = {"/config", "/preview", "/events"}
 WRITE = {"/run", "/pause", "/resume", "/stop", "/hint", "/retry", "/refresh", "/login"}
 
@@ -22,7 +24,7 @@ def request(url, body=None):
     """Only the console's own routes, always on the kernel host. Never follow redirects."""
     if url.partition("?")[0] not in (READ if body is None else WRITE):
         raise ValueError("操作台请求无效")
-    conn = HTTPConnection("127.0.0.1", 8765, timeout=75)
+    conn = HTTPConnection("127.0.0.1", PORT, timeout=75)
     try:
         if body is None:
             conn.request("GET", url)
@@ -50,13 +52,28 @@ def connect(comm, msg):
     comm.send({"page": (HERE / "index.html").read_text(encoding="utf-8")})
 
 
-def show():
+def show(port=None):
+    global PORT
+    PORT = port if port is not None else 8765
     try:
         config = request("/config")
+        if (
+            port is None
+            and {"models", "views", "scenes"} <= config.keys()
+            and "policies" not in config
+        ):
+            print("旧版操作台保留在 8765，当前打开新版 8766。")
+            return show(8766)
     except ConnectionRefusedError:
         print("正在启动仿真服务，读取模型列表…")
         process = subprocess.Popen(
-            [sys.executable, "-m", "examples.real2sim.console.server"],
+            [
+                sys.executable,
+                "-m",
+                "examples.real2sim.console.server",
+                "--port",
+                str(PORT),
+            ],
             cwd=HERE.parents[2],
             env=dict(
                 os.environ,
@@ -79,7 +96,7 @@ def show():
         else:
             raise TimeoutError("启动较慢，请稍后再运行本单元格")
     if not {"models", "views", "scenes"} <= config.keys():
-        raise RuntimeError("8765 端口已由其他服务占用")
+        raise RuntimeError(f"{PORT} 端口已由其他服务占用")
     kernel = Path(get_connection_file()).stem.removeprefix("kernel-")
     get_ipython().kernel.comm_manager.register_target("wmllm.console", connect)
     html = (HERE / "lab.html").read_text(encoding="utf-8")
@@ -87,4 +104,6 @@ def show():
 
 
 if __name__ == "__main__":
-    show()
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--port", type=int)
+    show(parser.parse_args().port)

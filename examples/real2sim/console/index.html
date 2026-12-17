@@ -108,6 +108,13 @@ button#connect{color:var(--a)}
 .turn .poses{margin:9px 0 4px;padding:7px 10px;border-radius:8px;background:#101e31;font-size:12px;line-height:1.85;font-variant-numeric:tabular-nums}
 .poses summary{color:var(--a)}.pose{display:grid;grid-template-columns:39px 1.15fr 1fr 48px;gap:4px;padding:3px 0;border-bottom:1px solid var(--line)}.pose span{overflow-wrap:normal}.pose span:last-child{text-align:right}.poses .measured{color:var(--c)}
 .turn .compact{margin:5px 5px 0 0}
+#modes{gap:6px;flex-wrap:wrap}#modes button{padding:7px 14px;color:#c9d9eb;background:#111e32;border-color:#283d56}
+#modes [aria-pressed=true]{background:#14394b;color:var(--a);border-color:#32758a}
+#modeHint{margin-left:10px}#roundSettings{margin-left:auto;display:flex;align-items:center;flex:0 0 auto;min-width:0;color:var(--dim);font-size:13px}
+#rounds{width:auto;height:33px;padding:4px 6px;margin:0 0 0 7px;color:var(--fg)}
+.turn pre{font:12px/1.7 var(--mono);background:#091626;border-left:2px solid var(--b);padding:9px 11px;color:#d1c8ff;border-radius:6px;white-space:pre-wrap;overflow-wrap:anywhere}
+.turn .preview,.turn .preview span{color:var(--a)}
+@media(max-width:700px){#modeHint{margin:3px 0 0;flex-basis:100%}#modes button{padding:7px 9px;flex:1}#sources{flex-wrap:wrap}#sources button{padding:5px 7px}#roundSettings{font-size:12px}}
 </style>
 <main>
 <header>
@@ -138,12 +145,19 @@ button#connect{color:var(--a)}
 <p>自部署服务通过 WM_VL_URL 和 WM_VL_MODELS 指定。API 可设置 OPENAI_MODEL 和 OPENAI_API_KEY，或 GEMINI_MODEL 和 GEMINI_API_KEY。多个型号用逗号分隔。环境变量修改后重启操作台。</p>
 </details>
 </dialog>
-<div class="methods" aria-label="模型来源">
+<div class="methods" id="modes" aria-label="操作方式">
+<button data-control="native" disabled>原生操控</button>
+<button data-control="program" disabled>探索编程</button>
+<button data-control="policy" disabled>已有策略</button>
+<small id="modeHint"></small>
+</div>
+<div class="methods" id="sources" aria-label="模型来源">
 <button data-method="account" disabled>GPT / Gemini</button>
 <button data-method="api" disabled>自定义 API</button>
-<button data-method="script" disabled>参考演示</button>
+<label id="roundSettings">决策上限 <select id="rounds" disabled aria-label="决策上限"><option value="12">12 轮</option><option value="24">24 轮</option><option value="48">48 轮</option></select></label>
 </div>
 <section class="controls" aria-label="实验设置">
+<label id="policies" hidden>策略库 · 仅执行预设任务<select id="policy" disabled></select></label>
 <label id="accountModel">决策模型<select id="model" disabled></select></label>
 <label id="level" hidden>推理强度 · Effort<select id="effort" disabled></select></label>
 <label id="apiURL" hidden>API 地址 · OpenAI 兼容<input id="endpoint" type="url" placeholder="http://127.0.0.1:8000/v1" autocomplete="off" spellcheck="false"></label>
@@ -180,11 +194,12 @@ button#connect{color:var(--a)}
 <footer><span id="boundary"></span><span>仿真时间与实际用时不同</span></footer>
 <details id="guide"><summary>怎样切换模型、继续运行和查看记录？</summary>
 <p>切换到视觉模型，点小图选主视角，再点「标注画面」。框选物体、点位置、拖出箭头或画线。应用后，点运行或提示并继续，模型会额外看到一张标注图。每次限一个视角，后续决策只带最近一次标注图。已发出的指令仍会执行，重试请重新标注初始帧。</p>
-<p>参考演示可直接运行。选择 GPT 或 Gemini 后可调整该型号支持的推理强度。自定义 API 需支持多图输入和 Chat Completions。若需要密钥，在启动前设置匹配的 WM_VL_URL 和 WM_VL_KEY。</p>
+<p>已有策略只执行策略库中选定的程序，不调用模型。选择 GPT 或 Gemini 后可调整该型号支持的推理强度。自定义 API 需支持多图输入和 Chat Completions。若需要密钥，在启动前设置匹配的 WM_VL_URL 和 WM_VL_KEY。</p>
 <p>点暂停可以停在当前控制步与下一步之间。已经发出的模型请求可能仍在计算。拖动时间轴查看之前的画面，点最新帧回到现场。结束后保存的 HTML 可离线播放。</p>
-<p>例如选择左侧商品，把目标改成“仅让左臂靠近商品，不要夹紧，然后结束”。模型自主安排双臂动作和中间路径。参考程序只接受默认目标。</p>
+<p>例如选择左侧商品，把目标改成“仅让左臂靠近商品，不要夹紧，然后结束”。模型自主安排双臂动作和中间路径。原生模式可先试算位姿。试算通过只代表有逆解且时间足够，实际接触要看执行回执。</p>
 <p>可以说“放进篮子，保持直立”，也可以说“把它横放在篮子外的桌面上”。模型根据画面和标记给出每只手的位置、旋转和开度。执行器检查可达性并限速。标记点投到桌面作为参考，高于桌面的物体可能有投影偏差。</p>
-<p>每局最多 12 轮。已提交的动作会执行完，后续轮次采用最新要求。可以随时提示模型调整路线或重新抓取。仿真记录位置、倾角和漂移，自定义要求交给模型结合画面复核。</p>
+<p><b>探索编程</b>　模型可先试算，再用数值、变量、有限循环和 step、shift、rotate、grip 写动作。每段最多 8 个点。下一轮模型确认后才执行。补充提示会使待执行的程序失效。</p>
+<p>决策上限包括试算、写程序和执行。已提交的动作会执行完，后续轮次采用最新要求。可以随时提示模型调整路线或重新抓取。仿真记录位置、倾角和漂移，自定义要求交给模型结合画面复核。</p>
 </details>
 </main>
 <script id="record" type="application/json"></script>
@@ -196,11 +211,35 @@ const source=recording?'':document.documentElement.outerHTML;
 const statuses={idle:'就绪',running:'运行中',paused:'已暂停',stopping:'停止中',stopped:'已停止',finished:'已结束',error:'运行中断'};
 let config, state='idle', session=0, pending=false, version=0, events=[], frames=[], turns=[], failure, result, reviewing;
 let cursor=0, follow=true, timer, preview, selectedTurn, cameras=[];
-let method='account';
+let method='account', controlMode='native', lastModel='account', savedGoal='';
+const modes=document.querySelectorAll('[data-control]');
+const budget=()=>Number($('rounds').value);
+const budgets={native:12,program:24};
+function setControl(value,policy){
+  controlMode=value;
+  const fixed=value==='policy';
+  for(const b of modes)b.setAttribute('aria-pressed',b.dataset.control===value);
+  $('sources').hidden=fixed;
+  $('roundSettings').hidden=!config.policies;
+  $('policies').hidden=!fixed;
+  $('modeHint').textContent={
+    native:'模型逐步决策，可先查位姿能否到达',
+    program:'模型写程序 → 试算 → 确认执行 → 观察结果',
+    policy:'运行选定的固定程序，不调用模型'
+  }[value];
+  if(fixed){
+    const choices=config.policies?.[$('scene').value]||{inspatio:'InSpatio · 入篮归位'};
+    const selected=policy||$('policy').value;
+    $('policy').replaceChildren(...Object.entries(choices).map(([key,label])=>new Option(label,key)));
+    if(selected in choices)$('policy').value=selected;
+  }
+}
+
 const methods=document.querySelectorAll('[data-method]');
 function activeModel(){return method==='account'?$('model').value:method}
 function setMethod(value){
   method=value;
+  if(method!=='script')lastModel=method;
   for(const button of methods)button.setAttribute('aria-pressed',button.dataset.method===method);
   $('accountModel').hidden=method!=='account';
   $('apiURL').hidden=$('apiName').hidden=method!=='api';
@@ -256,6 +295,10 @@ function setEffort(value){
 }
 function selection(){
   const data={scene:$('scene').value,model:activeModel(),instruction:$('task').value.trim()};
+  if(config.policies){
+    if(method==='script')data.policy=$('policy').value;
+    else{data.programming=controlMode==='program';data.rounds=budget()}
+  }
   if($('effort').value)data.effort=$('effort').value;
   if(method==='api'){
     data.endpoint=$('endpoint').value.trim();
@@ -266,8 +309,8 @@ function selection(){
 function selectScene(goal){
   $('task').value=goal||config.scenes[$('scene').value];
   $('task').rows=Math.min(4,Math.max(1,Math.ceil($('task').value.length/(innerWidth<650?19:39))));
-  $('logTitle').textContent=method==='script'?'参考程序 · 动作记录':'模型决策与反馈';
-  $('boundary').textContent=method==='script'?'参考程序按场景选择手臂，后续技能顺序固定。本轮没有模型推理。':'你给目标，模型决定双臂的位置、朝向和开合。可随时补充文字或标注。';
+  $('logTitle').textContent=method==='script'?'已有策略 · 动作记录':controlMode==='program'?'程序与执行反馈':'模型决策与反馈';
+  $('boundary').textContent=method==='script'?'已有策略按固定流程执行。要自定义任务，请切换到模型操控。':'你给目标，模型决定双臂的位置、朝向和开合。可随时补充文字或标注。';
 }
 function createCameras(){
   for(const [name,title] of Object.entries(config.views)){
@@ -449,7 +492,7 @@ function poseLog(turn){
   panel.open=!!turn.showPoses;
   panel.ontoggle=()=>{if(panel.isConnected)turn.showPoses=panel.open};
   const receipt=turn.end<=cursor?turn.feedback:null;
-  panel.append(el('summary',receipt?'目标与实测 · 查看每个点':'查看目标点'));
+  panel.append(el('summary',receipt?.preview?'展开试算目标':receipt?'目标与实测 · 查看每个点':'查看目标点'));
   const head=el('div',null,'pose');
   for(const t of ['手臂','位置 XYZ  mm','旋转 XYZ  °','开度 mm'])head.append(el('span',t));
   panel.append(head);
@@ -467,7 +510,7 @@ function poseLog(turn){
     const via=receipt?.via?.[i];
     if(via)poses('实测',via.actual);
   });
-  if(receipt)poses('实测',receipt.actual);
+  if(receipt&&!receipt.preview)poses('实测',receipt.actual);
   panel.append(el('div','— 表示保持。开度延续上一次指令。'));
   return panel;
 }
@@ -517,11 +560,13 @@ function renderLog(){
       const tag=line.slice(0,2);
       if(['观察','预期'].includes(tag))box.append(row(tag,line.slice(2).replace(/^[：: ]+/,''),tag==='预期'?'plan':''));
     }
+    if(turn.action?.code)box.append(el('pre',turn.action.code));
     if(turn.action?.targets)box.append(poseLog(turn));
-    else if(turn.action)box.append(row('指令',turn.action.name,'mono'));
+    else if(turn.action&&!turn.action.code)box.append(row('指令',turn.action.name,'mono'));
     if(turn.feedback&&turn.end<=cursor){
       const {ticks,error,warning}=turn.feedback, grip=frames[turn.end].grip;
-      box.append(row('反馈',error||warning?ticks+' 步 · '+(error||warning):ticks+' 步　左爪 '+grip.left+' / 右爪 '+grip.right+' mm',error||warning?'rejected':'receipt'));
+      if(turn.feedback.preview)box.append(row('试算',turn.feedback.preview,'preview'));
+      else box.append(row('反馈',error||warning?ticks+' 步 · '+(error||warning):ticks+' 步　左爪 '+grip.left+' / 右爪 '+grip.right+' mm',error||warning?'rejected':'receipt'));
       for(const [arm,d] of Object.entries(turn.feedback.delta||{})){
         if(d.some(x=>x!==0))box.append(row(arm==='left'?'左臂 Δ':'右臂 Δ',d.map((v,i)=>'XYZ'[i]+' '+(v>0?'+':'')+v).join('　')+' mm','receipt'));
       }
@@ -547,14 +592,14 @@ function render(){
   $('coach').hidden=!!recording||method==='script'||state==='idle'||state==='stopping'||(busy&&reviewing);
   const mark=$('mark');
   mark.hidden=!!recording||method==='script'||!config.marking;
-  mark.disabled=pending||!(frames.length||preview)||state==='stopping'||(busy&&(reviewing||turns.length>=12));
+  mark.disabled=pending||!(frames.length||preview)||state==='stopping'||(busy&&(reviewing||turns.length>=budget()));
   mark.classList.toggle('ready',!!draft);
   mark.textContent=draft?'已标注 · '+config.views[draft.view]+' '+draft.shapes.length+' 处':state==='running'?'暂停标注':state==='paused'?'标注最新帧':frames.length?'标注初始帧':'标注画面';
   mark.title='标注当前主视角。操作结束后只可标注重新运行的初始帧';
-  $('sendHint').disabled=pending||(busy&&turns.length>=12);
+  $('sendHint').disabled=pending||(busy&&turns.length>=budget());
   $('sendHint').textContent=!busy?'带记录重试':state==='paused'?'提示并继续':'补充提示';
   $('tip').textContent=!busy?'保留目标和最近两局的文字记录，从初始位置重试。请先保存需要的回放。':
-    turns.length>=12?'最后一轮正在执行。结束后可带记录重试。':
+    turns.length>=budget()?'最后一轮正在执行。结束后可带记录重试。':
     queued?'提示已收到，将随下一次决策发送。':'下一次决策会看到你的提示。已发出的指令仍会执行。';
   $('run').disabled=!!recording||pending||state==='stopping'||(reviewing&&state==='running');
   $('stop').disabled=!busy||pending||state==='stopping';
@@ -562,8 +607,13 @@ function render(){
   $('scene').disabled=$('model').disabled=$('effort').disabled=busy||pending||!!recording;
   $('endpoint').disabled=$('apiModel').disabled=$('model').disabled;
   for(const button of methods)button.disabled=$('model').disabled||(button.dataset.method==='account'&&!$('model').length);
-  $('default').hidden=busy||pending||!!recording;
-  $('task').disabled=busy||pending||!!recording;
+  $('policy').disabled=$('rounds').disabled=$('model').disabled;
+  for(const button of modes){
+    button.disabled=$('model').disabled||(button.dataset.control==='program'&&!config.policies);
+  }
+  if(method==='script'&&!$('policy').length&&!busy){$('run').disabled=true;$('modeHint').textContent='该场景没有已注册的策略'}
+  $('default').hidden=busy||pending||!!recording||method==='script';
+  $('task').disabled=busy||pending||!!recording||method==='script';
   $('connect').disabled=busy||pending;
   $('run').textContent=state==='running'?'Ⅱ　暂停':state==='paused'?'▶　继续':frames.length?'▶　重新运行':'▶　运行';
   if(draft){
@@ -632,7 +682,21 @@ async function control(command){
 $('run').onclick=()=>control(({running:'pause',paused:draft?'hint':'resume'})[state]||'run');
 $('stop').onclick=()=>control('stop');
 $('sendHint').onclick=()=>control(sessionActive()?'hint':'retry');
-$('scene').onchange=$('default').onclick=()=>loadPreview();
+$('scene').onchange=$('default').onclick=()=>{savedGoal='';setControl(controlMode);loadPreview()};
+$('policy').onchange=()=>loadPreview();
+$('rounds').onchange=()=>{if(state!=='idle')loadPreview($('task').value)};
+for(const button of modes)button.onclick=()=>{
+  const next=button.dataset.control;
+  if(next===controlMode)return;
+  if(method!=='script'){savedGoal=$('task').value;budgets[controlMode]=budget()}
+  const marks=state==='idle'?draft:null;
+  setControl(next);
+  setMethod(next==='policy'?'script':lastModel);
+  setEffort($('effort').value);
+  if(next!=='policy')$('rounds').value=String(config.policies?budgets[next]:12);
+  loadPreview(next==='policy'?'':savedGoal);
+  if(next!=='policy')draft=marks;
+};
 for(const button of methods)button.onclick=()=>{
   if(method===button.dataset.method)return;
   setMethod(button.dataset.method);setEffort();loadPreview($('task').value);
@@ -647,6 +711,9 @@ function update(data){
   if(data.id!==session){
     ++version;reset();session=data.id;
     const {model,scene,endpoint,name}=data.selection;
+    $('scene').value=scene;
+    setControl(model==='script'?'policy':data.selection.programming?'program':'native',data.selection.policy);
+    $('rounds').value=String(data.selection.rounds||12);
     setMethod(['script','api'].includes(model)?model:'account');
     if(method==='account')$('model').value=model;
     if(method==='api'){$('endpoint').value=endpoint;$('apiModel').value=name}
@@ -681,7 +748,7 @@ async function poll(){
 }
 $('save').onclick=()=>{
   const model=activeModel(),scene=$('scene').value;
-  const record={config:{models:{[model]:config.models[model]},efforts:{[model]:config.efforts?.[model]},scenes:{[scene]:config.scenes[scene]},views:config.views},
+  const record={config:{policies:config.policies?{[scene]:config.policies[scene]}:undefined,models:{[model]:config.models[model]},efforts:{[model]:config.efforts?.[model]},scenes:{[scene]:config.scenes[scene]},views:config.views},
     data:{selection:selection(),state,id:1,events,start:0}};
   const json=JSON.stringify(record).replaceAll('<','\\u003c');
   const page=source.replace('<script id="record" type="application/json">',s=>s+json);
@@ -706,7 +773,11 @@ function populate(){
     }
     if(current in config[key+'s'])$(key).value=current;
   }
-  if(!$('model').length&&method==='account')method='script';
+  if(!$('model').length){
+    lastModel='api';
+    if(method==='account')method='api';
+  }
+  setControl(method==='script'?'policy':controlMode);
   setMethod(method);setEffort($('effort').value);
 }
 function accounts(){

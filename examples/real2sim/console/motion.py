@@ -45,18 +45,28 @@ def waypoints(text, sides, opening):
     try:
         rows = json.loads(text, object_pairs_hook=_unique)
     except (json.JSONDecodeError, RecursionError):
-        raise ValueError("动作必须为一行 JSON 目标点数组或 stop") from None
+        raise ValueError(
+            "动作 JSON 不完整或语法有误，请减少目标点并检查结尾的括号"
+        ) from None
+    return validate(rows, sides, opening)
+
+
+def validate(rows, sides, opening):
     if not isinstance(rows, list) or not 1 <= len(rows) <= 8:
         raise ValueError("每轮请给 1 至 8 个目标点")
     for row in rows:
         if not isinstance(row, dict) or not row or row.keys() - set(sides):
             raise ValueError("请只指定当前场景可用的手臂")
-        for values in row.values():
-            if (
-                not isinstance(values, list)
-                or len(values) != 7
-                or not any(x is not None for x in values)
-            ):
+        for side in tuple(row):
+            values = row[side]
+            if values is None or values == [None] * 7:
+                del row[side]
+                continue
+            if isinstance(values, list) and any(isinstance(v, list) for v in values):
+                raise ValueError(
+                    f'{side} 下只能放一组七项数值，多点应写成 [{{"{side}":[…]}},{{"{side}":[…]}}]'
+                )
+            if not isinstance(values, list) or len(values) != 7:
                 raise ValueError(
                     "每只手用 [x,y,z,滚转,俯仰,偏航,开度]，不变的项填 null"
                 )
@@ -67,6 +77,8 @@ def waypoints(text, sides, opening):
                     raise ValueError("目标必须是有效数值或 null")
             if values[-1] is not None and not 0 <= values[-1] <= opening:
                 raise ValueError(f"开度必须在 0 至 {opening:g} mm 内")
+        if not row:
+            raise ValueError("每个目标点至少要有一项有效指令")
     return rows
 
 
