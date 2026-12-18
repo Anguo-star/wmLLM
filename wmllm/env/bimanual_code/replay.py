@@ -254,8 +254,11 @@ class FineARTReplayWorker:
         if self.engine is None:
             raise RuntimeError("Call reset first")
         batch = action.batch if isinstance(action, ActionChunk) else action
-        if batch is None or batch.position_unit != "cm" or not batch.steps:
-            raise ValueError("Expected nonempty FineART ee_delta actions in cm")
+        # Both input protocols normalize parsed translations to millimetres.
+        if batch is None or batch.position_unit not in ("cm", "mm") or not batch.steps:
+            raise ValueError("Expected nonempty FineART ee_delta actions in cm or mm")
+        if any(c.kind == "move" and c.unit != "mm" for step in batch.steps for cmds in step.values() for c in cmds):
+            raise ValueError("Expected parsed translations in mm")
         start = self.engine.data.time
         warnings = self.engine.data.warning.number[mujoco.mjtWarning.mjWARN_BADQPOS :]
         before = warnings.copy()

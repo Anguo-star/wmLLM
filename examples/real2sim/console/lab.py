@@ -31,7 +31,9 @@ WRITE = {
 
 def request(port, url, body=None):
     """Use loopback only. Never follow redirects or contact an external host."""
-    conn = HTTPConnection("127.0.0.1", port, timeout=75)
+    conn = HTTPConnection(
+        "127.0.0.1", port, timeout=375 if url.partition("?")[0] == "/preview" else 75
+    )
     try:
         if body is None:
             conn.request("GET", url)

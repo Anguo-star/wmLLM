@@ -453,8 +453,22 @@ button#connect{color:var(--a)}
 <h3>怎么控制机械臂</h3>
 <div class="route"><div><b>原生操控</b><span>模型直接给动作</span><small>每轮看画面和反馈，决定下一步</small></div><div><b>生成策略代码</b><span>模型写代码</span><small>试算后由模型修改或确认执行</small></div><div><b>运行已有策略代码</b><span>不调用模型</span><small>执行所选代码的配套任务</small></div></div>
 <p><b>Code as Policy</b>　用代码写出动作规则。选择「生成策略代码」时，模型根据当前任务和画面写代码。选择「运行已有策略代码」时，直接执行程序库里的代码。模型新写的代码不会自动加入程序库。</p>
-<h3>标定怎么选</h3>
-<p>选好场景，点上方「开始标定」即可自动试动。已有记录时，按钮显示「重新标定」。查看记录或用照片标定，点按钮旁的下拉箭头。也可以跳过标定直接运行任务。</p>
+<h3>第一次用这个场景</h3>
+<div class="route"><div><b>直接运行</b><span>选择原生操控</span><small>用默认目标或自己写一句</small></div><div><b>观察变化</b><span>对照动作前后画面</span><small>看实测位移、开度和失败原因</small></div><div><b>继续调整</b><span>模型决定下一步</span><small>随时暂停，补充提示再继续</small></div></div>
+<p>所有场景都可以跳过标定。想看模型怎么适应新机器，可以试试「先把左手抬高 5 毫米，观察实际变化，再回到原位」。模型可以在任务中试探，本局经验不会自动写入长期标定。</p>
+<details><summary>一次实测　模型怎样修正 0.68 毫米的偏差</summary>
+<p>牛奶盒 · 左侧，Gemini Carbon High，原生操控，未启用标定。要求右手不动，左手上移 5.00 毫米，允许误差 ±0.25 毫米。</p>
+<div class="route"><div><b>第 1 轮</b><span>实测上移 4.32 mm</span><small>还差 0.68 mm</small></div><div><b>第 2 轮</b><span>再上移 0.78 mm</span><small>模型根据反馈调整目标高度</small></div><div><b>第 3 轮</b><span>累计 5.10 mm，停止</span><small>误差 0.10 mm，右手未动</small></div></div>
+<p>停止后再保持 1 秒，最终上移 5.18 毫米，误差 0.18 毫米，仍在要求范围内。换方向、起点或负载后，误差可能不同。</p>
+</details>
+<details><summary>场景和执行能力</summary>
+<p><b>PiPER</b>　商品抓取与放置。支持自动试动、逆解预检和接触记录。只有配套任务提供已有策略代码。安装扩展商品后重新启动操作台。<br><code>uv run --no-project --python 3.12 scripts/env/setup_inspatio_env.py --extra</code></p>
+<p><b>Trossen 与 FineART</b>　分别用于双臂协作和真机起点重建。仿真有辅助抓取，适合检查动作顺序，不能据此推断真机抓取精度。</p>
+<p><b>RoboTwin</b>　按铃、容器放盘和打开笔记本。需要独立环境与 GPU，首次加载较慢。每轮最后一个目标点执行后保持 0.4 秒再读数，不保证完全静止。</p>
+<p>列表随本机安装的环境和资产变化。后两组按目标点逐个执行，预检只检查格式和夹爪范围。某点失败时，前面的动作仍然有效。开度表示单指行程，结果由模型根据画面和实测记录复核，仅供参考。</p>
+</details>
+<h3>何时需要标定</h3>
+<p>需要重复使用动作和画面的对应关系时，在支持自动试动的场景点「开始标定」。已有记录时，按钮显示「重新标定」。查看记录或用照片标定，点按钮旁的下拉箭头。也可以跳过标定直接运行任务。</p>
 <div class="route"><div><b>先选场景</b><span>无标记标定</span><small>不用贴标记，也不用准备图片</small></div><div><b>开始标定</b><span>在副本中试动</span><small>测量移动、转腕、开合和画面变化</small></div><div><b>启用标定</b><span>运行任务</span><small>模型参考测量值，自行决定动作</small></div></div>
 <p>标定时可切换视角，点某一步查看前后画面，点「跟随最新」回到当前进度。程序在仿真副本里试动，不调用模型。</p>
 <p>完成或取消后，点「保存标定过程」下载可离线打开的 HTML，内含各步画面和读数。请在下一次标定或重启服务前保存。可复用的标定数据另存为 JSON，取消不会替换原记录。</p>
@@ -490,14 +504,14 @@ button#connect{color:var(--a)}
 </details>
 <details><summary>标注、提示与回放</summary>
 <p>切换到视觉模型，点小图选主视角，再点「标注画面」。框选物体、点位置、拖出箭头或画线。应用后，点运行或提示并继续，模型会额外看到一张标注图。每次限一个视角，后续决策只带最近一次标注图。已发出的指令仍会执行，重试请重新标注初始帧。</p>
-<p>暂停会停在两个控制步之间。已经发出的模型请求可能仍在计算。拖动时间轴查看之前的画面，点最新帧回到现场。保存的 HTML 可离线播放。用过标定的回放，点「试动标定」可查当时的读数和对照图。</p>
+<p>PiPER 可在控制步之间暂停，其他场景在目标点之间暂停。已经发出的模型请求可能仍在计算。拖动时间轴查看之前的画面，点最新帧回到现场。保存的 HTML 可离线播放。用过标定的回放，点「试动标定」可查当时的读数和对照图。</p>
 </details>
 <details><summary>运动方式与试算</summary>
-<p>例如选择左侧商品，把目标改成“仅让左臂靠近商品，不要夹紧，然后结束”。选择「原生操控」时，模型看到所选画面、初始几何估计、手臂读数与历史反馈。模型选择双臂目标点和顺序，可先试算位姿。代码负责求解关节角、插值、限速和执行。试算只检查可达性和时间预算。试算不动机械臂，也不计入连续拒绝次数。</p>
-<p>纯平移按直线走，原地转腕保持夹持点，位置和朝向一起变时默认按关节插值。模型可用 line 指定直线，或用 ptp 只指定终点。后者途中可能走弧线。开度指令会保持，物体可把夹爪撑开。两侧同时接触也可能滑落。</p>
-<p>可以说“放进篮子，保持直立”，也可以说“把它横放在篮子外的桌面上”。模型根据画面和标记给出每只手的位置、旋转和开度。执行器检查可达性并限速。标记点投到桌面作为参考，高于桌面的物体可能有投影偏差。</p>
+<p><b>PiPER 场景</b>　例如选择左侧商品，把目标改成“仅让左臂靠近商品，不要夹紧，然后结束”。选择「原生操控」时，模型看到所选画面、初始几何估计、手臂读数与历史反馈。模型选择双臂目标点和顺序，可先试算位姿。代码负责求解关节角、插值、限速和执行。试算只检查可达性和时间预算。试算不动机械臂，也不计入连续拒绝次数。</p>
+<p>PiPER 纯平移按直线走，原地转腕保持夹持点，位置和朝向一起变时默认按关节插值。模型可用 line 指定直线，或用 ptp 只指定终点。后者途中可能走弧线。开度指令会保持，物体可把夹爪撑开。两侧同时接触也可能滑落。</p>
+<p>可以说“放进篮子，保持直立”，也可以说“把它横放在篮子外的桌面上”。模型根据画面和标记给出每只手的位置、旋转和开度。执行器检查可达性并限速。PiPER 还把标记点投到桌面作为参考，高于桌面的物体可能有投影偏差。其他场景只提供标注图。</p>
 <p><b>生成策略代码</b>　模型可以先检查候选位置，再用数值、变量、有限循环和 step、shift、rotate、grip 写出动作。每段最多 8 个点。下一轮模型确认后才执行。补充提示会使待执行的程序失效。</p>
-<p>决策上限可手填 1 到 999 轮，或用上下按钮微调。试算、写程序和执行都会占用轮数。模型可以提前结束，轮数越多，耗时和费用可能越高。已提交的动作会执行完，后续轮次采用最新要求。可以随时提示模型调整路线或重新抓取。仿真记录位置、倾角和漂移，自定义要求交给模型结合画面复核。</p>
+<p>决策上限可手填 1 到 999 轮，或用上下按钮微调。试算、写程序和执行都会占用轮数。模型可以提前结束，轮数越多，耗时和费用可能越高。已提交的动作会执行完，后续轮次采用最新要求。可以随时提示模型调整路线或重新抓取。自定义目标由模型结合画面和实测记录复核。</p>
 </details>
 <details><summary>模型接入与 API</summary>
 <p>「运行已有策略代码」只执行默认任务，不调用模型。选择 GPT 或 Gemini 后可调整该型号支持的推理强度。自定义 API 需支持多图输入和 Chat Completions。若需要密钥，在启动前设置匹配的 WM_VL_URL 和 WM_VL_KEY。</p>
@@ -543,7 +557,7 @@ function setMethod(value){
   $('accountModel').hidden=method!=='account';
   $('apiURL').hidden=$('apiName').hidden=method!=='api';
   $('privacy').hidden=!!recording||method==='script';
-  $('privacy').textContent=(method==='api'?'画面发往所填 API，地址以开发机为准，密钥在服务端配置。':'运行后将向云模型发送任务、所选画面和动作记录，消耗对应额度。')+'有标注时会额外发送一张参考图。自定义目标结束时会再调用一次模型复核。';
+  $('privacy').textContent=(method==='api'?'画面发往所填 API，地址以开发机为准，密钥在服务端配置。':'运行后将向云模型发送任务、所选画面和动作记录，消耗对应额度。')+'模型可对照动作前后画面。有标注时会附参考图。需要模型复核时会再调用一次。';
 }
 function el(tag,text,cls){
   const node=document.createElement(tag);
@@ -598,7 +612,8 @@ const calAxes=['x','y','z','roll','pitch','yaw','grip'];
 const calNames=['X','Y','Z','绕 X','绕 Y','绕 Z','开合'];
 const calLabel=key=>calNames[calAxes.indexOf(key)]||key;
 const fmt=v=>Number.isFinite(v)?String(Math.round(v*100)/100):'—';
-function canProbe(){return config.calibration&&!recording}
+function sceneInfo(){return config.scene_info?.[$('scene').value]||{}}
+function canProbe(){return config.calibration&&!recording&&sceneInfo().probe!==false}
 function canApply(){return canProbe()&&method!=='script'}
 function surveyStatus(){
   const {profile:p,running,revision,done,total}=calibration;
@@ -790,6 +805,7 @@ async function readSurvey(){
   const scene=$('scene').value,tag=++calRequest;
   clearTimeout(calPoll);
   if(scene!==calScene){calScene=scene;chosen='';calibration={};resetTrace();showSurvey()}
+  if(!canProbe())return;
   try{
     const inspect=$('optic').open&&!$('survey').hidden;
     const cursor=inspect?'&job='+traceJob+'&from='+steps.length:'';
@@ -880,17 +896,19 @@ function sizeTask(){
 }
 window.addEventListener('resize',sizeTask);
 function selectScene(goal){
+  const info=sceneInfo();
+  $('mode').textContent=(info.group||'PiPER · MuJoCo')+(recording?' · 已保存':'');
   $('task').value=goal||config.scenes[$('scene').value];
   sizeTask();
   $('logTitle').textContent=method==='script'?'已有策略代码 · 执行记录':controlMode==='program'?'策略代码与执行反馈':'模型决策与反馈';
   $('boundary').textContent={
-    native:'你给目标，模型决定双臂怎么移动、转向和开合。平台计算各关节怎么动，按限速执行。',
+    native:'你给目标，模型决定双臂怎么移动、转向和开合。',
     program:'模型生成策略代码，试算时机械臂不动。下一轮由模型修改代码或确认执行。',
     policy:'当前代码只执行配套任务。要自定义目标，请选「原生操控」或「生成策略代码」。'
-  }[controlMode];
+  }[controlMode]+(info.note?' '+info.note:'');
 }
 const handName=side=>side==='left'?'左':side==='right'?'右':side;
-const viewName=name=>Object.hasOwn(config.views,name)?config.views[name]:name;
+const viewName=name=>cameras.find(c=>c.name===name)?.title||config.views[name]||name;
 let runViews;
 const disabledViews=new Set();
 const cameraBox=$('cameras');
@@ -1121,7 +1139,7 @@ function ingest(event){
       last.end=frames.length-1;last.feedback=event;
       if(event.error||event.warning){
         const failed=event.error&&!event.ticks;
-        const description=failed?last.action.label+'被拒，机械臂未动':(event.ticks?'接触变化':'旧决定已取消');
+        const description=failed?last.action.label+'被拒，机械臂未动':event.error?'部分执行':(event.ticks?'接触变化':'旧决定已取消');
         const alert=el('button','↶ 第 '+last.number+' 轮 · '+description+'。'+(event.warning||event.error));
         alert.onclick=()=>jump(last.end,last);
         $('alerts').append(alert);$('alerts').scrollTop=$('alerts').scrollHeight;
@@ -1203,7 +1221,7 @@ function renderLog(){
   $('round').textContent=String(turns[current]?.number||0).padStart(2,'0')+' 轮';
   turns.forEach((turn,i)=>{
     const rejected=turn.feedback?.error&&!turn.feedback.ticks;
-    const title=(turn.action?.label||(turn.feedback?'提示已更新':'读取画面'))+(rejected?' · 被拒':turn.feedback?.warning?(turn.feedback.ticks?' · 接触变化':' · 已取消'):'');
+    const title=(turn.action?.label||(turn.feedback?'提示已更新':'读取画面'))+(rejected?' · 被拒':turn.feedback?.error?' · 部分执行':turn.feedback?.warning?(turn.feedback.ticks?' · 接触变化':' · 已取消'):'');
     const chapter=el('button',turn.number+' · '+title,i===current?'selected':'');
     chapter.onclick=()=>jump(turn.start,turn);$('chapters').append(chapter);
     if(i>current)return;
@@ -1266,7 +1284,7 @@ function render(){
     lastCommitted?'最后一轮正在执行。结束后可带记录重试。':
     queued?'提示已收到，将随下一次决策发送。':'新提示会取消尚未提交的决定。已提交的动作会执行完。';
   $('run').disabled=!!recording||pending||state==='stopping'||(reviewing&&state==='running');
-  if(state==='idle'&&preview&&method!=='script'&&!cameraBox.childElementCount)$('run').disabled=true;
+  if(state==='idle'&&method!=='script'&&config.camera_selection&&(!preview||!cameraBox.childElementCount))$('run').disabled=true;
   $('stop').disabled=!busy||pending||state==='stopping';
   $('save').disabled=busy||!frames.length;
   $('scene').disabled=$('model').disabled=$('effort').disabled=busy||pending||!!recording;
@@ -1332,11 +1350,11 @@ async function loadPreview(goal){
   const tag=++version;
   reset();selectScene(goal);notice('');state='idle';render();
   if($('scene').value!==calScene)readSurvey();
-  $('summary').textContent='正在加载相机画面…';
+  $('summary').textContent=sceneInfo().group?.startsWith('RoboTwin')?'正在启动 RoboTwin，首次加载可能需要一两分钟…':'正在加载相机画面…';
   try{
     const data=await request('/preview?scene='+encodeURIComponent($('scene').value)+'&mode='+controlMode);
     if(tag===version&&!sessionActive()){preview=data;render()}
-  }catch(e){if(tag===version)notice(e.message)}
+  }catch(e){if(tag===version){notice(e.message);$('summary').textContent='场景加载失败。点「恢复默认」重新加载。'}}
 }
 function sessionActive(){return ['running','paused','stopping'].includes(state)}
 async function control(command){
@@ -1435,7 +1453,7 @@ async function poll(){
 }
 $('save').onclick=()=>{
   const model=activeModel(),scene=$('scene').value;
-  const record={config:{policies:config.policies?{[scene]:config.policies[scene]}:undefined,models:{[model]:config.models[model]},efforts:{[model]:config.efforts?.[model]},scenes:{[scene]:config.scenes[scene]},views:config.views},
+  const record={config:{scene_info:{[scene]:sceneInfo()},policies:config.policies?{[scene]:config.policies[scene]}:undefined,models:{[model]:config.models[model]},efforts:{[model]:config.efforts?.[model]},scenes:{[scene]:config.scenes[scene]},views:config.views},
     data:{selection:{...selection(),rounds:runRounds,views:runViews,calibration:runCalibration},state,id:1,events,start:0}};
   savePage(record,'wmLLM-'+scene.replaceAll('/','-')+'-'+session+'.html');
 };
@@ -1454,11 +1472,12 @@ function populate(){
     for(const [id,label] of Object.entries(config[key+'s'])){
       if(key==='model'&&['script','api'].includes(id))continue;
       const [ref,layout]=id.split('/');
-      const group=key==='scene'?ref.split('@')[0]+'.yaml':label.split(' · ')[0];
+      const info=config.scene_info?.[id];
+      const group=key==='scene'?(info?.group||ref.split('@')[0]+'.yaml'):label.split(' · ')[0];
       if(!groups.has(group)){
         const g=el('optgroup');g.label=group;groups.set(group,g);$(key).append(g);
       }
-      const name=key==='scene'?'PiPER · '+(layout||ref).replace('obj_000','').replace('-left',' 左侧').replace('-right',' 右侧'):label;
+      const name=key==='scene'?info?.name||'PiPER · '+(layout||ref).replace('obj_000','').replace('-left',' 左侧').replace('-right',' 右侧'):label;
       groups.get(group).append(new Option(name,id));
     }
     if(current in config[key+'s'])$(key).value=current;
@@ -1753,7 +1772,6 @@ async function init(){
   }
   if(archive){
     document.querySelector('.actions').hidden=$('connect').hidden=true;
-    $('mode').textContent='PiPER　/　已保存';
     update(archive.data);return;
   }
   await sync();

@@ -1,8 +1,7 @@
 """Isolated RoboTwin 2.0 worker speaking newline-delimited JSON-RPC over stdio.
 
-Delegates IK, TOPP trajectory generation, collision planning, and SAPIEN rendering
-entirely to RoboTwin 2.0's native `take_action(..., action_type='ee'|'qpos')` and
-`get_obs()`, keeping `wmLLM` lightweight and free of simulator library coupling.
+Benchmarks use RoboTwin's take_action. Interactive sessions use its planners
+and take_dense_action so the benchmark goal cannot stop a custom instruction.
 """
 
 from __future__ import annotations
@@ -72,6 +71,82 @@ def _arm_to_robotwin_ee8(arm: ArmState) -> list[float]:
     ]
 
 
+def _joint_readings(robot, side):
+    """Read physical joints. RoboTwin get_obs() reports drive targets instead."""
+    entity = getattr(robot, side + "_entity")
+    joints, q = entity.get_active_joints(), entity.get_qpos()
+    arm = [q[joints.index(j)] for j in getattr(robot, side + "_arm_joints")]
+    finger = getattr(robot, side + "_gripper")[0][0]
+    return arm, 1000 * float(q[joints.index(finger)])
+
+
+def _interactive_step(env, targets, commands, plans) -> float:
+    """Preflight the whole waypoint, then return elapsed simulated seconds."""
+    import numpy as np
+
+    env.take_action_cnt += 1  # A rejected attempt also spends one benchmark step.
+    robot = env.robot
+    controls = {}
+    status = dict.fromkeys(targets, "Unplanned")
+    plans.append(status)
+    ticks = 0
+    for side, arm in targets.items():
+        kinds = {cmd.kind for cmd in commands.get(side, ())}
+        status[side] = "Error"
+        path = grip = None
+        if kinds & {"move", "rotate"}:
+            pose = _arm_to_robotwin_ee8(arm)[:7]
+            if not np.isfinite(pose).all():
+                raise ValueError(f"{side} 目标位姿不是有限数")
+            path = getattr(robot, side + "_plan_path")(pose)
+            if path["status"] != "Success":
+                status[side] = "Fail"
+                continue
+            pos, vel = path["position"], path["velocity"]
+            dof = len(getattr(robot, side + "_arm_joints"))
+            if (
+                not len(pos)
+                or pos.shape != (len(pos), dof)
+                or pos.shape != vel.shape
+                or not np.isfinite([pos, vel]).all()
+            ):
+                status[side] = "Invalid trajectory"
+                continue
+            ticks = max(ticks, len(pos))
+        if "grip" in kinds:
+            lo, hi = getattr(robot, side + "_gripper_scale")
+            target = (arm.carriage_mm / 1000 - lo) / (hi - lo)
+            if not 0 <= target <= 1:
+                raise ValueError(f"{side} 夹爪目标超出行程")
+            start = getattr(robot, "get_" + side + "_gripper_val")()
+            grip = getattr(robot, side + "_plan_grippers")(start, target)
+            if (
+                not grip["num_step"]
+                or grip["num_step"] != len(grip["result"])
+                or not np.isfinite(grip["per_step"])
+                or not np.isfinite(grip["result"]).all()
+            ):
+                status[side] = "Invalid trajectory"
+                continue
+            ticks = max(ticks, grip["num_step"])
+        controls[side + "_arm"] = path
+        controls[side + "_gripper"] = grip
+        status[side] = "Hold" if path is None and grip is None else "Success"
+
+    names = {"left": "左臂", "right": "右臂"}
+    failed = [names[s] for s, result in status.items() if result not in ("Hold", "Success")]
+    if failed:
+        prefix = f"第 {len(plans)} 个目标点，" if len(plans) > 1 else ""
+        raise ValueError(f"{prefix}{'、'.join(failed)}规划失败，该点双臂和夹爪都未动作")
+
+    # RoboTwin advances one physics tick per sample of the longest trajectory.
+    if ticks:
+        env.take_dense_action(controls, save_freq=None)
+    else:
+        env.scene.step()
+    return max(1, ticks) * env.scene.get_timestep()
+
+
 class RoboTwinWorkerBackend:
     """Thin in-worker adapter around a native RoboTwin 2.0 task environment."""
 
@@ -96,6 +171,8 @@ class RoboTwinWorkerBackend:
         self._episode_count = 0
         self._last_obs: Observation | None = None
         self._eval_success = False
+        self._interactive = False
+        self._elapsed_s = 0.0
         self._snapshots: dict[str, dict[str, Any]] = {}
         self._snap_seq = 0
 
@@ -199,9 +276,14 @@ class RoboTwinWorkerBackend:
         joint_act = raw_obs.get("joint_action", {})
         arms: dict[str, ArmState] = {}
         for side in ("left", "right"):
-            pose7 = endpose.get(f"{side}_endpose", [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0])
-            grip_01 = float(endpose.get(f"{side}_gripper", joint_act.get(f"{side}_gripper", 0.0)))
-            q_raw = joint_act.get(f"{side}_arm")
+            if self._interactive:
+                pose7 = endpose[f"{side}_endpose"]
+                q_raw, carriage = _joint_readings(self._task_env.robot, side)
+            else:
+                pose7 = endpose.get(f"{side}_endpose", [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0])
+                grip_01 = float(endpose.get(f"{side}_gripper", joint_act.get(f"{side}_gripper", 0.0)))
+                q_raw = joint_act.get(f"{side}_arm")
+                carriage = max(0.0, min(_GRIPPER_SCALE_MM, grip_01 * _GRIPPER_SCALE_MM))
             qpos = None if q_raw is None else tuple(float(v) for v in q_raw)
             arms[side] = ArmState(
                 position_mm=(
@@ -210,13 +292,14 @@ class RoboTwinWorkerBackend:
                     float(pose7[2]) * 1000.0,
                 ),
                 quaternion_xyzw=_wxyz_to_xyzw(pose7[3:7]),
-                carriage_mm=max(0.0, min(_GRIPPER_SCALE_MM, grip_01 * _GRIPPER_SCALE_MM)),
+                carriage_mm=carriage,
                 qpos=qpos,
             )
 
         step_idx = int(getattr(self._task_env, "take_action_cnt", 0))
         obs = Observation(
             step_index=step_idx,
+            timestamp_s=self._elapsed_s,
             frames=tuple(frames),
             arms=arms,
             extra={
@@ -252,10 +335,15 @@ class RoboTwinWorkerBackend:
         if hasattr(task_env, "set_instruction"):
             task_env.set_instruction(instruction=instruction)
 
+        self._elapsed_s = 0.0
+        self._interactive = task.init_kwargs.get("interactive") is True
+        if self._interactive:
+            # setup_demo resets this to the benchmark limit. Never extend it.
+            task_env.step_lim = min(task_env.step_lim, step_lim)
         self._task_env = task_env
         self._task_spec = task
         self._snapshots.clear()
-        self._eval_success = bool(task_env.check_success())
+        self._eval_success = not self._interactive and bool(task_env.check_success())
         return self._extract_observation()
 
     def rpc_snapshot(self) -> dict[str, Any]:
@@ -268,6 +356,7 @@ class RoboTwinWorkerBackend:
         robot = getattr(self._task_env, "robot", None)
         self._snapshots[snap_id] = {
             "physx": physx_blob,
+            "elapsed_s": self._elapsed_s,
             "take_action_cnt": int(self._task_env.take_action_cnt),
             "eval_success": bool(self._eval_success),
             "left_gripper_val": getattr(robot, "left_gripper_val", None) if robot else None,
@@ -283,6 +372,7 @@ class RoboTwinWorkerBackend:
         if snap is None:
             raise KeyError(f"Unknown RoboTwin snapshot_id: {snapshot_id!r}")
         self._task_env.scene.physx_system.unpack(snap["physx"])
+        self._elapsed_s = snap["elapsed_s"]
         self._task_env.take_action_cnt = int(snap["take_action_cnt"])
         self._eval_success = bool(snap["eval_success"])
         if hasattr(self._task_env, "eval_success"):
@@ -304,6 +394,7 @@ class RoboTwinWorkerBackend:
 
         executed = 0
         exec_error: str | None = None
+        plans = []
 
         try:
             if isinstance(action, ActionBatch) or (
@@ -318,6 +409,11 @@ class RoboTwinWorkerBackend:
                         break
                     curr_left = compose_arm_step(curr_left, step_cmds.get("left", ()))
                     curr_right = compose_arm_step(curr_right, step_cmds.get("right", ()))
+                    if self._interactive:
+                        targets = {"left": curr_left, "right": curr_right}
+                        self._elapsed_s += _interactive_step(self._task_env, targets, step_cmds, plans)
+                        executed += 1
+                        continue
                     flat_ee = np.asarray(
                         _arm_to_robotwin_ee8(curr_left) + _arm_to_robotwin_ee8(curr_right),
                         dtype=np.float32,
@@ -327,6 +423,8 @@ class RoboTwinWorkerBackend:
                     if self._task_env.check_success():
                         self._eval_success = True
                         break
+            elif self._interactive:
+                raise ValueError("RoboTwin 交互模式仅接收末端动作")
             elif isinstance(action, ActionChunk):
                 if action.space == ActionSpace.JOINT_POS and action.vectors:
                     for row in action.vectors:
@@ -392,8 +490,17 @@ class RoboTwinWorkerBackend:
         except Exception as exc:
             exec_error = f"{type(exc).__name__}: {exc}"
 
+        if self._interactive and executed and isinstance(action, ActionChunk) and action.metadata.get("settle"):
+            # Sample after the final trajectory, without requesting another plan.
+            scene = self._task_env.scene
+            dt = scene.get_timestep()
+            count = round(0.4 / dt)
+            for _ in range(count):
+                scene.step()
+            self._elapsed_s += count * dt
         obs = self._extract_observation()
-        self._eval_success = self._eval_success or bool(self._task_env.check_success())
+        if not self._interactive:
+            self._eval_success = self._eval_success or bool(self._task_env.check_success())
         step_cnt = int(self._task_env.take_action_cnt)
         step_lim = int(self._task_env.step_lim)
         truncated = (not self._eval_success) and (step_cnt >= step_lim)
@@ -407,23 +514,26 @@ class RoboTwinWorkerBackend:
         else:
             feedback = f"Executed {executed} step(s) ({step_cnt}/{step_lim} simulator steps used)."
 
+        info = {"take_action_cnt": step_cnt, "step_lim": step_lim}
+        if self._interactive:
+            info["plans"] = plans
         return StepOutcome(
             observation=obs,
             executed_steps=executed,
             terminated=self._eval_success,
             truncated=truncated,
-            success=self._eval_success,
+            success=None if self._interactive else self._eval_success,
             execution_error=exec_error,
             feedback=feedback,
-            info={"take_action_cnt": step_cnt, "step_lim": step_lim},
+            info=info,
         )
 
     def privileged_state(self) -> dict[str, Any]:
         step_cnt = int(getattr(self._task_env, "take_action_cnt", 0)) if self._task_env else 0
         step_lim = int(getattr(self._task_env, "step_lim", 400)) if self._task_env else 400
         return {
-            "task_success": self._eval_success,
-            "placed": self._eval_success,
+            "task_success": None if self._interactive else self._eval_success,
+            "placed": None if self._interactive else self._eval_success,
             "take_action_cnt": step_cnt,
             "step_lim": step_lim,
         }

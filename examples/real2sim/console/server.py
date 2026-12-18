@@ -30,9 +30,23 @@ def validate_rounds(rounds):
 def revision():
     """Fingerprint the running console's sources, independent of Git and mtimes."""
     package = PAGE.parents[3] / "wmllm"
+    from wmllm.real2sim import inspatio_runtime
+
     files = [PAGE, package / "calibration.py", package / "real2sim.py"]
-    for path in (PAGE.parent, package / "api", package / "env/inspatio"):
+    extra = inspatio_runtime() / "assets/inspatio/extra/public.sha256"
+    if extra.is_file():
+        files.append(extra)
+    for path in (
+        PAGE.parent,
+        package / "api",
+        package / "env/inspatio",
+        package / "env/robotwin",
+        package / "env/bimanual_code",
+    ):
         files.extend(sorted(path.glob("*.py")))
+    files.extend(
+        sorted((package.parent / "configs/real2sim/scenes/inspatio").glob("*.yaml"))
+    )
     files.append(package.parent / "environments/sim/console/uv.lock")
     digest = sha256()
     for path in files:
@@ -759,18 +773,19 @@ def main():
             raise SystemExit(subprocess.call(command, env=env))
         os.execve(python, command, env)
 
-    from wmllm.env.inspatio.judges import PLACE
     from wmllm.env.inspatio.worker import PiperWorker
 
-    from . import calibration, cameras
+    from . import calibration, cameras, stations
     from .accounts import discover
-    from .episode import POLICIES, VIEWS, api_model, capture, run, scenes
+    from .episode import VIEWS, api_model, capture, policies, run, scenes
 
     tasks, providers = scenes(args.tasks), {}
     if not tasks:
         parser.error("没有可选场景")
     catalog = {"views": VIEWS, "scenes": {k: t.instruction for k, t in tasks.items()}}
+    info = {k: stations.scene_info(t) for k, t in tasks.items()}
     catalog.update(
+        scene_info=info,
         marking=True,
         calibration=True,
         camera_selection=True,
@@ -778,14 +793,11 @@ def main():
         max_rounds=MAX_ROUNDS,
     )
     calibrations = CalibrationStore(
-        tasks,
+        {k: t for k, t in tasks.items() if info[k]["probe"]},
         inspatio_runtime() / "cache" / "calibration" / f"v{calibration.VERSION}",
         calibration.run,
     )
-    catalog["policies"] = {
-        k: POLICIES if t.init_kwargs["judge_ref"] == PLACE else {}
-        for k, t in tasks.items()
-    }
+    catalog["policies"] = {k: policies(t) for k, t in tasks.items()}
     catalog["api"] = {
         "endpoint": os.getenv("WM_VL_URL", "http://127.0.0.1:8000/v1"),
         "name": os.getenv("WM_VL_MODELS", "Qwen4-35B-A3B").split(",")[0].strip(),
@@ -820,8 +832,17 @@ def main():
         finally:
             refreshing.release()
 
-    @lru_cache(maxsize=8)
+    preview_lock = threading.Lock()
+
     def preview(scene, native):
+        # Deduplicate slow concurrent loads, including mode changes on a GPU scene.
+        with preview_lock:
+            return cached_preview(scene, native and info[scene]["probe"])
+
+    @lru_cache(maxsize=24)
+    def cached_preview(scene, native):
+        if stations.uses_rpc(tasks[scene]):
+            return stations.preview(tasks[scene])
         worker = PiperWorker(high_rate=native)
         try:
             worker.reset(tasks[scene])

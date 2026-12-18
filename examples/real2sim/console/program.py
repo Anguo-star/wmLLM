@@ -6,13 +6,13 @@ import operator
 from .motion import validate
 
 PROMPT = """编程模式。你可以先试算候选点，然后自己编写程序。每轮只选一个操作：
-动作 check 加一组 JSON 目标点，只做逆解检查。
+动作 check 加一组 JSON 目标点，按当前场景的能力预检，不执行。
 动作 plan 后换行写程序，平台将预览目标点并试算，机械臂不动。下一轮核对后写 动作 run 才执行该程序。也可重新 plan。只有紧接通过预检的下一轮能 run，收到用户新提示后须重写。
 动作 stop 结束。
 仅支持 Python 数值子集。left、right 是只读实测列表，不能给列表或其元素赋值。可用索引、数值赋值、+ - * / 和 for i in range(n)。每条调用写 left= 和/或 right=，双臂同步。step 是七项绝对值列表，None 保持。shift 是世界系增量 [dx,dy,dz] 毫米，rotate 是绕世界 XYZ 依次旋转的增量角列表，grip 是绝对开度数值。增量从上一目标累计。最多 8 个点。禁止 import，不写 Markdown。每轮只写一个动作，plan 和 run 必须分开两轮。语法示例，数字仅演示计算：
 动作 plan
 shift(left=[0,0,2])
-grip(left=50,right=60)"""
+grip(left=20,right=30)"""
 
 _OPS = {
     ast.Add: operator.add,

@@ -1,4 +1,4 @@
-"""Multi-view PiPER episodes. All camera sampling stays outside training workers."""
+"""Multi-view simulation episodes. All camera sampling stays outside training workers."""
 
 import base64
 import io
@@ -19,8 +19,9 @@ from wmllm.env.inspatio import SCENES, public_tasks
 from wmllm.env.inspatio.skills import skill
 from wmllm.env.inspatio.trace import ContactTrace
 
-from . import cameras
+from . import cameras, stations
 from .cameras import VIEWS
+from .retail import EXTRA_SCENE, extra_tasks
 
 ACTIONS = {
     "left": "左臂接近",
@@ -43,12 +44,18 @@ REJECTIONS = {
 }
 PROMPT = """你操作双臂仿真机器人。根据用户的最新要求、画面、上一段的实际反馈逐步操作。
 你负责决定左右手、全部路径点、朝向和夹爪动作。系统只解逆运动学、限速和执行，不会替你抓取、保持直立、搬运、松爪或回位。
-每个点用世界系绝对值 [x,y,z,roll,pitch,yaw,开度]，单位 mm 和度，固定轴依次绕 X/Y/Z。坐标固定在工作台，桌面约 z=0，+z 朝上。各相机方向可能不同，请以当前提供的视角为准。位置是两指间夹持点，工具局部+Z为伸出方向，局部Y为开合轴。roll=0° 时，pitch 从 0° 到 90° 到 180° 对应指尖从朝上到水平再到朝下。水平时 yaw=0° 指向 +x，yaw=90° 指向 +y。
+"""
+PIPER = """每个点用世界系绝对值 [x,y,z,roll,pitch,yaw,开度]，单位 mm 和度，固定轴依次绕 X/Y/Z。坐标固定在工作台，桌面约 z=0，+z 朝上。各相机方向可能不同，请以当前提供的视角为准。位置是两指间夹持点，工具局部+Z为伸出方向，局部Y为开合轴。roll=0° 时，pitch 从 0° 到 90° 到 180° 对应指尖从朝上到水平再到朝下。水平时 yaw=0° 指向 +x，yaw=90° 指向 +y。
 每轮 1 到 8 个点，按顺序执行，同一点内双臂同步。省略手臂维持原指令。开度 0 为闭合。物体可撑开夹爪，实测开度与指令不同。开度填 null 延续上次指令。默认纯平移按直线、纯旋转绕夹持点，位置和朝向同时改变时按关节插值，末端可能走弧线。接触不等于夹住。任何一点逆解失败，整段不动。位置有解仍可能因手腕角度或臂长限制被拒绝。末端角与关节角含义不同，调整时须遵守用户约束。试算只检查运动学和时间预算，不能预言碰撞或任务结果。
+"""
+WAYPOINTS = """世界系绝对值 [x,y,z,roll,pitch,yaw,开度]，位置为末端毫米，角度为固定轴依次绕 X/Y/Z 的度数。+z 朝上。开度是单指行程，0 为闭合，null 保留上次开度指令。
+每轮 1 至 8 个点，按顺序逐点执行。同一点可同时给双臂目标。未指定的位置与角度沿用实测。若某点失败，前面的点可能已经执行，按实测继续。未提供接触传感数据。check 和程序预检只检查格式与开度，不验证可达性或碰撞。"""
+OUTPUT = """可直接操作。也可自行小步试探，结合动作前后同视角画面、实测位移和误差修正下一步。腕部相机会随手运动。
 输出公开操作记录。第一行“观察 当前画面或实测反馈”，第二行“预期 本轮要验证什么”，第三行“动作 ”后按以下规则写。每轮只能有一行以“动作”开头。决定结束整局时，仅用 stop 代替本轮指令，不可在其他动作后追加 stop。"""
 NATIVE = """直接执行时输出一行 JSON 数组。数组从左到右按时间执行，一个对象是一个时间点，双手同时动作必须在同一对象中并列写 left 和 right，分成两个对象会先后执行。只写要动的手。每只手恰好七项 [x,y,z,roll,pitch,yaw,开度]，不变的项用 null。以下只演示格式，先双手同步，再单动一只手：
-动作 [{"left":[null,null,230,null,null,null,42],"right":[null,null,null,null,null,null,66]},{"left":[null,null,null,null,null,null,53]}]
-可在数组前写 line 强制整段按直线和最短转角插值，或 ptp 仅指定各终点、按关节插值（途中位置和姿态可能偏离）。仅试算、不移动时，在最前加 check 和空格。不要照抄数值，每轮只选一种，写完 JSON。"""
+动作 [{"left":[null,null,230,null,null,null,42],"right":[null,null,null,null,null,null,30]},{"left":[null,null,null,null,null,null,25]}]
+仅检查时，在最前加 check 和空格。不要照抄数值，每轮只选一种，写完 JSON。"""
+PATHS = """可在数组前写 line 强制整段按直线和最短转角插值，或 ptp 仅指定各终点、按关节插值（途中位置和姿态可能偏离）。"""
 POLICIES = {"inspatio": "InSpatio · 入篮归位", "upright": "wmLLM · 直立入篮归位"}
 
 
@@ -149,17 +156,28 @@ def models():
     return result
 
 
+def policies(task):
+    from wmllm.env.inspatio.judges import PLACE
+
+    cfg = task.init_kwargs
+    return POLICIES if cfg.get("judge_ref") == PLACE and not cfg.get("batch") else {}
+
+
 def scenes(manifest):
-    tasks = (
-        TaskSpec.iter_manifest(manifest)
-        if manifest
-        else (
+    if manifest:
+        tasks = TaskSpec.iter_manifest(manifest)
+    else:
+        tasks = [
             task
             for path in sorted(SCENES.glob("*.yaml"))
+            if path != EXTRA_SCENE
             for task in public_tasks(path, views=[])
-        )
-    )
-    return {task.init_kwargs["scene_ref"] + "/" + task.task_id: task for task in tasks}
+        ]
+        tasks.extend(extra_tasks())
+        tasks.extend(stations.available())
+    return {
+        t.init_kwargs.get("scene_ref", t.env_name) + "/" + t.task_id: t for t in tasks
+    }
 
 
 def capture(obs, mounts=None):
@@ -187,7 +205,7 @@ def capture(obs, mounts=None):
     }
 
 
-def image_messages(prompt, frame, reference=None):
+def image_messages(prompt, frame, reference=None, prior=None):
     frames = [
         CameraFrame(camera=k, mime_type="image/jpeg", image_base64=v)
         for k, v in frame["images"].items()
@@ -197,7 +215,19 @@ def image_messages(prompt, frame, reference=None):
     missing = [k for k in frame.get("views", {}) if k not in frame["images"]]
     if missing:
         prompt += "当前没有画面的相机 " + "、".join(missing) + "。不要沿用旧画面。\n"
-    prompt += "\n".join(labels.get(k, k) + " <image>" for k in frame["images"])
+    if prior:
+        before = {
+            k: prior["images"][k] for k in frame["images"] if k in prior["images"]
+        }
+        prompt += f"上次实际动作前（第 {prior['step']} 步，仅供对照）\n"
+        prompt += "\n".join(labels.get(k, k) + " <image>" for k in before) + "\n"
+        frames[:0] = [
+            CameraFrame(camera=k, mime_type="image/jpeg", image_base64=v)
+            for k, v in before.items()
+        ]
+    prompt += "本轮实时画面\n" + "\n".join(
+        labels.get(k, k) + " <image>" for k in frame["images"]
+    )
     if reference:
         title = labels.get(reference["view"], reference["view"])
         prompt += (
@@ -216,7 +246,18 @@ def image_messages(prompt, frame, reference=None):
     return build_openai_messages([{"role": "user", "content": prompt}], frames)
 
 
-def decide(model, instruction, frame, history, emit, guidance=(), *, programming=False):
+def decide(
+    model,
+    instruction,
+    frame,
+    history,
+    emit,
+    guidance=(),
+    *,
+    programming=False,
+    waypoints=False,
+    prior=None,
+):
     from . import program
 
     text = "任务目标 " + instruction.replace("<image>", "〈image〉") + "\n"
@@ -230,8 +271,11 @@ def decide(model, instruction, frame, history, emit, guidance=(), *, programming
     text += f"\n此前执行记录 {history}\nactual 为实测，delta 为本轮实际位移 xyz 毫米，step 是结束步号，via 是中途各点实测，error_mm 是最后指令位置 xyz 的绝对误差（毫米）。"
     reference = guidance[-1].get("reference") if guidance else None
     rules = program.PROMPT if programming else NATIVE
+    if not programming and not waypoints:
+        rules += PATHS
+    prompt = PROMPT + (WAYPOINTS if waypoints else PIPER) + OUTPUT
     messages = image_messages(
-        PROMPT + "\n" + rules + "\n" + text + "\n本轮实时画面", frame, reference
+        prompt + "\n" + rules + "\n" + text, frame, reference, prior
     )
     output = visible = ""
     for chunk in model.generate(messages):
@@ -330,6 +374,9 @@ def feedback(worker, action, outcome, before, after, trace):
 
 
 def assess(model, instruction, frame, history, notes, angle, reference=None):
+    orientation = (
+        "" if angle is None else f"物体起初朝上的方向与最终朝向相差 {angle} 度。"
+    )
     prompt = f"""请检查任务是否完成，只输出两行，禁止发出动作。
 结果 成功、失败或无法确认（三选一）
 原因 一句话指出决定结论的事实
@@ -337,8 +384,8 @@ def assess(model, instruction, frame, history, notes, angle, reference=None):
 操作提示 {notes}
 执行记录 {history}
 按实测复核。若任务要求同步或先后，须核对执行顺序，不能仅凭最终位置判定。若要求相对移动 D 毫米且容差 T，实际位移在 [D-T,D+T] 区间内即达标。error_mm 是每轴实际与指令位置的绝对差。
-最终夹爪开度（毫米）{frame["grip"]}。物体起初朝上的方向与最终朝向相差 {angle} 度。
-用户最新补充优先于原目标。仅核对用户要求的属性，不能默认必须入篮或保持直立。预期不是结果，拒绝的指令没有执行。任何一项明确未满足就判失败。
+最终夹爪开度（毫米）{frame["grip"]}。{orientation}
+用户最新补充优先于原目标。仅核对用户要求的属性，不能默认必须入篮或保持直立。预期不是结果，被拒绝的点未执行，此前各点以实测记录为准。任何一项明确未满足就判失败。
 只有全部条件有证据才判成功。证据不足时写无法确认。以下是执行后的画面。"""
     try:
         reply = "".join(
@@ -387,9 +434,12 @@ def verdict(
 
     from . import motion
 
+    before_grade = worker.env._bundle.data.time
     grade = worker.rpc_finalize()
     settled = worker.env._make_obs()
     final = capture(settled, getattr(worker, "console_mounts", None))
+    elapsed = round(worker.env._bundle.data.time - before_grade, 3)
+    final["time"] = round(final["time"] + elapsed, 3)
     emit("frame", **final)
     detail, angle, xy = evidence(worker, peak)
     if not grade["safety_passed"] or grade["violations"]:
@@ -438,12 +488,16 @@ def verdict(
     emit("review")
     final_pose = motion.state({s: worker._arm(s, settled) for s in worker.sides})
     notes += [
-        f"双臂 [x,y,z,roll,pitch,yaw,开度]（毫米、度）初始 {initial}，最后实测 {final_pose}，相对起点实际位移 xyz 毫米 {motion.displacement(initial, final_pose)}。",
+        f"双臂 [x,y,z,roll,pitch,yaw,开度]（毫米、度）初始 {initial}，结束后再保持 {elapsed:g} 秒，最终实测 {final_pose}，相对起点实际位移 xyz 毫米 {motion.displacement(initial, final_pose)}。",
         *audit,
         "独立仿真测量 " + detail,
     ]
     label, reason = assess(model, instruction, final, history, notes, angle, reference)
-    return label, reason + "　" + detail, "模型复核，仅供参考"
+    return (
+        label,
+        reason + "　" + detail,
+        f"保持 {elapsed:g} 秒后模型复核，仅供参考" if elapsed else "模型复核，仅供参考",
+    )
 
 
 def mark_xy(reference, worker):
@@ -548,11 +602,15 @@ def run(
     if model is None and policy is None:
         raise ValueError("模型不可用，请选择模型或显式指定已有策略代码")
     if model is None and (
-        programming or policy not in POLICIES or instruction != task.instruction
+        programming or policy not in policies(task) or instruction != task.instruction
     ):
         raise ValueError("已有策略代码只执行对应场景的默认任务")
     if model is not None and policy is not None:
         raise ValueError("模型决策与已有策略代码不能混用")
+
+    waypoints = stations.uses_rpc(task)
+    if waypoints and (profile is not None or model is None):
+        raise ValueError("该场景支持直接操作和生成策略代码，不支持载入标定或已有策略")
 
     from wmllm.env.inspatio.judges import PLACE
     from wmllm.env.inspatio.trace import contact_changes, describe_contacts
@@ -583,60 +641,67 @@ def run(
             emit("frame", **capture(obs, mounts))
         checkpoint()
 
-    worker = PiperWorker(
-        on_tick=on_tick, high_rate=model is not None, placement=placement
+    worker = (
+        stations.Station(task)
+        if waypoints
+        else PiperWorker(
+            on_tick=on_tick, high_rate=model is not None, placement=placement
+        )
     )
     try:
         observed = worker.reset(task)
-        mounts = cameras.layout(worker.obs, task)
-        if views is not None:
-            if not views or not set(views) <= mounts.keys():
-                raise ValueError("视角已变化，请重新选择")
-            mounts = {k: mounts[k] for k in views}
-        worker.console_mounts = mounts
-        if model is not None and not any(
-            cameras.read(worker.obs, k) is not None for k in mounts
-        ):
-            raise ValueError(
-                "未收到任何初始画面，视觉模型未执行。仍可单独测量控制响应。"
-            )
-        if profile is not None:
-            from . import calibration
-
-            if (
-                profile.get("scene")
-                and profile["scene"]
-                != task.init_kwargs["scene_ref"] + "/" + task.task_id
+        prior = None
+        if waypoints:
+            frame = worker.frame(views)
+        else:
+            mounts = cameras.layout(worker.obs, task)
+            if views is not None:
+                if not views or not set(views) <= mounts.keys():
+                    raise ValueError("视角已变化，请重新选择")
+                mounts = {k: mounts[k] for k in views}
+            worker.console_mounts = mounts
+            if model is not None and not any(
+                cameras.read(worker.obs, k) is not None for k in mounts
             ):
-                raise ValueError("场景已变化，本局未执行，请重新标定")
-            if profile["signature"] != calibration.signature(worker):
-                raise ValueError("机器或起始状态已变化，本局未执行，请重新标定")
-            monitor = calibration.Monitor(profile, mounts)
-            # Pin the exact evidence once. Replays must not reload a newer calibration.
-            emit(
-                "calibration",
-                quality=profile["quality"],
-                signature=profile["signature"],
-                profile=profile,
-            )
-        # Simulator measurements stay out of the policy input, until the final review.
-        bundle = worker.env._bundle
-        item_start = bundle.data.xipos[bundle.item_bid].copy()
-        schedule = []
-        stride = max(1, round(stride * worker.hz / 50))
-        worker.views = []
-        frame = capture(worker.obs, mounts)
+                raise ValueError(
+                    "未收到任何初始画面，视觉模型未执行。仍可单独测量控制响应。"
+                )
+            if profile is not None:
+                from . import calibration
+
+                if (
+                    profile.get("scene")
+                    and profile["scene"]
+                    != task.init_kwargs["scene_ref"] + "/" + task.task_id
+                ):
+                    raise ValueError("场景已变化，本局未执行，请重新标定")
+                if profile["signature"] != calibration.signature(worker):
+                    raise ValueError("机器或起始状态已变化，本局未执行，请重新标定")
+                monitor = calibration.Monitor(profile, mounts)
+                # Pin the exact evidence once. Replays must not reload a newer calibration.
+                emit(
+                    "calibration",
+                    quality=profile["quality"],
+                    signature=profile["signature"],
+                    profile=profile,
+                )
+            # Simulator measurements stay out of the policy input, until the final review.
+            bundle = worker.env._bundle
+            item_start = bundle.data.xipos[bundle.item_bid].copy()
+            schedule = []
+            stride = max(1, round(stride * worker.hz / 50))
+            worker.views = []
+            frame = capture(worker.obs, mounts)
         emit("frame", **frame)
         history = []
         held = {}
         last_touch = {}
-        initial = None
+        initial = motion.state(observed.arms) if model is not None else None
         refusals = 0
-        if model is not None:
+        if model is not None and not waypoints:
             scene = motion.tabletop(worker, mounts)
             kin = worker.kin[worker.sides[0]]
             limits = [degrees(kin.q_min), degrees(kin.q_max)]
-            initial = motion.state(observed.arms)
             rest = motion.state(
                 {s: worker.arm_at(s, worker.park, worker.opening) for s in worker.sides}
             )
@@ -645,6 +710,7 @@ def run(
         while turn < rounds:
             turn += 1
             cancelled = False
+            rejected = False
             checkpoint()
             guidance = emit("turn", number=turn) or []
             trace = ContactTrace()
@@ -656,31 +722,38 @@ def run(
             op = ""
             preview = ""
             ticks = 0
+            submitted = False
             ended = False
             if model is not None:
                 reference = guidance[-1].get("reference") if guidance else None
-                point = mark_xy(reference, worker)
+                point = None if waypoints else mark_xy(reference, worker)
                 start = motion.state(observed.arms)
+                estimate = "" if waypoints else f"初始视觉估计（毫米）{scene}。"
                 context = (
-                    f"{instruction}\n初始视觉估计（毫米）{scene}。初始双臂 {initial}。\n"
+                    f"{instruction}\n{estimate}初始双臂 {initial}。\n"
                     f"第 {frame['step']} 步双臂实测 {start}，开度范围 0 到 {worker.opening:g} mm。"
                 )
-                joints = {s: degrees(arm.qpos) for s, arm in observed.arms.items()}
-                context += (
-                    f"已下发开度指令（毫米）{held}。"
-                    f"当前关节角（度）{joints}，逐轴下限和上限 {limits}。"
-                    f"本局剩余仿真时间 {(worker.max_steps - worker.obs.step) / worker.hz:.2f} 秒。"
-                )
-                if (
-                    worker.judge == PLACE
-                    and instruction == task.instruction
-                    and not any(e["kind"] == "hint" for e in guidance)
-                ):
+                context += f"已下发开度指令（毫米）{held}。"
+                if waypoints and worker.robotwin:
                     context += (
-                        park_requirements(worker.opening)
-                        + f"。起始关节角 {degrees(worker.startup)}，停放关节角 {degrees(worker.park)}。"
-                        + f"停放关节角对应的末端位姿（全开时）{rest}。同一末端位姿可能有多组关节解。"
+                        "本轮最后一个点执行后，保持指令 0.4 秒再采样。读数仍可能变化。"
                     )
+                if not waypoints:
+                    joints = {s: degrees(arm.qpos) for s, arm in observed.arms.items()}
+                    context += (
+                        f"当前关节角（度）{joints}，逐轴下限和上限 {limits}。"
+                        f"本局剩余仿真时间 {(worker.max_steps - worker.obs.step) / worker.hz:.2f} 秒。"
+                    )
+                    if (
+                        worker.judge == PLACE
+                        and instruction == task.instruction
+                        and not any(e["kind"] == "hint" for e in guidance)
+                    ):
+                        context += (
+                            park_requirements(worker.opening)
+                            + f"。起始关节角 {degrees(worker.startup)}，停放关节角 {degrees(worker.park)}。"
+                            + f"停放关节角对应的末端位姿（全开时）{rest}。同一末端位姿可能有多组关节解。"
+                        )
                 readings = None
                 if profile is not None:
                     monitor.observe(worker.obs, observed.arms, frame)
@@ -713,6 +786,8 @@ def run(
                         emit,
                         guidance,
                         programming=programming,
+                        waypoints=waypoints,
+                        prior=prior,
                     )
                 except ValueError as exc:
                     action = "无有效指令"
@@ -724,30 +799,48 @@ def run(
                             op, rows = prepare(
                                 action, worker, start, previous, guidance, readings
                             )
-                            batch, desired = motion.batch(rows, observed.arms, held)
-                            if op in ("plan", "check"):
-                                duration, endpoint = worker.preview(
-                                    batch, path=path_mode(action), with_joints=True
-                                )
+                            if waypoints:
+                                if path_mode(action) != "auto":
+                                    raise ValueError(
+                                        "此场景只支持目标点，请去掉 line 或 ptp"
+                                    )
+                                if op not in ("plan", "check"):
+                                    submit(emit, guidance, action, rows)
+                                    submitted = True
+                                    error, ended = worker.execute(
+                                        rows, held, checkpoint, samples, emit, views
+                                    )
+                                    ticks = len(samples)
+                                    observed = worker.obs
+                                    if ended and error:
+                                        error += "，已达到仿真步数上限"
                             else:
-                                outcome = worker.step(
-                                    batch,
-                                    path=path_mode(action),
-                                    before_execute=partial(
-                                        submit, emit, guidance, action, rows
-                                    ),
-                                )
-                                ticks = outcome.executed_steps
+                                batch, desired = motion.batch(rows, observed.arms, held)
+                                if op in ("plan", "check"):
+                                    duration, endpoint = worker.preview(
+                                        batch, path=path_mode(action), with_joints=True
+                                    )
+                                else:
+                                    outcome = worker.step(
+                                        batch,
+                                        path=path_mode(action),
+                                        before_execute=partial(
+                                            submit, emit, guidance, action, rows
+                                        ),
+                                    )
+                                    ticks = outcome.executed_steps
                     except ValueError as exc:
-                        if worker.obs.step != frame["step"]:
+                        if submitted or (
+                            not waypoints and worker.obs.step != frame["step"]
+                        ):
                             raise
                         error = execution_error(exc)
-                    if not ticks:
+                    if not ticks and not submitted:
                         submit(emit, guidance, action, rows)
                 except Superseded as exc:
                     cancelled = True
                     error, warning = "", str(exc)
-                if ticks:
+                if ticks and not waypoints:
                     held = desired
                     schedule.extend(
                         "+".join(sorted(row)) for row in rows[: len(samples)]
@@ -762,14 +855,17 @@ def run(
                     observed = outcome.observation
                     ended = outcome.terminated or outcome.truncated
                     warning = contact_changes(trace, last_touch, worker.obs.step, held)
-                elif not (cancelled or error):
+                elif not (ticks or cancelled or error):
                     ended = action == "stop"
                     if op in ("plan", "check"):
-                        target_q = {s: degrees(q) for s, q in endpoint.items()}
-                        preview = (
-                            f"试算通过，指令段 {duration / worker.hz:.2f} 秒，末尾最多另等 0.4 秒收稳。"
-                            f"预计终点关节角（度）{target_q}。机械臂未动，未检查碰撞。"
-                        )
+                        if waypoints:
+                            preview = "格式和开度通过。机械臂未动，未验证可达性或碰撞。"
+                        else:
+                            target_q = {s: degrees(q) for s, q in endpoint.items()}
+                            preview = (
+                                f"试算通过，指令段 {duration / worker.hz:.2f} 秒，末尾最多另等 0.4 秒收稳。"
+                                f"预计终点关节角（度）{target_q}。机械臂未动，未检查碰撞。"
+                            )
                         if op == "check" and history and history[-1].get("preview"):
                             preview += " 上一轮也只做了试算，实测没有变化。请核对最新指令，已满足可用 stop 结束。"
                         if op == "plan":
@@ -790,16 +886,23 @@ def run(
                     or bool(error)
                 )
             if ticks:
+                prior = frame
+            if waypoints and submitted:
+                # Even a rejected planning attempt can advance the backend step counter.
+                frame = worker.frame(views)
+            elif ticks:
                 frame = capture(worker.obs, mounts)
             emit("frame", **frame)
             if model is not None:
                 actual = motion.state(observed.arms)
-                diagnosis = describe_contacts(trace, worker.hz)
+                diagnosis = "" if waypoints else describe_contacts(trace, worker.hz)
                 receipt = {
                     "actual": actual,
                     "command_mm": held.copy(),
                     "joints_deg": {
-                        s: degrees(arm.qpos) for s, arm in observed.arms.items()
+                        s: degrees(arm.qpos)
+                        for s, arm in observed.arms.items()
+                        if arm.qpos is not None
                     },
                     "delta": motion.displacement(start, actual),
                     "step": frame["step"],
@@ -811,12 +914,21 @@ def run(
                     receipt["preview"] = preview
                 if samples:
                     receipt["via"] = (
-                        samples[:-1] if len(samples) == len(rows) else samples
+                        samples[:-1]
+                        if waypoints or len(samples) == len(rows)
+                        else samples
                     )
-                    receipt["error_mm"] = motion.residual(rows, actual)
+                    receipt["error_mm"] = motion.residual(
+                        rows[:ticks] if waypoints else rows, actual
+                    )
                 # An infeasible dry run is useful feedback, not a failed execution.
-                rejected = error and not (op == "check" and rows)
-                refusals = (refusals % 3) + 1 if rejected else 0
+                rejected = bool(
+                    error and not ticks and not (op in ("check", "plan") and rows)
+                )
+                if ticks:
+                    refusals = 0
+                elif rejected:
+                    refusals = (refusals % 3) + 1
             emit(
                 "feedback",
                 ticks=ticks,
@@ -824,7 +936,7 @@ def run(
                 diagnosis=diagnosis,
                 error=error or None,
                 warning=warning,
-                hold=refusals == 3 and not ended and turn < rounds,
+                hold=rejected and refusals == 3 and not ended and turn < rounds,
                 calibration_alert=monitor.alerts() if profile is not None else "",
                 **receipt,
             )
@@ -844,6 +956,21 @@ def run(
             if ended:
                 break
         checkpoint()
+        if waypoints:
+            emit("review")
+            notes = [e["text"] for e in guidance if e["kind"] == "hint"]
+            notes.append(
+                f"初始双臂 {initial}，最后实测 {actual}，位移（毫米）{motion.displacement(initial, actual)}。开度为单指行程。"
+            )
+            label, reason = assess(
+                model, instruction, frame, history, notes, None, reference
+            )
+            if not ended:
+                reason = f"已用完 {rounds} 轮。" + reason
+            elif action != "stop":
+                reason = "已达到仿真步数上限。" + reason
+            emit("result", label=label, reason=reason, source="模型复核，仅供参考")
+            return
         peak = round(math.degrees(math.acos(max(-1, min(1, min_up)))), 1)
         audit = [
             f"执行阶段物体中心相对起点最大位移 {max_travel * 1000:.2f} mm。",

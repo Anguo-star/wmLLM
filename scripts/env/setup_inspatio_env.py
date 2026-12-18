@@ -55,7 +55,7 @@ def checkout():
     run(*git, "diff", "--quiet", "HEAD")
 
 
-def normalize_cases(task):
+def normalize_cases(task, scene="piper_retail"):
     """The upstream builder hashes the JSON before our CRLF to LF conversion."""
     cases = task / "assets/cases_public_dev.json"
     contract = task / "task_contract.yaml"
@@ -68,19 +68,21 @@ def normalize_cases(task):
     if text.count(field) != 1:
         raise ValueError("Unexpected dev case digest from InSpatio")
     updated = text.replace(field, f"dev_case_sha256: {after}").encode()
-    config = ROOT / "configs/real2sim/scenes/inspatio/piper_retail.yaml"
+    config = ROOT / f"configs/real2sim/scenes/inspatio/{scene}.yaml"
     expected = f"contract_sha256: {hashlib.sha256(updated).hexdigest()}"
     if expected not in config.read_text(encoding="utf-8").splitlines():
-        raise ValueError("Generated task contract does not match piper_retail.yaml")
+        raise ValueError(f"Generated task contract does not match {scene}.yaml")
     cases.write_bytes(canonical)
     contract.write_bytes(updated)
 
 
-def assets():
+def assets(*, extra=False):
     cli = PYTHON.with_name("r2s2r.exe" if os.name == "nt" else "r2s2r")
-    ids = ["--ids", "obj_000022", "obj_000010"]
-    manifest = ASSETS / "public.sha256"
-    ASSETS.mkdir(parents=True, exist_ok=True)
+    products = (2, 9, 17) if extra else (22, 10)
+    ids = ["--ids", *(f"obj_{i:06d}" for i in products)]
+    target = ASSETS / "extra" if extra else ASSETS
+    manifest = target / "public.sha256"
+    target.mkdir(parents=True, exist_ok=True)
     if not manifest.exists():
         # The upstream builder uses rename, which some shared mounts do not support.
         with tempfile.TemporaryDirectory() as tmp:
@@ -110,8 +112,9 @@ def assets():
                 stage / "piper_public",
                 cwd=SRC,
             )
-            if os.name == "nt":
-                normalize_cases(stage / "piper_public")
+            normalize_cases(
+                stage / "piper_public", "piper_extra" if extra else "piper_retail"
+            )
             records = []
             for name in ("objects", "piper_public"):
                 folder = stage / name
@@ -127,18 +130,20 @@ def assets():
                         records.append(
                             f"{digest(file)}  {file.relative_to(stage).as_posix()}\n"
                         )
-                shutil.copytree(folder, ASSETS / name, dirs_exist_ok=True)
+                shutil.copytree(folder, target / name, dirs_exist_ok=True)
             manifest.write_text("".join(records), encoding="utf-8")
     verify_manifest(manifest)
-    run(cli, "assets", "verify", "--root", ASSETS / "objects", *ids, cwd=SRC)
+    run(cli, "assets", "verify", "--root", target / "objects", *ids, cwd=SRC)
     for command in ("validate", "audit-assets"):
-        run(cli, "code-policy", command, ASSETS / "piper_public", cwd=SRC)
+        run(cli, "code-policy", command, target / "piper_public", cwd=SRC)
+    if extra:
+        run(PYTHON, "-m", "examples.real2sim.console.retail")
 
 
 def verify_manifest(manifest):
     for line in manifest.read_text(encoding="utf-8").splitlines():
         expected, name = line.split("  ", 1)
-        if digest(ASSETS / name) != expected:
+        if digest(manifest.parent / name) != expected:
             raise SystemExit(f"Asset checksum mismatch: {name}")
 
 
@@ -152,6 +157,9 @@ def main():
     parser.add_argument(
         "--start", action="store_true", help="Launch the console after setup"
     )
+    parser.add_argument(
+        "--extra", action="store_true", help="Also install the six tested PiPER layouts"
+    )
     args = parser.parse_args()
     uv = os.environ.get("UV") or shutil.which("uv") or str(RUNTIME / "bin/uv")
     os.environ.setdefault("UV_LINK_MODE", "copy")
@@ -160,6 +168,8 @@ def main():
     sync(uv)
     os.environ.update(mujoco_environment(str(PYTHON)))
     assets()
+    if args.extra:
+        assets(extra=True)
     if args.start:
         run(
             PYTHON,
@@ -181,7 +191,10 @@ def sync(uv):
     )
     if subprocess.run(
         [PYTHON, "-c", "import r2s2r; print(r2s2r.__file__)"],
-        capture_output=True, text=True, encoding="utf-8",
+        check=False,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
     ).stdout.strip() != str(SRC / "src/r2s2r/__init__.py"):
         run(uv, "pip", "install", "--python", PYTHON, "--no-deps", "-e", SRC)
 
