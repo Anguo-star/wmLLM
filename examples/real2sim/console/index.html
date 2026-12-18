@@ -69,7 +69,7 @@ details p{padding:6px 0;overflow-wrap:anywhere}
 .account span{color:var(--c);margin-right:auto}.account a,details a{color:var(--a)}
 button#connect{color:var(--a)}
 .turn p.rejected,.turn p.rejected span{color:var(--gold)}.cam img:not([src]){visibility:hidden}
-#privacy{margin:-4px 0 14px;color:var(--gold);font-size:13px}
+#privacy,#noPolicy{margin:-4px 0 14px;color:var(--gold);font-size:13px}
 @media(max-width:620px){#connect{font-size:12px;padding:4px 7px}.task{flex-wrap:wrap;gap:5px}.task textarea{flex:1 1 100%;order:3}.task b{margin-right:auto}.badge{font-size:12px;padding:4px 8px}header .row{gap:6px}h1{white-space:nowrap}}
 #level{flex:.58;min-width:142px}
 .methods{display:flex;align-items:center;gap:5px;margin:0 0 12px}
@@ -109,13 +109,15 @@ button#connect{color:var(--a)}
 .poses summary{color:var(--a)}.pose{display:grid;grid-template-columns:39px 1.15fr 1fr 48px;gap:4px;padding:3px 0;border-bottom:1px solid var(--line)}.pose span{overflow-wrap:normal}.pose span:last-child{text-align:right}.poses .measured{color:var(--c)}
 .turn .compact{margin:5px 5px 0 0}
 #modes{gap:10px;align-items:flex-end;flex-wrap:wrap}
-#choices{display:grid;grid-template-columns:auto auto auto;gap:5px 7px;align-items:end}
-#choices small{font-size:12px;text-align:center;letter-spacing:.02em}
-#choices small+small{grid-column:span 2;display:flex;align-items:center;gap:9px;color:#a8bbd5}
-#choices small+small:before,#choices small+small:after{content:"";height:1px;flex:1;background:#334963}
 #modes button{padding:7px 14px;color:#c9d9eb;background:#111e32;border-color:#283d56}
-#modes [aria-pressed=true]{background:#14394b;color:var(--a);border-color:#32758a}
-#modeHint{margin:0 0 8px 4px;color:#afc2d9}#roundSettings{margin-left:auto;display:flex;align-items:center;flex:0 0 auto;min-width:0;color:var(--dim);font-size:13px}
+#choices{display:flex;gap:26px}
+#choices>div{display:flex;align-items:center;gap:2px}
+#choices small{font-size:12px;margin-right:9px;white-space:nowrap}
+#choices [data-control=program]{border-radius:8px 3px 3px 8px}
+#choices [data-control=policy]{border-radius:3px 8px 8px 3px}
+#choices button[aria-pressed=false]:enabled:hover{border-color:#47728e;color:var(--fg)}
+#choices button[aria-pressed=true]{background:#14394b;color:var(--a);border-color:#32758a}
+#roundSettings{margin-left:auto;display:flex;align-items:center;flex:0 0 auto;min-width:0;color:var(--dim);font-size:13px}
 #rounds{width:auto;height:33px;padding:4px 6px;margin:0 0 0 7px;color:var(--fg)}
 .turn pre{font:12px/1.7 var(--mono);background:#091626;border-left:2px solid var(--b);padding:9px 11px;color:#d1c8ff;border-radius:6px;white-space:pre-wrap;overflow-wrap:anywhere}
 .turn .preview,.turn .preview span{color:var(--a)}
@@ -135,11 +137,17 @@ button#connect{color:var(--a)}
 #calMenu small{display:block;font-size:12px;margin-top:2px}
 #calOpen[data-active=true] #calState{color:var(--c)}
 #aid #manual{background:transparent;color:#a9c0d7}
-@media(max-width:1150px){#modeHint{order:2;flex-basis:100%;margin:0}}
-@media(max-width:880px){#modeHint{order:0;flex-basis:100%}#aid{margin:0;width:100%}#calMenu{left:0;right:auto}}
+@media(max-width:880px){
+  #choices{gap:18px}
+  #choices>div{display:grid;row-gap:4px}
+  #choices>div+div{grid-template-columns:auto auto}
+  #choices small{grid-column:1/-1;text-align:center;margin:0}
+}
+@media(max-width:690px){#aid{margin:0;width:100%}#calMenu{left:0;right:auto}}
 @media(max-width:620px){
-  #choices{width:100%;grid-template-columns:auto 1fr 1.23fr;gap:4px 5px}
-  #modes #choices button{font-size:12px;padding:8px 5px}
+  #choices{display:grid;width:100%;grid-template-columns:1fr 2.7fr;gap:12px}
+  #choices>div+div{grid-template-columns:1fr 1.23fr}
+  #choices button{padding:8px 3px;font-size:12px}
   #modes #aid{gap:5px}#modes #aid button,#calOpen{padding:6px;font-size:12px}
   #calState{padding-left:5px;margin-left:5px;font-size:11px}
 }
@@ -298,13 +306,17 @@ button#connect{color:var(--a)}
 </dialog>
 
 <div class="methods" id="modes" aria-label="操作方式">
-<div id="choices" role="group" aria-label="操控方式" aria-describedby="modeHint">
-<small>直接给动作</small><small>Code as Policy</small>
+<div id="choices" role="group" aria-label="操控方式">
+<div role="group" aria-labelledby="directLabel">
+<small id="directLabel">直接给动作</small>
 <button data-control="native" disabled>原生操控</button>
+</div>
+<div role="group" aria-labelledby="policyLabel">
+<small id="policyLabel" lang="en">Code as Policy</small>
 <button data-control="program" disabled>生成策略代码</button>
 <button data-control="policy" disabled>运行已有策略代码</button>
 </div>
-<small id="modeHint" aria-live="polite"></small>
+</div>
 <div id="aid" class="row">
 <details id="calPicker" hidden>
 <summary id="calOpen">标定<span id="calState" aria-live="polite"></span></summary>
@@ -333,6 +345,7 @@ button#connect{color:var(--a)}
 <button id="save" disabled>↓　保存回放</button>
 </div>
 </section>
+<p id="noPolicy" role="status" hidden>当前场景没有可运行的策略代码</p>
 <p id="privacy" hidden>将通过所选云端账号发送任务、所选仿真画面和动作记录。点击运行后开始调用，消耗对应额度。</p>
 <div id="notice" role="alert" hidden></div>
 <div class="layout">
@@ -432,11 +445,6 @@ function setControl(value,policy){
   $('sources').hidden=fixed;
   $('roundSettings').hidden=!config.policies;
   $('policies').hidden=!fixed;
-  $('modeHint').textContent={
-    native:'模型看图，逐步决定手的位置、朝向和开合',
-    program:'模型根据当前任务和画面写代码，试算后再决定是否执行',
-    policy:'执行所选代码的配套任务，不调用模型'
-  }[value];
   if(fixed){
     const choices=config.policies?.[$('scene').value]||{inspatio:'InSpatio · 入篮归位'};
     const selected=policy||$('policy').value;
@@ -990,7 +998,8 @@ function render(){
   for(const button of modes){
     button.disabled=$('model').disabled||(button.dataset.control==='program'&&!config.policies);
   }
-  if(method==='script'&&!$('policy').length&&!busy){$('run').disabled=true;$('modeHint').textContent='当前场景没有可运行的策略代码'}
+  $('noPolicy').hidden=method!=='script'||$('policy').length>0||busy;
+  if(!$('noPolicy').hidden)$('run').disabled=true;
   $('default').hidden=busy||pending||!!recording||method==='script';
   $('task').disabled=busy||pending||!!recording||method==='script';
   $('connect').disabled=busy||pending;
