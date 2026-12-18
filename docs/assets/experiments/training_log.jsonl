@@ -31,3 +31,4 @@
 {"date": "2026-12-17", "experiment": "qwen4_35b_a3b_fsdp2_bf16_action_events_honey_vqa_num_loss", "step": 3000, "note": "V8 同一 50 项成功 5/50，整轮执行通过 1,255/2,052，接触且抬升至少 20 mm 为 24/50，1,500 到 3,000 步成功数持平。"}
 {"date": "2026-12-17", "experiment": "v9_action_transitions", "step": 0, "note": "V9 训练 489,051 条、验证 3,840 条，208,982 条训练历史含开合，修正 19,937 条当前标签，两模型编码抽验与数据回放通过，尚未训练。"}
 {"date": "2026-12-18", "experiment": "qwen4_35b_a3b_fsdp2_bf16_action_transitions_honey_vqa_num_loss", "step": 1000, "note": "V9 双源验证 loss 从第 100 步的 1.4767 降至 1.3042，四项 VQA 共 3,938 题，未发生上下文溢出。"}
+{"date": "2026-12-18", "experiment": "qwen4_35b_a3b_fsdp2_bf16_action_transitions_honey_vqa_num_loss", "step": 1000, "note": "V9 Qwen4 与 V8 三千步配对 50 局，成功 3 比 5，整轮通过率 88.8% 比 61.2%，接触并抬升 6 比 24，首次合爪偏早。"}
