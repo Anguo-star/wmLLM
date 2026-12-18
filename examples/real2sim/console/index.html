@@ -108,14 +108,33 @@ button#connect{color:var(--a)}
 .turn .poses{margin:9px 0 4px;padding:7px 10px;border-radius:8px;background:#101e31;font-size:12px;line-height:1.85;font-variant-numeric:tabular-nums}
 .poses summary{color:var(--a)}.pose{display:grid;grid-template-columns:39px 1.15fr 1fr 48px;gap:4px;padding:3px 0;border-bottom:1px solid var(--line)}.pose span{overflow-wrap:normal}.pose span:last-child{text-align:right}.poses .measured{color:var(--c)}
 .turn .compact{margin:5px 5px 0 0}
-#modes{gap:6px;flex-wrap:wrap}#modes button{padding:7px 14px;color:#c9d9eb;background:#111e32;border-color:#283d56}
+#modes{gap:10px;align-items:flex-end;flex-wrap:wrap}
+#choices{display:grid;grid-template-columns:auto auto auto;gap:5px 7px;align-items:end}
+#choices small{font-size:12px;text-align:center;letter-spacing:.02em}
+#choices small+small{grid-column:span 2;display:flex;align-items:center;gap:9px;color:#a8bbd5}
+#choices small+small:before,#choices small+small:after{content:"";height:1px;flex:1;background:#334963}
+#modes button{padding:7px 14px;color:#c9d9eb;background:#111e32;border-color:#283d56}
 #modes [aria-pressed=true]{background:#14394b;color:var(--a);border-color:#32758a}
-#modeHint{margin-left:10px}#roundSettings{margin-left:auto;display:flex;align-items:center;flex:0 0 auto;min-width:0;color:var(--dim);font-size:13px}
+#modeHint{margin:0 0 8px 4px;color:#afc2d9}#roundSettings{margin-left:auto;display:flex;align-items:center;flex:0 0 auto;min-width:0;color:var(--dim);font-size:13px}
 #rounds{width:auto;height:33px;padding:4px 6px;margin:0 0 0 7px;color:var(--fg)}
 .turn pre{font:12px/1.7 var(--mono);background:#091626;border-left:2px solid var(--b);padding:9px 11px;color:#d1c8ff;border-radius:6px;white-space:pre-wrap;overflow-wrap:anywhere}
 .turn .preview,.turn .preview span{color:var(--a)}
-@media(max-width:700px){#modeHint{margin:3px 0 0;flex-basis:100%}#modes button{padding:7px 9px;flex:1}#sources{flex-wrap:wrap}#sources button{padding:5px 7px}#roundSettings{font-size:12px}}
+@media(max-width:700px){#modes button{padding:7px 9px;flex:1}#sources{flex-wrap:wrap}#sources button{padding:5px 7px}#roundSettings{font-size:12px}}
 #aid{margin-left:auto;gap:8px;flex-wrap:wrap}
+#calState{font-size:12px;margin-left:8px;border-left:1px solid var(--line);padding-left:8px;color:var(--dim)}
+#calState:empty{display:none}
+#calOpen[aria-pressed=true] #calState{color:var(--c)}
+#aid #manual{background:transparent;color:#a9c0d7}
+@media(max-width:1150px){#modeHint{order:2;flex-basis:100%;margin:0}}
+@media(max-width:880px){#modeHint{order:0;flex-basis:100%}#aid{margin:0;width:100%}}
+@media(max-width:620px){
+  #choices{width:100%;grid-template-columns:auto 1fr 1.23fr;gap:4px 5px}
+  #modes #choices button{font-size:12px;padding:8px 5px}
+  #modes #aid{gap:5px}#modes #aid button{padding:6px;font-size:12px}
+  #calState{padding-left:5px;margin-left:5px;font-size:11px}
+}
+@media(max-width:355px){#modes #aid button{padding-inline:4px}#calState{font-size:10px}}
+#aid button{padding:6px 7px;font-size:12px}#calState{padding-left:5px;margin-left:5px;font-size:11px}}
 #aid button{font-size:13px;padding:6px 11px}
 #aid [aria-pressed=true]{color:var(--c);background:#123330;border-color:#266358}
 #survey,#guide,#optic{margin:auto;background:var(--bg);color:var(--fg);border:1px solid #365170;border-radius:18px;width:min(824px,96vw);max-height:90vh;padding:clamp(14px,3vw,26px);line-height:1.7;overflow:auto;font-size:14px}
@@ -140,7 +159,7 @@ button#connect{color:var(--a)}
 .flow b{display:block;color:var(--a)}.flow div:last-child b{color:var(--c)}
 .flow span{color:#bfd0e6;font-size:13px}
 #guide strong{color:var(--fg)}
-@media(max-width:880px){#modes{flex-wrap:wrap}#aid{margin:0;width:100%}#modeHint{flex-basis:100%;margin:4px 0}}
+
 @media(max-width:620px){.flow{grid-template-columns:1fr;gap:14px}.flow div+div:before{content:'↓';top:-20px;left:50%}.flow div{padding:8px 11px}#survey table{font-size:11px}#survey .compact{font-size:12px}#calInfo{font-size:13px}}
 #calExample{margin:15px 0;padding:14px 16px;background:#0a1423;border-radius:12px}
 #calExample figcaption{font-weight:600;color:var(--fg)}
@@ -226,8 +245,8 @@ button#connect{color:var(--a)}
 </details>
 </dialog>
 <dialog id="optic" aria-labelledby="optTitle">
-<div class="title"><h2 id="optTitle">视觉标定与数据复核</h2><button class="compact" id="optClose">关闭</button></div>
-<div class="row" id="optModes"><button data-opt="natural">无标记纯视觉</button><button data-opt="marker">有标记</button><button data-opt="record">多通道记录</button></div>
+<div class="title"><h2 id="optTitle">画面位移测量与记录复核</h2><button class="compact" id="optClose">关闭</button></div>
+<div class="row" id="optModes"><button data-opt="natural">无标记跟踪</button><button data-opt="marker">有标记跟踪</button><button data-opt="record">记录复核</button></div>
 <section id="photoLab">
 <p id="optHint"></p>
 <div id="tagTools" class="row" hidden><label>ArUco · 4×4 / 50　ID <input id="tagId" type="number" min="0" max="49" placeholder="自动"></label><button id="printTag" class="compact">下载标记 PNG</button><small>未指定时下载 0 号，打印请保留白边</small></div>
@@ -235,7 +254,7 @@ button#connect{color:var(--a)}
 <div class="row"><button id="examplePair" class="compact">载入合成示例</button><button id="clearRegion" class="compact">取消选区</button><button class="primary" id="measurePair">测量位移</button></div>
 <p>选择同一相机拍摄的两帧。需要时在第一张图拖框限定起始区域。图像仅在操作台服务端处理，不发给模型。</p>
 <div class="strip" id="motionResult" aria-live="polite">等待两帧画面</div>
-<details id="optAxis"><summary>知道动作量？建立局部对应关系</summary>
+<details id="optAxis"><summary>知道指令量？建立指令与像素位移的对应关系</summary>
 <p>填入本次动作，再从同一基准做同向较小动作复核。上传的图片需要自己确认机位、起点和目标一致。每次只改一个量，向相反方向移动要单独测。</p>
 <div class="row">
 <label>相机 <input id="optCamera" value="cam1" maxlength="48"></label>
@@ -259,15 +278,16 @@ button#connect{color:var(--a)}
 </dialog>
 
 <dialog id="survey" aria-labelledby="calTitle">
-<div class="title"><h2 id="calTitle">现场标定</h2><button class="compact" id="dismissSurvey">关闭</button></div>
+<div class="title"><h2 id="calTitle">试动标定 · 仿真副本</h2><button class="compact" id="dismissSurvey">关闭</button></div>
 <p id="calScene"></p>
-<div class="flow"><div><b>01　独立试动</b><span>左右臂分别测试位置、转向和开合</span></div><div><b>02　核对画面</b><span>把几何投影和相机看到的变化对照</span></div><div><b>03　选择使用</b><span>同一配置可重复用，模型自行决策</span></div></div>
-<p id="calHelp">只在仿真副本里运行。无需模型，不消耗本局步数，不移动当前场景。关闭面板后继续测量。</p>
+<div class="flow"><div><b>01　独立试动</b><span>左右臂分别测试位置、转向和开合</span></div><div><b>02　复核动作和画面</b><span>用小幅和斜向动作核对读数</span></div><div><b>03　选择是否启用</b><span>只给模型作参考，不会替它选动作</span></div></div>
+<p id="calHelp">在仿真副本里执行指令，测量实际动作和画面变化。不会移动当前场景的机械臂，也不调用模型。关闭面板后试动会继续。</p>
 <div class="strip">
 <div id="calInfo" role="status"></div>
+<p id="calUse"></p>
 <progress id="calProgress" hidden></progress>
 <p id="calIssue" role="alert" hidden></p>
-<div class="row"><button class="compact" id="calStart">开始标定</button><button class="compact" id="calExport" hidden>下载记录</button><button class="primary compact" id="calApply" hidden>本局使用</button></div>
+<div class="row"><button class="compact" id="calStart">开始试动</button><button class="compact" id="calExport" hidden>下载记录</button><button class="primary compact" id="calApply" hidden>下局启用</button></div>
 </div>
 <section id="calResult" hidden>
 <div class="row"><h2>实测记录</h2>
@@ -281,11 +301,14 @@ button#connect{color:var(--a)}
 </section>
 </dialog>
 <div class="methods" id="modes" aria-label="操作方式">
+<div id="choices" role="group" aria-label="操控方式" aria-describedby="modeHint">
+<small>直接给动作</small><small>Code as Policy</small>
 <button data-control="native" disabled>原生操控</button>
-<button data-control="program" disabled>探索编程</button>
-<button data-control="policy" disabled>已有策略</button>
-<small id="modeHint"></small>
-<div id="aid" class="row"><button id="calOpen" hidden>现场标定</button><button id="optOpen" hidden>视觉标定</button><button id="manual">使用手册</button></div>
+<button data-control="program" disabled>生成策略代码</button>
+<button data-control="policy" disabled>运行已有策略代码</button>
+</div>
+<small id="modeHint" aria-live="polite"></small>
+<div id="aid" class="row"><button id="calOpen" hidden>试动标定<span id="calState" aria-live="polite"></span></button><button id="optOpen" title="用前后两张图测像素位移，或导入记录复核。图片不发给模型。" hidden>画面测量</button><button id="manual">使用手册</button></div>
 </div>
 <div class="methods" id="sources" aria-label="模型来源">
 <button data-method="account" disabled>GPT / Gemini</button>
@@ -293,7 +316,7 @@ button#connect{color:var(--a)}
 <label id="roundSettings">决策上限 <select id="rounds" disabled aria-label="决策上限"><option value="12">12 轮</option><option value="24">24 轮</option><option value="48">48 轮</option></select></label>
 </div>
 <section class="controls" aria-label="实验设置">
-<label id="policies" hidden>策略库 · 仅执行预设任务<select id="policy" disabled></select></label>
+<label id="policies" hidden>策略代码 · 仅执行配套任务<select id="policy" disabled></select></label>
 <label id="accountModel">决策模型<select id="model" disabled></select></label>
 <label id="level" hidden>推理强度 · Effort<select id="effort" disabled></select></label>
 <label id="apiURL" hidden>API 地址 · OpenAI 兼容<input id="endpoint" type="url" placeholder="http://127.0.0.1:8000/v1" autocomplete="off" spellcheck="false"></label>
@@ -331,26 +354,29 @@ button#connect{color:var(--a)}
 <footer><span id="boundary"></span><span>仿真时间与实际用时不同</span></footer>
 <dialog id="guide" aria-labelledby="guideTitle">
 <div class="title"><h2 id="guideTitle">操作台使用手册</h2><button class="compact" id="dismissGuide">关闭</button></div>
-<div class="flow"><div><b>01　选测量方式</b><span>仿真副本试动，或提供前后两帧</span></div><div><b>02　换动作复核</b><span>看实测、误差和缺失的证据</span></div><div><b>03　运行与检查</b><span>选择给模型的相机，逐轮核对</span></div></div>
-<h3>手里有什么，就从哪里开始</h3>
-<div class="route"><div><b>可运行的 PiPER 场景</b><span>现场标定</span><small>副本试动，复核后点「下局使用」</small></div><div><b>真机或仿真画面</b><span>视觉标定</span><small>用同一相机的两帧，选标记或纹理</small></div><div><b>已有动作与测量值</b><span>多通道记录</span><small>在「视觉标定」内导入或试用示例</small></div></div>
-<details><summary>没有标记、深度或相机参数，也能量吗</summary>
-<p>能量画面里移动了多少像素。打开「视觉标定」，选无标记或有标记，上传两张图，点「测量位移」。也可以在回放里拖到两个时刻，分别取同一主视角的帧。</p>
+<h3>怎么控制机械臂</h3>
+<div class="route"><div><b>原生操控</b><span>模型直接给动作</span><small>每轮看画面和反馈，决定下一步</small></div><div><b>生成策略代码</b><span>模型写代码</span><small>试算后由模型修改或确认执行</small></div><div><b>运行已有策略代码</b><span>不调用模型</span><small>执行所选代码的配套任务</small></div></div>
+<p><b>Code as Policy</b>　用代码写出动作规则。选择「生成策略代码」时，模型根据当前任务和画面写代码。选择「运行已有策略代码」时，直接执行程序库里的代码。模型新写的代码不会自动加入程序库。</p>
+<h3>需要测量时再用</h3>
+<p><b>试动标定</b>　仿真副本自动试动。小幅动作、斜向动作和相机检查都通过，才显示「复核通过」。点「下局启用」后，模型可参考适用的读数，自行决定动作。</p>
+<p><b>画面测量</b>　对比同一相机的两张图，测量移动了多少像素。也可以在「记录复核」中导入动作和测量值。结果可复制或导出，不会自动提供给模型。</p>
+<details><summary>没有标记、深度或相机参数，也能测位移吗</summary>
+<p>可以测出画面里的位移，单位是像素。打开「画面测量」，选「无标记跟踪」或「有标记跟踪」，上传两张图，点「测量位移」。也可以在回放里拖到两个时刻，分别取同一主视角的帧。</p>
 <p><b>无标记</b>　自动寻找运动一致的纹理，来回跟踪核对。多处运动可以先在起始图框选。纹理太少、移动太小或互相矛盾时，会说明原因。</p>
 <p><b>有标记</b>　下载并打印 ArUco，保留白边。把它固定在目标上，前后都拍清同一个编号。结果表示标记中心的移动，设备或相机自身移动也会改变它。</p>
-<p><b>从示例开始</b>　点「载入合成示例」和「测量位移」，应当向右 24、向上 12 像素。展开「知道动作量」，填 10，点「记为样本」，再点「载入半幅示例」和「独立复核」。这是已知答案的界面自测。</p>
-<p><b>从像素到动作</b>　例如指令 +10 mm，画面右移 15 px，局部响应约为每毫米指令 1.5 px。再从同样的基准做 +5 mm，检查是否约为 7.5 px。真实行程需要独立读数，单凭两帧不能确定绝对尺度或抓取成败。复核通过后可复制结果给模型作提示，或把导出的记录交给「多通道记录」复查。不会自动修改动作。</p>
+<p><b>从示例开始</b>　点「载入合成示例」和「测量位移」，应当向右 24、向上 12 像素。展开「知道指令量」，填 10，点「记为样本」，再点「载入半幅示例」和「独立复核」。这是已知答案的界面自测。</p>
+<p><b>从像素到动作</b>　例如指令 +10 mm，画面右移 15 px，局部响应约为每毫米指令 1.5 px。再从同样的基准做 +5 mm，检查是否约为 7.5 px。真实行程需要独立读数，单凭两帧不能确定绝对尺度或抓取成败。复核通过后可复制结果给模型作提示，或把导出的记录交给「记录复核」复查。不会自动修改动作。</p>
 </details>
 <details><summary>哪些设备已实际测过</summary>
-<p>PiPER 双臂有完整的仿真试动和模型交互。另用 MuJoCo 跑过双关节单臂和弹性绳，示例可在「多通道记录」中复核。单臂测两台相机的图像和末端位置，弹性绳测滑台、形变和力，无需相机。</p>
+<p>PiPER 双臂有完整的仿真试动和模型交互。另用 MuJoCo 跑过双关节单臂和弹性绳，在「记录复核」中可以查看两组示例。单臂测两台相机的图像和末端位置，弹性绳测滑台、形变和力，无需相机。</p>
 <p>人形、灵巧手、其他真机可按样本格式提供各自的输入轴、输出量和单位。接入主动试动还需设备适配、安全限制及独立验收。导入数据不会让真机运动，也不会覆盖当前场景的标定。</p>
 </details>
 <details><summary>换相机或运行中出现偏差怎么办</summary>
-<p>预览时点「模型视角」选相机。只将选中的画面发给模型，点击画面切换主视角只影响显示。要重新选择全部机位，可点「恢复默认」。画面按相机名称对应，未接入的视角不会补旧帧。掉线、相机参数变化或疑似冻结会暂停引用相应读数。只有 RGB 时可单独进行视觉标定。</p>
-<p>开局做基准，运行中只核对已有动作。只比较基准附近、无接触、幅度合适的单轴动作。偏差连续两次超限，本局停用该方向的增益。平台不会自动试动或改写长期记录，排查原因后可手动重测。</p>
+<p>预览时点「模型视角」选相机。只将选中的画面发给模型，点击画面切换主视角只影响显示。要重新选择全部机位，可点「恢复默认」。画面按相机名称对应，未接入的视角不会补旧帧。掉线、相机参数变化或疑似冻结会暂停引用相应读数。只有 RGB 时可单独进行画面测量。</p>
+<p>启用试动记录后，运行中只核对已有动作。只比较基准附近、无接触、幅度合适的单轴动作。偏差连续两次超限，本局停用该方向的增益。平台不会自动试动或改写长期记录，排查原因后可手动重测。</p>
 </details>
-<h3>先了解这台机器</h3>
-<p>在「现场标定」点「开始标定」。系统先检查初始位哪些方向能解出，再在副本里寻找能活动的区域。每只手分别测前后、左右、上下、绕三个轴转动和开合，正反各一次。双臂共测 28 个方向，再做 28 次小幅复核和两次斜向复核。</p>
+<h3>仿真副本怎么试动</h3>
+<p>在「试动标定」点「开始试动」。系统先检查初始位哪些方向能解出，再在副本里寻找能活动的区域。每只手分别测前后、左右、上下、绕三个轴转动和开合，正反各一次。双臂共测 28 个方向，再做 28 次小幅复核和两次斜向复核。</p>
 <figure id="calExample">
 <figcaption>PiPER 仿真实测　·　左手沿 X 正向移动 10 mm</figcaption>
 <div class="measures">
@@ -358,17 +384,17 @@ button#connect{color:var(--a)}
 <div><small>正面 · 夹爪纹理</small><b>向右 15 px</b><svg viewBox="0 0 154 32" aria-hidden="true"><circle cx="32" cy="14" r="9" stroke="#67859d" stroke-dasharray="3 2"/><path d="M42 14l66 4-7-5m7 5-7 4"/><circle cx="119" cy="19" r="9"/></svg></div>
 <div><small>左腕 · 背景纹理</small><b>向左 17 px</b><svg viewBox="0 0 154 32" aria-hidden="true"><circle cx="126" cy="21" r="9" stroke="#67859d" stroke-dasharray="3 2"/><path d="M115 20l-76-8 7-4m-7 4 7 6"/><circle cx="28" cy="11" r="9"/></svg></div>
 </div>
-<p>同一个动作，两个视角里的方向相反。图示为一次测量的水平分量，箭头仅示意方向。在「现场标定」切换相机，可核对本次前后画面和完整读数。</p>
+<p>同一个动作，两个视角里的方向相反。图示为一次测量的水平分量，箭头仅示意方向。在「试动标定」切换相机，可核对本次前后画面和完整读数。</p>
 </figure>
 <p><strong>读表时先看实测，再看画面。</strong> 同样的移动，从正面看和从手腕看会不一样。腕相机跟着手走，看到的往往是背景反向移动。图像纹理不足时宁可留空。带 * 的读数只作诊断。</p>
-<h3>标定后怎么用</h3>
-<p><strong>试一局</strong>　启用标定，输入“左手先到标定基准，等收到读数后沿 X 正向移 10 毫米，右手不动。移动前先预估两个视角的变化”。看第二轮的预期，再展开「目标与实测」核对。</p>
+<h3>试动标定后怎么用</h3>
+<p><strong>试一局</strong>　在「试动标定」里点「下局启用」，输入“左手先到标定基准，等收到读数后沿 X 正向移 10 毫米，右手不动。移动前先预估两个视角的变化”。看第二轮的预期，再展开「目标与实测」核对。</p>
 <details><summary>动作成功，预判也对了吗</summary>
 <p>在 022 左侧场景的一次 Qwen4 演示里，左手实际沿 X 移动了 9.93 mm，动作达标。模型预计左腕背景向左 17、向下 2 像素。逐帧跟踪同一区域，实际向左约 17、向上约 1 像素。水平预判对了，垂直方向相反。</p>
 <p>先看实测是否符合指令，再把移动前的预期和后续画面对照。几像素的差别也可能受纹理匹配影响，单次结果不能代表模型的整体水平。</p>
 </details>
 <p><strong>原生操控</strong>　模型读本机的可达方向、局部响应与视觉证据，自行选动作。每轮拿到实测和接触记录，可以改变下一步。</p>
-<p><strong>探索编程</strong>　模型读同一份记录，还能按下标读取基准位姿和局部增益，写程序后先试算再决定是否执行。<strong>已有策略</strong> 直接运行选定程序，不读取这份记录。</p>
+<p><strong>生成策略代码</strong>　模型写出的程序还可以读取基准位姿和局部增益。<strong>运行已有策略代码</strong>　直接执行已有程序，不读取标定记录。</p>
 <p>换目标可以沿用。换场景、机器、相机或起始条件后，先重新核对标定。离开采样范围时不套用局部比例。可以下载 JSON 查看原始记录。标定步数与任务分开，做对比时注明是否使用。</p>
 <details><summary>什么时候可以用这些数值</summary>
 <p>每只手都要单独检查。离基准位置不超过 10 mm，姿态相差不超过 3°，开度相差不超过 5 mm，并通过斜向复核，模型才会拿到局部增益。它表示实测变化量除以下发变化量。程序可用 <code>left_origin[2]</code> 读左手基准高度，用 <code>left_plus[0]</code> 读正向 X 的有效增益。平台不自动修改模型的动作。</p>
@@ -377,17 +403,17 @@ button#connect{color:var(--a)}
 </details>
 <details><summary>标注、提示与回放</summary>
 <p>切换到视觉模型，点小图选主视角，再点「标注画面」。框选物体、点位置、拖出箭头或画线。应用后，点运行或提示并继续，模型会额外看到一张标注图。每次限一个视角，后续决策只带最近一次标注图。已发出的指令仍会执行，重试请重新标注初始帧。</p>
-<p>暂停会停在两个控制步之间。已经发出的模型请求可能仍在计算。拖动时间轴查看之前的画面，点最新帧回到现场。保存的 HTML 可离线播放。用过标定的回放，点「本局标定」可查当时的读数和对照图。</p>
+<p>暂停会停在两个控制步之间。已经发出的模型请求可能仍在计算。拖动时间轴查看之前的画面，点最新帧回到现场。保存的 HTML 可离线播放。用过标定的回放，点「试动标定」可查当时的读数和对照图。</p>
 </details>
 <details><summary>运动方式与试算</summary>
-<p>例如选择左侧商品，把目标改成“仅让左臂靠近商品，不要夹紧，然后结束”。原生模式下，模型看到所选画面、初始几何估计、手臂读数与历史反馈。模型选择双臂目标点和顺序，可先试算位姿。代码负责求解关节角、插值、限速和执行。试算只检查可达性和时间预算。试算不动机械臂，也不计入连续拒绝次数。</p>
+<p>例如选择左侧商品，把目标改成“仅让左臂靠近商品，不要夹紧，然后结束”。选择「原生操控」时，模型看到所选画面、初始几何估计、手臂读数与历史反馈。模型选择双臂目标点和顺序，可先试算位姿。代码负责求解关节角、插值、限速和执行。试算只检查可达性和时间预算。试算不动机械臂，也不计入连续拒绝次数。</p>
 <p>纯平移按直线走，原地转腕保持夹持点，位置和朝向一起变时默认按关节插值。模型可用 line 指定直线，或用 ptp 只指定终点。后者途中可能走弧线。开度指令会保持，物体可把夹爪撑开。两侧同时接触也可能滑落。</p>
 <p>可以说“放进篮子，保持直立”，也可以说“把它横放在篮子外的桌面上”。模型根据画面和标记给出每只手的位置、旋转和开度。执行器检查可达性并限速。标记点投到桌面作为参考，高于桌面的物体可能有投影偏差。</p>
-<p><b>探索编程</b>　模型可先试算，再用数值、变量、有限循环和 step、shift、rotate、grip 写动作。每段最多 8 个点。下一轮模型确认后才执行。补充提示会使待执行的程序失效。</p>
+<p><b>生成策略代码</b>　模型可以先检查候选位置，再用数值、变量、有限循环和 step、shift、rotate、grip 写出动作。每段最多 8 个点。下一轮模型确认后才执行。补充提示会使待执行的程序失效。</p>
 <p>决策上限包括试算、写程序和执行。已提交的动作会执行完，后续轮次采用最新要求。可以随时提示模型调整路线或重新抓取。仿真记录位置、倾角和漂移，自定义要求交给模型结合画面复核。</p>
 </details>
 <details><summary>模型接入与 API</summary>
-<p>已有策略只执行策略库中选定的程序，不调用模型。选择 GPT 或 Gemini 后可调整该型号支持的推理强度。自定义 API 需支持多图输入和 Chat Completions。若需要密钥，在启动前设置匹配的 WM_VL_URL 和 WM_VL_KEY。</p>
+<p>「运行已有策略代码」只执行默认任务，不调用模型。选择 GPT 或 Gemini 后可调整该型号支持的推理强度。自定义 API 需支持多图输入和 Chat Completions。若需要密钥，在启动前设置匹配的 WM_VL_URL 和 WM_VL_KEY。</p>
 <p>启用标定后，模型还会收到适用的测量摘要。单独标定不会调用模型。</p></details>
 </dialog>
 </main>
@@ -412,9 +438,9 @@ function setControl(value,policy){
   $('roundSettings').hidden=!config.policies;
   $('policies').hidden=!fixed;
   $('modeHint').textContent={
-    native:'模型决定路径和姿态，程序解算执行',
-    program:'模型写程序 → 试算 → 确认执行 → 观察结果',
-    policy:'运行选定的固定程序，不调用模型'
+    native:'模型看图，逐步决定手的位置、朝向和开合',
+    program:'模型根据当前任务和画面写代码，试算后再决定是否执行',
+    policy:'执行所选代码的配套任务，不调用模型'
   }[value];
   if(fixed){
     const choices=config.policies?.[$('scene').value]||{inspatio:'InSpatio · 入篮归位'};
@@ -488,24 +514,45 @@ const calAxes=['x','y','z','roll','pitch','yaw','grip'];
 const calNames=['X','Y','Z','绕 X','绕 Y','绕 Z','开合'];
 const calLabel=key=>calNames[calAxes.indexOf(key)]||key;
 const fmt=v=>Number.isFinite(v)?String(Math.round(v*100)/100):'—';
+function surveyStatus(){
+  const {profile:p,running,revision,message}=calibration;
+  const selected=!!revision&&chosen===revision;
+  $('calOpen').dataset.state=state;
+  const live=sessionActive();
+  const used=!!recording||(live?!!runCalibration:selected);
+  const result=p?.quality.verified?'复核通过':p?.quality.ok?'部分通过':'仅供查看';
+  const status=recording?'本局记录':running?'试动中…':live?(used?'本局已选':'本局未启用'):
+    !p?(message?'请检查':'未试动'):!p.quality.ok?result:result+' · '+(selected?'下局启用':'未启用');
+  $('calState').textContent=status;
+  $('calOpen').setAttribute('aria-pressed',String(used));
+  $('calUse').hidden=!p||running;
+  $('calUse').textContent=recording?'回放展示本局使用的记录。':live?
+    (used?'本局已选择试动记录。':'本局未启用试动记录。'):!p?.quality.ok?'没有通过复核的方向，建议重新试动。':
+    (selected?'下局将提供适用的读数，模型自行决定动作。':'当前未启用。选择「下局启用」后，模型才能参考适用的读数。');
+  $('calApply').textContent=selected?'下局停用':'下局启用';
+  $('calStart').disabled=$('calApply').disabled=live||pending;
+}
 function showSurvey(){
-  const {profile:p,running,revision,done,total,label}=calibration;
-  const enabled=!!revision&&chosen===revision;
-  $('calOpen').textContent=recording?'本局标定':running?'标定中…':enabled?'✓ 已启用标定':p?'现场标定 · 已测':'现场标定';
-  $('calOpen').setAttribute('aria-pressed',String(enabled));
+  const {profile:p,running,done,total,label}=calibration;
+  surveyStatus();
   $('calScene').textContent=calScene;
-  $('calInfo').textContent=running?(label||'准备标定')+(total?'　'+done+' / '+total:''):p?
-    '通过 '+p.quality.ok+' / '+p.quality.total+' 项　·　'+fmt(p.seconds)+' 秒　·　'+p.steps+' 步'+(p.quality.verified?'':'　·　部分读数仅供诊断')+(enabled?'　·　将在下局使用':''):'还没有这套配置的标定记录';
+  if(running)$('calInfo').textContent=(label||'准备试动')+(total?'　'+done+' / '+total:'');
+  else if(!p)$('calInfo').textContent='这个场景还没有可用的试动记录';
+  else{
+    const checks=Object.values(p.arms).map(a=>a.check);
+    const views=checks.flatMap(c=>Object.values(c.visual||{}));
+    const ratio=items=>items.filter(Boolean).length+' / '+items.length;
+    $('calInfo').textContent='复核通过数　小幅动作 '+p.quality.ok+' / '+p.quality.total+'　·　斜向动作 '+ratio(checks.map(c=>c.ok))+
+      '　·　手臂与相机组合 '+(views.length?ratio(views):'未验证')+'　·　'+fmt(p.seconds)+' 秒，'+p.steps+' 步';
+  }
   $('calProgress').hidden=!running;
   if(total){$('calProgress').max=total;$('calProgress').value=done}else $('calProgress').removeAttribute('value');
   $('calIssue').hidden=!calibration.message;
   $('calIssue').textContent=calibration.message||'';
-  $('calStart').textContent=running?'取消标定':p?'重新标定':'开始标定';
+  $('calStart').textContent=running?'取消试动':p?'重新试动':'开始试动';
   $('calStart').classList.toggle('primary',!p&&!running);
-  $('calApply').textContent=enabled?'下局不使用':'下局使用';
   $('calStart').hidden=!!recording;
   $('calApply').hidden=!!recording||!p||!p.quality.ok||method==='script';
-  $('calStart').disabled=$('calApply').disabled=sessionActive()||pending;
   $('calExport').hidden=$('calResult').hidden=!p;
   if(!p)return;
   const arm=$('calArm'),side=arm.value;
@@ -520,7 +567,9 @@ function showSurvey(){
 function showReadings(){
   const p=calibration.profile,side=$('calArm').value,view=$('calView').value;
   const a=p.arms[side],check=a.check;
-  $('calOrigin').textContent='基准 XYZ　'+a.origin.slice(0,3).map(fmt).join(' / ')+' mm　·　起始位未解出 '+(a.initial_rejected.map(x=>calLabel(x.slice(0,-1))+x.slice(-1)).join('、')||'无');
+  const rejected=a.initial_rejected.map(x=>calLabel(x.slice(0,-1))+x.slice(-1)).join('、');
+  $('calOrigin').textContent='试动基准 XYZ　'+a.origin.slice(0,3).map(fmt).join(' / ')+' mm。'+
+    (rejected?'起始位置未能解出 '+rejected+'。下表在试动基准处测得。':'');
   const err=check.errors_px?.[view];
   const vision=err==null?'当前视角未验证':'当前视角误差 '+fmt(err)+' px'+(check.visual[view]?'':'（仅供诊断）');
   $('calCheck').textContent='独立斜向复核　位置误差 '+fmt(check.error_mm)+' mm'+(check.ok?'':'（仅供诊断）')+'　·　'+vision;
@@ -592,8 +641,12 @@ function selection(){
 function selectScene(goal){
   $('task').value=goal||config.scenes[$('scene').value];
   $('task').rows=Math.min(4,Math.max(1,Math.ceil($('task').value.length/(innerWidth<650?19:39))));
-  $('logTitle').textContent=method==='script'?'已有策略 · 动作记录':controlMode==='program'?'程序与执行反馈':'模型决策与反馈';
-  $('boundary').textContent=method==='script'?'已有策略按固定流程执行。要自定义任务，请切换到模型操控。':'你给目标，模型决定双臂的位置、朝向和开合。可随时补充文字或标注。';
+  $('logTitle').textContent=method==='script'?'已有策略代码 · 执行记录':controlMode==='program'?'策略代码与执行反馈':'模型决策与反馈';
+  $('boundary').textContent={
+    native:'你给目标，模型决定双臂怎么移动、转向和开合。平台计算各关节怎么动，按限速执行。',
+    program:'模型生成策略代码，试算时机械臂不动。下一轮由模型修改代码或确认执行。',
+    policy:'当前代码只执行配套任务。要自定义目标，请选「原生操控」或「生成策略代码」。'
+  }[controlMode];
 }
 const handName=side=>side==='left'?'左':side==='right'?'右':side;
 const viewName=name=>Object.hasOwn(config.views,name)?config.views[name]:name;
@@ -777,12 +830,12 @@ function ingest(event){
       if(recording&&event.profile){
         calScene=event.profile.scene;
         calibration={profile:event.profile,revision:runCalibration};
-        $('calTitle').textContent='本局标定';
+        $('calTitle').textContent='本局试动记录';
         $('calHelp').textContent='这是执行时使用的记录。可切换手臂和视角，离线核对读数和画面。';
         showSurvey();
       }
       $('past').hidden=false;
-      $('past').append(el('pre','已使用现场标定　'+event.quality.ok+' / '+event.quality.total+' 项　·　'+event.signature.slice(0,10)));break;
+      $('past').append(el('pre','本局已使用试动记录　'+event.quality.ok+' / '+event.quality.total+' 项　·　'+event.signature.slice(0,10)));break;
     case 'history':
       $('past').hidden=false;
       $('past').append(el('pre','第 '+event.run+' 局\n'+event.text));break;
@@ -863,8 +916,13 @@ function renderLog(){
   log.replaceChildren();$('chapters').replaceChildren();
   if(!turns.length){
     const empty=el('div',null,'empty');
-    empty.innerHTML='<svg viewBox="0 0 276 85" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g stroke="#335270"><path d="M66 42h39m-6-5 6 5-6 5M170 42h39m-6-5 6 5-6 5"/><circle cx="32" cy="42" r="28"/><circle cx="138" cy="42" r="28"/><circle cx="244" cy="42" r="28"/></g><g stroke="#65d7ff"><rect x="18" y="33" width="28" height="19" rx="3"/><circle cx="32" cy="42" r="5"/></g><path stroke="#c6acff" d="M125 48l5 5 18-18-5-5-18 18zm0 0-2 7 7-2m9-19 5 5"/><path stroke="#60e1bd" d="M233 55h17m-13 0-5-13 12-11 10 9m-4 3v6m8-6v6m-8-6h8"/></svg>';
-    empty.append(el('strong','观察　→　决策　→　执行'),el('div',state==='running'?'正在复位环境，准备第一帧':'运行后，逐轮对照动作与执行结果'));
+    const first=controlMode==='native'?'<rect x="18" y="33" width="28" height="19" rx="3"/><circle cx="32" cy="42" r="5"/>':
+      controlMode==='program'?'<path d="M25 36l-7 6 7 6m14-12 7 6-7 6m-4-16-6 20"/>':'<path d="M19 34h9l3 4h14v14H19Z"/>';
+    const second=controlMode==='native'?'M125 48l5 5 18-18-5-5-18 18zm0 0-2 7 7-2m9-19 5 5':
+      controlMode==='program'?'M125 42l7 7 16-16':'M132 32l15 10-15 10Z';
+    empty.innerHTML='<svg viewBox="0 0 276 85" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g stroke="#335270"><path d="M66 42h39m-6-5 6 5-6 5M170 42h39m-6-5 6 5-6 5"/><circle cx="32" cy="42" r="28"/><circle cx="138" cy="42" r="28"/><circle cx="244" cy="42" r="28"/></g><g stroke="#65d7ff">'+first+'</g><path stroke="#c6acff" d="'+second+'"/><path stroke="#60e1bd" d="M233 55h17m-13 0-5-13 12-11 10 9m-4 3v6m8-6v6m-8-6h8"/></svg>';
+    const flow={native:'看图　→　选动作　→　执行',program:'模型写代码　→　试算　→　模型确认',policy:'选择代码　→　运行　→　看结果'};
+    empty.append(el('strong',flow[controlMode]),el('div',state==='running'?'正在复位环境，准备第一帧':controlMode==='program'?'试算不移动机械臂，模型确认后才执行':controlMode==='policy'?'运行后可查看每一步的动作与结果':'运行后，逐轮对照模型输出与执行结果'));
     log.append(empty);
   }
   const current=follow?turns.length-1:selectedTurn?turns.indexOf(selectedTurn):turns.findLastIndex(t=>t.start<=cursor);
@@ -943,11 +1001,12 @@ function render(){
   for(const button of modes){
     button.disabled=$('model').disabled||(button.dataset.control==='program'&&!config.policies);
   }
-  if(method==='script'&&!$('policy').length&&!busy){$('run').disabled=true;$('modeHint').textContent='该场景没有已注册的策略'}
+  if(method==='script'&&!$('policy').length&&!busy){$('run').disabled=true;$('modeHint').textContent='当前场景没有可运行的策略代码'}
   $('default').hidden=busy||pending||!!recording||method==='script';
   $('task').disabled=busy||pending||!!recording||method==='script';
   $('connect').disabled=busy||pending;
   $('calOpen').hidden=recording?!calibration.profile:!config.calibration||method==='script';
+  if(!$('calOpen').hidden&&$('calOpen').dataset.state!==state)surveyStatus();
   if($('survey').open)$('calStart').disabled=$('calApply').disabled=busy||pending;
   $('run').textContent=state==='running'?'Ⅱ　暂停':state==='paused'?'▶　继续':frames.length?'▶　重新运行':'▶　运行';
   if(draft){
@@ -970,7 +1029,7 @@ function render(){
     summary.textContent='连续三次指令未执行，已暂停。可补充提示或直接继续。';
   }else if(reviewing&&state==='running'){
     summary.textContent='正在对照目标和最终画面复核…';
-  }else if(state==='running')summary.textContent=!last?'正在加载场景':last.feedback?'正在更新画面':last.action?'正在执行 · '+last.action.label:'等待模型输出…';
+  }else if(state==='running')summary.textContent=!last?'正在加载场景':last.feedback?'正在更新画面':last.action?'正在执行 · '+last.action.label:method==='script'?'正在运行已有策略代码…':'等待模型输出…';
   else summary.textContent=({paused:'仿真已暂停。已发出的推理请求可能仍在计算。',stopping:'正在结束本轮…',stopped:'已停止，保留本次画面和记录。'})[state]||'等待运行';
 }
 function pausePlayer(){clearInterval(timer);timer=null;$('play').textContent='▶ 回放'}

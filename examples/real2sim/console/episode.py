@@ -544,15 +544,15 @@ def run(
     views=None,
 ):
     if profile is not None and model is None:
-        raise ValueError("固定策略不读取现场标定")
+        raise ValueError("已有策略代码不读取试动标定记录")
     if model is None and policy is None:
-        raise ValueError("模型不可用，请选择模型或显式指定已有策略")
+        raise ValueError("模型不可用，请选择模型或显式指定已有策略代码")
     if model is None and (
         programming or policy not in POLICIES or instruction != task.instruction
     ):
-        raise ValueError("已有策略只执行对应场景的默认任务")
+        raise ValueError("已有策略代码只执行对应场景的默认任务")
     if model is not None and policy is not None:
-        raise ValueError("模型决策与已有策略不能混用")
+        raise ValueError("模型决策与已有策略代码不能混用")
 
     from wmllm.env.inspatio.judges import PLACE
     from wmllm.env.inspatio.trace import contact_changes, describe_contacts

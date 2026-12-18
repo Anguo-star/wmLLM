@@ -130,7 +130,9 @@ class Session:
                 from .marks import validate
 
                 if command == "run" and data.get("model") == "script":
-                    raise ValueError("已有策略不读取标注，请切换到模型操控")
+                    raise ValueError(
+                        "已有策略代码不读取标注，请选择原生操控或生成策略代码"
+                    )
                 if command == "hint" and self.state != "paused":
                     raise ValueError("请暂停后标注最新帧")
                 idx = (
@@ -407,9 +409,9 @@ def configure_mode(data, catalog):
             or not isinstance(policy, str)
             or policy not in catalog["policies"].get(data.get("scene"), {})
         ):
-            raise ValueError("请选择场景支持的已有策略")
+            raise ValueError("请选择场景支持的已有策略代码")
     elif "policy" in data or type(data.get("programming", False)) is not bool:
-        raise ValueError("模型决策不能指定已有策略")
+        raise ValueError("模型决策不能指定已有策略代码")
     elif type(data.get("rounds", 12)) is not int or data.get("rounds", 12) not in (
         12,
         24,
@@ -677,7 +679,9 @@ def create_server(
                         data["model"] == "script"
                         and goal.strip() != catalog["scenes"][data["scene"]]
                     ):
-                        raise ValueError("已有策略只执行预设任务，请切换到模型操控")
+                        raise ValueError(
+                            "已有策略代码只执行配套任务。要自定义目标，请选择原生操控或生成策略代码"
+                        )
                 session.control(self.path[1:], data)
                 self.reply({"ok": True})
 
@@ -764,7 +768,7 @@ def main():
                     if p.efforts
                 },
                 models={
-                    "script": "已有策略",
+                    "script": "已有策略代码",
                     "api": "自定义 API",
                     **{k: f"{names[p.provider]} · {p.name}" for k, p in active.items()},
                 },

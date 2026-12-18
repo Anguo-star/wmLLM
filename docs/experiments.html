@@ -434,8 +434,8 @@ a:hover{color:white}.reference pre{white-space:pre-wrap;overflow-wrap:anywhere}
     <p><strong>GPT / Gemini</strong>　选择已登录的型号，旁边的 Effort 只列该型号可用的推理档位。点「模型接入」查看 <a href="https://developers.openai.com/codex/auth/">Codex</a> 和 <a href="https://antigravity.google/docs/cli/reference/">Antigravity</a> 状态。调用云模型会发送任务、画面、读数和相关操作记录。</p>
     <p><strong>自定义 API</strong>　填兼容 OpenAI 的服务地址和模型名。例子是 <code>http://127.0.0.1:8000/v1</code> 与 <code>Qwen4-35B-A3B</code>。地址以运行仿真的电脑为准。需要密钥时，在启动服务前成对设置 <code>WM_VL_URL</code> 和 <code>WM_VL_KEY</code>，密钥不写入页面。</p>
     <div class="note"><b>先测原生操控</b>　模型自己选路径、朝向和开合，试算只检查逆解与时间预算。每次失败先看实际有没有动，再看下一轮是否改了失败的动作。每局可选 12、24 或 48 轮。本地模型每轮最多请求 4096 个输出 token，服务报告截断时整轮不执行。</div>
-    <p><strong>探索编程</strong>　模型可试算后编写受限动作程序，支持数值运算、有限循环、绝对位姿、相对位移、转腕和开合。试算不移动，下一轮模型确认后才执行。改提示后旧程序失效。</p>
-    <p><strong>已有策略</strong>　明确选择 InSpatio 入篮归位或 wmLLM 直立入篮程序。用来检查环境和生成示范，固定任务，不调用视觉模型。三种模式分开记录，固定程序成功不能算作模型成绩。</p>
+    <p><strong>生成策略代码</strong>　模型根据当前任务和画面编写动作代码。平台先试算，机械臂不动。下一轮由模型修改代码或确认执行。新提示会让待执行的代码失效。</p>
+    <p><strong>运行已有策略代码</strong>　选择 InSpatio 入篮归位或 wmLLM 直立入篮程序，执行配套任务，全程不调用模型。两种代码模式都归在 Code as Policy 下。新生成的代码不会自动加入程序库，已有代码的执行结果单独统计。</p>
     <p><strong>场景</strong>　一个 YAML 绑定一套工位、资产、默认目标和判分规则。当前支持 PiPER 商品入篮，两个商品各有左右两种摆法。也能用 <code>--tasks</code> 载入同类任务清单。切换工位类型还需要对应的控制接口。</p>
     <ol class="timeline">
       <li class="a"><b>给目标</b>选视觉模型，写下要求。点「标注画面」，蓝框或画笔标物体，绿点或橙箭头指位置。最后一个绿点优先，其次用箭头终点。投影按桌面估算，物体表面可能有高度差。</li>
