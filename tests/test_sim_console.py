@@ -163,12 +163,13 @@ def test_pause_on_refusal_and_prompted_retry():
         session.lock.wait_for(lambda: session.state == "finished", timeout=1)
     assert calls[1][-1] == {"kind": "hint", "text": "看看篮子", "turn": 2}
     ended.clear()
-    session.control("retry", {"id": 1, "hint": "检查夹爪"})
+    session.control("retry", {"id": 1, "hint": "检查夹爪", "calibration": "selected"})
     assert ended.wait(3)
     earlier, hint = calls[-1]
     assert "横倒" in earlier["text"] and "接近被拒" in earlier["text"]
     assert hint["text"] == "检查夹爪" and hint["turn"] == 1
     assert session.selection["instruction"] == "保持直立"
+    assert session.selection["calibration"] == "selected"
 
 
 def test_custom_endpoint_does_not_inherit_other_credentials(monkeypatch):
@@ -406,12 +407,14 @@ def test_contact_loss_and_rim_evidence_survive_turns_and_retry():
     assert "第 20 步" in warning and "0 mm" in warning and "导致" not in warning
     assert not contact_changes(episode.ContactTrace(), last, 30, {"left": 0})
     events = [
+        {"kind": "action", "name": "check ptp [{...}]", "targets": [{"left": [12]}]},
         {"kind": "feedback", "error": None, "ticks": 10, "diagnosis": earlier},
         {"kind": "feedback", "error": None, "ticks": 5, "warning": warning},
         *[{"kind": "action", "name": "x" * 600}] * 9,
     ]
     retry = attempt_summary(events)
     assert earlier in retry and warning in retry
+    assert "check ptp " in retry
 
 
 def test_mark_maps_to_the_original_camera_plane():
@@ -683,8 +686,16 @@ def test_query_has_no_physical_effect_and_identifies_orientation_failure():
         ]
         for side, goals in trials:
             batch, _ = motion.batch([{side: g} for g in goals], o.arms, {})
-            actions = w._plan(batch)
-            assert w.preview(batch) == len(actions)
+            # Both endpoints have IK solutions, but the straight segment between
+            # the two left poses crosses the wrist limit and changes IK branch.
+            if len(goals) == 2:
+                with pytest.raises(ValueError, match="中途"):
+                    w.preview(batch, path="line")
+            actions = w._plan(batch, path="ptp")
+            assert w.preview(batch, path="ptp") == len(actions)
+            ticks, endpoint = w.preview(batch, path="ptp", with_joints=True)
+            assert ticks == len(actions)
+            np.testing.assert_allclose(endpoint[side], actions[-1].joint_targets[side])
             goal = goals[-1]
             q = actions[-1].joint_targets[side]
             kin = w.kin[side]
@@ -874,3 +885,144 @@ def test_provider_timeout_is_not_an_invalid_action(tmp_path):
         pytest.raises(subprocess.TimeoutExpired),
     ):
         call(1, "initialize", {})
+
+
+@pytest.mark.parametrize("mode", ["line", "ptp"])
+def test_motion_preview_and_execution_use_the_same_path(mode):
+    w = SimpleNamespace(sides=["left"], opening=89)
+    rows = [{"left": [None, None, 280, None, None, None, None]}]
+    for prefix in ("", "check "):
+        action = prefix + mode + " " + json.dumps(rows)
+        op, targets = episode.prepare(action, w, {}, None, [])
+        assert (op == "check") == bool(prefix)
+        assert episode.path_mode(action) == mode and targets == rows
+    with pytest.raises(ValueError):
+        episode.prepare("check " + mode + " stop", w, {}, None, [])
+
+
+def test_two_contacts_on_one_pad_do_not_mean_two_fingers():
+    trace = episode.ContactTrace()
+    contact = SimpleNamespace(geom=[(0, 2), (0, 3)])
+    b = SimpleNamespace(
+        data=SimpleNamespace(contact=contact),
+        geom_cat=[2, 2, 5, 5],
+        geom_arm=[0, 0, -1, -1],
+    )
+    cmd = SimpleNamespace(gripper_targets={"left": 0})
+    env = SimpleNamespace(_bundle=b)
+    trace(env, cmd, SimpleNamespace(step=1))
+    contact.geom.append((2, 1))
+    trace(env, cmd, SimpleNamespace(step=2))
+    assert trace.contacts["left_pad_item"] == [[1, 2]]
+    assert trace.contacts["left_both_pads"] == [[2, 2]]
+
+
+def test_native_carry_preserves_contact_until_requested_release():
+    """Replay the two VL commands that used to eject the product at the bend."""
+    pytest.importorskip("r2s2r")
+    import numpy as np
+
+    from examples.real2sim.console import motion
+    from wmllm.env.inspatio import task_dir
+    from wmllm.env.inspatio.physics import bounds
+    from wmllm.env.inspatio.worker import PiperWorker
+
+    if not (task_dir() / "task_contract.yaml").is_file():
+        pytest.skip("optional PiPER task")
+    task = episode.scenes(None)["piper_retail@v1/obj_000010-right"]
+    trace = episode.ContactTrace()
+    w = PiperWorker(high_rate=True, on_tick=trace)
+    try:
+        w.reset(task)
+        b = w.env._bundle
+        inertia = b.model.dof_armature.copy()
+        obs = w.reset(task)
+        assert np.array_equal(b.model.dof_armature, inertia)
+        held = {}
+
+        def execute(*poses):
+            nonlocal held, obs
+            rows = [{"right": p} for p in poses]
+            batch, held = motion.batch(rows, obs.arms, held)
+            count = w.preview(batch)
+            outcome = w.step(batch)
+            assert outcome.executed_steps >= count
+            obs = outcome.observation
+
+        execute(
+            [252, -220, 95, 0, 115, 90, 80],
+            [None, -132, 46, None, None, None, None],
+            [None, None, None, None, None, None, 40],
+            [None, None, 105, None, None, None, None],
+        )
+        lifted = w.obs.step
+        execute(
+            [None, None, 190, None, None, None, None],
+            [175, -110, None, 0, 115, 110, None],
+            [95, -85, None, None, None, 125, None],
+            [10, -64, None, None, None, 140, None],
+        )
+        assert held["right"] == 40 and obs.arms["right"].carriage_mm > 50
+        assert b.data.xipos[b.item_bid, 2] > 0.17
+        start, end = trace.contacts["right_both_pads"][-1]
+        assert start <= lifted and end == w.obs.step
+        execute([None, None, None, None, None, None, 89])
+        assert trace.contacts["right_pad_item"][-1][1] < w.obs.step
+        assert bounds(b)["inside"]
+        grade = w.rpc_finalize()
+        assert grade["safety_passed"] and not grade["task_success"]  # no return to rest
+    finally:
+        w.close()
+
+
+def test_calibration_store_isolated_atomic_and_cancellable(tmp_path):
+    from examples.real2sim.console.server import CalibrationStore
+
+    waiting, proceed = threading.Event(), threading.Event()
+
+    def measure(task, progress, checkpoint):
+        progress(1, 2, "测量")
+        if waiting.is_set():
+            proceed.set()
+            for _ in range(200):
+                checkpoint()
+                threading.Event().wait(0.01)
+            raise AssertionError("missing cancellation")
+        return {"signature": "fixture", "quality": {"ok": 1}}
+
+    def finished():
+        for _ in range(200):
+            data = store.read("a")
+            if not data.get("running"):
+                return data
+            threading.Event().wait(0.01)
+        pytest.fail("calibration did not stop")
+
+    store = CalibrationStore({"a": 1, "b": 2}, tmp_path, measure)
+    store.control("a")
+    revision = finished()["revision"]
+    assert store.resolve("a", revision)["scene"] == "a"
+    with pytest.raises(ValueError):
+        store.resolve("b", revision)
+    with pytest.raises(ValueError):
+        store.resolve("a", "stale")
+    waiting.set()
+    store.control("a")
+    assert proceed.wait(2)
+    assert store.read("a")["done"] == 1
+    with pytest.raises(ValueError):
+        store.control("b")
+    store.control("a", stop=True)
+    assert finished()["revision"] == revision
+
+
+def test_program_uses_read_only_measurements_and_rejects_missing_values():
+    from examples.real2sim.console.program import compile_steps
+
+    arms = {"left": [1] * 7}
+    readings = {"left_plus": [0.8, None, 1, 1, 1, 1, 1]}
+    moves = compile_steps("shift(left=[8/left_plus[0],0,0])", arms, 89, readings)
+    assert moves[0]["left"][0] == 11
+    for source in ("left_plus = 9", "grip(left=left_plus[1])", "grip(left_plus=2)"):
+        with pytest.raises(ValueError):
+            compile_steps(source, arms, 89, readings)

@@ -26,6 +26,7 @@ class ContactTrace:
         b = env._bundle
         for side, target in (cmd.gripper_targets or {}).items():
             self.closed[side] = self.closed.get(side, True) and float(target) == 0
+        pads = {}
         for idx, (a, g) in enumerate(b.data.contact.geom):
             if a < 0 or g < 0:
                 continue
@@ -42,6 +43,8 @@ class ContactTrace:
                 side = b.geom_arm[a if x == 2 else g]
                 hand = "left" if side == 0 else "right"
                 kind = hand + "_" + kind
+                # Count distinct pads, not multiple mesh contacts on one finger.
+                pads.setdefault(hand, set()).add(a if x == 2 else g)
                 if hasattr(obs, "gripper_pos"):
                     target_mm = 1000 * (cmd.gripper_targets or {}).get(
                         hand, obs.gripper_pos[hand]
@@ -76,6 +79,10 @@ class ContactTrace:
                 detail = self.contacts.setdefault(label, [])
                 self._record(detail, obs.step)
             self._record(self.contacts.setdefault(kind, []), obs.step)
+
+        for hand, touched in pads.items():
+            if len(touched) == 2:
+                self._record(self.contacts.setdefault(hand + "_both_pads", []), obs.step)
 
     @staticmethod
     def _record(spans, step):
@@ -138,6 +145,8 @@ def describe_contacts(trace, hz):
         "arm_item": "臂身碰物体",
         "left_pad_item": "左指接触物体",
         "right_pad_item": "右指接触物体",
+        "left_both_pads": "左爪两侧同时接触",
+        "right_both_pads": "右爪两侧同时接触",
     }
     entries = []
     for key, intervals in contacts.items():

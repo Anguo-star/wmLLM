@@ -5,12 +5,14 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import threading
 import traceback
 import urllib.error
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from functools import lru_cache
+from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -31,12 +33,19 @@ def attempt_summary(events):
         kind = event["kind"]
         if kind == "frame":
             grip = event["grip"]
+        elif kind == "calibration":
+            lines.append(
+                f"该局使用过现场标定 {event['signature'][:10]}，以本局读数为准"
+            )
         elif kind == "text":
             text = event["text"].replace("\n", " ")[:180]
         elif kind == "action":
-            lines.append(
-                f"{event.get('code') or event.get('targets') or event['name']} · {text}"
-            )
+            command = event.get("code") or event["name"]
+            if event.get("targets") and not event.get("code"):
+                # Keep path and preview semantics even when names are truncated.
+                prefix = command.partition("[")[0]
+                command = f"{prefix}{event['targets']}"
+            lines.append(f"{command} · {text}")
             text = ""
         elif kind == "feedback":
             result = (
@@ -50,6 +59,8 @@ def attempt_summary(events):
             )
             if event.get("via"):
                 pose += f"，途经点 {event['via']}"
+            if event.get("command_mm"):
+                pose += f"，开度指令 {event['command_mm']}"
             lines.append(f"执行反馈 {result}，{pose}。{event.get('diagnosis', '')}")
         elif kind == "result":
             lines.append(f"本局{event['label']}，{event['reason']}")
@@ -122,6 +133,11 @@ class Session:
                 if self.state in ("running", "paused", "stopping"):
                     raise ValueError("已有任务运行中")
                 if command == "retry":
+                    if "calibration" in data:
+                        if data["calibration"] is None:
+                            self.selection.pop("calibration", None)
+                        else:
+                            self.selection["calibration"] = data["calibration"]
                     previous = [e for e in self.events if e["kind"] == "history"][-1:]
                     previous.append(
                         {
@@ -237,12 +253,105 @@ class Session:
             }
 
 
+class CalibrationStore:
+    """Run probes in an isolated scene. Publish only complete, immutable snapshots."""
+
+    def __init__(self, tasks, folder, measure):
+        self.tasks, self.folder, self.measure = tasks, folder, measure
+        self.lock = threading.Lock()
+        self.cancel = threading.Event()
+        self.job = {}
+
+    def _file(self, scene):
+        if scene not in self.tasks:
+            raise ValueError("请选择可用场景")
+        return self.folder / (sha256(scene.encode()).hexdigest() + ".json")
+
+    def read(self, scene):
+        path = self._file(scene)
+        with self.lock:
+            info = dict(self.job) if self.job.get("scene") == scene else {}
+        if info.get("running"):
+            return info
+        try:
+            raw = path.read_bytes()
+            report = json.loads(raw)
+            if report["scene"] != scene or not report["signature"]:
+                raise ValueError
+        except FileNotFoundError:
+            return info
+        except (KeyError, ValueError, TypeError):
+            return dict(info, message="本地记录无效，请重新标定")
+        return dict(info, revision=sha256(raw).hexdigest(), profile=report)
+
+    def resolve(self, scene, revision):
+        record = self.read(scene)
+        if not revision or record.get("revision") != revision:
+            raise ValueError("标定记录已变化，请重新查看后选择")
+        return record["profile"]
+
+    def control(self, scene, stop=False):
+        path = self._file(scene)
+        with self.lock:
+            if stop:
+                if self.job.get("scene") != scene or not self.job.get("running"):
+                    raise ValueError("当前场景没有正在进行的标定")
+                self.cancel.set()
+                return
+            if self.job.get("running"):
+                raise ValueError("已有标定在运行，请等待完成或先取消")
+            self.cancel.clear()
+            self.job = {
+                "scene": scene,
+                "running": True,
+                "label": "正在创建独立仿真副本",
+            }
+            threading.Thread(target=self._run, args=(scene, path), daemon=True).start()
+
+    def _run(self, scene, path):
+        def progress(done, total, label):
+            with self.lock:
+                self.job.update(done=done, total=total, label=label)
+
+        def checkpoint():
+            if self.cancel.is_set():
+                raise Stopped
+
+        error = None
+        try:
+            profile = self.measure(self.tasks[scene], progress, checkpoint)
+            raw = json.dumps(
+                dict(profile, scene=scene), ensure_ascii=False, allow_nan=False
+            )
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
+                draft = Path(tmp) / path.name
+                draft.write_text(raw, encoding="utf-8")
+                with self.lock:
+                    checkpoint()
+                    draft.replace(path)
+                    self.job = {}
+            return
+        except Stopped:
+            error = "标定已取消，未覆盖原记录"
+        except Exception as exc:  # noqa: BLE001 - end the job even on simulator failure
+            traceback.print_exc()
+            error = (
+                str(exc)[:150]
+                if isinstance(exc, ValueError)
+                else "标定失败，请检查运行日志"
+            )
+        with self.lock:
+            self.job = {"scene": scene, "message": error}
+
+
 def configure_mode(data, catalog):
     """Policy selection is explicit. Never dispatch based on a goal or an image."""
     if data.get("model") == "script":
         policy = data.setdefault("policy", "inspatio")
         if (
-            "programming" in data
+            "calibration" in data
+            or "programming" in data
             or "rounds" in data
             or not isinstance(policy, str)
             or policy not in catalog["policies"].get(data.get("scene"), {})
@@ -258,7 +367,7 @@ def configure_mode(data, catalog):
         raise ValueError("决策轮数应为 12、24 或 48")
 
 
-def create_server(port, catalog, session, preview, refresh):
+def create_server(port, catalog, session, preview, refresh, calibrations=None):
     logins = {}
 
     class Handler(BaseHTTPRequestHandler):
@@ -298,6 +407,11 @@ def create_server(port, catalog, session, preview, refresh):
                 return self.reply(PAGE.read_bytes())
             if url.path == "/config":
                 return self.reply(catalog)
+            if url.path == "/calibration" and calibrations:
+                try:
+                    return self.reply(calibrations.read(params.get("scene", [""])[0]))
+                except ValueError as exc:
+                    return self.reply({"error": str(exc)}, 400)
             if url.path == "/events":
                 try:
                     return self.reply(
@@ -310,7 +424,12 @@ def create_server(port, catalog, session, preview, refresh):
                 and params.get("scene", [""])[0] in catalog["scenes"]
             ):
                 try:
-                    return self.reply(preview(params["scene"][0]))
+                    scene = params["scene"][0]
+                    if calibrations:
+                        return self.reply(
+                            preview(scene, params.get("mode") != ["policy"])
+                        )
+                    return self.reply(preview(scene))
                 except Exception:  # noqa: BLE001 - report native simulation errors to the browser
                     traceback.print_exc()
                     return self.reply({"error": "场景加载失败，请检查终端日志"}, 500)
@@ -329,6 +448,11 @@ def create_server(port, catalog, session, preview, refresh):
                 data = json.loads(self.rfile.read(length))
                 if not isinstance(data, dict):
                     raise TypeError("请求格式错误")
+                if self.path == "/calibrate" and calibrations:
+                    calibrations.control(
+                        data.get("scene"), stop=data.get("stop") is True
+                    )
+                    return self.reply({"ok": True})
                 if self.path == "/refresh":
                     refresh()
                     return self.reply(catalog)
@@ -354,12 +478,23 @@ def create_server(port, catalog, session, preview, refresh):
                         fields.update(("endpoint", "name"))
                     if (
                         set(data)
-                        - {"effort", "marks", "programming", "rounds", "policy"}
+                        - {
+                            "effort",
+                            "marks",
+                            "programming",
+                            "rounds",
+                            "policy",
+                            "calibration",
+                        }
                         != fields
                         or data["scene"] not in catalog["scenes"]
                         or data["model"] not in catalog["models"]
                     ):
                         raise ValueError("请选择有效的模型和场景")
+                    if "calibration" in data:
+                        if not calibrations:
+                            raise ValueError("当前操作台没有标定记录")
+                        calibrations.resolve(data["scene"], data["calibration"])
                     if custom:
                         api_model(data["endpoint"], data["name"])
                     levels = catalog["efforts"].get(data["model"])
@@ -399,7 +534,7 @@ def main():
     if args.stride < 1:
         parser.error("--stride must be positive")
 
-    from wmllm.real2sim import inspatio_python, mujoco_environment
+    from wmllm.real2sim import inspatio_python, inspatio_runtime, mujoco_environment
 
     python = str(inspatio_python())
     if os.environ.get("WM_CONSOLE_PYTHON") != python:
@@ -420,6 +555,7 @@ def main():
     from wmllm.env.inspatio.judges import PLACE
     from wmllm.env.inspatio.worker import PiperWorker
 
+    from . import calibration
     from .accounts import discover
     from .episode import POLICIES, VIEWS, api_model, capture, run, scenes
 
@@ -427,7 +563,12 @@ def main():
     if not tasks:
         parser.error("没有可选场景")
     catalog = {"views": VIEWS, "scenes": {k: t.instruction for k, t in tasks.items()}}
-    catalog["marking"] = True
+    catalog["marking"] = catalog["calibration"] = True
+    calibrations = CalibrationStore(
+        tasks,
+        inspatio_runtime() / "cache" / "calibration" / f"v{calibration.VERSION}",
+        calibration.run,
+    )
     catalog["policies"] = {
         k: POLICIES if t.init_kwargs["judge_ref"] == PLACE else {}
         for k, t in tasks.items()
@@ -469,8 +610,8 @@ def main():
     refresh()
 
     @lru_cache(maxsize=8)
-    def preview(scene):
-        worker = PiperWorker()
+    def preview(scene, native):
+        worker = PiperWorker(high_rate=native)
         try:
             worker.reset(tasks[scene])
             return capture(worker.obs)
@@ -495,10 +636,13 @@ def main():
             programming=selection.get("programming", False),
             policy=selection.get("policy"),
             rounds=selection.get("rounds", 12),
+            profile=calibrations.resolve(selection["scene"], selection["calibration"])
+            if "calibration" in selection
+            else None,
         )
 
     with create_server(
-        args.port, catalog, Session(execute), preview, refresh
+        args.port, catalog, Session(execute), preview, refresh, calibrations
     ) as server:
         print(f"wmLLM · http://127.0.0.1:{server.server_port}", flush=True)
         server.serve_forever()

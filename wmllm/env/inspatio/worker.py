@@ -29,7 +29,7 @@ from wmllm.env.rpc import StdioJsonRpcServer
 from . import NAME, SCENES, case_tasks, scene_config
 from .judges import HOLD, PLACE, lift_task, task_success
 from .layouts import batch_path
-from .physics import package, reset_case, settled, stable
+from .physics import couple_servos, package, reset_case, settled, stable
 
 
 def _frame(obs, role):
@@ -98,6 +98,7 @@ class PiperWorker:
         # next tick stops that ramp at the current opening (backend.py).
         self.grip_delta = 45.0 / self.hz
         self.startup = np.radians(robot["startup_q_deg"])
+        self.park = np.radians(robot.get("park_rest_q_deg", robot["startup_q_deg"]))
         self.kin = {
             side: MuJoCoArmKinematics(
                 robot["kinematics_model_abspath"],
@@ -142,9 +143,12 @@ class PiperWorker:
 
             if self.placement is not None and self.judge != PLACE:
                 raise ValueError("Upright placement requires a placement task")
-            physics = self.env._get_bundle(self.cases[task.seed]["product"]).model.opt
+            bundle = self.env._get_bundle(self.cases[task.seed]["product"])
+            physics = bundle.model.opt
             physics.timestep = STEP_MS / 1000
             physics.impratio = IMP_RATIO
+            if self.high_rate:
+                couple_servos(bundle)
         self.obs = (
             reset_case(self.env, self.cases[task.seed])
             if batch
@@ -160,12 +164,15 @@ class PiperWorker:
 
     def _arm(self, side, obs=None):
         obs = self.obs if obs is None else obs
-        q = obs.q_pos[side]
+        return self.arm_at(side, obs.q_pos[side], 1000 * obs.gripper_pos[side])
+
+    def arm_at(self, side, q, opening_mm):
+        """Express any joint reference in the same frame as measured tool poses."""
         pos, rot = self.kin[side].fk(q)
         return ArmState(
             tuple(1000 * pos),
             tuple(Rotation.from_matrix(rot).as_quat()),
-            1000 * obs.gripper_pos[side],
+            opening_mm,
             tuple(q),
         )
 
@@ -281,34 +288,45 @@ class PiperWorker:
         ]
         raise Unreachable(side, index, position_ok, limits, rot[:, 2].round(3).tolist())
 
-    def _pivot_path(self, start, end, pivots, index, depth=0):
-        """Refine joint interpolation only when a requested in-place turn moves the tool."""
+    def _linear_path(self, start, end, moving, index, depth=0):
+        """Bisect until joint interpolation follows each tool's straight segment."""
         mid = {s: (start[s] + end[s]) / 2 for s in self.sides}
         refine = False
-        for side, pose in pivots.items():
+        for side, pose in moving.items():
             kin = self.kin[side]
-            # The last drive command can differ from the measured pivot under load.
-            # Refine toward the requested position without moving the starting command.
             origin, first = kin.fk(start[side])
             target, last = kin.fk(end[side])
-            point = np.asarray(pose.position_mm)
-            if any(np.linalg.norm(1000 * p - point) > 0.25 for p in (origin, target)):
-                point = (origin + target) * 500  # chord midpoint, metres to millimetres
-            pos, _ = kin.fk(mid[side])
-            if np.linalg.norm(1000 * pos - point) <= 0.5:
-                continue
-            if depth >= 7:
-                raise ValueError(f"第 {index} 个目标点无法保持原位旋转，整段未执行")
+            point = (origin + target) * 500
             first = Rotation.from_matrix(first)
-            last = Rotation.from_matrix(last)
-            half = Rotation.from_rotvec((last * first.inv()).as_rotvec() / 2) * first
+            turn = Rotation.from_matrix(last) * first.inv()
+            half = Rotation.from_rotvec(turn.as_rotvec() / 2) * first
+            pos, rot = kin.fk(mid[side])
+            # A long joint swing can have a deceptively accurate midpoint.
+            if (
+                np.max(np.abs(end[side] - start[side])) <= math.radians(15)
+                and np.linalg.norm(1000 * pos - point) <= 0.5
+                and (Rotation.from_matrix(rot) * half.inv()).magnitude() <= 0.004
+            ):
+                continue
+            arm = "左" if side == "left" else "右"
+            if depth >= 8:
+                raise ValueError(
+                    f"第 {index} 个目标点的{arm}臂终点有解，但中途关节角不连续，整段未执行。"
+                    "可调整路径或姿态。ptp 仅约束终点，途中可能偏离直线"
+                )
             anchor = replace(pose, position_mm=tuple(point), quaternion_xyzw=tuple(half.as_quat()))
-            mid[side] = self._solve_pose(side, index, anchor, mid[side])
+            try:
+                mid[side] = self._solve_pose(side, index, anchor, mid[side])
+            except Unreachable as exc:
+                raise ValueError(
+                    f"第 {index} 个目标点的{arm}臂终点有解，但中途 {point.round(1).tolist()} mm "
+                    "无法沿指定路径通过，整段未执行。可自行调整途经点或姿态"
+                ) from exc
             refine = True
         if not refine:
             return [end]
-        return self._pivot_path(start, mid, pivots, index, depth + 1) + self._pivot_path(
-            mid, end, pivots, index, depth + 1
+        return self._linear_path(start, mid, moving, index, depth + 1) + self._linear_path(
+            mid, end, moving, index, depth + 1
         )
 
     def _settle_ticks(self, batch):
@@ -316,11 +334,14 @@ class PiperWorker:
             return round(0.4 * self.hz)
         return 0
 
-    def preview(self, batch):
-        """Return motion ticks, reserving the same settling budget as step()."""
-        return self._plan(batch, preview=True)
+    def preview(self, batch, *, path="auto", with_joints=False):
+        """Optionally expose the IK branch, without allocating the execution trace."""
+        ticks, joints = self._plan(batch, preview=True, path=path)
+        return (ticks, joints) if with_joints else ticks
 
-    def _plan(self, batch, *, preview=False):
+    def _plan(self, batch, *, preview=False, path="auto"):
+        if path not in ("auto", "line", "ptp"):
+            raise ValueError("Unknown interpolation mode")
         # Preflight every waypoint before moving either arm. Use measured pose for
         # the first delta, but limit slew relative to the previous servo command.
         states = {s: self._arm(s) for s in self.sides}
@@ -339,7 +360,7 @@ class PiperWorker:
             if set(waypoint) != set(self.sides):
                 raise ValueError("Missing or unknown arm")
             target = dict(previous)
-            pivots = {}
+            linear = {}
             grips = {}
             ticks = 1
             for side, commands in waypoint.items():
@@ -355,13 +376,21 @@ class PiperWorker:
                 pose = compose_arm_step(arm, commands)
                 if any(c.kind in ("move", "rotate") for c in commands):
                     target[side] = self._solve_pose(side, index, pose, previous[side])
-                    if self.high_rate and not any(c.kind == "move" for c in commands):
-                        pivots[side] = pose
+                    # Only mixed moves leave the intermediate tool path unspecified.
+                    # Treat repeated, rounded readings like null (keep the axis).
+                    if self.high_rate and path != "ptp":
+                        translation = math.dist(arm.position_mm, pose.position_mm)
+                        alignment = abs(np.dot(arm.quaternion_xyzw, pose.quaternion_xyzw))
+                        if (
+                            path == "line" or translation <= 0.02
+                            or alignment >= math.cos(math.radians(0.02) / 2)
+                        ):
+                            linear[side] = pose
                 states[side] = pose
-            if index > 1 and any(
-                c.kind == "move" for side in pivots for c in batch.steps[index - 2][side]
+            if self.high_rate and index > 1 and any(
+                c.kind in ("move", "rotate") for side in waypoint for c in batch.steps[index - 2][side]
             ):
-                # Let the PiPER servo finish the incoming translation before rotating.
+                # Reach the previous waypoint before issuing the next command.
                 settle = math.ceil(0.10 * self.hz)
                 duration += settle
                 if not preview:
@@ -372,10 +401,10 @@ class PiperWorker:
                         for _ in range(settle)
                     )
                     actions[-1].metadata["waypoint"] = index - 1
-            path = self._pivot_path(previous, target, pivots, index) if pivots else [target]
-            for dest in path:
+            segments = self._linear_path(previous, target, linear, index) if linear else [target]
+            for dest in segments:
                 distance = max(np.max(np.abs(dest[s] - previous[s])) for s in self.sides)
-                count = max(math.ceil(ticks / len(path)), math.ceil(distance / self.max_delta))
+                count = max(math.ceil(ticks / len(segments)), math.ceil(distance / self.max_delta))
                 duration += count
                 if self.high_rate and duration > budget:
                     raise ValueError(f"第 {index} 个目标点含收稳时间将超出本局剩余时间，整段未执行")
@@ -386,7 +415,7 @@ class PiperWorker:
                 previous = dest
             if self.high_rate and not preview:
                 actions[-1].metadata["waypoint"] = index
-        return duration if preview else actions
+        return (duration, previous) if preview else actions
 
     def _tick(self, cmd):
         self.obs, done = self.env.step(cmd)
@@ -407,7 +436,9 @@ class PiperWorker:
             for s in self.sides
         )
 
-    def step(self, action: ActionBatch | ActionChunk, *, retry_rejected=False, before_execute=None):
+    def step(
+        self, action: ActionBatch | ActionChunk, *, retry_rejected=False, before_execute=None, path="auto"
+    ):
         if self.obs is None or self.result is not None:
             raise RuntimeError("Reset before stepping a new episode")
         chunk = action if isinstance(action, ActionChunk) else ActionChunk.from_batch(action)
@@ -422,7 +453,7 @@ class PiperWorker:
             return self.skills.run(self, chunk.metadata["skill"], retry_rejected=retry_rejected)
         if self.skill_mode or self.placement is not None:
             raise ValueError("Cannot mix joint or delta commands into a skill episode")
-        actions = self._plan(chunk.batch) if chunk.batch else self._joints(chunk)
+        actions = self._plan(chunk.batch, path=path) if chunk.batch else self._joints(chunk)
         if not actions:
             raise ValueError("Empty action")
         finish = chunk.metadata.get("done") is True or chunk.progress == "done"

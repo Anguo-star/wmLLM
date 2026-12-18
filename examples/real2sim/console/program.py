@@ -22,7 +22,7 @@ _OPS = {
 }
 
 
-def compile_steps(source, arms, opening):
+def compile_steps(source, arms, opening, readings=None):
     """Only scalar arithmetic and bounded loops can emit step() calls."""
     if len(source) > 2500:
         raise ValueError("程序过长，请拆分为多轮")
@@ -32,6 +32,7 @@ def compile_steps(source, arms, opening):
         raise ValueError("程序语法错误，请检查括号或缩进") from exc
     if sum(1 for _ in ast.walk(tree)) > 400:
         raise ValueError("程序过长，请拆分为多轮")
+    sensors = {**(readings or {}), **arms}
     values = {}
     rows = []
     cursor = {name: list(pose) for name, pose in arms.items()}
@@ -42,11 +43,13 @@ def compile_steps(source, arms, opening):
                 v = x
             case ast.Name(id=name) if name in values:
                 v = values[name]
-            case ast.Subscript(value=ast.Name(id=name), slice=index) if name in arms:
+            case ast.Subscript(value=ast.Name(id=name), slice=index) if name in sensors:
                 i = number(index)
                 if type(i) is not int or not 0 <= i < 7:
                     raise ValueError("位姿索引只能是 0 至 6")
-                v = arms[name][i]
+                v = sensors[name][i]
+                if v is None:
+                    raise ValueError(f"{name}[{i}] 在当前位置没有有效标定值")
             case ast.UnaryOp(op=ast.USub(), operand=x):
                 v = -number(x)
             case ast.BinOp(left=x, op=op, right=y) if type(op) in _OPS:
@@ -61,7 +64,7 @@ def compile_steps(source, arms, opening):
         return v
 
     def variable(name, value):
-        if name in arms or name in ("step", "range", "shift", "rotate", "grip"):
+        if name in sensors or name in ("step", "range", "shift", "rotate", "grip"):
             raise ValueError("不能覆盖手臂或函数名")
         values[name] = value
 

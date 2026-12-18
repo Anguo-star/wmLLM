@@ -16,8 +16,18 @@ from IPython.display import HTML, display
 
 HERE = Path(__file__).resolve().parent
 PORT = 8765
-READ = {"/config", "/preview", "/events"}
-WRITE = {"/run", "/pause", "/resume", "/stop", "/hint", "/retry", "/refresh", "/login"}
+READ = {"/calibration", "/config", "/preview", "/events"}
+WRITE = {
+    "/calibrate",
+    "/run",
+    "/pause",
+    "/resume",
+    "/stop",
+    "/hint",
+    "/retry",
+    "/refresh",
+    "/login",
+}
 
 
 def request(url, body=None):
@@ -57,13 +67,14 @@ def show(port=None):
     PORT = port if port is not None else 8765
     try:
         config = request("/config")
-        if (
+        while (
             port is None
             and {"models", "views", "scenes"} <= config.keys()
-            and "policies" not in config
+            and "calibration" not in config
         ):
-            print("旧版操作台保留在 8765，当前打开新版 8766。")
-            return show(8766)
+            print(f"保留旧版 {PORT}，检查新版端口 {PORT + 1}。")
+            PORT += 1
+            config = request("/config")
     except ConnectionRefusedError:
         print("正在启动仿真服务，读取模型列表…")
         process = subprocess.Popen(

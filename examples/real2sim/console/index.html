@@ -115,6 +115,44 @@ button#connect{color:var(--a)}
 .turn pre{font:12px/1.7 var(--mono);background:#091626;border-left:2px solid var(--b);padding:9px 11px;color:#d1c8ff;border-radius:6px;white-space:pre-wrap;overflow-wrap:anywhere}
 .turn .preview,.turn .preview span{color:var(--a)}
 @media(max-width:700px){#modeHint{margin:3px 0 0;flex-basis:100%}#modes button{padding:7px 9px;flex:1}#sources{flex-wrap:wrap}#sources button{padding:5px 7px}#roundSettings{font-size:12px}}
+#aid{margin-left:auto;gap:8px;flex-wrap:wrap}
+#aid button{font-size:13px;padding:6px 11px}
+#aid [aria-pressed=true]{color:var(--c);background:#123330;border-color:#266358}
+#survey,#guide{margin:auto;background:var(--bg);color:var(--fg);border:1px solid #365170;border-radius:18px;width:min(824px,96vw);max-height:90vh;padding:clamp(14px,3vw,26px);line-height:1.7;overflow:auto;font-size:14px}
+#survey::backdrop,#guide::backdrop{background:#040c17c9}
+#survey p,#guide p,#survey figcaption{color:#b5c8dc;overflow-wrap:anywhere;font-size:13px;margin:7px 0}
+#survey .row,#guide .row{flex-wrap:wrap;gap:9px}
+#survey h3,#guide h3{font-size:16px;margin:18px 0 6px}
+#survey .primary{background:var(--a);color:#09202e;font-weight:650}
+#survey select{width:auto;margin:0;padding:5px 10px;height:34px}
+#survey figure{margin:10px 0}#survey figure img,#guide img{display:block;width:100%;border-radius:10px}
+#survey progress{width:100%;accent-color:var(--c);height:8px}
+#survey table{width:100%;font-size:13px;text-align:right;border-collapse:collapse;font-variant-numeric:tabular-nums}
+#survey td,#survey th{padding:5px 2px;border-bottom:1px solid var(--line)}
+#survey th{color:var(--dim);font-weight:500}#survey :is(td,th):first-child{text-align:left}
+#survey td:nth-child(2){color:var(--c)}#survey td:nth-child(3){color:var(--a)}
+#survey .strip{padding:12px 15px;border-radius:10px;background:#0a1423;margin:13px 0}
+#survey #calInfo{color:var(--c);font-size:14px}
+#survey #calIssue{color:var(--gold)}
+.flow{display:grid;grid-template-columns:repeat(3,1fr);gap:22px;margin:15px 0}
+.flow div{position:relative;border:1px solid var(--line);background:#12233a;border-radius:12px;padding:12px}
+.flow div+div:before{content:'→';position:absolute;left:-19px;top:32%;color:var(--dim)}
+.flow b{display:block;color:var(--a)}.flow div:last-child b{color:var(--c)}
+.flow span{color:#bfd0e6;font-size:13px}
+#guide strong{color:var(--fg)}
+@media(max-width:880px){#modes{flex-wrap:wrap}#aid{margin:0;width:100%}#modeHint{flex-basis:100%;margin:4px 0}}
+@media(max-width:620px){.flow{grid-template-columns:1fr;gap:14px}.flow div+div:before{content:'↓';top:-20px;left:50%}.flow div{padding:8px 11px}#survey table{font-size:11px}#survey .compact{font-size:12px}#calInfo{font-size:13px}}
+#calExample{margin:15px 0;padding:14px 16px;background:#0a1423;border-radius:12px}
+#calExample figcaption{font-weight:600;color:var(--fg)}
+.measures{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:12px 0}
+.measures div{color:var(--a);padding:0 6px}.measures div:first-child{color:var(--c)}.measures div:last-child{color:var(--b)}
+.measures b{display:block;font-size:18px}.measures svg{max-width:150px;display:block;fill:none;stroke:currentColor;stroke-width:1.6}
+.measures small{font-size:12px}
+#guide details{margin:10px 0;padding:9px 0;border-top:1px solid var(--line)}
+#guide details summary{font-weight:600}
+#guide code{color:var(--a)}
+#calInfo{margin-bottom:8px}#calResult #calOrigin{overflow-wrap:anywhere}
+@media(max-width:620px){.measures small{font-size:11px}.measures b{font-size:14px}.measures div{padding:0}.measures svg{width:100%}#calExample{padding:11px}.measures{gap:4px}}
 </style>
 <main>
 <header>
@@ -145,11 +183,34 @@ button#connect{color:var(--a)}
 <p>自部署服务通过 WM_VL_URL 和 WM_VL_MODELS 指定。API 可设置 OPENAI_MODEL 和 OPENAI_API_KEY，或 GEMINI_MODEL 和 GEMINI_API_KEY。多个型号用逗号分隔。环境变量修改后重启操作台。</p>
 </details>
 </dialog>
+<dialog id="survey" aria-labelledby="calTitle">
+<div class="title"><h2 id="calTitle">现场标定</h2><button class="compact" id="dismissSurvey">关闭</button></div>
+<p id="calScene"></p>
+<div class="flow"><div><b>01　独立试动</b><span>左右臂分别测试位置、转向和开合</span></div><div><b>02　核对画面</b><span>把几何投影和相机看到的变化对照</span></div><div><b>03　选择使用</b><span>同一配置可重复用，模型自行决策</span></div></div>
+<p id="calHelp">只在仿真副本里运行。无需模型，不消耗本局步数，不移动当前场景。关闭面板后继续测量。</p>
+<div class="strip">
+<div id="calInfo" role="status"></div>
+<progress id="calProgress" hidden></progress>
+<p id="calIssue" role="alert" hidden></p>
+<div class="row"><button class="compact" id="calStart">开始标定</button><button class="compact" id="calExport" hidden>下载记录</button><button class="primary compact" id="calApply" hidden>本局使用</button></div>
+</div>
+<section id="calResult" hidden>
+<div class="row"><h2>实测记录</h2>
+<select id="calArm" aria-label="标定手臂"><option value="left">左臂</option><option value="right">右臂</option></select>
+<select id="calView" aria-label="标定相机"></select></div>
+<p id="calOrigin"></p>
+<p id="calCheck"></p>
+<figure id="calFigure"><img id="calEvidence" alt="标定动作前后画面对照"><figcaption id="calCaption"></figcaption></figure>
+<table><thead><tr><th>指令</th><th>轴向实测</th><th>图像位移 px</th><th>投影 px</th></tr></thead><tbody id="calRows"></tbody></table>
+<p>向右、向下为正。正面图像跟踪夹爪附近的纹理，投影看两指间的夹持点。转腕时夹持点可以不动，画面里的手指仍会移动。腕相机看背景。横线表示缺少可信读数，* 表示仅供诊断。</p>
+</section>
+</dialog>
 <div class="methods" id="modes" aria-label="操作方式">
 <button data-control="native" disabled>原生操控</button>
 <button data-control="program" disabled>探索编程</button>
 <button data-control="policy" disabled>已有策略</button>
 <small id="modeHint"></small>
+<div id="aid" class="row"><button id="calOpen" hidden>现场标定</button><button id="manual">使用手册</button></div>
 </div>
 <div class="methods" id="sources" aria-label="模型来源">
 <button data-method="account" disabled>GPT / Gemini</button>
@@ -181,7 +242,7 @@ button#connect{color:var(--a)}
 </section>
 <section id="log" class="panel">
 <div class="title"><h2 id="logTitle">决策与反馈</h2><button id="follow" class="compact">跟随输出</button><span class="chip" id="round">00 轮</span></div>
-<details hidden id="past"><summary>已带入的历史记录</summary></details>
+<details hidden id="past"><summary>本局参考记录</summary></details>
 <div id="alerts" role="alert"></div>
 <div id="feed" role="log" aria-label="逐轮决策"></div>
 <div id="summary" role="status">等待运行</div>
@@ -192,15 +253,50 @@ button#connect{color:var(--a)}
 </section>
 </div>
 <footer><span id="boundary"></span><span>仿真时间与实际用时不同</span></footer>
-<details id="guide"><summary>怎样切换模型、继续运行和查看记录？</summary>
+<dialog id="guide" aria-labelledby="guideTitle">
+<div class="title"><h2 id="guideTitle">操作台使用手册</h2><button class="compact" id="dismissGuide">关闭</button></div>
+<div class="flow"><div><b>选场景与模型</b><span>沿用场景目标，或输入自己的要求</span></div><div><b>选做现场标定</b><span>试动、看测量结果、点「下局使用」</span></div><div><b>运行与复盘</b><span>看每轮反馈，暂停后补充提示</span></div></div>
+<h3>先了解这台机器</h3>
+<p>在「现场标定」点「开始标定」。系统先检查初始位哪些方向能解出，再在副本里寻找能活动的区域。每只手分别测前后、左右、上下、绕三个轴转动和开合，正反各一次。最后用另一组动作检查测量结果。</p>
+<figure id="calExample">
+<figcaption>PiPER 仿真实测　·　左手沿 X 正向移动 10 mm</figcaption>
+<div class="measures">
+<div><small>夹持点实测</small><b>+9.78 mm</b><svg viewBox="0 0 154 32" aria-hidden="true"><path d="M12 24h130M12 28v-8m26 8v-5m26 5v-5m26 5v-5m26 5v-5m26 5v-8" stroke="#66839c"/><path d="M12 12h126l-7-5m7 5-7 5" stroke="currentColor" stroke-width="2"/></svg></div>
+<div><small>正面 · 夹爪纹理</small><b>向右 15 px</b><svg viewBox="0 0 154 32" aria-hidden="true"><circle cx="32" cy="14" r="9" stroke="#67859d" stroke-dasharray="3 2"/><path d="M42 14l66 4-7-5m7 5-7 4"/><circle cx="119" cy="19" r="9"/></svg></div>
+<div><small>左腕 · 背景纹理</small><b>向左 17 px</b><svg viewBox="0 0 154 32" aria-hidden="true"><circle cx="126" cy="21" r="9" stroke="#67859d" stroke-dasharray="3 2"/><path d="M115 20l-76-8 7-4m-7 4 7 6"/><circle cx="28" cy="11" r="9"/></svg></div>
+</div>
+<p>同一个动作，两个视角里的方向相反。图示为一次测量的水平分量，箭头仅示意方向。在「现场标定」切换相机，可核对本次前后画面和完整读数。</p>
+</figure>
+<p><strong>读表时先看实测，再看画面。</strong> 同样的移动，从正面看和从手腕看会不一样。腕相机跟着手走，看到的往往是背景反向移动。图像纹理不足时宁可留空。带 * 的读数只作诊断。</p>
+<h3>标定后怎么用</h3>
+<p><strong>试一局</strong>　启用标定，输入“左手先到标定基准，等收到读数后沿 X 正向移 10 毫米，右手不动。移动前先预估两个视角的变化”。看第二轮的预期，再展开「目标与实测」核对。</p>
+<details><summary>动作成功，预判也对了吗</summary>
+<p>在 022 左侧场景的一次 Qwen4 演示里，左手实际沿 X 移动了 9.93 mm，动作达标。模型预计左腕背景向左 17、向下 2 像素。逐帧跟踪同一区域，实际向左约 17、向上约 1 像素。水平预判对了，垂直方向相反。</p>
+<p>先看实测是否符合指令，再把移动前的预期和后续画面对照。几像素的差别也可能受纹理匹配影响，单次结果不能代表模型的整体水平。</p>
+</details>
+<p><strong>原生操控</strong>　模型读本机的可达方向、局部响应与视觉证据，自行选动作。每轮拿到实测和接触记录，可以改变下一步。</p>
+<p><strong>探索编程</strong>　模型读同一份记录，还能按下标读取基准位姿和局部增益，写程序后先试算再决定是否执行。<strong>已有策略</strong> 直接运行选定程序，不读取这份记录。</p>
+<p>换目标可以沿用。换场景、机器、相机或起始条件后，先重新核对标定。离开采样范围时不套用局部比例。可以下载 JSON 查看原始记录。标定步数与任务分开，做对比时注明是否使用。</p>
+<details><summary>什么时候可以用这些数值</summary>
+<p>每只手都要单独检查。离基准位置不超过 10 mm，姿态相差不超过 3°，开度相差不超过 5 mm，并通过斜向复核，模型才会拿到局部增益。它表示实测变化量除以下发变化量。程序可用 <code>left_origin[2]</code> 读左手基准高度，用 <code>left_plus[0]</code> 读正向 X 的有效增益。平台不自动修改模型的动作。</p>
+<p>初始位的「未解出」只表示这次求解未通过。斜向复核用 X 正向、Y 负向、Z 正向的测量，预测一次独立的斜向移动。每步都比较自己的前后帧，回位偏差过大会停止标定。只有复核通过的视角和方向才提供像素参考。</p>
+<p>误差只代表采样点附近的空载表现。抓得牢不牢要看接触记录和后续画面，真机精度需要实机复测。</p>
+</details>
+<details><summary>标注、提示与回放</summary>
 <p>切换到视觉模型，点小图选主视角，再点「标注画面」。框选物体、点位置、拖出箭头或画线。应用后，点运行或提示并继续，模型会额外看到一张标注图。每次限一个视角，后续决策只带最近一次标注图。已发出的指令仍会执行，重试请重新标注初始帧。</p>
-<p>已有策略只执行策略库中选定的程序，不调用模型。选择 GPT 或 Gemini 后可调整该型号支持的推理强度。自定义 API 需支持多图输入和 Chat Completions。若需要密钥，在启动前设置匹配的 WM_VL_URL 和 WM_VL_KEY。</p>
-<p>点暂停可以停在当前控制步与下一步之间。已经发出的模型请求可能仍在计算。拖动时间轴查看之前的画面，点最新帧回到现场。结束后保存的 HTML 可离线播放。</p>
-<p>例如选择左侧商品，把目标改成“仅让左臂靠近商品，不要夹紧，然后结束”。原生模式下，模型看到三路画面、初始几何估计、手臂读数与历史反馈。模型选择双臂目标点和顺序，可先试算位姿。代码负责求解关节角、插值、限速和执行。试算通过只代表有逆解且时间足够，实际接触要看执行回执。</p>
+<p>暂停会停在两个控制步之间。已经发出的模型请求可能仍在计算。拖动时间轴查看之前的画面，点最新帧回到现场。保存的 HTML 可离线播放。用过标定的回放，点「本局标定」可查当时的读数和对照图。</p>
+</details>
+<details><summary>运动方式与试算</summary>
+<p>例如选择左侧商品，把目标改成“仅让左臂靠近商品，不要夹紧，然后结束”。原生模式下，模型看到三路画面、初始几何估计、手臂读数与历史反馈。模型选择双臂目标点和顺序，可先试算位姿。代码负责求解关节角、插值、限速和执行。试算只检查可达性和时间预算。试算不动机械臂，也不计入连续拒绝次数。</p>
+<p>纯平移按直线走，原地转腕保持夹持点，位置和朝向一起变时默认按关节插值。模型可用 line 指定直线，或用 ptp 只指定终点。后者途中可能走弧线。开度指令会保持，物体可把夹爪撑开。两侧同时接触也可能滑落。</p>
 <p>可以说“放进篮子，保持直立”，也可以说“把它横放在篮子外的桌面上”。模型根据画面和标记给出每只手的位置、旋转和开度。执行器检查可达性并限速。标记点投到桌面作为参考，高于桌面的物体可能有投影偏差。</p>
 <p><b>探索编程</b>　模型可先试算，再用数值、变量、有限循环和 step、shift、rotate、grip 写动作。每段最多 8 个点。下一轮模型确认后才执行。补充提示会使待执行的程序失效。</p>
 <p>决策上限包括试算、写程序和执行。已提交的动作会执行完，后续轮次采用最新要求。可以随时提示模型调整路线或重新抓取。仿真记录位置、倾角和漂移，自定义要求交给模型结合画面复核。</p>
 </details>
+<details><summary>模型接入与 API</summary>
+<p>已有策略只执行策略库中选定的程序，不调用模型。选择 GPT 或 Gemini 后可调整该型号支持的推理强度。自定义 API 需支持多图输入和 Chat Completions。若需要密钥，在启动前设置匹配的 WM_VL_URL 和 WM_VL_KEY。</p>
+<p>启用标定后，模型还会收到适用的测量摘要。单独标定不会调用模型。</p></details>
+</dialog>
 </main>
 <script id="record" type="application/json"></script>
 <script>
@@ -293,12 +389,98 @@ function setEffort(value){
   }
   field.value=levels.choices.includes(value)?value:levels.default;
 }
+// The server owns the report. A run can reference only the reviewed revision.
+let calibration={},calScene='',chosen='',runCalibration,calPoll,calRequest=0;
+const calAxes=['x','y','z','roll','pitch','yaw','grip'];
+const calNames=['X','Y','Z','绕 X','绕 Y','绕 Z','开合'];
+const calLabel=key=>calNames[calAxes.indexOf(key)]||key;
+const fmt=v=>Number.isFinite(v)?String(Math.round(v*100)/100):'—';
+function showSurvey(){
+  const {profile:p,running,revision,done,total,label}=calibration;
+  const enabled=!!revision&&chosen===revision;
+  $('calOpen').textContent=recording?'本局标定':running?'标定中…':enabled?'✓ 已启用标定':p?'现场标定 · 已测':'现场标定';
+  $('calOpen').setAttribute('aria-pressed',String(enabled));
+  $('calScene').textContent=calScene;
+  $('calInfo').textContent=running?(label||'准备标定')+(total?'　'+done+' / '+total:''):p?
+    '通过 '+p.quality.ok+' / '+p.quality.total+' 项　·　'+fmt(p.seconds)+' 秒　·　'+p.steps+' 步'+(p.quality.verified?'':'　·　部分读数仅供诊断')+(enabled?'　·　将在下局使用':''):'还没有这套配置的标定记录';
+  $('calProgress').hidden=!running;
+  if(total){$('calProgress').max=total;$('calProgress').value=done}else $('calProgress').removeAttribute('value');
+  $('calIssue').hidden=!calibration.message;
+  $('calIssue').textContent=calibration.message||'';
+  $('calStart').textContent=running?'取消标定':p?'重新标定':'开始标定';
+  $('calStart').classList.toggle('primary',!p&&!running);
+  $('calApply').textContent=enabled?'下局不使用':'下局使用';
+  $('calStart').hidden=!!recording;
+  $('calApply').hidden=!!recording||!p||!p.quality.ok||method==='script';
+  $('calStart').disabled=$('calApply').disabled=sessionActive()||pending;
+  $('calExport').hidden=$('calResult').hidden=!p;
+  if(!p)return;
+  const select=$('calView'),previous=select.value;
+  select.replaceChildren(...Object.keys(p.cameras).map(v=>new Option(config.views[v]||v,v)));
+  select.value=p.cameras[previous]?previous:p.cameras.front?'front':select.options[0].value;
+  showReadings();
+}
+function showReadings(){
+  const p=calibration.profile,side=$('calArm').value,view=$('calView').value;
+  const a=p.arms[side],check=a.check;
+  $('calOrigin').textContent='基准 XYZ　'+a.origin.slice(0,3).map(fmt).join(' / ')+' mm　·　起始位未解出 '+(a.initial_rejected.map(x=>calLabel(x.slice(0,-1))+x.slice(-1)).join('、')||'无');
+  const err=check.errors_px?.[view];
+  const vision=err==null?'当前视角未验证':'当前视角误差 '+fmt(err)+' px'+(check.visual[view]?'':'（仅供诊断）');
+  $('calCheck').textContent='独立斜向复核　位置误差 '+fmt(check.error_mm)+' mm'+(check.ok?'':'（仅供诊断）')+'　·　'+vision;
+  const shot=p.evidence.find(s=>s.side===side&&s.view===view);
+  $('calFigure').hidden=!shot;
+  if(shot){$('calEvidence').src='data:image/jpeg;base64,'+shot.image;$('calCaption').textContent=shot.caption}
+  const vector=v=>v?v.map(fmt).join(', '):'—';
+  $('calRows').replaceChildren(...a.probes.map(q=>{
+    const i=calAxes.indexOf(q.axis),unit=i>=3&&i<6?'°':' mm',m=q.views?.[view],tr=el('tr');
+    const command=calLabel(q.axis)+' '+(q.delta>0?'+':'')+fmt(q.delta)+unit;
+    const value=q.actual?fmt(q.actual[i])+unit+(q.status==='ok'?'':' *'):'未执行';
+    for(const v of [command,value,vector(m?.flow),vector(m?.projection)])tr.append(el('td',v));
+    return tr;
+  }));
+}
+async function readSurvey(){
+  if(!config?.calibration||recording)return;
+  const scene=$('scene').value,tag=++calRequest;
+  clearTimeout(calPoll);
+  if(scene!==calScene){calScene=scene;chosen='';calibration={};showSurvey()}
+  try{
+    const result=await request('/calibration?scene='+encodeURIComponent(scene));
+    if(tag!==calRequest)return;
+    calibration=result;
+    if(result.revision!==chosen)chosen='';
+    showSurvey();
+    if(result.running)calPoll=setTimeout(readSurvey,900);
+  }catch(e){if(tag===calRequest){chosen='';calibration={message:e.message};showSurvey()}}
+}
+$('calOpen').onclick=()=>{$('survey').showModal();readSurvey()};
+$('dismissSurvey').onclick=()=>$('survey').close();
+$('calView').onchange=$('calArm').onchange=showReadings;
+$('calStart').onclick=async()=>{
+  $('calStart').disabled=true;
+  try{
+    await request('/calibrate',{scene:calScene,stop:!!calibration.running});
+    await readSurvey();
+  }catch(e){calibration.message=e.message;showSurvey()}
+};
+$('calApply').onclick=()=>{
+  chosen=chosen?'':calibration.revision;
+  showSurvey();$('survey').close();
+};
+$('calExport').onclick=()=>{
+  const url=URL.createObjectURL(new Blob([JSON.stringify(calibration.profile,null,2)],{type:'application/json'}));
+  const link=el('a');link.href=url;link.download='calibration-'+calibration.revision.slice(0,10)+'.json';link.click();
+  setTimeout(()=>URL.revokeObjectURL(url),30000);
+};
+$('manual').onclick=()=>$('guide').showModal();
+$('dismissGuide').onclick=()=>$('guide').close();
 function selection(){
   const data={scene:$('scene').value,model:activeModel(),instruction:$('task').value.trim()};
   if(config.policies){
     if(method==='script')data.policy=$('policy').value;
     else{data.programming=controlMode==='program';data.rounds=budget()}
   }
+  if(chosen&&method!=='script'&&calScene===data.scene)data.calibration=chosen;
   if($('effort').value)data.effort=$('effort').value;
   if(method==='api'){
     data.endpoint=$('endpoint').value.trim();
@@ -457,6 +639,16 @@ function ingest(event){
   events.push(event);
   const last=turns.at(-1);
   switch(event.kind){
+    case 'calibration':
+      if(recording&&event.profile){
+        calScene=event.profile.scene;
+        calibration={profile:event.profile,revision:runCalibration};
+        $('calTitle').textContent='本局标定';
+        $('calHelp').textContent='这是执行时使用的记录。可切换手臂和视角，离线核对读数和画面。';
+        showSurvey();
+      }
+      $('past').hidden=false;
+      $('past').append(el('pre','已使用现场标定　'+event.quality.ok+' / '+event.quality.total+' 项　·　'+event.signature.slice(0,10)));break;
     case 'history':
       $('past').hidden=false;
       $('past').append(el('pre','第 '+event.run+' 局\n'+event.text));break;
@@ -511,11 +703,15 @@ function poseLog(turn){
     if(via)poses('实测',via.actual);
   });
   if(receipt&&!receipt.preview)poses('实测',receipt.actual);
+  for(const [arm,q] of Object.entries(receipt?.joints_deg||{})){
+    const hand=arm==='left'?'左':'右',gap=receipt.command_mm?.[arm];
+    panel.append(el('div',hand+'臂关节角 °　'+q.join('  ')+(gap==null?'':'　开度指令 '+gap+' mm')));
+  }
   panel.append(el('div','— 表示保持。开度延续上一次指令。'));
   return panel;
 }
 function contactLog(turn){
-  const names={left_pad_item:'左指与商品',right_pad_item:'右指与商品',arm_item:'机械臂其他部位与商品',
+  const names={left_both_pads:'左爪两侧同时接触',right_both_pads:'右爪两侧同时接触',left_pad_item:'左指与商品',right_pad_item:'右指与商品',arm_item:'机械臂其他部位与商品',
     arm_table:'机械臂与桌面',arm_bin:'机械臂与篮子',item_table:'商品与桌面',item_bin:'商品与篮子'};
   const details=el('details');
   details.open=!!turn.showContacts;
@@ -616,6 +812,8 @@ function render(){
   $('default').hidden=busy||pending||!!recording||method==='script';
   $('task').disabled=busy||pending||!!recording||method==='script';
   $('connect').disabled=busy||pending;
+  $('calOpen').hidden=recording?!calibration.profile:!config.calibration||method==='script';
+  if($('survey').open)$('calStart').disabled=$('calApply').disabled=busy||pending;
   $('run').textContent=state==='running'?'Ⅱ　暂停':state==='paused'?'▶　继续':frames.length?'▶　重新运行':'▶　运行';
   if(draft){
     if(state==='paused')$('run').textContent='标注并继续';
@@ -658,9 +856,10 @@ $('latest').onclick=$('follow').onclick=()=>{pausePlayer();follow=true;render();
 async function loadPreview(goal){
   const tag=++version;
   reset();selectScene(goal);notice('');state='idle';render();
+  if($('scene').value!==calScene)readSurvey();
   $('summary').textContent='正在加载三路相机…';
   try{
-    const data=await request('/preview?scene='+encodeURIComponent($('scene').value));
+    const data=await request('/preview?scene='+encodeURIComponent($('scene').value)+'&mode='+controlMode);
     if(tag===version&&!sessionActive()){preview=data;render()}
   }catch(e){if(tag===version)notice(e.message)}
 }
@@ -669,6 +868,7 @@ async function control(command){
   if(pending)return;
   ++version;pending=true;notice('');render();
   const data=command==='run'?selection():{id:session};
+  if(command==='retry')data.calibration=selection().calibration||null;
   if(draft&&['run','hint','retry'].includes(command))data.marks=draft;
   if(command==='hint'||command==='retry')data.hint=$('hint').value.trim();
   try{
@@ -712,9 +912,13 @@ function update(data){
   if(data.id!==session){
     ++version;reset();session=data.id;
     const {model,scene,endpoint,name}=data.selection;
+    runCalibration=data.selection.calibration;
     $('scene').value=scene;
+    if(scene!==calScene)readSurvey();
     setControl(model==='script'?'policy':data.selection.programming?'program':'native',data.selection.policy);
-    $('rounds').value=String(data.selection.rounds||12);
+    const rounds=String(data.selection.rounds||12);
+    if(recording)$('rounds').replaceChildren(new Option(rounds+' 轮',rounds));
+    $('rounds').value=rounds;
     setMethod(['script','api'].includes(model)?model:'account');
     if(method==='account')$('model').value=model;
     if(method==='api'){$('endpoint').value=endpoint;$('apiModel').value=name}
@@ -750,7 +954,7 @@ async function poll(){
 $('save').onclick=()=>{
   const model=activeModel(),scene=$('scene').value;
   const record={config:{policies:config.policies?{[scene]:config.policies[scene]}:undefined,models:{[model]:config.models[model]},efforts:{[model]:config.efforts?.[model]},scenes:{[scene]:config.scenes[scene]},views:config.views},
-    data:{selection:selection(),state,id:1,events,start:0}};
+    data:{selection:{...selection(),calibration:runCalibration},state,id:1,events,start:0}};
   const json=JSON.stringify(record).replaceAll('<','\\u003c');
   const page=source.replace('<script id="record" type="application/json">',s=>s+json);
   const url=URL.createObjectURL(new Blob(['<!doctype html>',page],{type:'text/html;charset=utf-8'}));
@@ -825,7 +1029,7 @@ async function init(){
   populate();
   createCameras();
   if(archive){
-    document.querySelector('.actions').hidden=$('guide').hidden=$('connect').hidden=true;
+    document.querySelector('.actions').hidden=$('connect').hidden=true;
     $('mode').textContent='PiPER　/　已保存';
     update(archive.data);return;
   }

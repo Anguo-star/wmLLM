@@ -32,6 +32,36 @@ def package(cfg, path=None, key=None):
     return root, contract, manifest
 
 
+def couple_servos(bundle):
+    """Use the same discrete inertia for contacts and the PiPER position drives.
+
+    For a direct PD drive with damping D, implicit velocity integration solves
+    (M + dt D) dv = dt (tau - D v + J.T f). IMPLICITFAST computes contact f
+    with M first. At a change of direction that can kick a grasped object out.
+    Fold dt D into the joint diagonal once and use Euler to avoid counting
+    it twice. This native console approximation assumes unsaturated motors.
+    """
+    m = bundle.model
+    if getattr(bundle, "_servo_dt", None) == m.opt.timestep:
+        return
+    joints = m.actuator_trnid[:, 0]
+    if not (
+        m.opt.integrator == mj.mjtIntegrator.mjINT_IMPLICITFAST
+        and np.all(m.actuator_trntype == mj.mjtTrn.mjTRN_JOINT)
+        and np.all(m.actuator_dyntype == mj.mjtDyn.mjDYN_NONE)
+        and np.all(m.actuator_gaintype == mj.mjtGain.mjGAIN_FIXED)
+        and np.all(m.actuator_biastype == mj.mjtBias.mjBIAS_AFFINE)
+        and np.all(m.actuator_gear[:, 0] == 1)
+        and np.all(m.actuator_biasprm[:, 2] <= 0)
+    ):
+        raise ValueError("Expected the verified PiPER direct position drives")
+    damping = -m.actuator_biasprm[:, 2]
+    np.add.at(m.dof_armature, m.jnt_dofadr[joints], m.opt.timestep * damping)
+    m.opt.integrator = mj.mjtIntegrator.mjINT_EULER
+    mj.mj_setConst(m, bundle.data)
+    bundle._servo_dt = m.opt.timestep
+
+
 def reset_case(env, case, step_ms=STEP_MS):
     # The native backend caches models. Update constants before the 0.5 s settling
     # period, including on the first trial after a different mass/step was used.
