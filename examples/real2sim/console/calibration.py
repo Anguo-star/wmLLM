@@ -8,7 +8,7 @@ import math
 import time
 
 import numpy as np
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageOps
 from scipy.ndimage import uniform_filter
 from scipy.signal import correlate
 from scipy.spatial.transform import Rotation
@@ -155,7 +155,7 @@ def _visual(before, after, ref, start, end, front):
     }
 
 
-def _evidence(side, role, before, after, ref, view):
+def _pair_image(before, after, ref, view):
     pair = Image.new("RGB", (640, 240))
     flow = view["flow"]
     for i, cam in enumerate((before, after)):
@@ -165,16 +165,10 @@ def _evidence(side, role, before, after, ref, view):
             ImageDraw.Draw(frame).ellipse(
                 (x - 14, y - 14, x + 14, y + 14), outline="#00d9ff", width=3
             )
-        pair.paste(frame.resize((320, 240)), (320 * i, 0))
+        pair.paste(ImageOps.pad(frame, (320, 240)), (320 * i, 0))
     data = io.BytesIO()
     pair.save(data, "JPEG", quality=86)
-    return {
-        "side": side,
-        "view": role,
-        "caption": "X +10 mm 前 / 后 · "
-        + (f"蓝圈纹理位移 {flow} px" if flow is not None else "无可靠纹理匹配"),
-        "image": base64.b64encode(data.getvalue()).decode("ascii"),
-    }
+    return base64.b64encode(data.getvalue()).decode("ascii")
 
 
 def _batch(sides, side, axis, delta):
@@ -343,7 +337,7 @@ def _probe(
     side,
     axis,
     delta,
-    evidence,
+    pictures,
     checkpoint,
 ):
     batch = _batch(worker.sides, side, axis, delta)
@@ -376,8 +370,7 @@ def _probe(
             continue
         view = _visual(before, after, ref, observed.arms[side], end[side], fixed)
         row["views"][name] = view
-        if axis == "x" and delta == STEPS[0]:
-            evidence.append(_evidence(side, name, before, after, ref, view))
+        pictures[name] = _pair_image(before, after, ref, view)
 
     back, _ = motion.batch([{side: target[side]}], end, {})
     worker.preview(back)
@@ -457,6 +450,7 @@ def run(task, progress, checkpoint):
                 ("check", list(HOLDOUT)),
             ]:
                 checkpoint()
+                pictures = {}
                 observed, row = _probe(
                     worker,
                     observed,
@@ -466,13 +460,39 @@ def run(task, progress, checkpoint):
                     side,
                     axis,
                     delta,
-                    evidence,
+                    pictures,
                     checkpoint,
                 )
                 done += 1
-                phase = "试动" if len(rows) < len(PROBES) else "复核"
-                label = f"{phase} {axis} {delta:+}" if axis != "check" else "斜向复核"
-                progress(done, total, f"{side} · {label}")
+                # Stream each completed motion. Keep only the original reference
+                # pair per camera in the reusable profile and model replay.
+                step = {
+                    "side": side,
+                    "axis": axis,
+                    "delta": delta,
+                    "actual": row["actual"],
+                    "seconds": round(time.monotonic() - start, 2),
+                    "views": {
+                        k: {"flow": row["views"][k]["flow"], "image": image}
+                        for k, image in pictures.items()
+                    },
+                }
+                progress(done, total, step)
+                if axis == "x" and delta == STEPS[0]:
+                    for name, image in pictures.items():
+                        evidence.append(
+                            {
+                                "side": side,
+                                "view": name,
+                                "image": image,
+                                "caption": "X +10 mm 前 / 后 · "
+                                + (
+                                    "蓝圈标出跟踪到的纹理"
+                                    if row["views"][name]["flow"] is not None
+                                    else "未测得位移"
+                                ),
+                            }
+                        )
                 if axis != "check":
                     rows.append(row)
             rows, repeats = rows[: len(PROBES)], rows[len(PROBES) :]

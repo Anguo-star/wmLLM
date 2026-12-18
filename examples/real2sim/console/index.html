@@ -77,7 +77,17 @@ button#connect{color:var(--a)}
 #privacy,#noPolicy{margin:-4px 0 14px;color:var(--gold);font-size:13px}
 @media(max-width:620px){#connect{font-size:12px;padding:4px 7px}.task{flex-wrap:wrap;gap:5px}.task textarea{flex:1 1 100%;order:3}.task b{margin-right:auto}.badge{font-size:12px;padding:4px 8px}header .row{gap:6px}h1{white-space:nowrap}}
 #level{flex:.72}
-#roundSettings{flex:0 0 85px}
+#roundSettings{flex:0 0 108px;font-size:12px;color:var(--dim)}
+#stepper{display:flex;align-items:center;border-radius:9px;background:#0a1423;border:1px solid #314661;height:41px;margin-top:4px}
+#stepper:focus-within{border-color:var(--a)}#stepper:has(:invalid){border-color:var(--gold)}
+#stepper input{appearance:textfield;margin:0;min-width:0;padding:0 3px 0 9px;border:none;background:none;height:100%;outline:none}
+#stepper input::-webkit-inner-spin-button{appearance:none}
+#stepper div{display:grid;margin-left:7px;border-left:1px solid var(--line)}
+#stepper button{display:grid;place-items:center;width:27px;height:19px;padding:0;border:none;background:none;border-radius:5px}
+#stepper button:enabled:hover{color:var(--a);background:#17344c}
+#stepper button:before{content:"";width:6px;height:6px;border:solid currentColor;border-width:1.5px 1.5px 0 0;transform:translateY(2px) rotate(-45deg)}
+#stepper #roundDown:before{transform:translateY(-2px) rotate(135deg)}
+#roundError{color:var(--gold);padding:0 18px 12px;font-size:13px}
 #sources{font-size:12px;color:var(--dim)}
 #sources>div{display:flex;gap:2px;margin-top:4px;background:#091525;border:1px solid #314661;border-radius:9px;height:41px;padding:3px}
 #sources button{flex:auto;color:#acbfd4;background:none;padding:0 9px;font-size:13px;border:0;border-radius:6px}
@@ -207,6 +217,32 @@ button#connect{color:var(--a)}
 #optAxis .row{justify-content:flex-start}
 #optAxis #optGain{color:var(--c);font-size:14px}
 #optTip{user-select:all;color:var(--fg);overflow-wrap:anywhere}
+#optic:has(#survey:not([hidden]) #calTrace[open]:not([hidden])){width:min(1000px,96vw)}
+#optic.offline{position:relative;margin:4vh auto;max-height:none}
+#optic.offline .strip{display:none}
+#calTrace{margin:14px 0}
+#optic #calTrace summary{font-size:14px}
+.traceGrid{display:grid;grid-template-columns:minmax(0,1.9fr) minmax(262px,1fr);gap:16px;margin:12px 0}
+.traceGrid>div{min-width:0;background:#0a1423;border-radius:12px;padding:0 14px 10px}
+.traceGrid .row{min-height:34px;justify-content:space-between}
+#traceView{max-width:45%;text-overflow:ellipsis}
+#traceImage{display:block;width:100%;border-radius:8px}
+#tracePair{display:flex;justify-content:space-around;font-size:12px;color:var(--dim);margin:4px 0}
+#traceMissing{display:grid;place-items:center;aspect-ratio:8/3;background:#0e1c30;border-radius:8px;color:var(--dim)}
+#traceMetrics{display:grid;gap:6px;margin:10px 0 0}
+#traceMetrics div{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
+#traceMetrics small{font-size:12px}#traceMetrics b{font-size:14px;color:var(--c);font-weight:550;font-variant-numeric:tabular-nums}
+#traceMetrics #traceFlow{color:var(--a)}
+#traceList{height:clamp(244px,34vh,308px);overflow:auto;overscroll-behavior:contain;scrollbar-width:thin}
+#traceList strong{display:block;padding:6px 8px;font-size:12px;color:var(--dim);font-weight:500}
+#optic #traceList button{display:flex;align-items:center;gap:12px;text-align:left;padding:6px 9px;width:100%;background:none;border:1px solid transparent;border-radius:7px;font-variant-numeric:tabular-nums}
+#traceList button span{flex:1;white-space:normal}
+#traceList button small{font:12px var(--mono);color:#869db5}
+#optic #traceList button:hover{background:#14243a}
+#optic #traceList [aria-current=true]{border-color:#23556d;color:var(--a);background:#133044}
+#optic #traceFollow[aria-pressed=true]{color:var(--c);border-color:#275155;background:#112b31}
+#optic #traceSave{color:var(--a)}
+@media(max-width:730px){.traceGrid{grid-template-columns:1fr;gap:10px}#traceList{height:176px}.traceGrid>div{padding:0 10px 8px}#traceMetrics div{gap:5px}#traceMetrics b{font-size:13px}}
 #optic #optTip{margin:9px 0 0}
 #optic summary{color:var(--a);cursor:pointer}
 #optic .strip{margin:13px 0;padding:13px 16px;border-radius:12px;background:#091524;font-size:14px;color:#c4dbed;overflow-wrap:anywhere}
@@ -272,14 +308,35 @@ button#connect{color:var(--a)}
 <p id="calUse"></p>
 <progress id="calProgress" hidden></progress>
 <p id="calIssue" role="alert" hidden></p>
-<div class="row"><button class="compact" id="calStart">开始标定</button><button class="primary compact" id="calApply" hidden>启用标定</button></div>
+<div class="row"><button class="compact" id="calStart">开始标定</button><button class="compact" id="traceSave" hidden>↓　保存标定过程</button><button class="primary compact" id="calApply" hidden>启用标定</button></div>
 </div>
+<details id="calTrace" hidden>
+<summary>标定过程　<small id="traceCount"></small></summary>
+<div class="traceGrid">
+<div>
+<div class="row"><strong id="traceTitle"></strong><select id="traceView" aria-label="查看相机"></select></div>
+<img id="traceImage" alt="左图为动作前，右图为动作后">
+<div id="tracePair"><span>动作前</span><span>动作后</span></div>
+<div id="traceMissing" hidden></div>
+<div id="traceMetrics">
+<div><small>动作指令</small><b id="traceCmd"></b></div>
+<div id="traceReading"><small>实际动作</small><b id="traceActual"></b></div>
+<div><small>画面位移</small><b id="traceFlow"></b></div>
+</div>
+</div>
+<div>
+<div class="row"><strong>动作记录</strong><button id="traceFollow" aria-pressed="true">跟随最新</button></div>
+<div id="traceList"></div>
+</div>
+</div>
+<p id="traceNote"></p>
+</details>
 <details id="calResult" hidden>
 <summary>查看动作记录</summary>
 <div class="row">
 <select id="calArm" aria-label="标定手臂"><option value="left">左臂</option><option value="right">右臂</option></select>
 <select id="calView" aria-label="标定相机"></select>
-<button class="compact" id="calExport">下载记录</button></div>
+<button class="compact" id="calExport">下载标定数据 JSON</button></div>
 <p id="calOrigin"></p>
 <figure id="calFigure"><img id="calEvidence" alt="标定动作前后画面对照"><figcaption id="calCaption"></figcaption></figure>
 <table><thead><tr><th>指令</th><th>实际动作</th><th>画面位移（像素）</th></tr></thead><tbody id="calRows"></tbody></table>
@@ -302,7 +359,7 @@ button#connect{color:var(--a)}
 <label>动作量（含正负） <input id="amount" type="number" step="any" placeholder="如 10"></label>
 <label>单位 <input id="unit" value="mm" maxlength="12"></label>
 </div>
-<div class="row"><button id="remember" class="compact">记录第一组</button><button id="halfPair" hidden>载入第二组示例</button><button id="comparePair" class="compact">完成标定</button><button id="savePair" class="compact" disabled>导出记录</button><button id="forget" class="compact">清空</button></div>
+<div class="row"><button id="remember" class="compact">记录第一组</button><button id="halfPair" hidden>载入第二组示例</button><button id="comparePair" class="compact">完成标定</button><button id="savePhotos" class="compact" disabled>保存标定过程</button><button id="savePair" class="compact" disabled>导出 JSON</button><button id="forget" class="compact">清空</button></div>
 <p id="optGain" aria-live="polite">结果仅保存在本页，可以导出或复制给模型。</p>
 <details id="optTransfer" hidden><summary>查看可复制的模型提示</summary><p id="optTip"></p></details>
 </details>
@@ -347,12 +404,16 @@ button#connect{color:var(--a)}
 <label id="apiURL" hidden>API 地址 · OpenAI 兼容<input id="endpoint" type="url" placeholder="http://127.0.0.1:8000/v1" autocomplete="off" spellcheck="false"></label>
 <label id="apiName" hidden>模型名<input id="apiModel" placeholder="服务端模型 ID" autocomplete="off" spellcheck="false"></label>
 <label id="sceneField">仿真场景<select id="scene" disabled></select></label>
-<label id="roundSettings">决策上限<select id="rounds" disabled><option value="12">12 轮</option><option value="24">24 轮</option><option value="48">48 轮</option></select></label>
+<div id="roundSettings"><label for="rounds">决策上限</label>
+<div id="stepper"><input id="rounds" type="number" inputmode="numeric" list="roundPresets" aria-describedby="roundError" required min="1" step="1" value="12" disabled>轮
+<div><button id="roundUp" aria-label="增加一轮" disabled></button><button id="roundDown" aria-label="减少一轮" disabled></button></div></div>
+<datalist id="roundPresets"><option value="12"><option value="24"><option value="48"></datalist></div>
 <div class="actions">
 <button id="run" disabled>▶　运行</button><button id="stop" disabled>■　停止</button>
 <button id="save" disabled>↓　保存回放</button>
 </div>
 </div>
+<p id="roundError" role="alert" hidden></p>
 </section>
 <p id="noPolicy" role="status" hidden>当前场景没有可运行的策略代码</p>
 <p id="privacy" hidden>将通过所选云端账号发送任务、所选仿真画面和动作记录。点击运行后开始调用，消耗对应额度。</p>
@@ -388,11 +449,13 @@ button#connect{color:var(--a)}
 <h3>标定怎么选</h3>
 <p>可以不标定，直接运行任务。在仿真中想让模型知道手移动时画面会怎么变，选「标定 → 无标记标定」。</p>
 <div class="route"><div><b>先选场景</b><span>无标记标定</span><small>不用贴标记，也不用准备图片</small></div><div><b>开始标定</b><span>在副本中试动</span><small>测量移动、转腕、开合和画面变化</small></div><div><b>启用标定</b><span>运行任务</span><small>模型参考测量值，自行决定动作</small></div></div>
+<p>标定时可切换视角，点某一步查看前后画面，点「跟随最新」回到当前进度。程序在仿真副本里试动，不调用模型。</p>
+<p>完成或取消后，点「保存标定过程」下载可离线打开的 HTML，内含各步画面和读数。请在下一次标定或重启服务前保存。可复用的标定数据另存为 JSON，取消不会替换原记录。</p>
 <p>已有记录时可直接点「启用标定」。换场景后要重新选择。运行已有策略代码时不使用标定。</p>
 <details><summary>有前后两张图，如何测量</summary>
 <p><b>带标记标定</b>　将 ArUco 标记固定在目标上，拍清同一编号。可以在面板里下载标记，打印时保留白边。</p>
 <p><b>无标记标定</b>　展开「用两张图标定」，选有清晰纹理的区域。也可以在回放中选两个时刻，分别取同一主视角的画面。</p>
-<p>点「测量位移」查看像素变化。知道动作量时，记录第一组，再从相同起点做一个更小的同向动作。测量并填入新动作量，点「完成标定」。结果可复制给模型或导出，不会自动替换当前场景的标定。</p>
+<p>点「测量位移」查看像素变化。知道动作量时，记录第一组，再从相同起点做一个更小的同向动作。测量并填入新动作量，点「完成标定」。记录第一组后就能点「保存标定过程」，文件含选用的两张图。完成第二组再保存，可一起回看。结果不会自动替换当前场景的标定。</p>
 <p><b>试用示例</b>　点「载入示例」和「测量位移」，画面向右 24、向上 12 像素。填写动作量 10，点「记录第一组」「载入第二组示例」「完成标定」。示例只演示操作步骤。</p>
 </details>
 <details><summary>其他设备和相机能用吗</summary>
@@ -407,7 +470,7 @@ button#connect{color:var(--a)}
 <div><small>正面 · 夹爪纹理</small><b>向右 15 px</b><svg viewBox="0 0 154 32" aria-hidden="true"><circle cx="32" cy="14" r="9" stroke="#67859d" stroke-dasharray="3 2"/><path d="M42 14l66 4-7-5m7 5-7 4"/><circle cx="119" cy="19" r="9"/></svg></div>
 <div><small>左腕 · 背景纹理</small><b>向左 17 px</b><svg viewBox="0 0 154 32" aria-hidden="true"><circle cx="126" cy="21" r="9" stroke="#67859d" stroke-dasharray="3 2"/><path d="M115 20l-76-8 7-4m-7 4 7 6"/><circle cx="28" cy="11" r="9"/></svg></div>
 </div>
-<p>腕相机跟着手走，背景会向反方向移动。图中只展示水平位移。展开「查看动作记录」可切换手臂和相机，查看前后画面。</p>
+<p>腕相机跟着手走，背景会向反方向移动。图中只展示水平位移。展开「标定过程」可逐步查看不同相机的前后画面。</p>
 </figure>
 <p><strong>试一局</strong>　启用无标记标定，选择原生操控，输入“左手先到标定起点，再沿 X 正向移 10 毫米，右手不动。移动前先预估两个视角的变化”。观察模型的预期，再对照实测动作和画面。</p>
 <details><summary>动作成功，预判也对了吗</summary>
@@ -427,7 +490,7 @@ button#connect{color:var(--a)}
 <p>纯平移按直线走，原地转腕保持夹持点，位置和朝向一起变时默认按关节插值。模型可用 line 指定直线，或用 ptp 只指定终点。后者途中可能走弧线。开度指令会保持，物体可把夹爪撑开。两侧同时接触也可能滑落。</p>
 <p>可以说“放进篮子，保持直立”，也可以说“把它横放在篮子外的桌面上”。模型根据画面和标记给出每只手的位置、旋转和开度。执行器检查可达性并限速。标记点投到桌面作为参考，高于桌面的物体可能有投影偏差。</p>
 <p><b>生成策略代码</b>　模型可以先检查候选位置，再用数值、变量、有限循环和 step、shift、rotate、grip 写出动作。每段最多 8 个点。下一轮模型确认后才执行。补充提示会使待执行的程序失效。</p>
-<p>决策上限包括试算、写程序和执行。已提交的动作会执行完，后续轮次采用最新要求。可以随时提示模型调整路线或重新抓取。仿真记录位置、倾角和漂移，自定义要求交给模型结合画面复核。</p>
+<p>决策上限可手填 1 到 999 轮，或用上下按钮微调。试算、写程序和执行都会占用轮数。模型可以提前结束，轮数越多，耗时和费用可能越高。已提交的动作会执行完，后续轮次采用最新要求。可以随时提示模型调整路线或重新抓取。仿真记录位置、倾角和漂移，自定义要求交给模型结合画面复核。</p>
 </details>
 <details><summary>模型接入与 API</summary>
 <p>「运行已有策略代码」只执行默认任务，不调用模型。选择 GPT 或 Gemini 后可调整该型号支持的推理强度。自定义 API 需支持多图输入和 Chat Completions。若需要密钥，在启动前设置匹配的 WM_VL_URL 和 WM_VL_KEY。</p>
@@ -447,6 +510,7 @@ let method='account', controlMode='native', lastModel='account', savedGoal='';
 const modes=document.querySelectorAll('[data-control]');
 const budget=()=>Number($('rounds').value);
 const budgets={native:12,program:24};
+let runRounds;
 function setControl(value,policy){
   controlMode=value;
   const fixed=value==='policy';
@@ -539,11 +603,12 @@ function surveyStatus(){
   $('calInfo').textContent=recording?'本局使用了无标记标定':running?'正在标定'+(total?'　'+done+' / '+total:''):
     live?(used?'本局使用了无标记标定':'本局未启用标定'):
     !p?'自动标定':!p.quality.ok?'请重新标定':selected?'已启用，下次运行时模型可参考测量值':'当前场景已有标定记录';
-  $('calUse').textContent=live?'本局结束后可更改标定。':running?'可以关闭窗口，标定会继续。':
+  $('calUse').textContent=running?(calibration.label||'仿真副本正在试动，不调用模型。')+' 关闭窗口后会继续。':
+    live?'本局结束后可更改标定。':
     p?.quality.ok?(selected?'换场景后需要重新选择标定。':'启用后，模型会参考当前场景中动作和画面变化的对应关系。'):
     '在仿真副本中移动机械臂，测量实际动作和画面变化。当前场景保持不变。';
   $('calUse').hidden=!!recording;
-  $('calApply').textContent=selected?'停用标定':'启用标定';
+  $('calApply').textContent=selected?'停用标定':calibration.message&&p?'启用上次标定':'启用标定';
   $('calApply').hidden=!canProbe()||!p?.quality.ok||!revision||running||live;
   $('calStart').textContent=running?'取消标定':p?'重新标定':'开始标定';
   $('calStart').classList.toggle('primary',!p?.quality.ok&&!running);
@@ -558,6 +623,8 @@ function showSurvey(){
   $('calIssue').hidden=!message;
   $('calIssue').textContent=message||'';
   $('calResult').hidden=!p;
+  $('calResult').querySelector('summary').textContent=message&&p?'上次完整标定的数据':'查看动作记录';
+  showTrace();
   if(!p){$('calResult').open=false;return}
   const arm=$('calArm'),side=arm.value;
   arm.replaceChildren(...Object.keys(p.arms).map(k=>new Option(handName(k)+'臂',k)));
@@ -584,19 +651,151 @@ function showReadings(){
     return tr;
   }));
 }
+// The active attempt is separate from the last reusable calibration.
+let traceJob='',steps=[],stepIndex=-1,tracking=true;
+function resetTrace(id=''){
+  traceJob=id;steps=[];stepIndex=-1;tracking=true;
+  $('traceList').replaceChildren();
+  $('calTrace').open=false;
+  $('traceImage').removeAttribute('src');
+}
+function profileSteps(profile){
+  const rows=[];
+  for(const [side,arm] of Object.entries(profile.arms)){
+    for(const q of [...arm.probes,...arm.probes.map(p=>p.repeat),arm.check?.sample]){
+      if(!q)continue;
+      const views={};
+      for(const [name,v] of Object.entries(q.views||{})){
+        const shot=q.axis==='x'&&q.delta===10&&profile.evidence.find(e=>e.side===side&&e.view===name);
+        views[name]={flow:v.flow,image:shot?.image};
+      }
+      rows.push({side,axis:q.axis,delta:q.delta,actual:q.actual,views});
+    }
+  }
+  return rows;
+}
+function motionText(step,actual=false){
+  const {axis,delta,unit}=step;
+  const i=calAxes.indexOf(axis);
+  const signed=x=>(x>0?'+':'')+fmt(x);
+  if(actual&&!step.actual)return '未执行';
+  if(Array.isArray(delta))return 'XYZ　'+(actual?step.actual.slice(0,3):delta).map(signed).join(' / ')+' mm';
+  return (unit?axis:calLabel(axis))+' '+signed(actual?step.actual[i]:delta)+(unit?' '+unit:i>=3&&i<6?'°':' mm');
+}
+function flowText(flow){
+  if(!flow)return '未测得位移';
+  const [x,y]=flow;
+  return [(x>0?'向右 ':'向左 ')+fmt(Math.abs(x))+' px',(y>0?'向下 ':'向上 ')+fmt(Math.abs(y))+' px']
+    .filter((_,i)=>Math.abs(flow[i])>=.005).join('　')||'0 px';
+}
+function showPair(){
+  const step=steps[stepIndex];
+  const view=step.views[$('traceView').value];
+  $('traceImage').hidden=$('tracePair').hidden=!view?.image;
+  $('traceMissing').hidden=!!view?.image;
+  if(view?.image)$('traceImage').src='data:image/jpeg;base64,'+view.image;
+  else{
+    $('traceImage').removeAttribute('src');
+    $('traceMissing').textContent=step.actual===null?'这一步未执行':'这一步没有保存画面';
+  }
+  $('traceFlow').textContent=flowText(view?.flow);
+}
+function selectStep(index,followLatest){
+  tracking=followLatest;
+  $('traceFollow').setAttribute('aria-pressed',String(tracking));
+  const list=$('traceList'),item=list.querySelector('[data-step="'+index+'"]');
+  list.querySelector('[aria-current]')?.removeAttribute('aria-current');
+  item.setAttribute('aria-current','true');
+  if(tracking)list.scrollTop=list.scrollHeight;
+  stepIndex=index;
+  const step=steps[index],select=$('traceView'),previous=select.value;
+  $('traceTitle').textContent=(step.side?handName(step.side)+'臂 · ':'')+'第 '+(index+1)+' 步';
+  $('traceCmd').textContent=motionText(step);
+  $('traceReading').hidden=!Object.hasOwn(step,'actual');
+  $('traceActual').textContent=motionText(step,true);
+  const names=Object.keys(step.views);
+  select.hidden=!names.length;
+  select.replaceChildren(...names.map(k=>new Option(viewName(k),k)));
+  if(names.includes(previous))select.value=previous;
+  showPair();
+}
+$('traceView').onchange=showPair;
+$('traceFollow').onclick=()=>selectStep(steps.length-1,!tracking);
+$('calTrace').ontoggle=()=>{if(tracking&&$('calTrace').open)$('traceList').scrollTop=$('traceList').scrollHeight};
+function showTrace(){
+  const {running,message,profile,job_id,total}=calibration;
+  if(!job_id&&profile&&!steps.length)steps=profileSteps(profile);
+  $('calTrace').hidden=!steps.length;
+  $('traceSave').hidden=!!recording||running||!steps.length;
+  if(!steps.length)return;
+  const partial=message||total>steps.length;
+  $('traceCount').textContent=steps.length+' 步'+(partial&&!running?' · 未完成':'');
+  $('traceNote').textContent=calibration.note||(!job_id?'仅保留了部分前后画面。':'')+
+    '各步从同一基准附近出发。腕相机跟踪背景。位移按原图像素计算，时间从标定开始累计。';
+  $('traceFollow').hidden=!running;
+  const list=$('traceList');
+  const start=list.querySelectorAll('button').length;
+  for(let i=start;i<steps.length;i++){
+    const step=steps[i];
+    if(step.side&&step.side!==steps[i-1]?.side)list.append(el('strong',handName(step.side)+'臂'));
+    const b=el('button');
+    b.dataset.step=i;
+    b.append(el('small',String(i+1).padStart(2,'0')),el('span',motionText(step)));
+    if(step.actual===null)b.append(el('small','未执行'));
+    else if(step.seconds!=null)b.append(el('small','+'+fmt(step.seconds)+' s'));
+    b.onclick=()=>selectStep(i,false);
+    list.append(b);
+  }
+  if(!start){
+    $('calTrace').open=!!job_id;
+    selectStep(running?steps.length-1:0,!!running);
+  }else if(tracking&&steps.length>start)selectStep(steps.length-1,true);
+}
+function saveTrace(scene,rows,partial,note,views){
+  const name='标定过程-'+scene.replaceAll('/','-')+(partial?'-未完成':'')+'.html';
+  const title=scene===calScene?$('scene').selectedOptions[0]?.textContent:scene;
+  savePage({kind:'calibration',scene,title,steps:rows,partial,note,views},name);
+}
+$('traceSave').onclick=()=>saveTrace(calScene,steps,!!calibration.message||steps.length<calibration.total,$('traceNote').textContent,config.views);
+function openTrace(archive){
+  config={views:archive.views||{}};
+  const panel=$('optic');
+  document.querySelector('main').hidden=true;
+  document.body.append(panel);
+  panel.classList.add('offline');panel.open=true;
+  $('optClose').hidden=$('photoLab').hidden=$('recordLab').hidden=true;
+  $('survey').hidden=false;
+  document.title=$('optTitle').textContent='标定过程 · '+(archive.title||archive.scene);
+  calibration={job_id:'offline',message:archive.partial,note:archive.note};
+  steps=archive.steps;
+  showTrace();
+}
 async function readSurvey(){
   if(!config?.calibration||recording)return;
   const scene=$('scene').value,tag=++calRequest;
   clearTimeout(calPoll);
-  if(scene!==calScene){calScene=scene;chosen='';calibration={};showSurvey()}
+  if(scene!==calScene){calScene=scene;chosen='';calibration={};resetTrace();showSurvey()}
   try{
-    const result=await request('/calibration?scene='+encodeURIComponent(scene));
+    const inspect=$('optic').open&&!$('survey').hidden;
+    const cursor=inspect?'&job='+traceJob+'&from='+steps.length:'';
+    const result=await request('/calibration?scene='+encodeURIComponent(scene)+cursor);
     if(tag!==calRequest)return;
+    const {trace,start,job_id,revision}=result;
+    if((job_id||'')!==traceJob||(!job_id&&revision!==calibration.revision))resetTrace(job_id);
+    if(trace){
+      if(start!==steps.length)resetTrace(job_id);
+      steps.push(...trace);
+      delete result.trace;
+    }
     calibration=result;
     if(result.revision!==chosen||!result.profile?.quality.ok)chosen='';
     showSurvey();
     if(result.running)calPoll=setTimeout(readSurvey,900);
-  }catch(e){if(tag===calRequest){chosen='';calibration={message:e.message};showSurvey()}}
+  }catch(e){
+    if(tag!==calRequest)return;
+    $('calIssue').hidden=false;$('calIssue').textContent=e.message;
+    if(calibration.running||$('optic').open)calPoll=setTimeout(readSurvey,1800);
+  }
 }
 const picker=$('calPicker');
 function closePicker(){picker.open=false;$('calOpen').focus()}
@@ -614,9 +813,12 @@ $('calView').onchange=$('calArm').onchange=showReadings;
 $('calStart').onclick=async()=>{
   $('calStart').disabled=true;
   try{
-    await request('/calibrate',{scene:calScene,stop:!!calibration.running});
+    const stopping=!!calibration.running;
+    await request('/calibrate',{scene:calScene,stop:stopping});
+    if(!stopping){$('calResult').open=false;chosen='';resetTrace()}
     await readSurvey();
-  }catch(e){calibration.message=e.message;showSurvey()}
+  }catch(e){$('calIssue').hidden=false;$('calIssue').textContent=e.message}
+  finally{$('calStart').disabled=pending}
 };
 $('calApply').onclick=()=>{
   chosen=chosen?'':calibration.revision;
@@ -1049,7 +1251,12 @@ function render(){
   $('scene').disabled=$('model').disabled=$('effort').disabled=busy||pending||!!recording;
   $('endpoint').disabled=$('apiModel').disabled=$('model').disabled;
   for(const button of methods)button.disabled=$('model').disabled||(button.dataset.method==='account'&&!$('model').length);
-  $('policy').disabled=$('rounds').disabled=$('model').disabled;
+  const rounds=$('rounds');
+  $('policy').disabled=rounds.disabled=$('model').disabled;
+  $('roundUp').disabled=rounds.disabled||budget()>=Number(rounds.max);
+  $('roundDown').disabled=rounds.disabled||budget()<=1;
+  $('roundError').hidden=$('roundSettings').hidden||rounds.validity.valid;
+  if(!$('roundError').hidden)$('run').disabled=$('sendHint').disabled=true;
   for(const button of modes){
     button.disabled=$('model').disabled||(button.dataset.control==='program'&&!config.policies);
   }
@@ -1113,9 +1320,13 @@ async function loadPreview(goal){
 function sessionActive(){return ['running','paused','stopping'].includes(state)}
 async function control(command){
   if(pending)return;
+  if(['run','retry'].includes(command)&&!$('roundSettings').hidden&&!$('rounds').reportValidity())return;
   ++version;pending=true;notice('');render();
   const data=command==='run'?selection():{id:session};
-  if(command==='retry')data.calibration=selection().calibration||null;
+  if(command==='retry'){
+    data.calibration=selection().calibration||null;
+    if(config.policies&&method!=='script')data.rounds=budget();
+  }
   if(draft&&['run','hint','retry'].includes(command))data.marks=draft;
   if(command==='hint'||command==='retry')data.hint=$('hint').value.trim();
   try{
@@ -1132,11 +1343,13 @@ $('stop').onclick=()=>control('stop');
 $('sendHint').onclick=()=>control(sessionActive()?'hint':'retry');
 $('scene').onchange=$('default').onclick=()=>{disabledViews.clear();savedGoal='';setControl(controlMode);loadPreview()};
 $('policy').onchange=()=>loadPreview();
-$('rounds').onchange=()=>{if(state!=='idle')loadPreview($('task').value)};
+$('rounds').oninput=()=>render();
+$('roundUp').onclick=()=>{$('rounds').stepUp();render()};
+$('roundDown').onclick=()=>{$('rounds').stepDown();render()};
 for(const button of modes)button.onclick=()=>{
   const next=button.dataset.control;
   if(next===controlMode)return;
-  if(method!=='script'){savedGoal=$('task').value;budgets[controlMode]=budget()}
+  if(method!=='script'){savedGoal=$('task').value;if($('rounds').validity.valid)budgets[controlMode]=budget()}
   const marks=state==='idle'?draft:null;
   setControl(next);
   setMethod(next==='policy'?'script':lastModel);
@@ -1165,9 +1378,8 @@ function update(data){
     $('scene').value=scene;
     if(scene!==calScene)readSurvey();
     setControl(model==='script'?'policy':data.selection.programming?'program':'native',data.selection.policy);
-    const rounds=String(data.selection.rounds||12);
-    if(recording)$('rounds').replaceChildren(new Option(rounds+' 轮',rounds));
-    $('rounds').value=rounds;
+    runRounds=data.selection.rounds;
+    $('rounds').value=runRounds??12;
     setMethod(['script','api'].includes(model)?model:'account');
     if(method==='account')$('model').value=model;
     if(method==='api'){$('endpoint').value=endpoint;$('apiModel').value=name}
@@ -1203,13 +1415,16 @@ async function poll(){
 $('save').onclick=()=>{
   const model=activeModel(),scene=$('scene').value;
   const record={config:{policies:config.policies?{[scene]:config.policies[scene]}:undefined,models:{[model]:config.models[model]},efforts:{[model]:config.efforts?.[model]},scenes:{[scene]:config.scenes[scene]},views:config.views},
-    data:{selection:{...selection(),views:runViews,calibration:runCalibration},state,id:1,events,start:0}};
+    data:{selection:{...selection(),rounds:runRounds,views:runViews,calibration:runCalibration},state,id:1,events,start:0}};
+  savePage(record,'wmLLM-'+scene.replaceAll('/','-')+'-'+session+'.html');
+};
+function savePage(record,name){
   const json=JSON.stringify(record).replaceAll('<','\\u003c');
   const page=source.replace('<script id="record" type="application/json">',s=>s+json);
   const url=URL.createObjectURL(new Blob(['<!doctype html>',page],{type:'text/html;charset=utf-8'}));
-  const link=el('a');link.href=url;link.download='wmLLM-'+scene.replaceAll('/','-')+'-'+session+'.html';link.click();
+  const link=el('a');link.href=url;link.download=name;link.click();
   setTimeout(()=>URL.revokeObjectURL(url),30000);
-};
+}
 function populate(){
   for(const key of ['scene','model']){
     const current=$(key).value;
@@ -1373,6 +1588,15 @@ function setupOptics(){
     board.append(el('b',(x>=0?'向右 ':'向左 ')+fmt(Math.abs(x))+' px　'+(y>=0?'向下 ':'向上 ')+fmt(Math.abs(y))+' px'));
     if(mode==='marker')board.append(el('p','标记编号 '+r.marker_id))
   });
+  function photoStep({axis,d,unit}){
+    const pair=el('canvas');
+    const scale=Math.min(1,640/canvas.width,480/canvas.height);
+    const w=Math.max(1,Math.round(canvas.width*scale)),h=Math.max(1,Math.round(canvas.height*scale));
+    pair.width=2*w;pair.height=h;
+    pens.forEach((pen,i)=>pair.getContext('2d').drawImage(pen.canvas,i*w,0,w,h));
+    const image=pair.toDataURL('image/jpeg',.88).split(',')[1];
+    return {axis,delta:d,unit,views:{[$('optCamera').value.trim()]:{flow:measurement.flow,image}}};
+  }
   function record(){
     const d=Number($('amount').value),axis=$('axisName').value.trim(),unit=$('unit').value.trim(),cam=$('optCamera').value.trim();
     if(!measurement?.flow||!d||!Number.isFinite(d)||!axis||!unit||!cam)throw Error('请先测出位移，并填写相机、动作轴、非零变化量和单位');
@@ -1386,19 +1610,21 @@ function setupOptics(){
     const source=images[0].source,subject=mode==='marker'?'标记 '+measurement.marker_id:'局部纹理';
     const summary=(source==='synthetic'?'示例图片，仅供演示。':'')+$('optCamera').value.trim()+' 相机，'+subject+'，'+canvas.width+' × '+canvas.height+' 像素。'
       +axis+' 指令 '+d+' '+unit+' 时，画面位移 [右, 下] = ['+measurement.flow.map(fmt).join(', ')+'] px。';
-    binding={key,d,roi,summary,used:new Set([measurement.after_id])};
+    binding={key,d,roi,summary,photos:[photoStep({axis,d,unit})],used:new Set([measurement.after_id])};
     binding.demo=images[0].source==='synthetic';$('halfPair').hidden=!binding.demo;
     series={axes:{[axis]:unit},channels:{u:'px',v:'px'},samples:[row],holdouts:[],tolerances:{[$('optCamera').value.trim()]:[['u','v'],3]}};
     $('optGain').textContent='已记录第一组。请换成同方向的小动作，重新测量并填写动作量，再点「完成标定」。';
-    $('savePair').disabled=false
+    $('savePhotos').disabled=$('savePair').disabled=false
   });
   job('comparePair',async()=>{
-    const {key,d,row}=record();
+    const sample=record(),{key,d,row}=sample;
     if(!series||key!==binding.key||d/binding.d<=0||d/binding.d>=1)throw Error('请从同一基准测同一方向的较小动作，保持场景、相机、选区、标记、动作轴、分辨率和单位一致');
     const evidence=measurement.after_id,base=binding,index=rev;
     if(binding.used.has(evidence))throw Error('这张结束图已用过，请另拍一组动作');
+    const photo=photoStep(sample);
     const next={...series,holdouts:[...series.holdouts,row]},proof=await request('/fit',next);
     if(binding!==base||index!==rev)return;
+    binding.photos.push(photo);
     binding.used.add(evidence);
     series=next;
     const passed=proof.checks.every(q=>Object.values(q.ok)[0]);
@@ -1406,8 +1632,10 @@ function setupOptics(){
     $('optTip').textContent=passed?binding.summary+'仅供同一起点、机位和目标附近参考，无法据此确认实际行程。':'';
     $('optGain').textContent=passed?'可以导出记录，或复制下方提示给模型。':'两组动作与画面变化对不上。请检查机位和选区，清空后重新测量。';
   });
+  $('savePhotos').onclick=()=>saveTrace(mode==='marker'?'带标记':'无标记',binding.photos,
+    !series.holdouts.length,binding.summary,{});
   $('savePair').onclick=()=>save('camera-response.json',series);
-  $('forget').onclick=()=>{series=binding=null;$('optTransfer').hidden=true;$('optTip').textContent='';$('halfPair').hidden=true;$('savePair').disabled=true;$('optGain').textContent='样本已清空'};
+  $('forget').onclick=()=>{series=binding=null;$('optTransfer').hidden=true;$('optTip').textContent='';$('halfPair').hidden=true;$('savePhotos').disabled=$('savePair').disabled=true;$('optGain').textContent='样本已清空'};
   const examples=[{"axes":{"shoulder":"deg","elbow":"deg"},"channels":{"tip.x":"mm","tip.y":"mm","overhead.u":"px","overhead.v":"px","oblique.u":"px","oblique.v":"px"},"samples":[{"command":{"shoulder":4.0},"response":{"tip.x":-2.3657300220889397,"tip.y":21.064047216784427,"overhead.u":-2.0145631067961176,"overhead.v":-18.0,"oblique.u":-3.4626786257221056,"oblique.v":-10.276983885679527}},{"command":{"shoulder":-4.0},"response":{"tip.x":0.8906135660336076,"tip.y":-21.177761240611204,"overhead.u":0.8710543595516356,"overhead.v":18.030920219501894,"oblique.u":2.4595621769535114,"oblique.v":10.580875646093034}},{"command":{"elbow":4.0},"response":{"tip.x":6.8756082009545025,"tip.y":8.800377183050838,"overhead.u":5.965257258102326,"overhead.v":-7.529466253928064,"oblique.u":4.640105508526574,"oblique.v":-4.3955956324377325}},{"command":{"elbow":-4.0},"response":{"tip.x":-7.47274284485178,"tip.y":-8.299321723593602,"overhead.u":-6.2961165048543535,"overhead.v":7.038834951456323,"oblique.u":-5.233459760578398,"oblique.v":4.14475524475526}}],"holdouts":[{"command":{"shoulder":2.0},"response":{"tip.x":-0.9990278551342158,"tip.y":10.552670593961171,"overhead.u":-0.8063817191570024,"overhead.v":-9.04585602652142,"oblique.u":-1.6685040937709914,"oblique.v":-5.223216285493862}},{"command":{"shoulder":-2.0},"response":{"tip.x":0.6301363817610763,"tip.y":-10.581107761494875,"overhead.u":0.6626213592232943,"overhead.v":9.05339805825244,"oblique.u":1.325032110746406,"oblique.v":5.302578374006941}},{"command":{"elbow":2.0},"response":{"tip.x":3.5146096780384823,"tip.y":4.340181497741277,"overhead.u":3.0988093279108853,"overhead.v":-3.7205799384094576,"oblique.u":2.3826509179866093,"oblique.v":-2.1951740838666467}},{"command":{"elbow":-2.0},"response":{"tip.x":-3.6639388226529377,"tip.y":-4.214879467571322,"overhead.u":-3.073675283658929,"overhead.v":3.58361796701368,"oblique.u":-2.563631573905525,"oblique.v":2.118042915988127}},{"command":{"shoulder":1.5,"elbow":-1.5},"response":{"tip.x":-3.3649404077897884,"tip.y":4.674197088064727,"overhead.u":-2.8067596793530356,"overhead.v":-3.967553304026893,"oblique.u":-2.963403263403279,"oblique.v":-2.427174579806149}},{"command":{"shoulder":-1.5,"elbow":1.5},"response":{"tip.x":3.24143111119821,"tip.y":-4.760679228577079,"overhead.u":2.844572039775244,"overhead.v":4.022761465948889,"oblique.u":2.8482805853939794,"oblique.v":2.291146997332561}}],"tolerances":{"tip":[["tip.x","tip.y"],1.0],"overhead":[["overhead.u","overhead.v"],1.5],"oblique":[["oblique.u","oblique.v"],1.5]}},{"axes":{"pull":"mm"},"channels":{"carriage.x":"mm","mid.sag":"mm","length":"mm","drive.force":"N"},"samples":[{"command":{"pull":6.0},"response":{"carriage.x":5.939051044598216,"mid.sag":-4.051074511437772,"length":3.8091683089140247,"drive.force":0.12189791080351264}},{"command":{"pull":-6.0},"response":{"carriage.x":-5.948036426208432,"mid.sag":4.513937972562289,"length":-3.222298137256928,"drive.force":-0.10392714758309352}}],"holdouts":[{"command":{"pull":3.0},"response":{"carriage.x":2.9706078304160997,"mid.sag":-2.0918943000150705,"length":1.8336847062792003,"drive.force":0.05878433916779924}},{"command":{"pull":-3.0},"response":{"carriage.x":-2.9728713443155357,"mid.sag":2.20880779566901,"length":-1.6858410448354562,"drive.force":-0.05425731136890788}},{"command":{"pull":1.5},"response":{"carriage.x":1.4855821964567895,"mid.sag":-1.0616797470607153,"length":0.8986392969465555,"drive.force":0.028835607086512005}},{"command":{"pull":-1.5},"response":{"carriage.x":-1.4861491688469073,"mid.sag":1.0909845421655717,"length":-0.8616066273566503,"drive.force":-0.027701662306242825}}],"tolerances":{"travel":[["carriage.x"],0.05],"deformation":[["mid.sag","length"],0.2],"drive":[["drive.force"],0.01]}}];
   let fileRequest=0;
   async function inspect(data,note){
@@ -1456,7 +1684,7 @@ function setupOptics(){
     $('optGain').textContent=saved?.gain||'结果仅保存在本页，可以导出或复制给模型。';
     $('optTip').textContent=saved?.tip||'';
     $('optTransfer').open=false;$('optTransfer').hidden=!saved?.tip;
-    $('halfPair').hidden=!binding?.demo;$('savePair').disabled=!series;
+    $('halfPair').hidden=!binding?.demo;$('savePhotos').disabled=$('savePair').disabled=!series;
     $('optAxis').open=!!saved?.expanded;$('photoLab').open=!!saved?.photos;
     paint()
   }
@@ -1486,7 +1714,10 @@ async function init(){
     document.onfullscreenchange=()=>$('expand').textContent=document.fullscreenElement?'退出全屏':'全屏';
   }
   const archive=recording?JSON.parse(recording):null;
+  if(archive?.kind==='calibration')return openTrace(archive);
   config=archive?.config||await request('/config');
+  $('rounds').max=config.max_rounds||999;
+  $('roundError').textContent='决策上限请输入 1 至 '+$('rounds').max+' 的整数。';
   if(archive)$('endpoint').placeholder='离线回放';
   $('endpoint').value=config.api?.endpoint||'';
   $('apiModel').value=config.api?.name||'';

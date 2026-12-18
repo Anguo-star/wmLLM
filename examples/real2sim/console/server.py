@@ -9,6 +9,7 @@ import tempfile
 import threading
 import traceback
 import urllib.error
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from functools import lru_cache
@@ -18,6 +19,12 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 PAGE = Path(__file__).with_name("index.html")
+MAX_ROUNDS = 999
+
+
+def validate_rounds(rounds):
+    if type(rounds) is not int or not 1 <= rounds <= MAX_ROUNDS:
+        raise ValueError(f"决策上限请输入 1 至 {MAX_ROUNDS} 的整数")
 
 
 def revision():
@@ -184,6 +191,9 @@ class Session:
                 if self.state in ("running", "paused", "stopping"):
                     raise ValueError("已有任务运行中")
                 if command == "retry":
+                    if "rounds" in data:
+                        validate_rounds(data["rounds"])
+                        self.selection["rounds"] = data["rounds"]
                     if "calibration" in data:
                         if data["calibration"] is None:
                             self.selection.pop("calibration", None)
@@ -321,10 +331,19 @@ class CalibrationStore:
             raise ValueError("请选择可用场景")
         return self.folder / (sha256(scene.encode()).hexdigest() + ".json")
 
-    def read(self, scene):
+    def read(self, scene, job_id=None, offset=None):
         path = self._file(scene)
         with self.lock:
             info = dict(self.job) if self.job.get("scene") == scene else {}
+            # Only the open inspector requests images. A new job resets its cursor.
+            trace = info.pop("trace", [])
+            if offset is not None and info.get("job_id"):
+                start = (
+                    offset
+                    if job_id == info["job_id"] and 0 <= offset <= len(trace)
+                    else 0
+                )
+                info.update(start=start, trace=trace[start:])
         if info.get("running"):
             return info
         try:
@@ -358,14 +377,21 @@ class CalibrationStore:
             self.job = {
                 "scene": scene,
                 "running": True,
+                "job_id": uuid.uuid4().hex,
+                "trace": [],
                 "label": "正在创建独立仿真副本",
             }
             threading.Thread(target=self._run, args=(scene, path), daemon=True).start()
 
     def _run(self, scene, path):
-        def progress(done, total, label):
+        def progress(done, total, entry):
             with self.lock:
-                self.job.update(done=done, total=total, label=label)
+                self.job.update(done=done, total=total)
+                if isinstance(entry, str):
+                    self.job["label"] = entry
+                else:
+                    self.job["trace"].append(entry)
+                    self.job["label"] = ""
 
         def checkpoint():
             if self.cancel.is_set():
@@ -384,7 +410,7 @@ class CalibrationStore:
                 with self.lock:
                     checkpoint()
                     draft.replace(path)
-                    self.job = {}
+                    self.job["running"] = False
             return
         except Stopped:
             error = "标定已取消，未覆盖原记录"
@@ -396,7 +422,7 @@ class CalibrationStore:
                 else "标定失败，请检查运行日志"
             )
         with self.lock:
-            self.job = {"scene": scene, "message": error}
+            self.job.update(running=False, message=error)
 
 
 def configure_mode(data, catalog):
@@ -413,12 +439,8 @@ def configure_mode(data, catalog):
             raise ValueError("请选择场景支持的已有策略代码")
     elif "policy" in data or type(data.get("programming", False)) is not bool:
         raise ValueError("模型决策不能指定已有策略代码")
-    elif type(data.get("rounds", 12)) is not int or data.get("rounds", 12) not in (
-        12,
-        24,
-        48,
-    ):
-        raise ValueError("决策轮数应为 12、24 或 48")
+    else:
+        validate_rounds(data.get("rounds", 12))
 
 
 def image_measurement(data):
@@ -535,7 +557,13 @@ def create_server(
                 return self.reply(catalog)
             if url.path == "/calibration" and calibrations:
                 try:
-                    return self.reply(calibrations.read(params.get("scene", [""])[0]))
+                    return self.reply(
+                        calibrations.read(
+                            params.get("scene", [""])[0],
+                            params.get("job", [None])[0],
+                            int(params["from"][0]) if "from" in params else None,
+                        )
+                    )
                 except ValueError as exc:
                     return self.reply({"error": str(exc)}, 400)
             if url.path == "/events":
@@ -742,7 +770,13 @@ def main():
     if not tasks:
         parser.error("没有可选场景")
     catalog = {"views": VIEWS, "scenes": {k: t.instruction for k, t in tasks.items()}}
-    catalog.update(marking=True, calibration=True, camera_selection=True, visual=True)
+    catalog.update(
+        marking=True,
+        calibration=True,
+        camera_selection=True,
+        visual=True,
+        max_rounds=MAX_ROUNDS,
+    )
     calibrations = CalibrationStore(
         tasks,
         inspatio_runtime() / "cache" / "calibration" / f"v{calibration.VERSION}",

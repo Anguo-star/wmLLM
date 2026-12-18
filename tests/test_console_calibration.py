@@ -127,9 +127,17 @@ def worker(monkeypatch):
 
 def test_full_run_needs_no_task_state_and_gates_each_arm_separately(worker):
     events = []
-    profile = cal.run(None, lambda n, t, label: events.append((n, t)), lambda: None)
+    profile = cal.run(
+        None, lambda n, t, entry: events.append((n, t, entry)), lambda: None
+    )
     json.dumps(profile, allow_nan=False)
-    assert worker.closed and events[-1] == (58, 58)
+    assert worker.closed and events[-1][:2] == (58, 58)
+    steps = [entry for _, _, entry in events if isinstance(entry, dict)]
+    assert len(steps) == 58 and steps[-1]["side"] == "right"
+    assert steps[0]["actual"] == profile["arms"]["left"]["probes"][0]["actual"]
+    assert len(profile["evidence"]) == 2
+    assert all(step["views"]["front"]["image"] for step in steps)
+    assert steps[0]["views"]["front"]["flow"] is None
     assert profile["quality"] == {"ok": 28, "total": 28, "verified": False}
     assert profile["steps"] == 116
     left = profile["arms"]["left"]

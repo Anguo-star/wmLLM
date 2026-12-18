@@ -163,13 +163,18 @@ def test_pause_on_refusal_and_prompted_retry():
         session.lock.wait_for(lambda: session.state == "finished", timeout=1)
     assert calls[1][-1] == {"kind": "hint", "text": "看看篮子", "turn": 2}
     ended.clear()
-    session.control("retry", {"id": 1, "hint": "检查夹爪", "calibration": "selected"})
+    with pytest.raises(ValueError):
+        session.control("retry", {"id": 1, "hint": "检查夹爪", "rounds": 0})
+    session.control(
+        "retry", {"id": 1, "hint": "检查夹爪", "calibration": "selected", "rounds": 37}
+    )
     assert ended.wait(3)
     earlier, hint = calls[-1]
     assert "横倒" in earlier["text"] and "接近被拒" in earlier["text"]
     assert hint["text"] == "检查夹爪" and hint["turn"] == 1
     assert session.selection["instruction"] == "保持直立"
     assert session.selection["calibration"] == "selected"
+    assert session.selection["rounds"] == 37
 
 
 def test_custom_endpoint_does_not_inherit_other_credentials(monkeypatch):
@@ -636,7 +641,11 @@ def test_policy_registry_is_scoped_to_the_selected_scene():
 
     catalog = {"policies": {"s": episode.POLICIES}}
     configure_mode({"model": "script", "scene": "s", "policy": "upright"}, catalog)
-    configure_mode({"model": "api", "programming": True, "rounds": 24}, catalog)
+    for rounds in (1, 7, 24, 37, 999):
+        configure_mode({"model": "api", "programming": True, "rounds": rounds}, catalog)
+    for rounds in (True, "12", None, -1, 0, 3.5):
+        with pytest.raises(ValueError):
+            configure_mode({"model": "api", "rounds": rounds}, catalog)
     for data in [
         {"model": "script", "scene": "other", "policy": "upright"},
         {"model": "script", "scene": "s", "programming": True},
@@ -981,7 +990,8 @@ def test_calibration_store_isolated_atomic_and_cancellable(tmp_path):
     waiting, proceed = threading.Event(), threading.Event()
 
     def measure(task, progress, checkpoint):
-        progress(1, 2, "测量")
+        progress(0, 2, "测量")
+        progress(1, 2, {"side": "left"})
         if waiting.is_set():
             proceed.set()
             for _ in range(200):
@@ -1000,7 +1010,11 @@ def test_calibration_store_isolated_atomic_and_cancellable(tmp_path):
 
     store = CalibrationStore({"a": 1, "b": 2}, tmp_path, measure)
     store.control("a")
-    revision = finished()["revision"]
+    first = finished()
+    assert "trace" not in first
+    revision = first["revision"]
+    assert store.read("a", first["job_id"], 1)["trace"] == []
+    assert "trace" not in store.resolve("a", revision)
     assert store.resolve("a", revision)["scene"] == "a"
     with pytest.raises(ValueError):
         store.resolve("b", revision)
@@ -1009,11 +1023,14 @@ def test_calibration_store_isolated_atomic_and_cancellable(tmp_path):
     waiting.set()
     store.control("a")
     assert proceed.wait(2)
-    assert store.read("a")["done"] == 1
+    progress = store.read("a", first["job_id"], 1)
+    assert progress["start"] == 0 and progress["trace"] == [{"side": "left"}]
+    assert progress["done"] == 1 and "trace" not in store.read("b", None, 0)
     with pytest.raises(ValueError):
         store.control("b")
     store.control("a", stop=True)
     assert finished()["revision"] == revision
+    assert store.read("a", progress["job_id"], 0)["trace"] == progress["trace"]
 
 
 def test_program_uses_read_only_measurements_and_rejects_missing_values():
