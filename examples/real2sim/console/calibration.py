@@ -14,16 +14,17 @@ from scipy.signal import correlate
 from scipy.spatial.transform import Rotation
 
 from wmllm.api.types import ActionBatch, ParsedCommand
+from wmllm.calibration import fit, probes
 
-from . import motion
+from . import cameras, motion
 
-VERSION = 2
+VERSION = 3
 AXES = ("x", "y", "z", "roll", "pitch", "yaw", "grip")
 STEPS = (10, 10, 10, 3, 3, 3, 5)
-PROBES = [(a, sign * d) for a, d in zip(AXES, STEPS) for sign in (1, -1)]
+UNITS = dict(zip(AXES, ("mm", "mm", "mm", "deg", "deg", "deg", "mm")))
+PROBES = [next(iter(c.items())) for c in probes(dict(zip(AXES, STEPS)))]
 HOLDOUT = (5, -5, 5)
 DIRECTIONS = dict(zip("xyz", HOLDOUT))
-VIEWS = ("front", "left_wrist", "right_wrist")
 
 
 def _setup(worker):
@@ -41,23 +42,14 @@ def _setup(worker):
             s: np.degrees(worker.obs.q_pos[s]).round(4).tolist() for s in worker.sides
         },
     }
-    cameras = {}
-    for name in VIEWS:
-        cam = worker.obs.get_camera(name)
-        cameras[name] = {
-            "size": list(cam.rgb.shape[1::-1]),
-            "K": cam.K.tolist(),
-            "T_world_optical": cam.T_world_optical.tolist(),
-            "rgb_sha256": hashlib.sha256(cam.rgb.tobytes()).hexdigest(),
-        }
-    return machine, cameras
+    return machine
 
 
 def signature(worker):
-    """Compare public reset observations. Use the same cached frames as capture()."""
+    """Machine compatibility is independent of which views are currently available."""
     pose = motion.state({s: worker._arm(s) for s in worker.sides})
     payload = json.dumps(
-        [VERSION, pose, *_setup(worker)], sort_keys=True, allow_nan=False
+        [VERSION, pose, _setup(worker)], sort_keys=True, allow_nan=False
     )
     return hashlib.sha256(payload.encode()).hexdigest()
 
@@ -87,6 +79,8 @@ def _project(cam, point_mm):
 
 def _reference(cam, arm, front):
     """Track one textured patch by the tool in front, on the background at the wrist."""
+    if not cameras.rgbd(cam) or min(cam.rgb.shape[:2]) < 133:
+        return None
     gray = cam.rgb.mean(axis=2, dtype=np.float32)
     h, w = gray.shape
     y, x = np.ogrid[:h, :w]
@@ -212,13 +206,18 @@ def _rejections(worker, checkpoint):
     return rejected
 
 
-def _candidates(worker, start):
+def _candidates(worker, start, mounts):
     # Move away from joint stops, then toward the optical axis at a safe height.
-    camera = worker.obs.get_camera("front").T_world_optical
+    fixed = (
+        cameras.read(worker.obs, k) for k, mount in mounts.items() if mount == "fixed"
+    )
+    camera = next(
+        (cam.T_world_optical for cam in fixed if cameras.calibrated(cam)), None
+    )
     lift = {
         s: [None, None, p[2] + 100, None, None, None, None] for s, p in start.items()
     }
-    for pitch in (130, None):
+    for pitch in (130, None) if camera is not None else ():
         row = {}
         for side, p in start.items():
             optical = camera[:3, 3] * 1000
@@ -243,7 +242,7 @@ def _anchor(worker, task, initial, rejected, checkpoint):
     selected = []
     if best == 0:
         return initial, start
-    for rows in _candidates(worker, start):
+    for rows in _candidates(worker, start, cameras.layout(worker.obs, task)):
         checkpoint()
         worker.reset(task)
         worker.views = []
@@ -270,7 +269,9 @@ def _translation_flow(row, role):
     """Use only independent image evidence consistent with the motion direction."""
     if row["status"] != "ok":
         return None
-    view = row["views"][role]
+    view = row["views"].get(role)
+    if not view:
+        return None
     flow, expected = view["flow"], view["projection"]
     if flow is not None and expected is not None and np.dot(flow, expected) > 0:
         return flow
@@ -281,25 +282,53 @@ def _tested_directions(rows):
     return [p for p in rows if p["delta"] * DIRECTIONS.get(p["axis"], 0) > 0]
 
 
-def _verify(rows, sample, side):
-    """Predict the held-out diagonal using only the corresponding signed probes."""
-    terms = _tested_directions(rows)
-    errors = {"front": None, side + "_wrist": None}
-    error = None
-    if len(terms) == 3 and all(p["status"] == "ok" for p in [*terms, sample]):
-        weights = [DIRECTIONS[p["axis"]] / p["delta"] for p in terms]
-        predicted = np.dot(weights, [p["actual"][:3] for p in terms])
-        error = round(math.dist(predicted, sample["actual"][:3]), 3)
-        for role in errors:
-            flows = [_translation_flow(p, role) for p in [*terms, sample]]
-            if None not in flows:
-                predicted = np.dot(weights, flows[:-1])
-                errors[role] = round(math.dist(predicted, flows[-1]), 2)
+def _verify(rows, sample, views, repeats):
+    """Convert PiPER measurements to named channels. Never pool cameras or units."""
+    channels = dict(UNITS)
+    tolerances = {
+        "xyz": (AXES[:3], 2),
+        "rotation": (AXES[3:6], 0.7),
+        "gap": (["grip"], 1),
+    }
+    pixels = {name: (f"u/{name}", f"v/{name}") for name in views}
+    for name, pair in pixels.items():
+        channels.update(dict.fromkeys(pair, "px"))
+        tolerances["image/" + name] = (pair, 3)
+
+    def record(row):
+        command = DIRECTIONS if row["axis"] == "check" else {row["axis"]: row["delta"]}
+        response = {}
+        if row["status"] == "ok":
+            response.update(zip(AXES, row["actual"]))
+            for name, pair in pixels.items():
+                if (flow := _translation_flow(row, name)) is not None:
+                    response.update(zip(pair, flow))
+        return {"command": command, "response": response}
+
+    result = fit(
+        UNITS, channels, map(record, rows), map(record, [*repeats, sample]), tolerances
+    )
+    diagonal = result["checks"][-1]
+    for row, repeat in zip(rows, repeats, strict=True):
+        sign = "plus" if row["delta"] > 0 else "minus"
+        row["verified"] = all(
+            result["verified"][k][sign][row["axis"]] for k in ("xyz", "rotation", "gap")
+        )
+        row["repeat"] = repeat
+    errors, visual = {}, {}
+    for name in views:
+        key = "image/" + name
+        err = diagonal["errors"][key]
+        errors[name] = round(err, 2) if err is not None else None
+        visual[name] = diagonal["ok"][key] and all(
+            result["verified"][key]["plus" if d > 0 else "minus"][axis]
+            for axis, d in DIRECTIONS.items()
+        )
+    err = diagonal["errors"]["xyz"]
     return {
-        "ok": error is not None and error <= 2,
-        "error_mm": error,
-        "error_px": errors["front"],
-        "visual": {k: v is not None and v <= 3 for k, v in errors.items()},
+        "ok": all(diagonal["ok"][k] for k in ("xyz", "rotation", "gap")),
+        "error_mm": round(err, 3) if err is not None else None,
+        "visual": visual,
         "errors_px": errors,
         "sample": sample,
     }
@@ -330,20 +359,24 @@ def _probe(
         worker.preview(batch)
     except ValueError:
         return observed, row
-    cameras = {name: worker.obs.get_camera(name) for name in refs}
+    frames = {name: cameras.read(worker.obs, name) for name in refs}
     outcome = worker.step(batch)
     end = outcome.observation.arms
     actual = _difference(observed.arms[side], end[side])
     row.update(ticks=outcome.executed_steps, actual=actual.round(3).tolist())
-    for name, before in cameras.items():
+    for name, before in frames.items():
         checkpoint()
-        after = worker.obs.get_camera(name)
-        ref = refs[name]
-        view = _visual(
-            before, after, ref, observed.arms[side], end[side], name == "front"
-        )
+        after = cameras.read(worker.obs, name)
+        ref, fixed, setup = refs[name]
+        if not all(
+            cameras.rgbd(cam)
+            and cameras.matches(setup, cameras.describe(cam, setup["mount"], arms))
+            for cam, arms in [(before, observed.arms), (after, end)]
+        ):
+            continue
+        view = _visual(before, after, ref, observed.arms[side], end[side], fixed)
         row["views"][name] = view
-        if axis == "x" and delta > 0 and name in ("front", side + "_wrist"):
+        if axis == "x" and delta == STEPS[0]:
             evidence.append(_evidence(side, name, before, after, ref, view))
 
     back, _ = motion.batch([{side: target[side]}], end, {})
@@ -394,23 +427,35 @@ def run(task, progress, checkpoint):
         checkpoint()
         initial = worker.reset(task)
         worker.views = []
-        total = (len(PROBES) + 1) * len(worker.sides)
+        total = (2 * len(PROBES) + 1) * len(worker.sides)
         progress(0, total, "测量起始边界与相机视野")
         key = signature(worker)
-        machine, setup = _setup(worker)
+        machine = _setup(worker)
+        mounts = cameras.layout(worker.obs, task)
+        setup = cameras.snapshot(worker.obs, mounts, initial.arms)
         rejected = _rejections(worker, checkpoint)
         progress(0, total, "试算并进入局部采样区")
         observed, target = _anchor(worker, task, initial, rejected, checkpoint)
         origin = observed.arms
-        cameras = {k: worker.obs.get_camera(k) for k in VIEWS}
+        frames = {name: cameras.read(worker.obs, name) for name in mounts}
         arms, evidence = {}, []
         done = count = 0
         for side in worker.sides:
             refs = {
-                k: _reference(c, origin[side], k == "front") for k, c in cameras.items()
+                name: (
+                    _reference(frames[name], origin[side], mount == "fixed"),
+                    mount == "fixed",
+                    setup[name],
+                )
+                for name, mount in mounts.items()
+                if mount in ("fixed", side)
             }
             rows = []
-            for axis, delta in [*PROBES, ("check", list(HOLDOUT))]:
+            for axis, delta in [
+                *PROBES,
+                *((a, d / 2) for a, d in PROBES),
+                ("check", list(HOLDOUT)),
+            ]:
                 checkpoint()
                 observed, row = _probe(
                     worker,
@@ -425,21 +470,26 @@ def run(task, progress, checkpoint):
                     checkpoint,
                 )
                 done += 1
-                label = f"{axis} {delta:+}" if axis != "check" else "斜向复核"
+                phase = "试动" if len(rows) < len(PROBES) else "复核"
+                label = f"{phase} {axis} {delta:+}" if axis != "check" else "斜向复核"
                 progress(done, total, f"{side} · {label}")
                 if axis != "check":
                     rows.append(row)
-                    count += row["status"] == "ok"
+            rows, repeats = rows[: len(PROBES)], rows[len(PROBES) :]
+            check = _verify(rows, row, refs, repeats)
+            count += sum(q["verified"] for q in rows)
             arms[side] = {
                 "start": motion.state(initial.arms)[side],
                 "origin": motion.state(origin)[side],
                 "initial_rejected": rejected[side],
                 "probes": rows,
-                "check": _verify(rows, row, side),
+                "check": check,
             }
         checkpoint()
         verified = count == len(PROBES) * len(arms) and all(
-            a["check"]["ok"] and all(a["check"]["visual"].values())
+            a["check"]["ok"]
+            and a["check"]["visual"]
+            and all(a["check"]["visual"].values())
             for a in arms.values()
         )
         return {
@@ -451,7 +501,11 @@ def run(task, progress, checkpoint):
             "cameras": setup,
             "arms": arms,
             "evidence": evidence,
-            "quality": {"ok": count, "total": total - len(arms), "verified": verified},
+            "quality": {
+                "ok": count,
+                "total": len(PROBES) * len(arms),
+                "verified": verified,
+            },
         }
     finally:
         worker.close()
@@ -476,7 +530,7 @@ def _near(arm, pose):
     )
 
 
-def readings(profile, arms):
+def readings(profile, arms, blocked=()):
     """Numeric inputs for generated programs. A gain is measured / signed request."""
     values = {}
     for side, data in profile["arms"].items():
@@ -486,16 +540,21 @@ def readings(profile, arms):
         for name, sign in (("_plus", 1), ("_minus", -1)):
             gains = [None] * len(AXES)
             for row in data["probes"]:
-                if row["status"] == "ok" and sign * row["delta"] > 0:
+                if (
+                    (side, row["axis"], sign > 0) not in blocked
+                    and row["verified"]
+                    and row["status"] == "ok"
+                    and sign * row["delta"] > 0
+                ):
                     i = AXES.index(row["axis"])
                     gains[i] = round(row["actual"][i] / row["delta"], 3)
             values[side + name] = gains
     return values
 
 
-def context(profile, arms):
+def context(profile, arms, active=None, blocked=()):
     """Read-only, local hints for either model mode. No scene labels or actions."""
-    values = readings(profile, arms)
+    values = readings(profile, arms, blocked)
     lines = [
         "现场标定仅在基准附近 10mm、3°、开度差 5mm 内给实测增益。",
         "方向依次为世界 xyz、绕世界 XYZ 单轴旋转（非欧拉角差）、开度。",
@@ -514,17 +573,143 @@ def context(profile, arms):
             else:
                 line += f"斜向复核误差 {check['error_mm']}mm。以下为基准历史样本，当前越界，勿套用。"
             rows = _tested_directions(data["probes"])
+            if any((side, p["axis"], p["delta"] > 0) in blocked for p in rows):
+                lines.append(line)
+                continue
             measured = [
-                p["actual"][i] if p["status"] == "ok" else None
+                p["actual"][i] if p["verified"] and p["status"] == "ok" else None
                 for i, p in enumerate(rows)
             ]
-            line += (
-                f"基准 XYZ 分别指令 {[p['delta'] for p in rows]}mm，实测 {measured}mm。"
-            )
+            line += f"基准 XYZ 分别指令 {[int(p['delta']) for p in rows]}mm，实测 {measured}mm。"
             for role, ok in check["visual"].items():
-                if not ok or (not local and role != "front"):
+                if active is not None and role not in active:
                     continue
-                flows = [_translation_flow(p, role) for p in rows]
+                if not ok or (
+                    not local and profile["cameras"][role]["mount"] != "fixed"
+                ):
+                    continue
+                flows = [
+                    _translation_flow(p, role) if p["verified"] else None for p in rows
+                ]
                 line += f"{role} 对应纹理位移（右、下为正）{flows}px。"
         lines.append(line)
     return "\n".join(lines)
+
+
+class Monitor:
+    """Session-only validity checks. No probing, compensation or edits to the profile."""
+
+    def __init__(self, profile, mounts):
+        self.profile = profile
+        self.mounts = mounts
+        self.blocked = {}
+        self.invalid = {}
+        self.active = set()
+        self.previous = None
+        self.strikes = {}
+        self.note = ""
+
+    def observe(self, obs, arms, frame):
+        if self.previous and self.previous[0] == obs.step:
+            return
+        self.active.clear()
+        for name, mount in self.mounts.items():
+            if name in self.invalid:
+                continue
+            cam = cameras.read(obs, name)
+            if cam is None or name not in frame["images"]:
+                continue
+            ref = self.profile["cameras"].get(name)
+            if not ref or not cameras.matches(ref, cameras.describe(cam, mount, arms)):
+                self.invalid[name] = "缺少匹配的相机标定"
+                continue
+            if self.previous:
+                _, old, images = self.previous
+                moved = any(
+                    mount in ("fixed", s)
+                    and a["check"]["visual"].get(name)
+                    and _near(old[s], a["origin"])
+                    and math.dist(old[s].position_mm, arms[s].position_mm) > 4
+                    for s, a in self.profile["arms"].items()
+                )
+                if moved and images.get(name) == frame["images"][name]:
+                    self.invalid[name] = "运动后画面未变，疑似冻结"
+                    continue
+            if cameras.rgbd(cam):
+                self.active.add(name)
+        self.previous = (obs.step, arms.copy(), frame["images"].copy())
+
+    def compare(self, batch, before, after, contacts):
+        """Only compare an isolated, unloaded move with a measured direction."""
+        from wmllm.api.protocol import compose_arm_step
+
+        self.note = ""
+        if any(k.startswith("arm_") or "_pad_" in k for k in contacts):
+            self.note = "本轮有接触，跳过空载响应核验"
+            return
+        if len(batch.steps) != 1:
+            return
+        deltas = {
+            s: _difference(before[s], compose_arm_step(before[s], cmds))
+            for s, cmds in batch.steps[0].items()
+        }
+        moving = [
+            (s, int(i))
+            for s, d in deltas.items()
+            for i in np.flatnonzero(np.abs(d) > 0.05)
+        ]
+        if len(moving) != 1:
+            return
+        side, i = moving[0]
+        data = self.profile["arms"][side]
+        d = deltas[side][i]
+        if (
+            not data["check"]["ok"]
+            or not _near(before[side], data["origin"])
+            or not STEPS[i] * 0.4 <= abs(d) <= STEPS[i]
+        ):
+            return
+        row = data["probes"][2 * i + int(d < 0)]
+        key = (side, AXES[i], d > 0)
+        if not row["verified"] or key in self.blocked:
+            return
+        expected = np.array(row["actual"]) * (d / row["delta"])
+        error = _difference(before[side], after[side]) - expected
+        bad = (
+            np.linalg.norm(error[:3]) > 2
+            or np.linalg.norm(error[3:6]) > 0.7
+            or abs(error[6]) > 1
+        )
+        self.strikes[key] = self.strikes.get(key, 0) + 1 if bad else 0
+        label = side + " " + AXES[i] + ("+" if d > 0 else "−")
+        self.note = label + (" 响应偏差超限" if bad else " 响应在复核范围内")
+        if self.strikes[key] >= 2:
+            self.blocked[key] = label
+
+    def status(self):
+        issues = [self.note] if self.note else []
+        for k in self.mounts:
+            if k not in self.active:
+                issues.append(
+                    k
+                    + " "
+                    + self.invalid.get(k, "缺帧或无可用深度")
+                    + "，不引用像素读数"
+                )
+        if self.blocked:
+            issues.append(
+                "重复偏差，本局停用 "
+                + "、".join(self.blocked.values())
+                + " 的增益，建议重新标定"
+            )
+        return "。".join(issues)
+
+    def values(self, arms):
+        return readings(self.profile, arms, self.blocked)
+
+    def context(self, arms):
+        return (
+            context(self.profile, arms, self.active, self.blocked)
+            + "\n"
+            + self.status()
+        )

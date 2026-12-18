@@ -87,7 +87,6 @@ class Session:
                 raise ValueError("场次已切换，请刷新")
             marks = data.get("marks")
             if marks is not None:
-                from .episode import VIEWS
                 from .marks import validate
 
                 if command == "run" and data.get("model") == "script":
@@ -99,7 +98,16 @@ class Session:
                     if command == "hint"
                     else 0
                 )
-                validate(marks, idx, VIEWS)
+                if command == "run":
+                    available = (
+                        data.get("views") or [marks.get("view")]
+                        if isinstance(marks, dict)
+                        else []
+                    )
+                else:
+                    frames = [e for e in self.events if e["kind"] == "frame"]
+                    available = frames[idx]["images"] if 0 <= idx < len(frames) else []
+                validate(marks, idx, available)
             if command in ("hint", "retry"):
                 note = data.get("hint")
                 if marks and not note:
@@ -207,7 +215,10 @@ class Session:
                         from .marks import reference
 
                         frames = [e for e in self.events if e["kind"] == "frame"]
-                        self.reference = reference(marks, frames[marks["frame"]])
+                        shot = frames[marks["frame"]]
+                        if marks["view"] not in shot["images"]:
+                            raise ValueError("标注视角缺帧，请重新标注")
+                        self.reference = reference(marks, shot)
                 if self.reference:
                     notes[-1] = dict(notes[-1], reference=self.reference)
                 return notes
@@ -367,6 +378,72 @@ def configure_mode(data, catalog):
         raise ValueError("决策轮数应为 12、24 或 48")
 
 
+def image_measurement(data):
+    """No worker, joint state, depth, external model or camera calibration required."""
+    import base64
+    from io import BytesIO
+
+    import numpy as np
+    from PIL import Image, ImageOps
+
+    from . import visual
+
+    if data.get("mode") == "print":
+        buf = BytesIO()
+        Image.fromarray(visual.marker_image(data.get("marker_id", 0))).save(
+            buf, format="PNG"
+        )
+        return {"png": base64.b64encode(buf.getvalue()).decode()}
+
+    def image(key):
+        try:
+            with Image.open(
+                BytesIO(base64.b64decode(data.get(key, ""), validate=True)),
+                formats=("PNG", "JPEG", "WEBP"),
+            ) as pic:
+                if pic.width * pic.height > 12_000_000:
+                    raise ValueError("单帧最多 1200 万像素")
+                return np.asarray(ImageOps.exif_transpose(pic).convert("RGB"))
+        except (OSError, Image.DecompressionBombError) as exc:
+            raise ValueError("请上传有效的 PNG、JPEG 或 WebP 画面") from exc
+
+    # Detect duplicate evidence even if the same pixels were re-encoded.
+    after = image("after")
+    result = visual.measure(
+        image("before"),
+        after,
+        data.get("mode"),
+        data.get("roi"),
+        data.get("marker_id"),
+    )
+    result["after_id"] = sha256(after).hexdigest()
+    return result
+
+
+def fit_record(data):
+    """Accept measurements only. Imported reports can never authorize motion."""
+    from wmllm.calibration import fit
+
+    if set(data) != {"axes", "channels", "samples", "holdouts", "tolerances"}:
+        raise ValueError(
+            "请导入含 axes、channels、samples、holdouts、tolerances 的测量记录"
+        )
+    if not all(
+        isinstance(data[k], dict) for k in ("axes", "channels", "tolerances")
+    ) or not all(isinstance(data[k], list) for k in ("samples", "holdouts")):
+        raise ValueError("请核对轴、输出通道、误差限以及样本列表格式")
+    axes, groups = len(data["axes"]), len(data["tolerances"])
+    n = len(data["channels"])
+    checks = len(data["holdouts"])
+    if (
+        not data["samples"]
+        or (axes + checks) * (n + groups) > 100000
+        or checks * axes > 1000000
+    ):
+        raise ValueError("需要单轴样本，较大的记录请直接调用 wmllm.calibration.fit")
+    return fit(**data)
+
+
 def create_server(port, catalog, session, preview, refresh, calibrations=None):
     logins = {}
 
@@ -443,11 +520,16 @@ def create_server(port, catalog, session, preview, refresh, calibrations=None):
                 return self.reply({}, 403)
             try:
                 length = int(self.headers.get("Content-Length", 0))
-                if not 0 < length <= 8192:
+                limit = {"/measure": 32 << 20, "/fit": 2 << 20}.get(self.path, 8192)
+                if not 0 < length <= limit:
                     raise ValueError("请求长度异常")
                 data = json.loads(self.rfile.read(length))
                 if not isinstance(data, dict):
                     raise TypeError("请求格式错误")
+                if self.path == "/measure":
+                    return self.reply(image_measurement(data))
+                if self.path == "/fit":
+                    return self.reply(fit_record(data))
                 if self.path == "/calibrate" and calibrations:
                     calibrations.control(
                         data.get("scene"), stop=data.get("stop") is True
@@ -485,12 +567,23 @@ def create_server(port, catalog, session, preview, refresh, calibrations=None):
                             "rounds",
                             "policy",
                             "calibration",
+                            "views",
                         }
                         != fields
                         or data["scene"] not in catalog["scenes"]
                         or data["model"] not in catalog["models"]
                     ):
                         raise ValueError("请选择有效的模型和场景")
+                    if "views" in data:
+                        views = data["views"]
+                        if (
+                            not isinstance(views, list)
+                            or not views
+                            or not all(isinstance(k, str) and k for k in views)
+                            or len(set(views)) != len(views)
+                            or data["model"] == "script"
+                        ):
+                            raise ValueError("请选择有效视角")
                     if "calibration" in data:
                         if not calibrations:
                             raise ValueError("当前操作台没有标定记录")
@@ -555,7 +648,7 @@ def main():
     from wmllm.env.inspatio.judges import PLACE
     from wmllm.env.inspatio.worker import PiperWorker
 
-    from . import calibration
+    from . import calibration, cameras
     from .accounts import discover
     from .episode import POLICIES, VIEWS, api_model, capture, run, scenes
 
@@ -563,7 +656,7 @@ def main():
     if not tasks:
         parser.error("没有可选场景")
     catalog = {"views": VIEWS, "scenes": {k: t.instruction for k, t in tasks.items()}}
-    catalog["marking"] = catalog["calibration"] = True
+    catalog.update(marking=True, calibration=True, camera_selection=True, visual=True)
     calibrations = CalibrationStore(
         tasks,
         inspatio_runtime() / "cache" / "calibration" / f"v{calibration.VERSION}",
@@ -614,7 +707,7 @@ def main():
         worker = PiperWorker(high_rate=native)
         try:
             worker.reset(tasks[scene])
-            return capture(worker.obs)
+            return capture(worker.obs, cameras.layout(worker.obs, tasks[scene]))
         finally:
             worker.close()
 
@@ -636,6 +729,7 @@ def main():
             programming=selection.get("programming", False),
             policy=selection.get("policy"),
             rounds=selection.get("rounds", 12),
+            views=selection.get("views"),
             profile=calibrations.resolve(selection["scene"], selection["calibration"])
             if "calibration" in selection
             else None,

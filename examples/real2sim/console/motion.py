@@ -136,7 +136,7 @@ def summary(rows):
     )
 
 
-def tabletop(worker):
+def tabletop(worker, mounts=None):
     """Public RGB-D measurements. No goal, grasp or waypoints are supplied."""
     import numpy as np
     from r2s2r.policies.code_policy.classical import (
@@ -150,7 +150,13 @@ def tabletop(worker):
     info = worker.env.task_info()
     roi = info["task"]["workspace_roi"]
     obs = worker.obs
-    cam = obs.get_camera("front")
+    from . import cameras
+
+    mounts = cameras.layout(obs) if mounts is None else mounts
+    fixed = (cameras.read(obs, k) for k, m in mounts.items() if m == "fixed")
+    cam = next((c for c in fixed if cameras.rgbd(c)), None)
+    if cam is None:
+        return "当前无已标定的固定 RGB-D 视角，桌面坐标估计不可用"
     pts, lab = unproject_rgbd_to_world(
         cam.depth_m, cam.rgb, cam.K, cam.T_world_optical, z_min=0.10, z_max=2.2
     )

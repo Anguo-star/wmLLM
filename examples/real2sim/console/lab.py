@@ -19,6 +19,8 @@ PORT = 8765
 READ = {"/calibration", "/config", "/preview", "/events"}
 WRITE = {
     "/calibrate",
+    "/measure",
+    "/fit",
     "/run",
     "/pause",
     "/resume",
@@ -70,7 +72,7 @@ def show(port=None):
         while (
             port is None
             and {"models", "views", "scenes"} <= config.keys()
-            and "calibration" not in config
+            and "visual" not in config
         ):
             print(f"保留旧版 {PORT}，检查新版端口 {PORT + 1}。")
             PORT += 1

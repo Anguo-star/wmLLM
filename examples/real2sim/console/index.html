@@ -118,9 +118,9 @@ button#connect{color:var(--a)}
 #aid{margin-left:auto;gap:8px;flex-wrap:wrap}
 #aid button{font-size:13px;padding:6px 11px}
 #aid [aria-pressed=true]{color:var(--c);background:#123330;border-color:#266358}
-#survey,#guide{margin:auto;background:var(--bg);color:var(--fg);border:1px solid #365170;border-radius:18px;width:min(824px,96vw);max-height:90vh;padding:clamp(14px,3vw,26px);line-height:1.7;overflow:auto;font-size:14px}
-#survey::backdrop,#guide::backdrop{background:#040c17c9}
-#survey p,#guide p,#survey figcaption{color:#b5c8dc;overflow-wrap:anywhere;font-size:13px;margin:7px 0}
+#survey,#guide,#optic{margin:auto;background:var(--bg);color:var(--fg);border:1px solid #365170;border-radius:18px;width:min(824px,96vw);max-height:90vh;padding:clamp(14px,3vw,26px);line-height:1.7;overflow:auto;font-size:14px}
+#survey::backdrop,#guide::backdrop,#optic::backdrop{background:#040c17c9}
+#survey p,#guide p,#optic p,#survey figcaption{color:#b5c8dc;overflow-wrap:anywhere;font-size:13px;margin:7px 0}
 #survey .row,#guide .row{flex-wrap:wrap;gap:9px}
 #survey h3,#guide h3{font-size:16px;margin:18px 0 6px}
 #survey .primary{background:var(--a);color:#09202e;font-weight:650}
@@ -153,6 +153,48 @@ button#connect{color:var(--a)}
 #guide code{color:var(--a)}
 #calInfo{margin-bottom:8px}#calResult #calOrigin{overflow-wrap:anywhere}
 @media(max-width:620px){.measures small{font-size:11px}.measures b{font-size:14px}.measures div{padding:0}.measures svg{width:100%}#calExample{padding:11px}.measures{gap:4px}}
+#optic .row{flex-wrap:wrap;gap:8px;margin:10px 0}
+#optic .primary{background:var(--a);font-weight:650;color:#09202e;margin-left:auto}
+#optic button{padding:6px 11px;font-size:13px}
+#optic input:not([type=file]){color:var(--fg);background:#0a1423;border:1px solid #35475e;border-radius:7px;width:84px;padding:7px}
+#optic label,#optic summary{font-size:13px}
+#optAxis label{min-width:155px}
+#optAxis .row{justify-content:flex-start}
+#optAxis #optGain{color:var(--c);font-size:14px}
+#optTip{user-select:all;color:var(--fg);overflow-wrap:anywhere}
+#optic #optTip{margin:9px 0 0}
+#optic summary{color:var(--a);cursor:pointer}
+#optic .strip{margin:13px 0;padding:13px 16px;border-radius:12px;background:#091524;font-size:14px;color:#c4dbed;overflow-wrap:anywhere}
+#optic .strip b{font-family:var(--mono);color:var(--c)}
+#optModes button[aria-pressed=true]{color:var(--a);background:#102c40;border-color:#3c93b8}
+#optic #optError{color:var(--gold)}
+#optic .pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+#photos section{min-width:0;align-self:start}
+#photos canvas{display:block;width:100%;height:auto;background:#050e1a;border-radius:10px}
+#photos canvas:first-child{touch-action:none}#photos .row b{margin-right:auto;font-size:13px}
+#optic #fitTable{overflow-x:auto}
+#fitTable table{width:100%;text-align:left;border-collapse:collapse;font-size:13px}
+#fitTable :is(td,th){padding:8px 3px;border-bottom:1px solid var(--line)}
+#fitTable th{color:var(--dim);font-weight:500}
+#viewSwitch{display:flex;align-items:center;gap:6px;margin:0 0 10px;flex-wrap:wrap}
+#viewSwitch button{padding:3px 10px;font-size:12px;color:var(--dim)}
+#viewSwitch button[aria-pressed=true]{color:var(--c);border-color:#266358;background:#102828}
+#cameras[data-n="1"],#cameras[data-n="0"]{grid-template-columns:1fr}
+#cameras[data-n="2"]:not(.zoom){grid-template-columns:repeat(2,minmax(0,1fr))}
+#cameras[data-n="2"] .cam{grid-row:auto;grid-column:auto}
+.cams.many:not(.zoom){grid-template-columns:repeat(3,minmax(0,1fr))}
+.cams.many .cam:first-child{grid-column:span 2;grid-row:span 2}
+.cam.lost:after{content:'当前缺帧';color:var(--gold);position:absolute;inset:45% 0;text-align:center}
+.cam.off{opacity:.4}
+#grips{display:contents}
+#guide .route b{display:block;color:var(--a)}
+#guide .route span{display:block;font:14px var(--mono);color:var(--c)}
+#guide .route div{min-width:0}
+#guide .route small{color:var(--dim)}
+#guide .route{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+#guide .route div{padding:12px;border-radius:10px;background:#101f33}
+@media(max-width:620px){#optic .pair,#guide .route{grid-template-columns:1fr}#optic button{padding:6px 8px}#optic .row{gap:5px}#optModes button{font-size:12px}#viewSwitch{gap:4px}.cams.many:not(.zoom){grid-template-columns:1fr 1fr}}
+
 </style>
 <main>
 <header>
@@ -183,6 +225,39 @@ button#connect{color:var(--a)}
 <p>自部署服务通过 WM_VL_URL 和 WM_VL_MODELS 指定。API 可设置 OPENAI_MODEL 和 OPENAI_API_KEY，或 GEMINI_MODEL 和 GEMINI_API_KEY。多个型号用逗号分隔。环境变量修改后重启操作台。</p>
 </details>
 </dialog>
+<dialog id="optic" aria-labelledby="optTitle">
+<div class="title"><h2 id="optTitle">视觉标定与数据复核</h2><button class="compact" id="optClose">关闭</button></div>
+<div class="row" id="optModes"><button data-opt="natural">无标记纯视觉</button><button data-opt="marker">有标记</button><button data-opt="record">多通道记录</button></div>
+<section id="photoLab">
+<p id="optHint"></p>
+<div id="tagTools" class="row" hidden><label>ArUco · 4×4 / 50　ID <input id="tagId" type="number" min="0" max="49" placeholder="自动"></label><button id="printTag" class="compact">下载标记 PNG</button><small>未指定时下载 0 号，打印请保留白边</small></div>
+<div class="pair" id="photos"></div>
+<div class="row"><button id="examplePair" class="compact">载入合成示例</button><button id="clearRegion" class="compact">取消选区</button><button class="primary" id="measurePair">测量位移</button></div>
+<p>选择同一相机拍摄的两帧。需要时在第一张图拖框限定起始区域。图像仅在操作台服务端处理，不发给模型。</p>
+<div class="strip" id="motionResult" aria-live="polite">等待两帧画面</div>
+<details id="optAxis"><summary>知道动作量？建立局部对应关系</summary>
+<p>填入本次动作，再从同一基准做同向较小动作复核。上传的图片需要自己确认机位、起点和目标一致。每次只改一个量，向相反方向移动要单独测。</p>
+<div class="row">
+<label>相机 <input id="optCamera" value="cam1" maxlength="48"></label>
+<label>动作轴 <input id="axisName" value="x" maxlength="36"></label>
+<label>带符号变化量 <input id="amount" type="number" step="any" placeholder="如 10"></label>
+<label>单位 <input id="unit" value="mm" maxlength="12"></label>
+</div>
+<div class="row"><button id="remember" class="compact">记为样本</button><button id="halfPair" hidden>载入半幅示例</button><button id="comparePair" class="compact">独立复核</button><button id="savePair" class="compact" disabled>导出记录</button><button id="forget" class="compact">清空</button></div>
+<p id="optGain" aria-live="polite">仅保存本页的测量值。不会修改当前机器的标定。</p>
+<details id="optTransfer" hidden><summary>后续使用 · 可选中下方文字复制给模型</summary><p id="optTip"></p></details>
+</details>
+</section>
+<section id="recordLab" hidden>
+<p>可使用仿真或真机日志。输入可以是关节角、开度或其他指令。输出可以是位移、力、形变或任意路相机的像素变化。</p>
+<div class="row"><button id="armDemo">双关节单臂 · 两路相机</button><button id="ropeDemo">弹性绳 · 无相机</button><button id="openData">导入 JSON</button><input type="file" id="recordFile" hidden accept=".json"></div>
+<p id="recordNote"></p><div id="fitTable" class="strip"></div>
+<div class="row"><button id="sampleSave" class="compact">下载样本格式</button><button id="fitSave" class="compact">下载复核结果</button></div>
+<p>每个方向需有同向、小幅、独立的复核动作。各组单独计算误差，缺测不作零处理。这里仅检查数据，不能驱动设备。</p>
+</section>
+<p id="optError" role="alert" hidden></p>
+</dialog>
+
 <dialog id="survey" aria-labelledby="calTitle">
 <div class="title"><h2 id="calTitle">现场标定</h2><button class="compact" id="dismissSurvey">关闭</button></div>
 <p id="calScene"></p>
@@ -201,8 +276,8 @@ button#connect{color:var(--a)}
 <p id="calOrigin"></p>
 <p id="calCheck"></p>
 <figure id="calFigure"><img id="calEvidence" alt="标定动作前后画面对照"><figcaption id="calCaption"></figcaption></figure>
-<table><thead><tr><th>指令</th><th>轴向实测</th><th>图像位移 px</th><th>投影 px</th></tr></thead><tbody id="calRows"></tbody></table>
-<p>向右、向下为正。正面图像跟踪夹爪附近的纹理，投影看两指间的夹持点。转腕时夹持点可以不动，画面里的手指仍会移动。腕相机看背景。横线表示缺少可信读数，* 表示仅供诊断。</p>
+<table><thead><tr><th>指令</th><th>实测</th><th>半幅实测</th><th>图像位移 px</th><th>投影 px</th></tr></thead><tbody id="calRows"></tbody></table>
+<p>向右、向下为正。正面图像跟踪夹爪附近的纹理，投影看两指间的夹持点。转腕时夹持点可以不动，画面里的手指仍会移动。腕相机看背景。半幅列显示同向小动作的实测值。横线表示缺少读数，* 表示仅供诊断。</p>
 </section>
 </dialog>
 <div class="methods" id="modes" aria-label="操作方式">
@@ -210,7 +285,7 @@ button#connect{color:var(--a)}
 <button data-control="program" disabled>探索编程</button>
 <button data-control="policy" disabled>已有策略</button>
 <small id="modeHint"></small>
-<div id="aid" class="row"><button id="calOpen" hidden>现场标定</button><button id="manual">使用手册</button></div>
+<div id="aid" class="row"><button id="calOpen" hidden>现场标定</button><button id="optOpen" hidden>视觉标定</button><button id="manual">使用手册</button></div>
 </div>
 <div class="methods" id="sources" aria-label="模型来源">
 <button data-method="account" disabled>GPT / Gemini</button>
@@ -229,14 +304,15 @@ button#connect{color:var(--a)}
 <button id="save" disabled>↓　保存回放</button>
 </div>
 </section>
-<p id="privacy" hidden>将通过所选云端账号发送任务、三路仿真画面和动作记录。点击运行后开始调用，消耗对应额度。</p>
+<p id="privacy" hidden>将通过所选云端账号发送任务、所选仿真画面和动作记录。点击运行后开始调用，消耗对应额度。</p>
 <div id="notice" role="alert" hidden></div>
 <div class="layout">
 <section class="panel" id="stage">
 <div class="title"><h2>同步画面</h2><small>点击小图切换主视角，再点主图放大</small><button class="compact" id="mark" hidden>标注画面</button><time id="time">0.00 s</time></div>
 <div class="task"><b>目标</b><textarea aria-label="目标指令" id="task" maxlength="500" rows="1" disabled placeholder="输入想让机器人完成的任务"></textarea><button id="default">恢复默认</button></div>
+<div id="viewSwitch" hidden></div>
 <div class="cams" id="cameras"></div>
-<div class="stats"><span>左爪开度　<b class="mono" id="left">—</b></span><span>右爪开度　<b class="mono" id="right">—</b></span><span>控制步　<b class="mono" id="step">—</b></span></div>
+<div class="stats"><div id="grips"></div><span>控制步　<b class="mono" id="step">—</b></span></div>
 <div class="transport"><button id="play" class="compact" disabled>▶ 回放</button><input id="seek" type="range" min="0" max="0" value="0" aria-label="查看任一帧" disabled><time id="counter">0 / 0</time><button id="latest" class="compact" disabled>最新帧</button></div>
 <div id="chapters"></div>
 </section>
@@ -255,9 +331,26 @@ button#connect{color:var(--a)}
 <footer><span id="boundary"></span><span>仿真时间与实际用时不同</span></footer>
 <dialog id="guide" aria-labelledby="guideTitle">
 <div class="title"><h2 id="guideTitle">操作台使用手册</h2><button class="compact" id="dismissGuide">关闭</button></div>
-<div class="flow"><div><b>选场景与模型</b><span>沿用场景目标，或输入自己的要求</span></div><div><b>选做现场标定</b><span>试动、看测量结果、点「下局使用」</span></div><div><b>运行与复盘</b><span>看每轮反馈，暂停后补充提示</span></div></div>
+<div class="flow"><div><b>01　选测量方式</b><span>仿真副本试动，或提供前后两帧</span></div><div><b>02　换动作复核</b><span>看实测、误差和缺失的证据</span></div><div><b>03　运行与检查</b><span>选择给模型的相机，逐轮核对</span></div></div>
+<h3>手里有什么，就从哪里开始</h3>
+<div class="route"><div><b>可运行的 PiPER 场景</b><span>现场标定</span><small>副本试动，复核后点「下局使用」</small></div><div><b>真机或仿真画面</b><span>视觉标定</span><small>用同一相机的两帧，选标记或纹理</small></div><div><b>已有动作与测量值</b><span>多通道记录</span><small>在「视觉标定」内导入或试用示例</small></div></div>
+<details><summary>没有标记、深度或相机参数，也能量吗</summary>
+<p>能量画面里移动了多少像素。打开「视觉标定」，选无标记或有标记，上传两张图，点「测量位移」。也可以在回放里拖到两个时刻，分别取同一主视角的帧。</p>
+<p><b>无标记</b>　自动寻找运动一致的纹理，来回跟踪核对。多处运动可以先在起始图框选。纹理太少、移动太小或互相矛盾时，会说明原因。</p>
+<p><b>有标记</b>　下载并打印 ArUco，保留白边。把它固定在目标上，前后都拍清同一个编号。结果表示标记中心的移动，设备或相机自身移动也会改变它。</p>
+<p><b>从示例开始</b>　点「载入合成示例」和「测量位移」，应当向右 24、向上 12 像素。展开「知道动作量」，填 10，点「记为样本」，再点「载入半幅示例」和「独立复核」。这是已知答案的界面自测。</p>
+<p><b>从像素到动作</b>　例如指令 +10 mm，画面右移 15 px，局部响应约为每毫米指令 1.5 px。再从同样的基准做 +5 mm，检查是否约为 7.5 px。真实行程需要独立读数，单凭两帧不能确定绝对尺度或抓取成败。复核通过后可复制结果给模型作提示，或把导出的记录交给「多通道记录」复查。不会自动修改动作。</p>
+</details>
+<details><summary>哪些设备已实际测过</summary>
+<p>PiPER 双臂有完整的仿真试动和模型交互。另用 MuJoCo 跑过双关节单臂和弹性绳，示例可在「多通道记录」中复核。单臂测两台相机的图像和末端位置，弹性绳测滑台、形变和力，无需相机。</p>
+<p>人形、灵巧手、其他真机可按样本格式提供各自的输入轴、输出量和单位。接入主动试动还需设备适配、安全限制及独立验收。导入数据不会让真机运动，也不会覆盖当前场景的标定。</p>
+</details>
+<details><summary>换相机或运行中出现偏差怎么办</summary>
+<p>预览时点「模型视角」选相机。只将选中的画面发给模型，点击画面切换主视角只影响显示。要重新选择全部机位，可点「恢复默认」。画面按相机名称对应，未接入的视角不会补旧帧。掉线、相机参数变化或疑似冻结会暂停引用相应读数。只有 RGB 时可单独进行视觉标定。</p>
+<p>开局做基准，运行中只核对已有动作。只比较基准附近、无接触、幅度合适的单轴动作。偏差连续两次超限，本局停用该方向的增益。平台不会自动试动或改写长期记录，排查原因后可手动重测。</p>
+</details>
 <h3>先了解这台机器</h3>
-<p>在「现场标定」点「开始标定」。系统先检查初始位哪些方向能解出，再在副本里寻找能活动的区域。每只手分别测前后、左右、上下、绕三个轴转动和开合，正反各一次。最后用另一组动作检查测量结果。</p>
+<p>在「现场标定」点「开始标定」。系统先检查初始位哪些方向能解出，再在副本里寻找能活动的区域。每只手分别测前后、左右、上下、绕三个轴转动和开合，正反各一次。双臂共测 28 个方向，再做 28 次小幅复核和两次斜向复核。</p>
 <figure id="calExample">
 <figcaption>PiPER 仿真实测　·　左手沿 X 正向移动 10 mm</figcaption>
 <div class="measures">
@@ -287,7 +380,7 @@ button#connect{color:var(--a)}
 <p>暂停会停在两个控制步之间。已经发出的模型请求可能仍在计算。拖动时间轴查看之前的画面，点最新帧回到现场。保存的 HTML 可离线播放。用过标定的回放，点「本局标定」可查当时的读数和对照图。</p>
 </details>
 <details><summary>运动方式与试算</summary>
-<p>例如选择左侧商品，把目标改成“仅让左臂靠近商品，不要夹紧，然后结束”。原生模式下，模型看到三路画面、初始几何估计、手臂读数与历史反馈。模型选择双臂目标点和顺序，可先试算位姿。代码负责求解关节角、插值、限速和执行。试算只检查可达性和时间预算。试算不动机械臂，也不计入连续拒绝次数。</p>
+<p>例如选择左侧商品，把目标改成“仅让左臂靠近商品，不要夹紧，然后结束”。原生模式下，模型看到所选画面、初始几何估计、手臂读数与历史反馈。模型选择双臂目标点和顺序，可先试算位姿。代码负责求解关节角、插值、限速和执行。试算只检查可达性和时间预算。试算不动机械臂，也不计入连续拒绝次数。</p>
 <p>纯平移按直线走，原地转腕保持夹持点，位置和朝向一起变时默认按关节插值。模型可用 line 指定直线，或用 ptp 只指定终点。后者途中可能走弧线。开度指令会保持，物体可把夹爪撑开。两侧同时接触也可能滑落。</p>
 <p>可以说“放进篮子，保持直立”，也可以说“把它横放在篮子外的桌面上”。模型根据画面和标记给出每只手的位置、旋转和开度。执行器检查可达性并限速。标记点投到桌面作为参考，高于桌面的物体可能有投影偏差。</p>
 <p><b>探索编程</b>　模型可先试算，再用数值、变量、有限循环和 step、shift、rotate、grip 写动作。每段最多 8 个点。下一轮模型确认后才执行。补充提示会使待执行的程序失效。</p>
@@ -340,7 +433,7 @@ function setMethod(value){
   $('accountModel').hidden=method!=='account';
   $('apiURL').hidden=$('apiName').hidden=method!=='api';
   $('privacy').hidden=!!recording||method==='script';
-  $('privacy').textContent=(method==='api'?'画面发往所填 API，地址以开发机为准，密钥在服务端配置。':'运行后将向云模型发送任务、三路画面和动作记录，消耗对应额度。')+'有标注时会额外发送一张参考图。自定义目标结束时会再调用一次模型复核。';
+  $('privacy').textContent=(method==='api'?'画面发往所填 API，地址以开发机为准，密钥在服务端配置。':'运行后将向云模型发送任务、所选画面和动作记录，消耗对应额度。')+'有标注时会额外发送一张参考图。自定义目标结束时会再调用一次模型复核。';
 }
 function el(tag,text,cls){
   const node=document.createElement(tag);
@@ -415,9 +508,13 @@ function showSurvey(){
   $('calStart').disabled=$('calApply').disabled=sessionActive()||pending;
   $('calExport').hidden=$('calResult').hidden=!p;
   if(!p)return;
+  const arm=$('calArm'),side=arm.value;
+  arm.replaceChildren(...Object.keys(p.arms).map(k=>new Option(handName(k)+'臂',k)));
+  if(Object.hasOwn(p.arms,side))arm.value=side;
   const select=$('calView'),previous=select.value;
-  select.replaceChildren(...Object.keys(p.cameras).map(v=>new Option(config.views[v]||v,v)));
-  select.value=p.cameras[previous]?previous:p.cameras.front?'front':select.options[0].value;
+  select.hidden=!Object.keys(p.cameras).length;
+  select.replaceChildren(...Object.keys(p.cameras).map(v=>new Option(viewName(v),v)));
+  select.value=Object.hasOwn(p.cameras,previous)?previous:p.cameras.front?'front':select.options[0]?.value||'';
   showReadings();
 }
 function showReadings(){
@@ -434,8 +531,9 @@ function showReadings(){
   $('calRows').replaceChildren(...a.probes.map(q=>{
     const i=calAxes.indexOf(q.axis),unit=i>=3&&i<6?'°':' mm',m=q.views?.[view],tr=el('tr');
     const command=calLabel(q.axis)+' '+(q.delta>0?'+':'')+fmt(q.delta)+unit;
-    const value=q.actual?fmt(q.actual[i])+unit+(q.status==='ok'?'':' *'):'未执行';
-    for(const v of [command,value,vector(m?.flow),vector(m?.projection)])tr.append(el('td',v));
+    const trusted=check.visual?.[view]&&q.verified!==false&&check.ok&&i<3&&check.sample?.delta?.[i]*q.delta>0;
+    const value=q.actual?fmt(q.actual[i])+unit+(q.status==='ok'&&q.verified!==false?'':' *'):'未执行';
+    for(const v of [command,value,fmt(q.repeat?.actual?.[i]),vector(m?.flow)+(m?.flow&&!trusted?' *':''),vector(m?.projection)])tr.append(el('td',v));
     return tr;
   }));
 }
@@ -480,6 +578,9 @@ function selection(){
     if(method==='script')data.policy=$('policy').value;
     else{data.programming=controlMode==='program';data.rounds=budget()}
   }
+  if(method!=='script'&&config.camera_selection&&cameras.length&&(preview||frames.length)){
+    data.views=cameras.map(c=>c.name).filter(n=>!disabledViews.has(n));
+  }
   if(chosen&&method!=='script'&&calScene===data.scene)data.calibration=chosen;
   if($('effort').value)data.effort=$('effort').value;
   if(method==='api'){
@@ -494,18 +595,41 @@ function selectScene(goal){
   $('logTitle').textContent=method==='script'?'已有策略 · 动作记录':controlMode==='program'?'程序与执行反馈':'模型决策与反馈';
   $('boundary').textContent=method==='script'?'已有策略按固定流程执行。要自定义任务，请切换到模型操控。':'你给目标，模型决定双臂的位置、朝向和开合。可随时补充文字或标注。';
 }
-function createCameras(){
-  for(const [name,title] of Object.entries(config.views)){
-    const button=el('button',null,'cam'), img=el('img');
+const handName=side=>side==='left'?'左':side==='right'?'右':side;
+const viewName=name=>Object.hasOwn(config.views,name)?config.views[name]:name;
+let viewKey,runViews;
+const disabledViews=new Set();
+function createCameras(views=config.views){
+  const key=JSON.stringify(views);
+  if(key===viewKey)return;
+  viewKey=key;
+  const box=$('cameras'),main=box.firstChild?.dataset?.view;
+  box.replaceChildren();box.classList.remove('zoom');cameras=[];
+  $('viewSwitch').replaceChildren(el('span','模型视角','light'));
+  for(const [name,title] of Object.entries(views)){
+    const button=el('button',null,'cam'),img=el('img'),toggle=el('button',title);
+    button.dataset.view=name;
     img.alt=title+'相机';
     button.append(img,el('span',title,'light'),el('i','⤢'));
     button.onclick=()=>{
-      const box=$('cameras');
       if(box.firstChild===button)box.classList.toggle('zoom');
       else box.prepend(button);
+      render()
     };
-    $('cameras').append(button);cameras.push({img,name});
+    if(name===main)box.prepend(button);else box.append(button);
+    toggle.onclick=()=>{
+      if(disabledViews.has(name))disabledViews.delete(name);
+      else{
+        if(cameras.filter(c=>!disabledViews.has(c.name)).length===1)return notice('至少保留一个模型视角');
+        disabledViews.add(name);
+        if(draft?.view===name)draft=null;
+      }
+      notice('');render()
+    };
+    $('viewSwitch').append(toggle);cameras.push({img,name,button,toggle});
   }
+  box.dataset.n=cameras.length;box.classList.toggle('many',cameras.length>3);
+  if(!cameras.length)box.append(el('p','本帧没有相机画面','light'));
 }
 // A sketch belongs to the selected camera and one frozen frame, even after the arm moves.
 const editor=$('annotator'),pad=$('pad'),ctx=pad.getContext('2d');
@@ -543,12 +667,13 @@ function openMarks(saved){
   readOnly=!!saved;
   const main=cameras.find(c=>c.img.parentNode===$('cameras').firstChild);
   const frame=state==='paused'?frames.length-1:0;
+  if(!saved&&!draft&&(!main||disabledViews.has(main.name)))return notice('请选择一个启用的主视角');
   sketch=structuredClone(saved||draft||{view:main.name,frame,shapes:[]});
   const shot=frames[sketch.frame]||preview;
   if(!shot?.images[sketch.view])return notice('没有找到对应的相机画面');
   const label=readOnly?'查看标注':state==='paused'?'标注暂停帧':'标注初始帧';
   $('markHeading').textContent=label;
-  $('markFrame').textContent=config.views[sketch.view]+' · 第 '+shot.step+' 步';
+  $('markFrame').textContent=viewName(sketch.view)+' · 第 '+shot.step+' 步';
   $('tools').hidden=$('applyMarks').hidden=readOnly;
   $('markCancel').textContent=readOnly?'关闭':'取消';
   const img=new Image();
@@ -621,13 +746,22 @@ $('mark').onclick=async()=>{
 };
 function showFrame(){
   const frame=frames[cursor]||preview;
-  for(const {img,name} of cameras){
+  if(frame)createCameras(frame.views||config.views);
+  const choose=!!preview&&!frames.length&&!!config.camera_selection&&method!=='script'&&!recording&&state==='idle';
+  $('viewSwitch').hidden=!choose||!cameras.length;
+  for(const {img,name,button,toggle} of cameras){
+    toggle.setAttribute('aria-pressed',String(!disabledViews.has(name)));
+    toggle.disabled=pending;
+    button.classList.toggle('off',choose&&disabledViews.has(name));
+    button.classList.toggle('lost',!!frame&&!frame.images[name]);
     if(img.frame===frame)continue;
     img.frame=frame;
     if(frame?.images[name])img.src='data:image/jpeg;base64,'+frame.images[name];
     else img.removeAttribute('src');
   }
-  for(const side of ['left','right'])$(side).textContent=frame?frame.grip[side].toFixed(1)+' mm':'—';
+  $('grips').replaceChildren(...Object.entries(frame?.grip||{}).map(([k,v])=>{
+    const cell=el('span',handName(k)+'爪开度　');cell.append(el('b',v.toFixed(1)+' mm','mono'));return cell
+  }));
   $('time').textContent=(frame?.time||0).toFixed(2)+' s';
   $('step').textContent=frame?.step??'—';
   $('counter').textContent=(frames.length?cursor+1:0)+' / '+frames.length;
@@ -690,7 +824,7 @@ function poseLog(turn){
   panel.append(head);
   function poses(tag,arms){
     for(const [arm,pose] of Object.entries(arms)){
-      const label=arm==='left'?'左':'右';
+      const label=handName(arm);
       const v=pose.map(x=>x===null?'—':x);
       const line=el('div',null,'pose'+(tag==='实测'?' measured':''));
       for(const t of [tag+' '+label,v.slice(0,3).join(' '),v.slice(3,6).join(' '),v[6]])line.append(el('span',String(t)));
@@ -704,7 +838,7 @@ function poseLog(turn){
   });
   if(receipt&&!receipt.preview)poses('实测',receipt.actual);
   for(const [arm,q] of Object.entries(receipt?.joints_deg||{})){
-    const hand=arm==='left'?'左':'右',gap=receipt.command_mm?.[arm];
+    const hand=handName(arm),gap=receipt.command_mm?.[arm];
     panel.append(el('div',hand+'臂关节角 °　'+q.join('  ')+(gap==null?'':'　开度指令 '+gap+' mm')));
   }
   panel.append(el('div','— 表示保持。开度延续上一次指令。'));
@@ -748,7 +882,7 @@ function renderLog(){
     for(const note of events.filter(e=>e.kind==='hint'&&e.turn===i+1)){
       box.append(row('提示',note.text,'hint'));
       if(note.marks){
-        const b=el('button','查看标注 · '+config.views[note.marks.view],'compact');
+        const b=el('button','查看标注 · '+viewName(note.marks.view),'compact');
         b.onclick=()=>openMarks(note.marks);box.append(b);
       }
     }
@@ -762,10 +896,11 @@ function renderLog(){
     if(turn.feedback&&turn.end<=cursor){
       const {ticks,error,warning}=turn.feedback, grip=frames[turn.end].grip;
       if(turn.feedback.preview)box.append(row('试算',turn.feedback.preview,'preview'));
-      else box.append(row('反馈',error||warning?ticks+' 步 · '+(error||warning):ticks+' 步　左爪 '+grip.left+' / 右爪 '+grip.right+' mm',error||warning?'rejected':'receipt'));
+      else box.append(row('反馈',error||warning?ticks+' 步 · '+(error||warning):ticks+' 步　'+Object.entries(grip||{}).map(([k,v])=>handName(k)+'爪 '+v+' mm').join(' / '),error||warning?'rejected':'receipt'));
       for(const [arm,d] of Object.entries(turn.feedback.delta||{})){
-        if(d.some(x=>x!==0))box.append(row(arm==='left'?'左臂 Δ':'右臂 Δ',d.map((v,i)=>'XYZ'[i]+' '+(v>0?'+':'')+v).join('　')+' mm','receipt'));
+        if(d.some(x=>x!==0))box.append(row(handName(arm)+'臂 Δ',d.map((v,i)=>'XYZ'[i]+' '+(v>0?'+':'')+v).join('　')+' mm','receipt'));
       }
+      if(turn.feedback.calibration)box.append(row('标定',turn.feedback.calibration,'receipt'));
       if(turn.feedback.diagnosis)box.append(row('接触',turn.feedback.diagnosis,'receipt'));
       for(const [kind,spans] of Object.entries(turn.feedback.contacts||{})){
         if(!kind.includes('碰容器'))continue;
@@ -789,9 +924,9 @@ function render(){
   $('coach').hidden=!!recording||method==='script'||state==='idle'||state==='stopping'||(busy&&reviewing);
   const mark=$('mark');
   mark.hidden=!!recording||method==='script'||!config.marking;
-  mark.disabled=pending||!(frames.length||preview)||state==='stopping'||(busy&&(reviewing||lastCommitted));
+  mark.disabled=pending||!cameras.length||!(frames.length||preview)||state==='stopping'||(busy&&(reviewing||lastCommitted));
   mark.classList.toggle('ready',!!draft);
-  mark.textContent=draft?'已标注 · '+config.views[draft.view]+' '+draft.shapes.length+' 处':state==='running'?'暂停标注':state==='paused'?'标注最新帧':frames.length?'标注初始帧':'标注画面';
+  mark.textContent=draft?'已标注 · '+viewName(draft.view)+' '+draft.shapes.length+' 处':state==='running'?'暂停标注':state==='paused'?'标注最新帧':frames.length?'标注初始帧':'标注画面';
   mark.title='标注当前主视角。操作结束后只可标注重新运行的初始帧';
   $('sendHint').disabled=pending||(busy&&lastCommitted);
   $('sendHint').textContent=!busy?'带记录重试':state==='paused'?'提示并继续':'补充提示';
@@ -857,7 +992,7 @@ async function loadPreview(goal){
   const tag=++version;
   reset();selectScene(goal);notice('');state='idle';render();
   if($('scene').value!==calScene)readSurvey();
-  $('summary').textContent='正在加载三路相机…';
+  $('summary').textContent='正在加载相机画面…';
   try{
     const data=await request('/preview?scene='+encodeURIComponent($('scene').value)+'&mode='+controlMode);
     if(tag===version&&!sessionActive()){preview=data;render()}
@@ -883,7 +1018,7 @@ async function control(command){
 $('run').onclick=()=>control(({running:'pause',paused:draft?'hint':'resume'})[state]||'run');
 $('stop').onclick=()=>control('stop');
 $('sendHint').onclick=()=>control(sessionActive()?'hint':'retry');
-$('scene').onchange=$('default').onclick=()=>{savedGoal='';setControl(controlMode);loadPreview()};
+$('scene').onchange=$('default').onclick=()=>{disabledViews.clear();savedGoal='';setControl(controlMode);loadPreview()};
 $('policy').onchange=()=>loadPreview();
 $('rounds').onchange=()=>{if(state!=='idle')loadPreview($('task').value)};
 for(const button of modes)button.onclick=()=>{
@@ -913,6 +1048,8 @@ function update(data){
     ++version;reset();session=data.id;
     const {model,scene,endpoint,name}=data.selection;
     runCalibration=data.selection.calibration;
+    runViews=data.selection.views;
+    disabledViews.clear();
     $('scene').value=scene;
     if(scene!==calScene)readSurvey();
     setControl(model==='script'?'policy':data.selection.programming?'program':'native',data.selection.policy);
@@ -954,7 +1091,7 @@ async function poll(){
 $('save').onclick=()=>{
   const model=activeModel(),scene=$('scene').value;
   const record={config:{policies:config.policies?{[scene]:config.policies[scene]}:undefined,models:{[model]:config.models[model]},efforts:{[model]:config.efforts?.[model]},scenes:{[scene]:config.scenes[scene]},views:config.views},
-    data:{selection:{...selection(),calibration:runCalibration},state,id:1,events,start:0}};
+    data:{selection:{...selection(),views:runViews,calibration:runCalibration},state,id:1,events,start:0}};
   const json=JSON.stringify(record).replaceAll('<','\\u003c');
   const page=source.replace('<script id="record" type="application/json">',s=>s+json);
   const url=URL.createObjectURL(new Blob(['<!doctype html>',page],{type:'text/html;charset=utf-8'}));
@@ -1012,6 +1149,200 @@ $('refresh').onclick=async()=>{
   try{config=await request('/refresh',{});populate();accounts();$('loginResult').textContent='已更新可选模型。'}
   catch(e){$('loginResult').textContent=e.message}finally{$('refresh').disabled=false}
 };
+function setupOptics(){
+  // A measurement never starts an episode or changes its calibration.
+  const images=[null,null], pens=[], board=$('motionResult');
+  let mode='natural',roi,drag,measurement,series,binding,fitData,report,rev=0;
+  function fail(e){$('optError').hidden=!e;$('optError').textContent=e?.message||''}
+  function job(id,fn){
+    $(id).onclick=async()=>{
+      fail();$(id).disabled=true;
+      try{await fn()}catch(e){fail(e)}finally{$(id).disabled=false}
+    };
+  }
+  function save(name,value){
+    const a=el('a');a.download=name;
+    a.href=typeof value==='string'?value:URL.createObjectURL(new Blob([JSON.stringify(value,null,2)],{type:'application/json'}));
+    a.click();if(a.href.startsWith('blob:'))setTimeout(()=>URL.revokeObjectURL(a.href),15000);
+  }
+  function paint(){
+    pens.forEach((c,i)=>{
+      const w=c.canvas.width,h=c.canvas.height,im=images[i]?.image;
+      c.clearRect(0,0,w,h);
+      if(im)c.drawImage(im,0,0);
+      else{c.font='22px sans-serif';c.fillStyle='#9eb2c6';c.textAlign='center';c.fillText(i?'动作后':'动作前',w/2,h/2)}
+      c.lineWidth=Math.max(2,w/360);c.strokeStyle=i?'#5deac7':'#65d7ff';
+      if(!i&&roi)c.strokeRect(roi[0]*w,roi[1]*h,(roi[2]-roi[0])*w,(roi[3]-roi[1])*h);
+      for(const point of measurement?.points||[]){
+        c.beginPath();c.arc(point[2*i],point[2*i+1],Math.max(4,w*.008),0,7);c.stroke()
+      }
+    })
+  }
+  function clearMeasure(){rev++;measurement=null;fail();board.textContent=images.every(Boolean)?'已载入两帧，点「测量位移」查看结果':'等待两帧画面';paint()}
+  async function load(i,url,view=null,source='upload'){
+    const image=new Image();image.src=url;await image.decode();
+    if(image.width*image.height>12000000)throw Error('单帧最多 1200 万像素');
+    const c=pens[i].canvas;c.width=image.width;c.height=image.height;
+    images[i]={image,view,source};
+    if(!i)roi=binding?.roi||null;
+    if(view)$('optCamera').value=view;
+    else if(['demo',...cameras.map(c=>c.name)].includes($('optCamera').value))$('optCamera').value='cam1';
+    clearMeasure()
+  }
+  for(let i=0;i<2;i++){
+    const card=el('section'),bar=el('div',null,'row'),canvas=el('canvas'),file=el('input'),cur=el('button','取主视角'),pick=el('button','选图');
+    file.type='file';file.accept='image/png,image/jpeg,image/webp';file.hidden=true;
+    canvas.width=640;canvas.height=420;canvas.setAttribute('aria-label',i?'结束图':'起始图，可框选');
+    bar.append(el('b',i?'动作后':'动作前'),cur,pick);card.append(bar,canvas,file);$('photos').append(card);pens.push(canvas.getContext('2d'));
+    pick.onclick=()=>file.click();
+    file.onchange=()=>{
+      const f=file.files[0];if(!f)return;file.value='';
+      if(f.size>11*1024*1024)return fail(Error('每张图请控制在 11 MB 以内'));
+      const r=new FileReader();r.onload=()=>load(i,r.result).catch(fail);r.readAsDataURL(f);
+    };
+    cur.onclick=()=>{
+      const view=$('cameras').firstChild?.dataset?.view,raw=(frames[cursor]||preview)?.images[view];
+      if(!raw)return fail(Error('该视角没有当前帧'));
+      load(i,'data:image/jpeg;base64,'+raw,view,JSON.stringify([$('scene').value,frames.length?session:'preview'])).then(()=>$('optic').close()).catch(fail)
+    }
+  }
+  const canvas=pens[0].canvas;
+  const unit=x=>Math.max(0,Math.min(1,x));
+  const xy=e=>[unit(e.offsetX/canvas.clientWidth),unit(e.offsetY/canvas.clientHeight)];
+  canvas.onpointerdown=e=>{if(images[0]){drag=xy(e);canvas.setPointerCapture(e.pointerId)}};
+  canvas.onpointermove=e=>{
+    if(!drag)return;const [x,y]=xy(e),[a,b]=drag;
+    roi=[Math.min(a,x),Math.min(b,y),Math.max(a,x),Math.max(b,y)];clearMeasure()
+  };
+  canvas.onpointercancel=canvas.onpointerup=()=>{drag=null;if(roi&&(roi[2]-roi[0]<.01||roi[3]-roi[1]<.01))roi=null;paint()};
+  $('clearRegion').onclick=()=>{roi=null;clearMeasure()};
+  $('optOpen').onclick=()=>{$('optic').showModal();pausePlayer()};
+  $('optClose').onclick=()=>$('optic').close();
+  const markerId=()=>$('tagId').value===''?null:Number($('tagId').value);
+  $('tagId').oninput=clearMeasure;
+  const tag=async()=> 'data:image/png;base64,'+(await request('/measure',{mode:'print',marker_id:markerId()??0})).png;
+  job('printTag',async()=>save('aruco-4x4-'+(markerId()??0)+'.png',await tag()));
+  async function simulate(scale){
+    const type=mode;
+    const stamp=new Image();
+    if(mode==='marker'){stamp.src=await tag();await stamp.decode()}
+    for(let i=0;i<2;i++){
+      const sheet=el('canvas');sheet.width=640;sheet.height=420;const c=sheet.getContext('2d');
+      c.fillStyle='#122842';c.fillRect(0,0,640,420);c.translate(24*i*scale,-12*i*scale);
+      if(mode==='marker')c.drawImage(stamp,174,64,292,292);
+      else{
+        c.fillStyle='#447a96';c.fillRect(153,109,308,194);
+        c.fillStyle='#c4e6ef';c.fillRect(153,110,308,52);c.fillStyle='#10223b';c.fillRect(328,192,110,86);
+        c.fillStyle='#10223b';c.font='bold 26px monospace';c.fillText('WM  /  04',172,145);
+        for(let n=0;n<17;n++){c.fillStyle=n%3?'#ebf2f1':'#52d8be';c.fillRect(174+n*8,199,2+n%4,68)}
+        c.font='bold 44px monospace';c.fillText('28',357,250)
+      }
+      if(mode!==type)return;
+      await load(i,sheet.toDataURL(),'demo','synthetic')
+    }
+    board.textContent='合成自测 · 已知向右 '+(24*scale)+'、向上 '+(12*scale)+' 像素，点测量核对。'
+  }
+  job('examplePair',()=>simulate(1));
+  job('halfPair',async()=>{
+    await simulate(.5);if(!binding||images[0].source!=='synthetic')return;
+    $('amount').value=binding.d/2;
+    $('measurePair').click()
+  });
+  job('measurePair',async()=>{
+    if(!images.every(Boolean))throw Error('请选择动作前后两张图');
+    const [a,b]=images;
+    if(a.view!==b.view||a.source!==b.source)throw Error('两帧来源不同，请使用同一相机的两张图');
+    const index=rev, raw=frame=>frame.image.src.split(',')[1];
+    const r=await request('/measure',{mode,before:raw(a),after:raw(b),roi,marker_id:markerId()});
+    if(index!==rev)return;
+    measurement=r;paint();board.replaceChildren();
+    if(!r.flow){board.textContent=r.reason;return}
+    const [x,y]=r.flow;
+    board.append(el('b',(x>=0?'向右 ':'向左 ')+fmt(Math.abs(x))+' px　'+(y>=0?'向下 ':'向上 ')+fmt(Math.abs(y))+' px'));
+    board.append(el('p',r.reason+' · '+r.count+' 个对应点。仅表示图像运动。'))
+  });
+  function record(){
+    const d=Number($('amount').value),axis=$('axisName').value.trim(),unit=$('unit').value.trim(),cam=$('optCamera').value.trim();
+    if(!measurement?.flow||!d||!Number.isFinite(d)||!axis||!unit||!cam)throw Error('请先测出位移，并填写相机、动作轴、非零变化量和单位');
+    const key=JSON.stringify([mode,cam,axis,unit,measurement.marker_id,canvas.width,canvas.height,images[0].view,images[0].source,roi]);
+    const [x,y]=measurement.flow;
+    return {key,axis,unit,d,row:{command:{[axis]:d},response:{u:x,v:y}}}
+  }
+  job('remember',()=>{
+    const {key,axis,unit,d,row}=record();
+    if(series)throw Error('已有样本。要保留它请先导出，再点清空。');
+    const source=images[0].source,subject=mode==='marker'?'标记 '+measurement.marker_id:'局部纹理';
+    const summary=(source==='synthetic'?'合成示例，仅供自测。':'')+$('optCamera').value.trim()+' 相机，'+subject+'，'+canvas.width+' × '+canvas.height+' 像素。'
+      +axis+' 指令 '+d+' '+unit+' 时，画面位移 [右, 下] = ['+measurement.flow.map(fmt).join(', ')+'] px。';
+    binding={key,d,roi,summary,used:new Set([measurement.after_id])};
+    binding.mode=mode;binding.demo=images[0].source==='synthetic';$('halfPair').hidden=!binding.demo;
+    series={axes:{[axis]:unit},channels:{u:'px',v:'px'},samples:[row],holdouts:[],tolerances:{[$('optCamera').value.trim()]:[['u','v'],3]}};
+    $('optGain').textContent='基准响应 [右, 下] = ['+measurement.flow.map(v=>fmt(v/d)).join(', ')+'] px / '+unit+'。待同向小幅复核，误差限 3 px。';
+    $('savePair').disabled=false
+  });
+  job('comparePair',async()=>{
+    const {key,d,row}=record();
+    if(!series||key!==binding.key||d/binding.d<=0||d/binding.d>=1)throw Error('请从同一基准测同一方向的较小动作，保持场景、相机、选区、标记、动作轴、分辨率和单位一致');
+    const evidence=measurement.after_id,base=binding,index=rev;
+    if(binding.used.has(evidence))throw Error('结束图已计入样本或复核，请另拍一组动作');
+    const next={...series,holdouts:[...series.holdouts,row]},proof=await request('/fit',next);
+    if(binding!==base||index!==rev)return;
+    binding.used.add(evidence);
+    series=next;
+    const errs=proof.checks.map(q=>Object.values(q.errors)[0]);
+    const passed=proof.checks.every(q=>Object.values(q.ok)[0]);
+    $('optTransfer').hidden=!passed;
+    $('optTip').textContent=binding.summary+'同向小幅复核 '+errs.length+' 次，最大偏差 '+fmt(Math.max(...errs))+' px。仅供相同起点、相同机位和目标附近对照，不能据此确认实际行程。';
+    $('optGain').textContent='已复核 '+errs.length+' 次，最大误差 '+fmt(Math.max(...errs))+' px。'+(passed?'通过 3 px 局部复核。':'超过 3 px，仅供诊断。')
+  });
+  $('savePair').onclick=()=>save('camera-response.json',series);
+  $('forget').onclick=()=>{series=binding=null;$('optTransfer').hidden=true;$('optTip').textContent='';$('halfPair').hidden=true;$('savePair').disabled=true;$('optGain').textContent='样本已清空'};
+  const examples=[{"axes":{"shoulder":"deg","elbow":"deg"},"channels":{"tip.x":"mm","tip.y":"mm","overhead.u":"px","overhead.v":"px","oblique.u":"px","oblique.v":"px"},"samples":[{"command":{"shoulder":4.0},"response":{"tip.x":-2.3657300220889397,"tip.y":21.064047216784427,"overhead.u":-2.0145631067961176,"overhead.v":-18.0,"oblique.u":-3.4626786257221056,"oblique.v":-10.276983885679527}},{"command":{"shoulder":-4.0},"response":{"tip.x":0.8906135660336076,"tip.y":-21.177761240611204,"overhead.u":0.8710543595516356,"overhead.v":18.030920219501894,"oblique.u":2.4595621769535114,"oblique.v":10.580875646093034}},{"command":{"elbow":4.0},"response":{"tip.x":6.8756082009545025,"tip.y":8.800377183050838,"overhead.u":5.965257258102326,"overhead.v":-7.529466253928064,"oblique.u":4.640105508526574,"oblique.v":-4.3955956324377325}},{"command":{"elbow":-4.0},"response":{"tip.x":-7.47274284485178,"tip.y":-8.299321723593602,"overhead.u":-6.2961165048543535,"overhead.v":7.038834951456323,"oblique.u":-5.233459760578398,"oblique.v":4.14475524475526}}],"holdouts":[{"command":{"shoulder":2.0},"response":{"tip.x":-0.9990278551342158,"tip.y":10.552670593961171,"overhead.u":-0.8063817191570024,"overhead.v":-9.04585602652142,"oblique.u":-1.6685040937709914,"oblique.v":-5.223216285493862}},{"command":{"shoulder":-2.0},"response":{"tip.x":0.6301363817610763,"tip.y":-10.581107761494875,"overhead.u":0.6626213592232943,"overhead.v":9.05339805825244,"oblique.u":1.325032110746406,"oblique.v":5.302578374006941}},{"command":{"elbow":2.0},"response":{"tip.x":3.5146096780384823,"tip.y":4.340181497741277,"overhead.u":3.0988093279108853,"overhead.v":-3.7205799384094576,"oblique.u":2.3826509179866093,"oblique.v":-2.1951740838666467}},{"command":{"elbow":-2.0},"response":{"tip.x":-3.6639388226529377,"tip.y":-4.214879467571322,"overhead.u":-3.073675283658929,"overhead.v":3.58361796701368,"oblique.u":-2.563631573905525,"oblique.v":2.118042915988127}},{"command":{"shoulder":1.5,"elbow":-1.5},"response":{"tip.x":-3.3649404077897884,"tip.y":4.674197088064727,"overhead.u":-2.8067596793530356,"overhead.v":-3.967553304026893,"oblique.u":-2.963403263403279,"oblique.v":-2.427174579806149}},{"command":{"shoulder":-1.5,"elbow":1.5},"response":{"tip.x":3.24143111119821,"tip.y":-4.760679228577079,"overhead.u":2.844572039775244,"overhead.v":4.022761465948889,"oblique.u":2.8482805853939794,"oblique.v":2.291146997332561}}],"tolerances":{"tip":[["tip.x","tip.y"],1.0],"overhead":[["overhead.u","overhead.v"],1.5],"oblique":[["oblique.u","oblique.v"],1.5]}},{"axes":{"pull":"mm"},"channels":{"carriage.x":"mm","mid.sag":"mm","length":"mm","drive.force":"N"},"samples":[{"command":{"pull":6.0},"response":{"carriage.x":5.939051044598216,"mid.sag":-4.051074511437772,"length":3.8091683089140247,"drive.force":0.12189791080351264}},{"command":{"pull":-6.0},"response":{"carriage.x":-5.948036426208432,"mid.sag":4.513937972562289,"length":-3.222298137256928,"drive.force":-0.10392714758309352}}],"holdouts":[{"command":{"pull":3.0},"response":{"carriage.x":2.9706078304160997,"mid.sag":-2.0918943000150705,"length":1.8336847062792003,"drive.force":0.05878433916779924}},{"command":{"pull":-3.0},"response":{"carriage.x":-2.9728713443155357,"mid.sag":2.20880779566901,"length":-1.6858410448354562,"drive.force":-0.05425731136890788}},{"command":{"pull":1.5},"response":{"carriage.x":1.4855821964567895,"mid.sag":-1.0616797470607153,"length":0.8986392969465555,"drive.force":0.028835607086512005}},{"command":{"pull":-1.5},"response":{"carriage.x":-1.4861491688469073,"mid.sag":1.0909845421655717,"length":-0.8616066273566503,"drive.force":-0.027701662306242825}}],"tolerances":{"travel":[["carriage.x"],0.05],"deformation":[["mid.sag","length"],0.2],"drive":[["drive.force"],0.01]}}];
+  async function inspect(data,note){
+    fail();const index=++rev;
+    $('recordNote').textContent='';fitData=report=null;
+    $('fitTable').textContent='正在核对…';$('sampleSave').disabled=$('fitSave').disabled=true;
+    let proof;
+    try{proof=await request('/fit',data)}catch(e){if(index!==rev)return;$('fitTable').textContent='复核未完成';throw e}
+    if(index!==rev)return;
+    fitData=data;report=proof;
+    $('recordNote').textContent=note+'　·　'+Object.keys(data.axes).length+' 个输入，'+data.samples.length+' 个样本，'+data.holdouts.length+' 个复核动作';
+    const grid=el('table'),head=el('tr');
+    const labels=examples.includes(data)?{tip:'末端位置',overhead:'顶视相机',oblique:'斜视相机',travel:'滑台位移',deformation:'绳索形变',drive:'驱动力'}:{};
+    for(const x of ['观测组','最大误差','限值','已验证方向'])head.append(el('th',x));
+    grid.append(head);
+    const pretty=v=>Number(v.toPrecision(4));
+    for(const [group,[channels,limit]] of Object.entries(data.tolerances)){
+      const tr=el('tr'),errors=proof.checks.map(q=>q.errors[group]),units=data.channels[channels[0]];
+      const n=Object.values(proof.verified[group]).flatMap(Object.values).filter(Boolean).length;
+      const maximum=!errors.length||errors.includes(null)?'缺少读数':pretty(Math.max(...errors))+' '+units;
+      for(const v of [Object.hasOwn(labels,group)?labels[group]:group,maximum,limit+' '+units,n+' / '+Object.keys(data.axes).length*2])tr.append(el('td',v));
+      grid.append(tr)
+    }
+    $('fitTable').replaceChildren(grid);
+    $('sampleSave').disabled=$('fitSave').disabled=false
+  }
+  job('armDemo',()=>inspect(examples[0],'MuJoCo 单臂 · 两相机独立跟踪红色标记'));
+  job('ropeDemo',()=>inspect(examples[1],'MuJoCo 弹性绳 · 测滑台、绳索形变和驱动力'));
+  $('openData').onclick=()=>$('recordFile').click();
+  $('recordFile').onchange=async e=>{
+    const f=e.target.files[0];if(!f)return;e.target.value='';
+    try{if(f.size>2*1024*1024)throw Error('文件过大，请用 Python 接口处理');await inspect(JSON.parse(await f.text()),f.name)}
+    catch(err){$('fitTable').textContent='未通过数据格式检查';fail(err)}
+  };
+  $('sampleSave').onclick=()=>save('measurements.json',fitData);
+  $('fitSave').onclick=()=>save('verified-gains.json',report);
+  for(const b of document.querySelectorAll('[data-opt]'))b.onclick=()=>{
+    mode=b.dataset.opt;clearMeasure();
+    $('halfPair').hidden=!binding?.demo||binding.mode!==mode;
+    for(const tab of b.parentNode.children)tab.setAttribute('aria-pressed',String(b===tab));
+    $('tagTools').hidden=mode!=='marker';$('photoLab').hidden=mode==='record';$('recordLab').hidden=mode!=='record';
+    $('optHint').textContent=mode==='natural'?'自动寻找运动一致的纹理。只用两张图，无需相机参数、深度或机器读数。':'自动匹配同一编号的标记。多张标记同时出现时，请指定 ID。';
+    if(mode==='record'&&!fitData)$('armDemo').click()
+  };
+  $('optModes').firstElementChild.click()
+}
+
 async function init(){
   if(window.name==='wmllm-lab'&&parent!==window&&HTMLElement.prototype.showPopover){
     $('expand').hidden=false;
@@ -1028,6 +1359,7 @@ async function init(){
   $('apiModel').value=config.api?.name||'';
   populate();
   createCameras();
+  if(!archive&&config.visual){$('optOpen').hidden=false;setupOptics()}
   if(archive){
     document.querySelector('.actions').hidden=$('connect').hidden=true;
     $('mode').textContent='PiPER　/　已保存';

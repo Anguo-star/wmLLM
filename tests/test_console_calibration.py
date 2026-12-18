@@ -129,11 +129,11 @@ def test_full_run_needs_no_task_state_and_gates_each_arm_separately(worker):
     events = []
     profile = cal.run(None, lambda n, t, label: events.append((n, t)), lambda: None)
     json.dumps(profile, allow_nan=False)
-    assert worker.closed and events[-1] == (30, 30)
+    assert worker.closed and events[-1] == (58, 58)
     assert profile["quality"] == {"ok": 28, "total": 28, "verified": False}
-    assert profile["steps"] == 60
+    assert profile["steps"] == 116
     left = profile["arms"]["left"]
-    assert left["check"]["ok"] and left["check"]["error_px"] is None
+    assert left["check"]["ok"] and left["check"]["errors_px"]["front"] is None
     assert left["check"]["visual"] == {"front": False, "left_wrist": False}
     assert [(p["axis"], p["delta"]) for p in left["probes"]] == cal.PROBES
     readings = cal.readings(profile, worker.arms)
@@ -172,7 +172,7 @@ def test_holdout_checks_real_flow_and_direction_independently():
             "axis": axis,
             "delta": delta,
             "status": "ok",
-            "actual": actual,
+            "actual": actual + [0] * 4,
             "views": {"front": view, "left_wrist": dict(view)},
         }
 
@@ -181,22 +181,35 @@ def test_holdout_checks_real_flow_and_direction_independently():
         sample("y", -10, [0, -10, 0], [0, 10]),
         sample("z", 10, [0, 0, 10], [2, -4]),
     ]
+    repeats = [
+        sample(
+            p["axis"],
+            p["delta"] / 2,
+            np.divide(p["actual"], 2).tolist(),
+            np.divide(p["views"]["front"]["flow"], 2).tolist(),
+        )
+        for p in rows
+    ]
     probe = sample("check", [5, -5, 5], [5, -5, 5], [6, 3])
-    check = cal._verify(rows, probe, "left")
+    check = cal._verify(rows, probe, ("front", "left_wrist"), repeats)
     assert check["ok"] and check["errors_px"] == {"front": 0.0, "left_wrist": 0.0}
     probe["views"]["front"]["flow"] = [-6, -3]
-    check = cal._verify(rows, probe, "left")
+    check = cal._verify(rows, probe, ("front", "left_wrist"), repeats)
     assert check["ok"] and check["visual"] == {"front": False, "left_wrist": True}
-    probe["actual"] = [0, 0, 0]
-    assert not cal._verify(rows, probe, "left")["ok"]
+    probe["actual"] = [0] * 7
+    assert not cal._verify(rows, probe, ("front", "left_wrist"), repeats)["ok"]
 
 
-def test_signature_uses_machine_and_camera_inputs(worker):
+def test_camera_change_disables_only_that_measurement(worker):
     worker.reset(None)
     base = cal.signature(worker)
     assert base == cal.signature(worker)
+    spec = cal.cameras.describe(worker.cam, "fixed", worker.arms)
     worker.cam.K[0, 0] += 1
-    assert cal.signature(worker) != base
+    assert cal.signature(worker) == base
+    assert not cal.cameras.matches(
+        spec, cal.cameras.describe(worker.cam, "fixed", worker.arms)
+    )
     worker.cam.K[0, 0] -= 1
     worker.hz = 50
     assert cal.signature(worker) != base
@@ -216,3 +229,85 @@ def test_no_partial_result_and_worker_closed_on_interruption(worker, trigger):
     with pytest.raises(RuntimeError, match="cancelled|保护|时间"):
         cal.run(None, lambda *_: None, checkpoint)
     assert worker.closed and worker.obs.step == 1
+
+
+def test_runtime_deviation_is_directional_local_and_never_learned_from_contact(worker):
+    profile = cal.run(None, lambda *_: None, lambda: None)
+    monitor = cal.Monitor(profile, {})
+    original = json.dumps(profile)
+    arms = worker.arms
+    batch = cal._batch(worker.sides, "left", "x", 5)
+    monitor.compare(batch, arms, arms, {"left_pad_item": []})
+    assert not monitor.strikes
+    monitor.compare(batch, arms, arms, {})
+    assert not monitor.blocked and "超限" in monitor.status()
+    moved = dict(arms, left=compose_arm_step(arms["left"], batch.steps[0]["left"]))
+    monitor.compare(batch, arms, moved, {})
+    monitor.compare(batch, arms, arms, {})
+    assert not monitor.blocked
+    monitor.compare(batch, arms, arms, {})
+    assert "停用" in monitor.status()
+    values = monitor.values(arms)
+    assert values["left_plus"] == [None] + [1] * 6
+    assert values["left_minus"] == values["right_plus"] == [1] * 7
+    assert json.dumps(profile) == original
+
+
+def test_monitor_distinguishes_missing_frozen_and_changed_cameras(worker):
+    profile = cal.run(None, lambda *_: None, lambda: None)
+    profile["arms"]["left"]["check"]["visual"]["front"] = True
+    monitor = cal.Monitor(profile, {"front": "fixed", "left_wrist": "left"})
+    obs, arms = worker.obs, worker.arms
+    monitor.observe(obs, arms, {"images": {"front": "image"}})
+    assert monitor.active == {"front"} and not monitor.invalid
+    obs.step += 1
+    moved = dict(arms, left=replace(arms["left"], position_mm=(6, 0, 1000)))
+    monitor.observe(obs, moved, {"images": {"front": "image", "left_wrist": "new"}})
+    assert "冻结" in monitor.invalid["front"]
+    obs.step += 1
+    worker.cam.K[0, 0] *= 2
+    monitor.observe(obs, arms, {"images": {"front": "other", "left_wrist": "another"}})
+    assert not monitor.active and len(monitor.invalid) == 2
+
+
+def test_custom_layout_does_not_substitute_a_camera_or_send_excluded_images():
+    from examples.real2sim.console import cameras, episode
+
+    slots = {"head": "fixed", "右手": None, "ceiling": "fixed", "missing": None}
+    streams = {
+        "head": camera(),
+        "右手": SimpleNamespace(rgb=camera().rgb),
+        "ceiling": camera(),
+        "hidden": camera(),
+    }
+    obs = SimpleNamespace(
+        cameras=streams,
+        get_camera=streams.__getitem__,
+        sim_time_s=1,
+        step=2,
+        gripper_pos={"tool": 0.012},
+    )
+    mounts = cameras.layout(obs, SimpleNamespace(metadata={"camera_mounts": slots}))
+    frame = episode.capture(obs, mounts)
+    assert list(frame["views"]) == list(slots)
+    assert list(frame["images"]) == list(slots)[:-1] and frame["grip"] == {"tool": 12}
+    assert set(frame["rays"]) == {"head", "ceiling"}
+    content = episode.image_messages("go", frame)[0]["content"]
+    assert sum(c["type"] == "image_url" for c in content) == 3
+    assert "missing" in str(content) and "hidden" not in str(content)
+    assert episode.capture(obs, {})["images"] == {}
+
+
+def test_camera_free_probes(worker, monkeypatch):
+    monkeypatch.setattr(cal.cameras, "layout", lambda *_: {})
+    profile = cal.run(None, lambda *_: None, lambda: None)
+    assert not profile["cameras"] and profile["quality"]["ok"] == 28
+
+
+@pytest.mark.parametrize("invalid", [0, np.nan, np.inf, -1])
+def test_invalid_depth_does_not_validate_a_camera(invalid):
+    cam = camera()
+    cam.depth_m.fill(invalid)
+    assert not cal.cameras.rgbd(cam)
+    cam.depth_m[0, 0] = 0.4
+    assert cal.cameras.rgbd(cam)

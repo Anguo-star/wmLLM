@@ -13,6 +13,7 @@ dependencies = [
     "usd-core==26.11",
     "pillow==13.0.0",
     "msgpack==1.1.2",
+    "opencv-python-headless==4.11.0.86",
 ]
 
 [tool.uv]

@@ -19,7 +19,9 @@ from wmllm.env.inspatio import SCENES, public_tasks
 from wmllm.env.inspatio.skills import skill
 from wmllm.env.inspatio.trace import ContactTrace
 
-VIEWS = {"front": "正面", "left_wrist": "左腕", "right_wrist": "右腕"}
+from . import cameras
+from .cameras import VIEWS
+
 ACTIONS = {
     "left": "左臂接近",
     "right": "右臂接近",
@@ -41,7 +43,7 @@ REJECTIONS = {
 }
 PROMPT = """你操作双臂仿真机器人。根据用户的最新要求、画面、上一段的实际反馈逐步操作。
 你负责决定左右手、全部路径点、朝向和夹爪动作。系统只解逆运动学、限速和执行，不会替你抓取、保持直立、搬运、松爪或回位。
-每个点用世界系绝对值 [x,y,z,roll,pitch,yaw,开度]，单位 mm 和度，固定轴依次绕 X/Y/Z。正面图向右为+x，向远为+y，向上为+z，桌面约 z=0。位置是两指间夹持点，工具局部+Z为伸出方向，局部Y为开合轴。roll=0° 时，pitch 从 0° 到 90° 到 180° 对应指尖从朝上到水平再到朝下。水平时 yaw=0° 指向 +x，yaw=90° 指向 +y。
+每个点用世界系绝对值 [x,y,z,roll,pitch,yaw,开度]，单位 mm 和度，固定轴依次绕 X/Y/Z。坐标固定在工作台，桌面约 z=0，+z 朝上。各相机方向可能不同，请以当前提供的视角为准。位置是两指间夹持点，工具局部+Z为伸出方向，局部Y为开合轴。roll=0° 时，pitch 从 0° 到 90° 到 180° 对应指尖从朝上到水平再到朝下。水平时 yaw=0° 指向 +x，yaw=90° 指向 +y。
 每轮 1 到 8 个点，按顺序执行，同一点内双臂同步。省略手臂维持原指令。开度 0 为闭合。物体可撑开夹爪，实测开度与指令不同。开度填 null 延续上次指令。默认纯平移按直线、纯旋转绕夹持点，位置和朝向同时改变时按关节插值，末端可能走弧线。接触不等于夹住。任何一点逆解失败，整段不动。位置有解仍可能因手腕角度或臂长限制被拒绝。末端角与关节角含义不同，调整时须遵守用户约束。试算只检查运动学和时间预算，不能预言碰撞或任务结果。
 输出公开操作记录。第一行“观察 当前画面或实测反馈”，第二行“预期 本轮要验证什么”，第三行“动作 ”后按以下规则写。每轮只能有一行以“动作”开头。决定结束整局时，仅用 stop 代替本轮指令，不可在其他动作后追加 stop。"""
 NATIVE = """直接执行时输出一行 JSON 数组。数组从左到右按时间执行，一个对象是一个时间点，双手同时动作必须在同一对象中并列写 left 和 right，分成两个对象会先后执行。只写要动的手。每只手恰好七项 [x,y,z,roll,pitch,yaw,开度]，不变的项用 null。以下只演示格式，先双手同步，再单动一只手：
@@ -160,20 +162,24 @@ def scenes(manifest):
     return {task.init_kwargs["scene_ref"] + "/" + task.task_id: task for task in tasks}
 
 
-def capture(obs):
+def capture(obs, mounts=None):
     from .marks import camera_map
 
     images = {}
     rays = {}
-    for role in VIEWS:
-        rays[role] = camera_map(obs.get_camera(role))
+    roles = cameras.layout(obs) if mounts is None else mounts
+    for role in roles:
+        cam = cameras.read(obs, role)
+        if cam is None:
+            continue
+        if cameras.calibrated(cam):
+            rays[role] = camera_map(cam)
         buffer = io.BytesIO()
-        Image.fromarray(obs.get_camera(role).rgb).save(
-            buffer, format="JPEG", quality=84
-        )
+        Image.fromarray(cam.rgb).save(buffer, format="JPEG", quality=84)
         images[role] = base64.b64encode(buffer.getvalue()).decode("ascii")
     return {
         "images": images,
+        "views": {k: VIEWS.get(k, k) for k in roles},
         "rays": rays,
         "step": obs.step,
         "time": round(obs.sim_time_s, 3),
@@ -187,9 +193,13 @@ def image_messages(prompt, frame, reference=None):
         for k, v in frame["images"].items()
     ]
     prompt = prompt.replace("<image>", "〈image〉") + "\n"
-    prompt += "\n".join(VIEWS[k] + " <image>" for k in frame["images"])
+    labels = frame.get("views", VIEWS)
+    missing = [k for k in frame.get("views", {}) if k not in frame["images"]]
+    if missing:
+        prompt += "当前没有画面的相机 " + "、".join(missing) + "。不要沿用旧画面。\n"
+    prompt += "\n".join(labels.get(k, k) + " <image>" for k in frame["images"])
     if reference:
-        title = VIEWS[reference["view"]]
+        title = labels.get(reference["view"], reference["view"])
         prompt += (
             f"\n用户标注参考图（{title}，第 {reference['step']} 步）<image>\n"
             "蓝框或蓝线可标物体或区域，绿圈和橙箭头提示位置，含义以用户指令为准。"
@@ -379,7 +389,7 @@ def verdict(
 
     grade = worker.rpc_finalize()
     settled = worker.env._make_obs()
-    final = capture(settled)
+    final = capture(settled, getattr(worker, "console_mounts", None))
     emit("frame", **final)
     detail, angle, xy = evidence(worker, peak)
     if not grade["safety_passed"] or grade["violations"]:
@@ -531,6 +541,7 @@ def run(
     policy=None,
     rounds=12,
     profile=None,
+    views=None,
 ):
     if profile is not None and model is None:
         raise ValueError("固定策略不读取现场标定")
@@ -569,7 +580,7 @@ def run(
                 }
             )
         if obs.step % stride == 0 or len(trace.impacts) > impacts:
-            emit("frame", **capture(obs))
+            emit("frame", **capture(obs, mounts))
         checkpoint()
 
     worker = PiperWorker(
@@ -577,11 +588,30 @@ def run(
     )
     try:
         observed = worker.reset(task)
+        mounts = cameras.layout(worker.obs, task)
+        if views is not None:
+            if not views or not set(views) <= mounts.keys():
+                raise ValueError("视角已变化，请重新选择")
+            mounts = {k: mounts[k] for k in views}
+        worker.console_mounts = mounts
+        if model is not None and not any(
+            cameras.read(worker.obs, k) is not None for k in mounts
+        ):
+            raise ValueError(
+                "未收到任何初始画面，视觉模型未执行。仍可单独测量控制响应。"
+            )
         if profile is not None:
             from . import calibration
 
+            if (
+                profile.get("scene")
+                and profile["scene"]
+                != task.init_kwargs["scene_ref"] + "/" + task.task_id
+            ):
+                raise ValueError("场景已变化，本局未执行，请重新标定")
             if profile["signature"] != calibration.signature(worker):
-                raise ValueError("机器、视角或初始环境已变化，本局未执行，请重新标定")
+                raise ValueError("机器或起始状态已变化，本局未执行，请重新标定")
+            monitor = calibration.Monitor(profile, mounts)
             # Pin the exact evidence once. Replays must not reload a newer calibration.
             emit(
                 "calibration",
@@ -595,7 +625,7 @@ def run(
         schedule = []
         stride = max(1, round(stride * worker.hz / 50))
         worker.views = []
-        frame = capture(worker.obs)
+        frame = capture(worker.obs, mounts)
         emit("frame", **frame)
         history = []
         held = {}
@@ -603,7 +633,7 @@ def run(
         initial = None
         refusals = 0
         if model is not None:
-            scene = motion.tabletop(worker)
+            scene = motion.tabletop(worker, mounts)
             kin = worker.kin[worker.sides[0]]
             limits = [degrees(kin.q_min), degrees(kin.q_max)]
             initial = motion.state(observed.arms)
@@ -653,9 +683,11 @@ def run(
                     )
                 readings = None
                 if profile is not None:
-                    context += "\n" + calibration.context(profile, observed.arms)
+                    monitor.observe(worker.obs, observed.arms, frame)
+                    context += "\n" + monitor.context(observed.arms)
+                    monitor.note = ""
                     if programming:
-                        readings = calibration.readings(profile, observed.arms)
+                        readings = monitor.values(observed.arms)
                         context += (
                             "\n程序可按下标读七项标定量，origin 为基准位姿和开度。"
                             "若提供 plus / minus，数值为正向 / 反向的局部实测变化与指令之比，"
@@ -720,6 +752,13 @@ def run(
                     schedule.extend(
                         "+".join(sorted(row)) for row in rows[: len(samples)]
                     )
+                    if profile is not None:
+                        monitor.compare(
+                            batch,
+                            observed.arms,
+                            outcome.observation.arms,
+                            trace.contacts,
+                        )
                     observed = outcome.observation
                     ended = outcome.terminated or outcome.truncated
                     warning = contact_changes(trace, last_touch, worker.obs.step, held)
@@ -742,7 +781,7 @@ def run(
                 outcome = worker.step(skill(action))
                 ticks = outcome.executed_steps
                 error, warning, diagnosis = feedback(
-                    worker, action, outcome, frame, capture(worker.obs), trace
+                    worker, action, outcome, frame, capture(worker.obs, mounts), trace
                 )
                 ended = (
                     outcome.terminated
@@ -751,7 +790,7 @@ def run(
                     or bool(error)
                 )
             if ticks:
-                frame = capture(worker.obs)
+                frame = capture(worker.obs, mounts)
             emit("frame", **frame)
             if model is not None:
                 actual = motion.state(observed.arms)
@@ -765,6 +804,9 @@ def run(
                     "delta": motion.displacement(start, actual),
                     "step": frame["step"],
                 }
+                if profile is not None:
+                    monitor.observe(worker.obs, observed.arms, frame)
+                    receipt["calibration"] = monitor.status()
                 if preview:
                     receipt["preview"] = preview
                 if samples:
