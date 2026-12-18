@@ -37,7 +37,15 @@ def check(poses, grip, start, row, expected):
     result = encode(path, opening, start - offset, stop - offset, event)
     actual = [result["steps"]]
     if first is not None:
-        actual.insert(0, encode(path, opening, 0, start - offset)["steps"])
+        previous = row.get("history_event")
+        if previous:
+            previous = [k - first for k in previous]
+        history = encode(path, opening, 0, start - offset, previous)
+        if "history_knots" in row and history["knots"] != row["history_knots"]:
+            raise ValueError(
+                f"History knot mismatch in episode {row['episode']} at frame {first}"
+            )
+        actual.insert(0, history["steps"])
     if result["knots"] != row["knots"] or actual != expected:
         raise ValueError(
             f"Action mismatch in episode {row['episode']} at frame {row['start']}"
@@ -115,13 +123,21 @@ def main():
         "--cache", type=Path, required=True, help="HY-UMI numeric column cache"
     )
     parser.add_argument("--workers", type=int, default=8)
+    parser.add_argument(
+        "--variant", choices=("events", "transitions"), default="events"
+    )
     args = parser.parse_args()
     root = args.data_dir / "processed/llm_wm"
     args.cache.mkdir(exist_ok=True, parents=True)
     check_hy = partial(
         umi, source=args.data_dir / "tencent/Hy-Embodied-0.5-VLA-Data", cache=args.cache
     )
-    replay(root / "hy_umi_events", lambda w: w["table"], check_hy, min(args.workers, 5))
+    replay(
+        root / f"hy_umi_{args.variant}",
+        lambda w: w["table"],
+        check_hy,
+        min(args.workers, 5),
+    )
     plan = json.loads((root / "fineart_arm_frame/audit/plan.json").read_bytes())
     check_fa = partial(
         fineart,
@@ -129,7 +145,7 @@ def main():
         assets=args.assets,
     )
     replay(
-        root / "fineart_events",
+        root / f"fineart_{args.variant}",
         lambda w: plan[str(w["episode"])][2],
         check_fa,
         args.workers,

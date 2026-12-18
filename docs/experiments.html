@@ -478,7 +478,9 @@ a:hover{color:white}.reference pre{white-space:pre-wrap;overflow-wrap:anywhere}
 <span class="sub" id="result-count" aria-live="polite"></span></div>
 <!-- begin results -->
 <details id="results-实验总对比表" open=""><summary>实验总对比表</summary>
-<p>每个正式评测断点占一行。新版本在表尾追加，已有断点补齐同一行。版本名链接训练配置，实验 ID 链接 SwanLab。“—”表示该项无可比记录，0/10 表示实际跑完 10 局且没有成功。</p>
+<p><strong>读表顺序</strong>　<a href="#results-%E5%90%84%E7%89%88%E6%94%B9%E5%8A%A8">各版改动</a> · <a href="#results-v8-%E6%A8%A1%E5%9E%8B%E5%AF%B9%E7%85%A7">V8 模型对照</a> · <a href="#results-v9-%E6%95%B0%E6%8D%AE%E9%AA%8C%E6%94%B6">V9 数据验收</a> · <a href="#results-%E6%97%A5%E5%BF%97%E4%B8%8E%E8%AF%84%E6%B5%8B%E8%B7%AF%E5%BE%84">日志与评测路径</a> · <a href="#results-%E9%AA%8C%E8%AF%81%E8%8C%83%E5%9B%B4">验证范围</a></p>
+<p><strong>结果摘要</strong>　V8 第 3,000 步，同样的 50 项 RoboTwin 任务中 Qwen4 成功 5 项，Qwen3.5 成功 1 项。Qwen4 更常接近并抬升目标，Qwen3.5 的整轮执行通过率更高。Qwen4 加训后成功数仍是 5 项。V9 已重建上一轮开合并修正本轮漏标，Qwen4 已完成千步验证。</p>
+<p>每行对应一个训练断点。版本名链接配置，实验 ID 链接 SwanLab。放杯列只计固定 10 局，50 任务对照单列。横线表示未测或没有可比记录，0/10 表示跑完后无成功。</p>
 <div class="tablebox"><table id="benchmarks">
 <thead>
 <tr>
@@ -694,122 +696,473 @@ a:hover{color:white}.reference pre{white-space:pre-wrap;overflow-wrap:anywhere}
 <td style="text-align:right">450/450</td>
 </tr>
 <tr>
-<td><a href="../configs/training/sft/fast_action/v8_qwen3_5_9b_fsdp2_bf16_action_events_honey_vqa_num_loss.yaml">V8 动作分段</a></td>
-<td style="text-align:right">待训</td>
-<td>—</td>
+<td><a href="../configs/training/sft/fast_action/v8_qwen3_5_9b_fsdp2_bf16_action_events_honey_vqa_num_loss.yaml">V8 Qwen3.5</a></td>
+<td style="text-align:right">0</td>
+<td><a href="https://swanlab.cn/@ag666/wmLLM/runs/840amgc8">840amgc8</a></td>
 <td style="text-align:right">—</td>
 <td style="text-align:right">—</td>
-<td>—</td>
+<td>46.33 / 46.75 / 82.19 / 92.42</td>
+<td style="text-align:right">—</td>
+<td style="text-align:right">—</td>
+</tr>
+<tr>
+<td><a href="../configs/training/sft/fast_action/v8_qwen3_5_9b_fsdp2_bf16_action_events_honey_vqa_num_loss.yaml">V8 Qwen3.5</a></td>
+<td style="text-align:right">500</td>
+<td><a href="https://swanlab.cn/@ag666/wmLLM/runs/840amgc8">840amgc8</a></td>
+<td style="text-align:right">1.4574</td>
+<td style="text-align:right">1.6701</td>
+<td>54.56 / 48.00 / 76.01 / 89.50</td>
+<td style="text-align:right">0/10</td>
+<td style="text-align:right">450/450</td>
+</tr>
+<tr>
+<td><a href="../configs/training/sft/fast_action/v8_qwen3_5_9b_fsdp2_bf16_action_events_honey_vqa_num_loss.yaml">V8 Qwen3.5</a></td>
+<td style="text-align:right">1000</td>
+<td><a href="https://swanlab.cn/@ag666/wmLLM/runs/840amgc8">840amgc8</a></td>
+<td style="text-align:right">1.5626</td>
+<td style="text-align:right">1.6526</td>
+<td>55.56 / 45.00 / 79.23 / 89.75</td>
+<td style="text-align:right">0/10</td>
+<td style="text-align:right">450/450</td>
+</tr>
+<tr>
+<td><a href="../configs/training/sft/fast_action/v8_qwen3_5_9b_fsdp2_bf16_action_events_honey_vqa_num_loss.yaml">V8 Qwen3.5</a></td>
+<td style="text-align:right">1500</td>
+<td><a href="https://swanlab.cn/@ag666/wmLLM/runs/840amgc8">840amgc8</a></td>
+<td style="text-align:right">1.5821</td>
+<td style="text-align:right">1.6296</td>
+<td>54.67 / 47.50 / 77.86 / 89.92</td>
+<td style="text-align:right">0/10</td>
+<td style="text-align:right">450/450</td>
+</tr>
+<tr>
+<td><a href="../configs/training/sft/fast_action/v8_qwen3_5_9b_fsdp2_bf16_action_events_honey_vqa_num_loss.yaml">V8 Qwen3.5</a></td>
+<td style="text-align:right">2000</td>
+<td><a href="https://swanlab.cn/@ag666/wmLLM/runs/840amgc8">840amgc8</a></td>
+<td style="text-align:right">1.6415</td>
+<td style="text-align:right">1.5937</td>
+<td>56.33 / 47.75 / 77.48 / 89.92</td>
+<td style="text-align:right">0/10</td>
+<td style="text-align:right">450/450</td>
+</tr>
+<tr>
+<td><a href="../configs/training/sft/fast_action/v8_qwen3_5_9b_fsdp2_bf16_action_events_honey_vqa_num_loss.yaml">V8 Qwen3.5</a></td>
+<td style="text-align:right">2500</td>
+<td><a href="https://swanlab.cn/@ag666/wmLLM/runs/840amgc8">840amgc8</a></td>
+<td style="text-align:right">1.7029</td>
+<td style="text-align:right">1.6166</td>
+<td>57.78 / 47.75 / 78.96 / 89.92</td>
+<td style="text-align:right">—</td>
+<td style="text-align:right">—</td>
+</tr>
+<tr>
+<td><a href="../configs/training/sft/fast_action/v8_qwen3_5_9b_fsdp2_bf16_action_events_honey_vqa_num_loss.yaml">V8 Qwen3.5</a></td>
+<td style="text-align:right">3000</td>
+<td><a href="https://swanlab.cn/@ag666/wmLLM/runs/840amgc8">840amgc8</a></td>
+<td style="text-align:right">1.6990</td>
+<td style="text-align:right">1.6062</td>
+<td>57.56 / 50.50 / 78.85 / 90.33</td>
+<td style="text-align:right">—</td>
+<td style="text-align:right">—</td>
+</tr>
+<tr>
+<td><a href="../configs/training/sft/fast_action/v8_qwen4_35b_a3b_fsdp2_bf16_action_events_honey_vqa_num_loss.yaml">V8 Qwen4</a></td>
+<td style="text-align:right">0</td>
+<td><a href="https://swanlab.cn/@ag666/wmLLM/runs/cj3huy9d">cj3huy9d</a></td>
+<td style="text-align:right">—</td>
+<td style="text-align:right">—</td>
+<td>41.56 / 50.25 / 82.06 / 94.25</td>
+<td style="text-align:right">—</td>
+<td style="text-align:right">—</td>
+</tr>
+<tr>
+<td><a href="../configs/training/sft/fast_action/v8_qwen4_35b_a3b_fsdp2_bf16_action_events_honey_vqa_num_loss.yaml">V8 Qwen4</a></td>
+<td style="text-align:right">500</td>
+<td><a href="https://swanlab.cn/@ag666/wmLLM/runs/cj3huy9d">cj3huy9d</a></td>
+<td style="text-align:right">1.3715</td>
+<td style="text-align:right">1.5905</td>
+<td>60.44 / 55.75 / 80.94 / 93.17</td>
+<td style="text-align:right">—</td>
+<td style="text-align:right">—</td>
+</tr>
+<tr>
+<td><a href="../configs/training/sft/fast_action/v8_qwen4_35b_a3b_fsdp2_bf16_action_events_honey_vqa_num_loss.yaml">V8 Qwen4</a></td>
+<td style="text-align:right">1000</td>
+<td><a href="https://swanlab.cn/@ag666/wmLLM/runs/cj3huy9d">cj3huy9d</a></td>
+<td style="text-align:right">1.3780</td>
+<td style="text-align:right">1.5691</td>
+<td>62.33 / 53.25 / 82.70 / 94.25</td>
+<td style="text-align:right">—</td>
+<td style="text-align:right">—</td>
+</tr>
+<tr>
+<td><a href="../configs/training/sft/fast_action/v8_qwen4_35b_a3b_fsdp2_bf16_action_events_honey_vqa_num_loss.yaml">V8 Qwen4</a></td>
+<td style="text-align:right">1500</td>
+<td><a href="https://swanlab.cn/@ag666/wmLLM/runs/cj3huy9d">cj3huy9d</a></td>
+<td style="text-align:right">1.4368</td>
+<td style="text-align:right">1.5758</td>
+<td>62.22 / 52.75 / 81.90 / 93.67</td>
+<td style="text-align:right">0/10</td>
+<td style="text-align:right">450/450</td>
+</tr>
+<tr>
+<td><a href="../configs/training/sft/fast_action/v8_qwen4_35b_a3b_fsdp2_bf16_action_events_honey_vqa_num_loss.yaml">V8 Qwen4</a></td>
+<td style="text-align:right">2000</td>
+<td><a href="https://swanlab.cn/@ag666/wmLLM/runs/cj3huy9d">cj3huy9d</a></td>
+<td style="text-align:right">1.4845</td>
+<td style="text-align:right">1.5477</td>
+<td>61.67 / 53.25 / 81.70 / 92.50</td>
+<td style="text-align:right">—</td>
+<td style="text-align:right">—</td>
+</tr>
+<tr>
+<td><a href="../configs/training/sft/fast_action/v8_qwen4_35b_a3b_fsdp2_bf16_action_events_honey_vqa_num_loss.yaml">V8 Qwen4</a></td>
+<td style="text-align:right">2500</td>
+<td><a href="https://swanlab.cn/@ag666/wmLLM/runs/cj3huy9d">cj3huy9d</a></td>
+<td style="text-align:right">1.5223</td>
+<td style="text-align:right">1.5696</td>
+<td>62.00 / 51.50 / 81.82 / 92.75</td>
+<td style="text-align:right">—</td>
+<td style="text-align:right">—</td>
+</tr>
+<tr>
+<td><a href="../configs/training/sft/fast_action/v8_qwen4_35b_a3b_fsdp2_bf16_action_events_honey_vqa_num_loss.yaml">V8 Qwen4</a></td>
+<td style="text-align:right">3000</td>
+<td><a href="https://swanlab.cn/@ag666/wmLLM/runs/cj3huy9d">cj3huy9d</a></td>
+<td style="text-align:right">1.5270</td>
+<td style="text-align:right">1.5645</td>
+<td>63.44 / 52.00 / 81.70 / 93.00</td>
+<td style="text-align:right">—</td>
+<td style="text-align:right">—</td>
+</tr>
+<tr>
+<td><a href="../configs/training/sft/fast_action/v9_qwen4_35b_a3b_fsdp2_bf16_action_transitions_honey_vqa_num_loss.yaml">V9 Qwen4</a></td>
+<td style="text-align:right">0</td>
+<td><a href="https://swanlab.cn/@ag666/wmLLM/runs/zq7jwi9o">zq7jwi9o</a></td>
+<td style="text-align:right">—</td>
+<td style="text-align:right">—</td>
+<td>41.44 / 50.00 / 82.17 / 93.92</td>
+<td style="text-align:right">—</td>
+<td style="text-align:right">—</td>
+</tr>
+<tr>
+<td><a href="../configs/training/sft/fast_action/v9_qwen4_35b_a3b_fsdp2_bf16_action_transitions_honey_vqa_num_loss.yaml">V9 Qwen4</a></td>
+<td style="text-align:right">500</td>
+<td><a href="https://swanlab.cn/@ag666/wmLLM/runs/zq7jwi9o">zq7jwi9o</a></td>
+<td style="text-align:right">1.3480</td>
+<td style="text-align:right">2.4345</td>
+<td>62.11 / 53.25 / 79.59 / 93.75</td>
+<td style="text-align:right">—</td>
+<td style="text-align:right">—</td>
+</tr>
+<tr>
+<td><a href="../configs/training/sft/fast_action/v9_qwen4_35b_a3b_fsdp2_bf16_action_transitions_honey_vqa_num_loss.yaml">V9 Qwen4</a></td>
+<td style="text-align:right">1000</td>
+<td><a href="https://swanlab.cn/@ag666/wmLLM/runs/zq7jwi9o">zq7jwi9o</a></td>
+<td style="text-align:right">1.3042</td>
+<td style="text-align:right">2.3402</td>
+<td>61.00 / 54.50 / 82.95 / 93.25</td>
 <td style="text-align:right">—</td>
 <td style="text-align:right">—</td>
 </tr>
 </tbody>
 </table></div>
 <ul>
-<li><strong>评测口径</strong>　VQA 依次为 MMMU 900 题、ERQA 400 题、CV-Bench 2D 1,438 题、3D 1,200 题。原始 9B 取 V2 主 run 第 0 步。放杯子采用 nanoAstra 原版 paused 流程、三视角、种子 100000–100009，每局上限 45 轮。有效动作表示解析通过且有动作，执行是否成功另计。</li>
-<li><strong>协议复核</strong>　用 nanoAstra <code>5a99fb7</code> 的 <code>parse_reply</code> 和 <code>parse_steps</code> 核验 V1–V7 共 16 个断点、7,200 轮原始回复。V1、V2 部分回复使用旧版增量 <code>grip</code>，V3–V7 的 5,400 轮均通过解析。离线贪心诊断和闭环采样分开报告。</li>
-<li><strong>可比范围</strong>　损失函数、样本与验证划分随版本变化。V5、V6 和 V7 使用同一份固定验证数据，V5 有 30 条与训练轨迹重复。V4 第 2,000 步只有训练侧评测。V5 和 V6 已按权重路径核对训练版本。V7 的本机连通性测试不计入正式成绩。</li>
-</ul>
-</details><details id="results-日志与评测路径"><summary>日志与评测路径</summary>
-<p>训练根目录以各配置的 <code>output_dir</code> 为准。文件名新增的 <code>vN_</code> 前缀仅用于排序，原输出目录、实验名和断点路径保持不变。以下依次是根目录下的训练子目录，以及 <code>logs/swanlab/</code> 下的目录。训练指标查 <code>&lt;训练子目录&gt;/logging.jsonl</code>，VQA 成绩和逐题回复查 <code>&lt;训练子目录&gt;/benchmarks/step-&lt;步数&gt;/{summary.json,predictions.jsonl}</code>。控制台日志在 <code>logs/console/node-*-*.log</code>。</p>
-<ul>
-<li><strong>V1 CE</strong>　<code>v4-20261209-151733</code> · <code>v4-20261209-151733/run-20261209_151928-mzaa1v1a</code></li>
-<li><strong>V1 数字损失</strong>　<code>v1-20261209-143134</code> · <code>v1-20261209-143134/run-20261209_143333-a8odljub</code></li>
-<li><strong>V2 分层</strong>　<code>v7-20261212-165956</code> · <code>run-20261212_122938-rgqkqn5u</code>、<code>run-20261212_165451-rgqkqn5u</code>、<code>run-20261212_170203-rgqkqn5u</code></li>
-<li><strong>V3 语义</strong>　<code>v0-20261213-113652</code> · <code>run-20261213_113828-ottc24z2</code></li>
-<li><strong>V4 闭环</strong>　<code>v0-20261214-090517</code> · <code>run-20261214_090706-bu6oesgu</code></li>
-<li><strong>V5 纠错</strong>　<code>v1-20261214-170517</code> · <code>run-20261214_170735-6tzbnsvh</code></li>
-<li><strong>V6 朝前</strong>　<code>v0-20261215-101255</code> · <code>run-20261215_101521-aq4cgkwg</code></li>
-<li><strong>V7 LoRA</strong>　<code>v0-20261215-051001</code> · 本地 TensorBoard，未接入 SwanLab。第 1,000 步保存后，SGLang 休眠服务与训练显存配置冲突。隔离子进程配置后在原四卡补评全部 3,938 题，结果见 <code>benchmarks/step-1000/</code>，未回填训练日志。</li>
-<li><strong>V7 全量</strong>　<code>v0-20261215-163120</code> · <code>run-20261215_163310-7ysykvaw</code></li>
-</ul>
-<p>V2 续训沿用同一实验 ID，0–300 步记录在 <code>v4-20261212-122751</code>，400–1,600 步记录在 <code>v7-20261212-165956</code>。目录前缀是 Swift 启动序号。新增实验按 <code>swanlab_run_id</code>、目录时间和评测的 checkpoint 路径核对归属。</p>
-<p>闭环报告在 <code>$WM_RUNTIME/eval/runs/</code>。各目录的 <code>comparison.md</code> 可查数字，<code>review.html</code> 可看原图、回复和执行过程。</p>
-<ul>
-<li>基线至 V3 使用 <code>qwen3_5_9b_semantic_3000_20261213/</code>。V2 另有 <code>qwen3_5_9b_step1600_20261213/</code>。</li>
-<li>V4 与 V5 使用 <code>qwen3_5_9b_recovery_1000_2000_20261215/</code> 的原版流程，权重清单为 <code>checkpoint.json</code>。标定后结果单列在 <code>calibrated.html</code>。V4 的指令对照见 <code>qwen3_5_9b_closed_loop_1000_20261214/</code>。</li>
-<li>V5、V6 第 1,000 步的对照在 <code>qwen3_5_9b_arm_frame_1000_20261215/</code>。首轮方向见 <code>first_turn.json</code>，逐轮距离见 <code>approach.json</code>，坐标旋转对照见 <code>rotation_pairs.json</code>。</li>
-<li>V7 与 V6 的对照在 <code>qwen3_5_9b_hy_umi_1000_20261215/</code>。HY-UMI 抽样结果见 <code>hy.json</code>，有无历史动作的对照见 <code>subgroups.json</code>。数据处理审计保存在 <code>$DATA_DIR/processed/llm_wm/hy_umi/audit/</code>。<a href="assets/experiments/qwen3_5_9b_fsdp2_megatron.md#v7-%E6%9C%AC%E5%9C%B0-lora-%E6%B5%8B%E9%80%9F">本地 LoRA 测速</a> 单列。</li>
-<li>V7 加训对照和 V8 数据验收在 <code>qwen3_5_9b_v7_3000_v8_events_20261216/comparison.md</code>。之前的动作拆解在 <code>qwen3_5_9b_action_horizon_1000_2000_20261215/diagnosis.md</code>。</li>
+<li><strong>评测口径</strong>　VQA 依次为 MMMU 900 题、ERQA 400 题、CV-Bench 2D 1,438 题、3D 1,200 题。原始 9B 取 V2 第 0 步。对照 V8 的变化时用各自第 0 步。放杯子采用 nanoAstra 原版 paused 流程、三视角、种子 100000–100009，每局上限 45 轮。有效动作表示解析通过且有动作，执行是否成功另计。</li>
+<li><strong>协议复核</strong>　用 nanoAstra <code>5a99fb7</code> 的 <code>parse_reply</code> 和 <code>parse_steps</code> 复核此前 Qwen3.5 的 V1–V8 共 20 个放杯断点、9,000 轮原始回复。V1、V2 部分回复使用旧版增量 <code>grip</code>，V3–V8 共 7,200 轮，其中 7,200 轮通过解析且有动作。离线贪心诊断和闭环采样分开报告。</li>
+<li><strong>可比范围</strong>　损失函数、样本与验证划分随版本变化。V5–V8 使用同一份固定验证数据。V5 有 30 条与训练轨迹重复。V8 两个模型仍在旧版 FineART 的 1,920 条样本上计算 loss，动作步数和小数精度与 V8 训练标签不一致。优先看同分段动作误差与闭环。V4 第 2,000 步只有训练侧评测。V5 和 V6 已按权重路径核对训练版本。V7 的本机连通性测试不计入正式成绩。</li>
 </ul>
 </details><details id="results-各版改动"><summary>各版改动</summary>
-<ul>
-<li><strong>V1 · 初版 Fast</strong>　比较普通交叉熵和加权数字损失。前 1,000 步仅见到当时 143 类中的 4 类，回复偏向甜味剂任务。两个断点各 450 轮，含无效指令的分别有 121、366 轮。</li>
-<li><strong>V2 · 分层 Fast</strong>　按任务分层、全局打乱 Honey、随机丢弃外部视角。隔离验证的 1,920 条覆盖 138 类。第 1,600 步有 150 轮空动作。1,480 条验证标签用夹爪增量 <code>grip</code>，评测用绝对开度 <code>gripper</code>。</li>
-<li><strong>V3 · 语义动作</strong>　按双臂运动切分最长 45 帧的示范，统一提示、厘米位移和绝对开度。四视角首步误差 16.21 → 15.95 → 14.94 mm。第 3,000 步首轮典型平移 23.66 mm，后续仅 1.37 mm，另发现执行器累积漂移。</li>
-<li><strong>V4 · 闭环适配</strong>　过滤微动，同步平移基座与双手，加入只读历史。第 2–5 轮典型平移从 V3 同一步数的 1.36 增至 10.43 mm。6 局连续 45 轮写回位，112/450 轮仅操作夹爪。</li>
-<li><strong>V5 · 起手与进度纠错</strong>　优先子任务起手，剔除回位目标，增加指令改写和历史纠错。反复回位从 6 局降到 0 局。杯子在右侧的 7 局，首轮右手前移次数从 1 降到 0。基座标定改善跟踪，仍未完成任务。</li>
-<li><strong>V6 · 单臂朝前</strong>　60 万条覆盖 145 类。保留一半旧坐标，另两组让左、右基座分别朝 +x。按关节序列剔除重复轨迹。相近起姿且朝前的右手窗口从 0 增到 8,083 条，再约束开度只剩 91 条。</li>
-<li><strong>V7 · 混合示范</strong>　FineART、HY-UMI、Honey 按样本取 60%、20%、20%。新增 15 万条 HY 训练示范，独立验证 1,920 条。纠正开合方向，剔除快速开合起点与重复三视图。无历史且双手朝前张开 366 条。全量第 1,000 步在 HY-UMI 上有改善，放杯子仍为 0/10。</li>
-<li><strong>V8 · 动作分段</strong>　按夹爪变化保留接近、开合和后续移动，每段 1–4 步。<code>fineart_events</code> 36 万条，<code>hy_umi_events</code> 13 万条。原采样权重、基座和验证集不变。明确拿杯或放杯的 HY-UMI 任务中，双爪张开且同一手移动至少 40 mm 后发低开度目标的样本从 1 增至 112，仍缺朝前双手抓杯和杯垫放置示范。</li>
-</ul>
-</details><details id="results-v7-数据筛选对照"><summary>V7 数据筛选对照</summary>
-<p><strong>全量第 1,000 步</strong>　HY-UMI 独立验证抽取 192 个任务各一条，V6 到 V7 的首步平均误差从 15.65 降至 13.01 mm。FineART 固定 138 条从 15.87 变为 15.92 mm。放杯子整轮执行通过从 392 增至 417 轮，但首轮双臂同时移动从 4 增至 8 局，最近距离中位数从 163.4 增至 195.8 mm，进入 100 mm 内从 4 局降至 1 局。</p>
-<p><strong>LoRA 对照</strong>　从第 800 步到第 1,000 步，整轮执行通过从 234 增至 272 轮，仍为 0/10。第 1,000 步比全量少通过 145 轮，HY-UMI 首步误差高 1.84 mm，四项 VQA 更高。100 组图文交叉中，LoRA 首轮双臂同时移动 0 次，全量 85 次。两种配方对同一输入的动作选择差别很大，暂用 LoRA 检查格式和明显退化。</p>
-<p><strong>训测差异</strong>　75 万条机器人数据的动作规则、图片顺序和占位符检查通过。299,851 条使用与评测同名同序的三视角。训练只有第 1、2 轮，上一轮反馈没有失败或跳过。评测最长 45 轮，全量和 LoRA 第 1,000 步分别有 33、172 个输入包含这类反馈。无历史、双手朝前且张开的窗口按未舍入状态有 366 条，按模型可见的舍入数值严格筛选有 337 条。</p>
-<p><strong>输入对照</strong>　全量在同一组 10 个初态贪心预测，去掉全景坐标线及配套说明后，首轮预计靠近量中位数从 −22.6 变为 +13.6 mm。倒序重复方向一致。仅隐藏夹爪指令开度未见稳定改善。未执行动作，不能推断成功率。详见报告目录的 <code>input_controls.json</code>、<code>replicate.json</code>。</p>
-<p><strong>训练规模</strong>　<a href="https://arxiv.org/html/2611.29338v1">nanoAstra 论文</a>的四源机器人训练集约 1,490 万条，另有 155 万条 Honey，训练一轮，平均每步约 188 条原始样本。V7 第 1,000 步共 19.2 万个样本位，其中机器人约 15.36 万。动作分段长度不同，不能按样本量比例直接换算所需步数。</p>
-<p><strong>实际训练</strong>　两组使用相同的 9B 基座、种子 42、长度 8,192 和全局 batch 192。CPU 回放前 4 步，768 条样本的顺序、输入、标签和图像张量一致。第 1,000 步各处理 192,000 条样本，学习率进度不同。</p>
-<ul>
-<li>本地 LoRA 使用 rank 32、alpha 64，峰值学习率 1e-4，预热 50 步，余弦衰减到第 1,000 步。每 200 步保存和验证。</li>
-<li>云侧全量沿用 V6 的计划，峰值学习率 1e-5，预热 100 步，余弦衰减到第 3,000 步。每 100 步验证，每 1,000 步保存。</li>
-</ul>
-<p>本地和云侧 LoRA 共用<a href="../configs/training/sft/fast_action/v7_qwen3_5_9b_lora_bf16_fineart_hy_umi_honey_vqa_num_loss.yaml">同一份 YAML</a>。单卡 batch 2，本地四卡累积 24 次，六节点各八卡累积 2 次。默认记录 TensorBoard，云侧可传 <code>LOG_BACKEND=swanlab</code>。两端都在第 1,000 步做完整 VQA，保留 5 个断点。</p>
-<p>六节点各八卡时，全量单卡 batch 1，梯度累积 4 次。若另跑一次全量训练以对齐 LoRA 的预热和衰减进度，可用以下参数。</p>
-<div class="codebox"><div class="spread">bash<button class="copy" data-target="results-code-0">复制命令</button></div><pre id="results-code-0"><code class="language-bash">--MAX_STEPS=1000 --WARMUP_STEPS=50 --EVAL_INTERVAL=200 --SAVE_INTERVAL=200 --SAVE_TOTAL_LIMIT=5 \
---BENCHMARK_ENABLED=true --BENCHMARK_INTERVAL=1000 --VAL_BEFORE_TRAIN=false
-</code></pre></div>
-<p><strong>延长训练</strong>　全量第 2,000、3,000 步分别有 438、424 轮指令全部执行通过。两轮评测均为 0/10。首轮换指令的 100 组预测仍无一次在参考点 100 mm 内合爪。3,000 步在 60 个固定状态中有 46 次最大单步平移不足 5 mm，移除上一轮对话和回执后降到 13 次，近处合爪仍只有 1 次。</p>
-<p><strong>下一步</strong>　V8 先跑云侧全参，500 步看靠近和合爪，1,000 步同种子复测。若仍无法抓起，单列仿真适配和失败恢复对照，按任务族、物体和布局留出测试，零样本表只记录未使用 RoboTwin 示范的模型。</p>
-</details><details id="results-v5-失效位置和-v6-对照"><summary>V5 失效位置和 V6 对照</summary>
-<ul>
-<li><strong>能读懂指令，动作方向仍易错。</strong> 固定 40 个 Place 输入，首轮回位从 33 次降到 0 次。将 10 条指令与 10 组三视角交叉，V5 两个断点分别有 90、70 次主要用手与杯子同侧，按指令净位移会让同侧手更近的只有 38、25 次。原版最近距离中位数 203、219 mm，nanoAstra 为 56 mm。</li>
-<li><strong>训练分布。</strong> V5 不带历史的 392,660 条中，同组合三视角 98,021 条，双手同时朝前且张开为 0 条。V6 只改变坐标表达，无法把面对面双臂改成并排。按起点相差小于 15 cm、指尖方向 x 分量大于 0.9 筛选，V6 右手有 8,083 条，再要求开度大于 0.8 就只有 91 条。</li>
-<li><strong>验证口径。</strong> V5 编号隔离仍有 15 个验证编号与训练关节序列完全相同，涉及 30/1,920 条。V6 从训练计划删除跨集合和训练内的重复编号共 456 个。固定验证保留一对内部重复。首轮姿态覆盖和去重同时变化，不能把差异全部归因于坐标。</li>
-<li><strong>V6 第 1,000 步</strong>　与 V5 的第 1,000 步相比，首轮实际靠近超过 10 mm 从 2/10 增至 6/10，最近距离中位数从 203.2 降到 163.4 mm。4 局进入初始抓取点 100 mm 内，随后都退远超过 100 mm，最终 0/10。450 轮均有有效动作，392 轮执行全部通过。</li>
-<li><strong>V6 标定诊断</strong>　恢复 ALOHA 基座标定后，执行通过样本的跟踪误差中位数从 20.19 降至 5.33 mm，但整轮执行通过数降至 328/450。4 局接近后仍退远，成功数仍为 0/10。</li>
-<li><strong>坐标对照</strong>　固定 94 条无历史样本，旋转坐标后将预测转回原坐标。前后预测差从 8.38 降至 5.90 mm，旋转后与示范的误差从 17.67 变为 17.88 mm。V7 混入 HY-UMI 后，重点看能否在靠近后继续完成抓取。</li>
-</ul>
-</details><details id="results-闭环适配--1000-步"><summary>闭环适配 · 1000 步</summary>
-<p>对照均为两版的第 1000 步。先区分起手误判和后续坚持错误目标。</p>
+<p>同一行的结果用于检验本版改动。跨版比较前先核对数据、验证标签与执行协议。</p>
 <div class="tablebox"><table>
 <thead>
 <tr>
-<th>检查</th>
-<th style="text-align:right">Semantic</th>
-<th style="text-align:right">闭环适配</th>
-<th>发现</th>
+<th>版本</th>
+<th>解决什么，改了什么</th>
+<th>观察到的变化</th>
+<th>留下的问题</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td>闭环版验证首步误差，44 条带示范</td>
-<td style="text-align:right">14.81 mm</td>
-<td style="text-align:right">11.17 mm</td>
-<td>有正确历史时平均误差降低</td>
+<td>V1 初版 Fast</td>
+<td>对照普通交叉熵与数字损失</td>
+<td>放杯各 450 轮，分别有 329、84 轮有效</td>
+<td>最初 1,000 步只见 143 类中的 4 类，偏向甜味剂任务。无法单独判断数字损失效果</td>
 </tr>
 <tr>
-<td>同批中 94 条无历史</td>
-<td style="text-align:right">16.99 mm</td>
-<td style="text-align:right">17.46 mm</td>
-<td>起手未见改善</td>
+<td>V2 分层</td>
+<td>按任务分层，全局打乱 Honey，随机丢弃外部视角</td>
+<td>独立验证 1,920 条覆盖 138 类</td>
+<td>1,600 步有 150 轮空动作。1,480 条标签用增量 <code>grip</code>，评测用绝对开度 <code>gripper</code></td>
 </tr>
 <tr>
-<td>放杯子首轮误选回位，原始 Place 指令</td>
-<td style="text-align:right">0/40</td>
-<td style="text-align:right">33/40</td>
-<td>固定图像、状态和其余措辞，单换成 Put 后两版均为 0/40</td>
+<td>V3 语义</td>
+<td>按双臂运动切分最长 45 帧的示范，统一提示、厘米位移和绝对开度</td>
+<td>四视角首步误差随训练从 16.21 降至 14.94 mm，放杯 3 个断点动作均可解析</td>
+<td>3,000 步首轮典型平移 23.66 mm，后续仅 1.37 mm。执行器也有累积漂移</td>
 </tr>
 <tr>
-<td>只把上轮进度改成回位，下一轮也写回位</td>
-<td style="text-align:right">10/10</td>
-<td style="text-align:right">10/10</td>
-<td>两版均受错误文字影响</td>
+<td>V4 闭环</td>
+<td>过滤微动，基座与双手同步平移，加入只读历史</td>
+<td>千步对照中第 2–5 轮典型平移从 1.36 增至 10.43 mm</td>
+<td>6 局连续 45 轮写回位，112/450 轮仅操作夹爪</td>
+</tr>
+<tr>
+<td>V5 纠错</td>
+<td>优先子任务起手，剔除回位目标，增加指令改写与历史纠错</td>
+<td>反复回位从 6 局降至 0 局</td>
+<td>杯在右侧的 7 局中，首轮右手前移从 1 局降至 0 局。基座标定改善跟踪，仍未放好杯子</td>
+</tr>
+<tr>
+<td>V6 朝前</td>
+<td>60 万条覆盖 145 类。半数保留旧坐标，其余让左或右基座朝 +x，按关节序列去重</td>
+<td>相近起姿且朝前的右手窗口从 0 增至 8,083 条</td>
+<td>再约束夹爪开度只剩 91 条</td>
+</tr>
+<tr>
+<td>V7 混合</td>
+<td>FineART、HY-UMI、Honey 按 60%、20%、20% 采样。新增 15 万条 HY 示范和 1,920 条独立验证，纠正开合方向，去掉快速开合起点与重复视图</td>
+<td>全参千步在 HY-UMI 上有改善，放杯仍为 0/10</td>
+<td>无历史且双手朝前张开的只有 366 条。LoRA 和全参的执行通过率也有差距</td>
+</tr>
+<tr>
+<td>V8 分段</td>
+<td>保留接近、开合与后续移动，每段 1–4 步。FineART 36 万条、HY-UMI 13 万条，采样权重不变</td>
+<td>HY 拿杯与放杯任务中，双爪张开、同一手移动至少 40 mm 后给低开度目标的样本从 1 增至 112</td>
+<td>朝前双手抓杯与杯垫放置示范仍少。历史回复缺少上轮夹爪动作</td>
+</tr>
+<tr>
+<td>V9 历史与开合</td>
+<td>从实测轨迹重建上一轮，补慢开合、截回弹，验证集同步分段</td>
+<td>208,982 条训练历史含开合。两模型编码通过，Qwen4 已训练</td>
+<td>无历史、双手朝前张开的抓杯起手仍缺。单独复核提起和松爪</td>
 </tr>
 </tbody>
 </table></div>
-<p>动词对照将 4 条指令与 10 个初态交叉配对，贪心解码仅检查进度文字。原版仿真保留原始指令和采样参数，恢复基座标定后仍为 0/10。<strong>不能把改写指令后的文字改善当作成功率。</strong></p>
-<p>闭环版训练共 33,333 条回位相关目标，其中 32,444 条完全匹配 <code>Return to Home Position</code>。带历史样本中 98.43% 上下轮进度相同。纠错版替换 97,427 条历史进度，同文占比降到 47.16%。复测时保留原始指令与同一批种子，分别看回位、仅操作夹爪和成功局数。多项数据调整同时生效，独立贡献仍需消融。</p>
+</details><details id="results-v8-模型对照"><summary>V8 模型对照</summary>
+<p><strong>相同步数与批量</strong>　Qwen3.5-9B 与 Qwen4-35B-A3B 均采用 FSDP2、BF16、全局批量 192、3,000 步，共 576,000 次样本抽取，含 Honey。两份配置都用 <code>tuner_type: full</code>。Qwen4 按配方冻结 indexer 和 PLE ngram 词嵌入。比较的是两份实训配方，模型结构、分词与冻结范围均有差异。</p>
+<p><strong>通用视觉问答</strong>　3,000 步时 Qwen4 在 MMMU、ERQA、CV-Bench 2D、3D 分别领先 5.89、1.50、2.86、2.67 个百分点，差值用原始分数计算。两者的 CV-Bench 成绩都低于各自起点。每轮 3,938 题，按原任务计分。</p>
+<h3>3,000 步的 50 项闭环</h3>
+<p><strong>选择建议</strong>　优先用 Qwen4 做 V9 全参对照，保留 V8 的 1,500 和 3,000 步作基线。Qwen3.5 适合快速检查数据和训练流程。两者在用手选择、目标接近和失败恢复上表现不同，不能只凭 9B 的结果决定另一模型是否继续训练。</p>
+<div class="tablebox"><table>
+<thead>
+<tr>
+<th>同一任务、同一初始条件</th>
+<th style="text-align:right">Qwen3.5-9B</th>
+<th style="text-align:right">Qwen4-35B-A3B</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>RoboTwin 判定成功</td>
+<td style="text-align:right">1/50</td>
+<td style="text-align:right">5/50</td>
+</tr>
+<tr>
+<td>两边均无专家回放告警</td>
+<td style="text-align:right">1/45</td>
+<td style="text-align:right">5/45</td>
+</tr>
+<tr>
+<td>有效动作轮数</td>
+<td style="text-align:right">2,211/2,211</td>
+<td style="text-align:right">2,052/2,052</td>
+</tr>
+<tr>
+<td>整轮动作全部执行通过</td>
+<td style="text-align:right">1,845/2,211（83.4%）</td>
+<td style="text-align:right">1,255/2,052（61.2%）</td>
+</tr>
+<tr>
+<td>规划被拒后，下一轮移动通过且无再次拒绝</td>
+<td style="text-align:right">157/355（44.2%）</td>
+<td style="text-align:right">207/776（26.7%）</td>
+</tr>
+<tr>
+<td>前 5 轮最近距离中位数</td>
+<td style="text-align:right">95.3 mm</td>
+<td style="text-align:right">59.0 mm</td>
+</tr>
+<tr>
+<td>前 5 个仿真动作步最近距离中位数</td>
+<td style="text-align:right">147.3 mm</td>
+<td style="text-align:right">127.1 mm</td>
+</tr>
+<tr>
+<td>接触目标</td>
+<td style="text-align:right">43/50</td>
+<td style="text-align:right">49/50</td>
+</tr>
+<tr>
+<td>接触且目标升高至少 20 mm</td>
+<td style="text-align:right">16/50</td>
+<td style="text-align:right">24/50</td>
+</tr>
+<tr>
+<td>连续两个动作步均接触同一目标且升高至少 20 mm</td>
+<td style="text-align:right">16/50</td>
+<td style="text-align:right">23/50</td>
+</tr>
+<tr>
+<td>放置点平面距离曾改善超过 10 mm</td>
+<td style="text-align:right">6/20</td>
+<td style="text-align:right">12/20</td>
+</tr>
+<tr>
+<td>结束时仍改善超过 10 mm</td>
+<td style="text-align:right">2/20</td>
+<td style="text-align:right">4/20</td>
+</tr>
+<tr>
+<td>需要张爪且两边都合过爪，之后同手再下达张开目标</td>
+<td style="text-align:right">12/23</td>
+<td style="text-align:right">10/23</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>成功差异</strong>　两边都成功的是按订书机。Qwen4 还完成了放容器、两项摇瓶和按铃。独有成功为 0 比 4，双侧精确 McNemar 检验 p = 0.125。当前 50 对支持优先试 Qwen4，尚不足以认定在更多种子下会稳定领先。两项摇瓶只判定瓶高。<code>shake_bottle</code> 种子 100007 的末帧瓶子升高 21.2 mm，夹爪已无接触，得分不能证明持续抓持或完成了摇动。</p>
+<p><strong>失效位置</strong>　Qwen4 更容易接近并提起目标，随后规划失败较多，放置改善也常在结束前丢失。固定前 5 个动作步，按 10 mm 容差计，Qwen4 更近 30 项、持平 5 项、更远 15 项。Qwen3.5 更容易执行和恢复，较少把手移动到正确位置。两者都能稳定给出合法动作，单看格式或离线位移会漏掉这些差异。</p>
+<p><strong>计数边界</strong>　距离取任一手到初始目标接触点的最小值，缺少接触点时用物体中心。前 5 轮用初始及前 5 轮执行后可见的观测，动作步按模拟器逐步记录。位置改善只统计有明确平面锚点的 20 项，按初始距离计算。30 项成功条件检查张爪，其中 23 项双方都给出过合爪目标。同手再开按执行反馈中的目标开度从低于 0.2 到高于 0.8 统计。接触、抬升和开度都是诊断指标，不能代替成功判定。</p>
+<h3>Qwen4 加训的收益</h3>
+<p>同一批 50 项上，原始权重、1,500 步、3,000 步的成功数为 <strong>4、5、5</strong>。从 1,500 到 3,000 步，新增成功的是放容器，失去的是开微波炉。后者有专家回放告警。去掉告警局后三个结果为 4/45、4/45、5/45。</p>
+<ul>
+<li>前 5 轮最近距离中位数从 125.9 降至 77.6、59.0 mm。逐任务运动指令通过率的中位数从 53.0% 升至 84.6%、86.0%。一次回答可包含多个指令，因此整轮全部通过的要求更高。</li>
+<li>两个微调断点有 49 对物体轨迹可核验。接触时抬升至少 20 mm 从 16 增至 23 局。按相同动作预算复核，其中 48 对均走满 5 步，3,000 步更近 18 对、持平 8 对、更远 22 对。没有看到稳定的单位动作定位优势。</li>
+<li>先看 V9 能否提高同手再开、放置后保持和任务成功，同时检查规划被拒的比例。若仍主要输在首次接近或接触，应补齐起姿与目标相对位置分布。若主要输在接触之后，应补转移、释放及真实失败后的恢复示范。</li>
+</ul>
+<h3>后期断点的固定动作验证</h3>
+<p>FineART、HY-UMI 分别从 V8 验证中固定 128 个任务，每个任务 1 条，随机种子 42。逐行核对任务、索引、图像路径、样本哈希和参考动作。使用贪心解码，计算双手平移向量的平均欧氏误差，单位 mm。首步取第一个动作，累计取整段的净位移，无效回复按零位移计。原始 Qwen4 有 15 条无效，表中微调断点的 256 条均有效。</p>
+<div class="tablebox"><table>
+<thead>
+<tr>
+<th>模型</th>
+<th style="text-align:right">步数</th>
+<th style="text-align:right">FineART 首步 / 累计</th>
+<th style="text-align:right">HY-UMI 首步 / 累计</th>
+<th style="text-align:right">只移动杯侧手</th>
+<th style="text-align:right">杯侧手接近量中位数</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Qwen4</td>
+<td style="text-align:right">0</td>
+<td style="text-align:right">83.28 / 147.27</td>
+<td style="text-align:right">68.50 / 86.34</td>
+<td style="text-align:right">81/100</td>
+<td style="text-align:right">0.0</td>
+</tr>
+<tr>
+<td>Qwen3.5</td>
+<td style="text-align:right">1,500</td>
+<td style="text-align:right">43.70 / 106.68</td>
+<td style="text-align:right">24.72 / 51.88</td>
+<td style="text-align:right">54/100</td>
+<td style="text-align:right">36.2</td>
+</tr>
+<tr>
+<td>Qwen4</td>
+<td style="text-align:right">1,500</td>
+<td style="text-align:right">44.29 / 101.33</td>
+<td style="text-align:right">23.84 / 45.87</td>
+<td style="text-align:right">93/100</td>
+<td style="text-align:right">117.0</td>
+</tr>
+<tr>
+<td>Qwen3.5</td>
+<td style="text-align:right">2,000</td>
+<td style="text-align:right">44.50 / 101.78</td>
+<td style="text-align:right">24.02 / 44.77</td>
+<td style="text-align:right">51/100</td>
+<td style="text-align:right">31.4</td>
+</tr>
+<tr>
+<td>Qwen4</td>
+<td style="text-align:right">2,000</td>
+<td style="text-align:right">43.02 / 97.40</td>
+<td style="text-align:right">23.45 / 45.03</td>
+<td style="text-align:right">96/100</td>
+<td style="text-align:right">67.85</td>
+</tr>
+<tr>
+<td>Qwen3.5</td>
+<td style="text-align:right">2,500</td>
+<td style="text-align:right">42.87 / 100.77</td>
+<td style="text-align:right">22.15 / 43.01</td>
+<td style="text-align:right">55/100</td>
+<td style="text-align:right">32.55</td>
+</tr>
+<tr>
+<td>Qwen4</td>
+<td style="text-align:right">2,500</td>
+<td style="text-align:right">43.68 / 101.15</td>
+<td style="text-align:right">22.08 / 43.06</td>
+<td style="text-align:right">96/100</td>
+<td style="text-align:right">41.75</td>
+</tr>
+<tr>
+<td>Qwen3.5</td>
+<td style="text-align:right">3,000</td>
+<td style="text-align:right">43.01 / 99.81</td>
+<td style="text-align:right">22.30 / 43.41</td>
+<td style="text-align:right">46/100</td>
+<td style="text-align:right">33.45</td>
+</tr>
+<tr>
+<td>Qwen4</td>
+<td style="text-align:right">3,000</td>
+<td style="text-align:right">42.55 / 99.71</td>
+<td style="text-align:right">22.23 / 42.88</td>
+<td style="text-align:right">96/100</td>
+<td style="text-align:right">72.55</td>
+</tr>
+</tbody>
+</table></div>
+<p>3,000 步时，每个数据源按任务配对重采样 20,000 次，Qwen4 相对 Qwen3.5 的首步误差降幅在 FineART 的 95% 区间为 −0.94 至 1.84 mm，在 HY-UMI 为 −1.37 至 1.48 mm，均跨 0。两个模型加训后都没在四列误差上持续改善。</p>
+<p>最后两列把放杯的 10 组指令与 10 个初始场景交叉，共 100 次首轮推理，只涉及 10 个场景。接近量按指令累计位移推算，不能当作实际轨迹。Qwen4 从 2,000 步起稳定选中杯侧手，但表中各断点都没有在 100 mm 内给杯侧手发出低于 0.3 的开度目标。</p>
+<h3>单任务对照</h3>
+<p><strong>同一步数的放杯对照</strong>　固定 10 局，最近距离取同侧手到初始抓取点的逐局最小值再取中位数。再张开指同侧手发出低于 0.3 的开度目标后又给出高于 0.8 的目标。</p>
+<div class="tablebox"><table>
+<thead>
+<tr>
+<th>权重</th>
+<th style="text-align:right">成功</th>
+<th style="text-align:right">整轮执行通过</th>
+<th style="text-align:right">最近距离</th>
+<th style="text-align:right">合爪后再张开</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>nanoAstra</td>
+<td style="text-align:right">3/10</td>
+<td style="text-align:right">298/335</td>
+<td style="text-align:right">55.7 mm</td>
+<td style="text-align:right">10/10</td>
+</tr>
+<tr>
+<td>Qwen3.5 · 1,500 步</td>
+<td style="text-align:right">0/10</td>
+<td style="text-align:right">416/450</td>
+<td style="text-align:right">85.4 mm</td>
+<td style="text-align:right">4/10</td>
+</tr>
+<tr>
+<td>Qwen4 · 1,500 步</td>
+<td style="text-align:right">0/10</td>
+<td style="text-align:right">368/450</td>
+<td style="text-align:right">57.4 mm</td>
+<td style="text-align:right">0/10</td>
+</tr>
+</tbody>
+</table></div>
+<h3>配对方法与复现</h3>
+<ul>
+<li>复用 nanoAstra <code>5a99fb76664c51df95843fda4fa6cbd69e7edc12</code> 的 50 个任务。按文件名排序后用 <code>random.Random(20261217)</code> 打乱，每项在前 10 个 paused 种子中等概率抽 1 个。每个模型各 50 局。只覆盖每项一个初始条件，不能估计同一任务内的方差。</li>
+<li>沿用原版 <code>scripts/eval_robotwin.py</code>、<code>paused</code>、三视角、最多 45 轮。temperature 0.6、top-p 0.95、top-k 20、输出上限 2,048。SGLang BF16 关闭思考，上下文 16,384，服务种子 696727538。Qwen3.5 用 TP1，Qwen4 的原始权重与 1,500 步用 TP4，2,000–3,000 步用 TP2 并卸载 PLE 词嵌入。并行度与并发顺序会影响采样，不能保证输出逐字复现。</li>
+<li>本机 RoboTwin 与 nanoAstra 指定的 <code>96c1feab</code> 有版本差异，41/50 个任务文件相同，逐任务未发现 <code>check_success</code> 改动。正式得分保留专家回放告警局，另报去除告警后的结果。只读记录物体和手的状态，不将真值输入模型。</li>
+</ul>
 </details><details id="results-semantic--3000-步排查"><summary>Semantic · 3000 步排查</summary>
 <p>固定同一权重和 10 个初态，每组 450 轮。首轮输入相同，解码有随机性。仅当前轮组同时去掉历史与执行反馈，轮次重置为 1。</p>
 <div class="tablebox"><table>
@@ -862,8 +1215,158 @@ a:hover{color:white}.reference pre{white-space:pre-wrap;overflow-wrap:anywhere}
 <li><strong>基座标定缺失会放大执行偏差。</strong> nanoAstra 的临时目录丢失了 RoboTwin 识别标定所用的 <code>aloha-agilex</code> 字样。固定 2000 步模型的同一串回复重放 44 轮，<a href="../wmllm/eval/README.md">恢复标定</a>后跟踪误差从 18.13 降至 1.63 mm。</li>
 <li><strong>清空历史能放大动作，也让执行失败增多。</strong> 相同 138 条 FineART 输入下，去掉低位相机使首步误差增加 0.14 mm，平移坐标原点增加 1.77 mm。下一版优先检验多轮动作和坐标泛化，保留 9B 与原损失设置，方便对比。</li>
 </ul>
+</details><details id="results-闭环适配--1000-步"><summary>闭环适配 · 1000 步</summary>
+<p>对照均为两版的第 1000 步。先区分起手误判和后续坚持错误目标。</p>
+<div class="tablebox"><table>
+<thead>
+<tr>
+<th>检查</th>
+<th style="text-align:right">Semantic</th>
+<th style="text-align:right">闭环适配</th>
+<th>发现</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>闭环版验证首步误差，44 条带示范</td>
+<td style="text-align:right">14.81 mm</td>
+<td style="text-align:right">11.17 mm</td>
+<td>有正确历史时平均误差降低</td>
+</tr>
+<tr>
+<td>同批中 94 条无历史</td>
+<td style="text-align:right">16.99 mm</td>
+<td style="text-align:right">17.46 mm</td>
+<td>起手未见改善</td>
+</tr>
+<tr>
+<td>放杯子首轮误选回位，原始 Place 指令</td>
+<td style="text-align:right">0/40</td>
+<td style="text-align:right">33/40</td>
+<td>固定图像、状态和其余措辞，单换成 Put 后两版均为 0/40</td>
+</tr>
+<tr>
+<td>只把上轮进度改成回位，下一轮也写回位</td>
+<td style="text-align:right">10/10</td>
+<td style="text-align:right">10/10</td>
+<td>两版均受错误文字影响</td>
+</tr>
+</tbody>
+</table></div>
+<p>动词对照将 4 条指令与 10 个初态交叉配对，贪心解码仅检查进度文字。原版仿真保留原始指令和采样参数，恢复基座标定后仍为 0/10。<strong>不能把改写指令后的文字改善当作成功率。</strong></p>
+<p>闭环版训练共 33,333 条回位相关目标，其中 32,444 条完全匹配 <code>Return to Home Position</code>。带历史样本中 98.43% 上下轮进度相同。纠错版替换 97,427 条历史进度，同文占比降到 47.16%。复测时保留原始指令与同一批种子，分别看回位、仅操作夹爪和成功局数。多项数据调整同时生效，独立贡献仍需消融。</p>
+</details><details id="results-v5-失效位置和-v6-对照"><summary>V5 失效位置和 V6 对照</summary>
+<ul>
+<li><strong>能读懂指令，动作方向仍易错。</strong> 固定 40 个 Place 输入，首轮回位从 33 次降到 0 次。将 10 条指令与 10 组三视角交叉，V5 两个断点分别有 90、70 次主要用手与杯子同侧，按指令净位移会让同侧手更近的只有 38、25 次。原版最近距离中位数 203、219 mm，nanoAstra 为 56 mm。</li>
+<li><strong>训练分布。</strong> V5 不带历史的 392,660 条中，同组合三视角 98,021 条，双手同时朝前且张开为 0 条。V6 只改变坐标表达，无法把面对面双臂改成并排。按起点相差小于 15 cm、指尖方向 x 分量大于 0.9 筛选，V6 右手有 8,083 条，再要求开度大于 0.8 就只有 91 条。</li>
+<li><strong>验证口径。</strong> V5 编号隔离仍有 15 个验证编号与训练关节序列完全相同，涉及 30/1,920 条。V6 从训练计划删除跨集合和训练内的重复编号共 456 个。固定验证保留一对内部重复。首轮姿态覆盖和去重同时变化，不能把差异全部归因于坐标。</li>
+<li><strong>V6 第 1,000 步</strong>　与 V5 的第 1,000 步相比，首轮实际靠近超过 10 mm 从 2/10 增至 6/10，最近距离中位数从 203.2 降到 163.4 mm。4 局进入初始抓取点 100 mm 内，随后都退远超过 100 mm，最终 0/10。450 轮均有有效动作，392 轮执行全部通过。</li>
+<li><strong>V6 标定诊断</strong>　恢复 ALOHA 基座标定后，执行通过样本的跟踪误差中位数从 20.19 降至 5.33 mm，但整轮执行通过数降至 328/450。4 局接近后仍退远，成功数仍为 0/10。</li>
+<li><strong>坐标对照</strong>　固定 94 条无历史样本，旋转坐标后将预测转回原坐标。前后预测差从 8.38 降至 5.90 mm，旋转后与示范的误差从 17.67 变为 17.88 mm。V7 混入 HY-UMI 后，重点看能否在靠近后继续完成抓取。</li>
+</ul>
+</details><details id="results-v7-数据筛选对照"><summary>V7 数据筛选对照</summary>
+<p><strong>全量第 1,000 步</strong>　HY-UMI 独立验证抽取 192 个任务各一条，V6 到 V7 的首步平均误差从 15.65 降至 13.01 mm。FineART 固定 138 条从 15.87 变为 15.92 mm。放杯子整轮执行通过从 392 增至 417 轮，但首轮双臂同时移动从 4 增至 8 局，最近距离中位数从 163.4 增至 195.8 mm，进入 100 mm 内从 4 局降至 1 局。</p>
+<p><strong>LoRA 对照</strong>　从第 800 步到第 1,000 步，整轮执行通过从 234 增至 272 轮，仍为 0/10。第 1,000 步比全量少通过 145 轮，HY-UMI 首步误差高 1.84 mm，四项 VQA 更高。100 组图文交叉中，LoRA 首轮双臂同时移动 0 次，全量 85 次。两种配方对同一输入的动作选择差别很大，暂用 LoRA 检查格式和明显退化。</p>
+<p><strong>训测差异</strong>　75 万条机器人数据的动作规则、图片顺序和占位符检查通过。299,851 条使用与评测同名同序的三视角。训练只有第 1、2 轮，上一轮反馈没有失败或跳过。评测最长 45 轮，全量和 LoRA 第 1,000 步分别有 33、172 个输入包含这类反馈。无历史、双手朝前且张开的窗口按未舍入状态有 366 条，按模型可见的舍入数值严格筛选有 337 条。</p>
+<p><strong>输入对照</strong>　全量在同一组 10 个初态贪心预测，去掉全景坐标线及配套说明后，首轮预计靠近量中位数从 −22.6 变为 +13.6 mm。倒序重复方向一致。仅隐藏夹爪指令开度未见稳定改善。未执行动作，不能推断成功率。详见报告目录的 <code>input_controls.json</code>、<code>replicate.json</code>。</p>
+<p><strong>训练规模</strong>　<a href="https://arxiv.org/html/2611.29338v1">nanoAstra 论文</a>的四源机器人训练集约 1,490 万条，另有 155 万条 Honey，训练一轮，平均每步约 188 条原始样本。V7 第 1,000 步共 19.2 万个样本位，其中机器人约 15.36 万。动作分段长度不同，不能按样本量比例直接换算所需步数。</p>
+<p><strong>实际训练</strong>　两组使用相同的 9B 基座、种子 42、长度 8,192 和全局 batch 192。CPU 回放前 4 步，768 条样本的顺序、输入、标签和图像张量一致。第 1,000 步各处理 192,000 条样本，学习率进度不同。</p>
+<ul>
+<li>本地 LoRA 使用 rank 32、alpha 64，峰值学习率 1e-4，预热 50 步，余弦衰减到第 1,000 步。每 200 步保存和验证。</li>
+<li>云侧全量沿用 V6 的计划，峰值学习率 1e-5，预热 100 步，余弦衰减到第 3,000 步。每 100 步验证，每 1,000 步保存。</li>
+</ul>
+<p>本地和云侧 LoRA 共用<a href="../configs/training/sft/fast_action/v7_qwen3_5_9b_lora_bf16_fineart_hy_umi_honey_vqa_num_loss.yaml">同一份 YAML</a>。单卡 batch 2，本地四卡累积 24 次，六节点各八卡累积 2 次。默认记录 TensorBoard，云侧可传 <code>LOG_BACKEND=swanlab</code>。两端都在第 1,000 步做完整 VQA，保留 5 个断点。</p>
+<p>六节点各八卡时，全量单卡 batch 1，梯度累积 4 次。若另跑一次全量训练以对齐 LoRA 的预热和衰减进度，可用以下参数。</p>
+<div class="codebox"><div class="spread">bash<button class="copy" data-target="results-code-0">复制命令</button></div><pre id="results-code-0"><code class="language-bash">--MAX_STEPS=1000 --WARMUP_STEPS=50 --EVAL_INTERVAL=200 --SAVE_INTERVAL=200 --SAVE_TOTAL_LIMIT=5 \
+--BENCHMARK_ENABLED=true --BENCHMARK_INTERVAL=1000 --VAL_BEFORE_TRAIN=false
+</code></pre></div>
+<p><strong>延长训练</strong>　全量第 2,000、3,000 步分别有 438、424 轮指令全部执行通过。两轮评测均为 0/10。首轮换指令的 100 组预测仍无一次在参考点 100 mm 内合爪。3,000 步在 60 个固定状态中有 46 次最大单步平移不足 5 mm，移除上一轮对话和回执后降到 13 次，近处合爪仍只有 1 次。</p>
+</details><details id="results-v8-动作分段对照"><summary>V8 动作分段对照</summary>
+<p><strong>Qwen3.5 放杯</strong>　500、1,000 步放杯均为 0/10，900 轮均有有效动作。整轮执行通过分别为 426、387 轮。同侧手距初始抓取点的最近距离中位数为 154.0、140.3 mm，V7 全参 1,000 步为 195.8 mm。进入 50 mm 内的局数从 2 降至 0。500 步种子 100001 第 3 轮已经靠近至约 30 mm，但杯子已倒，此时才完全合爪。</p>
+<p><strong>固定输入</strong>　首轮 100 组交叉输入中，只移动杯侧手从 73 组降至 49 组，最大靠近量中位数从 35.2 降至 16.85 mm。两次近处合爪均为 0/100，nanoAstra 为 73/100。60 个固定后续状态中，最大单步平移不足 5 mm 的次数从 V7 全参 3,000 步的 46 次降到 V8 的 7、3 次。原地微动减少，抓取时机仍不稳定。</p>
+<p><strong>验证口径</strong>　旧验证集 1,920 条中有 1,249 条要求输出 5–8 步，V8 只训 1–4 步。固定 21 组相同图片、状态和提示，旧标签下 V7、V8 千步模型的平均 loss 为 1.047、1.628，新标签下为 1.945、1.455。仅将旧平移值改为一位小数，V8 就降至 1.355。旧版首步对照仍有退化，双方均有效的 FineART 137 条误差从 15.80 升到 17.80 mm，HY-UMI 192 条从 13.01 升到 14.40 mm。V8 在 FineART 的另一条回复 JSON 结构错误。</p>
+<p><strong>加训到 1,500 / 2,000 步</strong>　两次放杯均为 0/10。最近距离中位数降到 85.4 / 79.7 mm，进入 50 mm 内的局数增至 3 / 4。21 组同图按 V8 标签计算的 loss 从 1,000 步的 1.455 降至 1.429 / 1.400。固定首轮 100 组中，杯侧手累计平移更大的有 82 / 98 组，仅该手平移的有 54 / 51 组。近处合爪仍均为 0 组。无效的 4 / 1 条均计入分母。</p>
+<p><strong>松爪时机</strong>　两次各有 9 局给杯侧手发出低于 0.3 的开度目标，之后再次给出高于 0.8 目标的只有 4 / 3 局，nanoAstra 为 10/10。2,000 步种子 100007 第 3 轮合爪，第 5 轮杯子已移到杯垫附近，直到第 14 轮才发出完全张开的指令，第 15 轮杯子已倒。仅靠开合时序不能判断是否抓稳。</p>
+</details><details id="results-v9-数据验收"><summary>V9 数据验收</summary>
+<p>Qwen4 用仓库中的 V9 配置训练。第 100 至 1,000 步，双源验证 loss 从 1.4767 降至 1.3042，数字损失从 2.7444 降至 2.3402。旧版验证标签不同，跨版比较采用固定输入与同种子闭环。表中历史与标签修正的数量均只计训练样本。</p>
+<div class="tablebox"><table>
+<thead>
+<tr>
+<th>数据源</th>
+<th style="text-align:right">训练</th>
+<th style="text-align:right">隔离验证</th>
+<th style="text-align:right">带历史</th>
+<th style="text-align:right">历史含开合</th>
+<th style="text-align:right">修正本轮标签</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>FineART（145 项）</td>
+<td style="text-align:right">359,579</td>
+<td style="text-align:right">1,920</td>
+<td style="text-align:right">201,967</td>
+<td style="text-align:right">167,273</td>
+<td style="text-align:right">10,094</td>
+</tr>
+<tr>
+<td>HY-UMI（989 项）</td>
+<td style="text-align:right">129,472</td>
+<td style="text-align:right">1,920</td>
+<td style="text-align:right">58,063</td>
+<td style="text-align:right">41,709</td>
+<td style="text-align:right">9,843</td>
+</tr>
+<tr>
+<td>合计</td>
+<td style="text-align:right">489,051</td>
+<td style="text-align:right">3,840</td>
+<td style="text-align:right">260,030</td>
+<td style="text-align:right">208,982</td>
+<td style="text-align:right">19,937</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>为什么改</strong>　V8 的 490,000 条训练数据有 79,067 条带历史，前一轮回复均未包含夹爪动作。模型在评测时却能看到自己的开合指令。V9 只从当前观测帧及以前的实测轨迹重建上一轮，保留前轮文字和回复、本轮视图与状态。历史回复标记 <code>loss: false</code>。实测记录没有的控制器反馈留空。53,880 条训练样本里同一手先收窄后放宽，前后两轮分别给出全闭和全开目标的有 7,846 条。</p>
+<p><strong>哪些标签变了</strong>　V8 的短时变化检测会漏掉慢开合，少数片段在开合结束后继续到回弹。把开度归一到 0–1，检查事件结束后极差达到 0.10、事件前或未发令手极差达到 0.20 的片段。训练集补回 9,945 条慢开合，9,203 条截去回弹尾段，1,217 条只保留至少 40 mm 的有效接近，剔除 949 条。部分修整不改变最终回复。验证按同样规则处理，缺少的 4 条 FineART 和 2 条 HY 用原验证轨迹内同任务、同阶段的未用邻窗补齐。</p>
+<p><strong>如何判断</strong>　V9 同时改变历史与部分动作标签，无法单独估计历史的贡献。继续使用 V8 的固定输入和同种子闭环，分开看动作执行、接触后抬升、需要松爪时能否再张开、最终成功。新验证 loss 覆盖两源同分段标签，与旧表分开比较。HY 拿杯与放杯中，双爪张开、同手累计移动至少 40 mm 后给出低开度目标的示范从 112 降到 103。叠加无历史和双手朝前的起姿后，明确合爪示范仍为 0。要检验起姿泛化，需要另加来自独立任务或布局的示范。</p>
+<p><strong>复核</strong>　复用已有数值缓存重建，9 项输入与 22 项输出的 SHA-256 校验均通过，未对所有复用图片逐张重算哈希。两源训练和验证按轨迹隔离。492,891 条逐条重放，两代模型各用 7,680 条常规样本和 288 条流式训练样本复核实图编码、历史掩码和数字监督，未见超长、历史误监督或数字错位。另有 852 次训练夹爪动作的末帧净开度变化不足 0.10，方向一致，保留实测记录。训练仍按 FineART、HY-UMI、Honey 的 60%、20%、20% 抽取。3,000 步按期望约需 345,600 和 115,200 条动作样本。</p>
+<p><strong>使用与复现</strong>　数据在 <code>$DATA_DIR/processed/llm_wm/{fineart_transitions,hy_umi_transitions}</code>。两源各有 <code>train/train.jsonl</code>、<code>test/validation.jsonl</code> 和 <code>audit/</code>。查看 <code>provenance.json</code>、<code>verification.json</code>、<code>train_metrics.json</code> 及 <code>*_repairs.jsonl</code> 可追溯来源和逐条处置。复用的图片仍依赖原数据树。复现从仓库根目录运行，指定空闲工作路径。</p>
+<div class="codebox"><div class="spread">bash<button class="copy" data-target="results-code-1">复制命令</button></div><pre id="results-code-1"><code class="language-bash">audit="$DATA_DIR/processed/llm_wm/fineart_transitions/audit"
+bash "$audit/reproduce.sh" /scratch/v9-rebuild
+</code></pre></div>
+<p><strong>训练配置</strong>　<a href="../configs/training/sft/fast_action/v9_qwen3_5_9b_fsdp2_bf16_action_transitions_honey_vqa_num_loss.yaml">Qwen3.5-9B</a> · <a href="../configs/training/sft/fast_action/v9_qwen4_35b_a3b_fsdp2_bf16_action_transitions_honey_vqa_num_loss.yaml">Qwen4-35B-A3B</a>。与 V1–V8 共用 <code>configs/training/sft/fast_action/</code> 目录。将 <code>TRAIN_CONFIG</code> 设为所选 YAML 相对仓库根目录的路径。已用六节点、每节点 8 卡的参数执行 <code>--dry-run</code>。单卡批量 1，梯度累积 4，输出目录与 V8 隔离。</p>
+</details><details id="results-日志与评测路径"><summary>日志与评测路径</summary>
+<p>训练根目录以各配置的 <code>output_dir</code> 为准。文件名新增的 <code>vN_</code> 前缀仅用于排序，原输出目录、实验名和断点路径保持不变。以下依次是根目录下的训练子目录，以及 <code>logs/swanlab/</code> 下的目录。训练指标查 <code>&lt;训练子目录&gt;/logging.jsonl</code>，VQA 成绩和逐题回复查 <code>&lt;训练子目录&gt;/benchmarks/step-&lt;步数&gt;/{summary.json,predictions.jsonl}</code>。控制台日志在 <code>logs/console/node-*-*.log</code>。</p>
+<ul>
+<li><strong>V1 CE</strong>　<code>v4-20261209-151733</code> · <code>v4-20261209-151733/run-20261209_151928-mzaa1v1a</code></li>
+<li><strong>V1 数字损失</strong>　<code>v1-20261209-143134</code> · <code>v1-20261209-143134/run-20261209_143333-a8odljub</code></li>
+<li><strong>V2 分层</strong>　<code>v7-20261212-165956</code> · <code>run-20261212_122938-rgqkqn5u</code>、<code>run-20261212_165451-rgqkqn5u</code>、<code>run-20261212_170203-rgqkqn5u</code></li>
+<li><strong>V3 语义</strong>　<code>v0-20261213-113652</code> · <code>run-20261213_113828-ottc24z2</code></li>
+<li><strong>V4 闭环</strong>　<code>v0-20261214-090517</code> · <code>run-20261214_090706-bu6oesgu</code></li>
+<li><strong>V5 纠错</strong>　<code>v1-20261214-170517</code> · <code>run-20261214_170735-6tzbnsvh</code></li>
+<li><strong>V6 朝前</strong>　<code>v0-20261215-101255</code> · <code>run-20261215_101521-aq4cgkwg</code></li>
+<li><strong>V7 LoRA</strong>　<code>v0-20261215-051001</code> · 本地 TensorBoard，未接入 SwanLab。第 1,000 步保存后，SGLang 休眠服务与训练显存配置冲突。隔离子进程配置后在原四卡补评全部 3,938 题，结果见 <code>benchmarks/step-1000/</code>，未回填训练日志。</li>
+<li><strong>V7 全量</strong>　<code>v0-20261215-163120</code> · <code>run-20261215_163310-7ysykvaw</code></li>
+<li><strong>V8 Qwen3.5</strong>　<code>v0-20261216-110713</code> · <code>run-20261216_110845-840amgc8</code></li>
+<li><strong>V8 Qwen4</strong>　<code>v0-20261216-195332</code> 的 0–500 步接 <code>v3-20261217-074712</code> 的 501–3,000 步。SwanLab 为 <code>run-20261216_195748-cj3huy9d</code>、<code>run-20261216_234711-cj3huy9d</code>、<code>run-20261217_075229-cj3huy9d</code>。中间的 <code>v2-20261216-234226</code> 运行到 694 步，最后一次仍从 v0 的 500 步恢复。表中 500 步 VQA 取 v3 复评，避免把 v2 的结果算进最终轨迹。</li>
+<li><strong>V9 Qwen4</strong>　<code>v0-20261218-080900</code> · <code>run-20261218_081215-zq7jwi9o</code></li>
+</ul>
+<p>V2 续训沿用同一实验 ID，0–300 步记录在 <code>v4-20261212-122751</code>，400–1,600 步记录在 <code>v7-20261212-165956</code>。目录前缀是 Swift 启动序号。新增实验按 <code>swanlab_run_id</code>、目录时间和评测的 checkpoint 路径核对归属。</p>
+<p>闭环报告在 <code>$WM_RUNTIME/eval/runs/</code>。历史目录的 <code>comparison.md</code> 可查数字，<code>review.html</code> 可看原图、回复和执行过程。</p>
+<ul>
+<li>基线至 V3 使用 <code>qwen3_5_9b_semantic_3000_20261213/</code>。V2 另有 <code>qwen3_5_9b_step1600_20261213/</code>。</li>
+<li>V4 与 V5 使用 <code>qwen3_5_9b_recovery_1000_2000_20261215/</code> 的原版流程，权重清单为 <code>checkpoint.json</code>。标定后结果单列在 <code>calibrated.html</code>。V4 的指令对照见 <code>qwen3_5_9b_closed_loop_1000_20261214/</code>。</li>
+<li>V5、V6 第 1,000 步的对照在 <code>qwen3_5_9b_arm_frame_1000_20261215/</code>。首轮方向见 <code>first_turn.json</code>，逐轮距离见 <code>approach.json</code>，坐标旋转对照见 <code>rotation_pairs.json</code>。</li>
+<li>V7 与 V6 的对照在 <code>qwen3_5_9b_hy_umi_1000_20261215/</code>。HY-UMI 抽样结果见 <code>hy.json</code>，有无历史动作的对照见 <code>subgroups.json</code>。数据处理审计保存在 <code>$DATA_DIR/processed/llm_wm/hy_umi/audit/</code>。<a href="assets/experiments/qwen3_5_9b_fsdp2_megatron.md#v7-%E6%9C%AC%E5%9C%B0-lora-%E6%B5%8B%E9%80%9F">本地 LoRA 测速</a> 单列。</li>
+<li>V7 加训对照和 V8 数据验收在 <code>qwen3_5_9b_v7_3000_v8_events_20261216/comparison.md</code>。之前的动作拆解在 <code>qwen3_5_9b_action_horizon_1000_2000_20261215/diagnosis.md</code>。</li>
+<li>V8 的 500、1,000 步对照在 <code>qwen3_5_9b_v8_events_500_1000_20261216/</code>。逐轮页面可看种子 100001 的第 1–3 轮，同图换标签对照见 <code>matched_labels.json</code>。</li>
+<li>V8 加训到 1,500、2,000 步的报告在 <code>qwen3_5_9b_v8_events_1500_2000_20261216/comparison.md</code>。同目录的 <code>review.html</code> 可切换四个 V8 断点和 nanoAstra。</li>
+<li>V8 两种模型的 1,500 步放杯对照在 <code>qwen4_35b_a3b_v8_events_1500_20261217/</code>。Qwen4 原始权重与 1,500 步的 50 项对照在 <code>qwen4_35b_a3b_v8_base_1500_paired50_20261217/</code>。</li>
+<li>V8 两种模型的末步原始结果在 <code>qwen_v8_3000_paired50_20261217/</code>。查看 <code>review.html</code> 可切换到逐轮回放。任务分数在 <code>tasks.csv</code>，物体和手的过程在 <code>process.csv</code>，跨断点比较在 <code>stages.json</code>、<code>probes.json</code>，训练来源、分片校验和抽样清单见 <code>training.json</code>、<code>models.json</code>、<code>plan.json</code>。在该目录执行 <code>sha256sum -c SHA256SUMS</code> 核验完整性。解压 <code>analysis.zip</code>，在可导入上述 nanoAstra 的环境里运行 <code>python recalculate.py &lt;评测目录&gt; &lt;全新工作目录&gt;</code>，从 <code>episodes.zip</code>、<code>scene.zip</code>、<code>probes.zip</code> 重算 3,000 步配对与各断点固定验证。</li>
+</ul>
 </details><details id="results-验证范围"><summary>验证范围</summary>
-<p><strong>V8 流程验收</strong>　4 卡 9B 全参，批量 16，训练 6 步。第 3、6 步保存并换权，8 个 HF 分片的哈希均变化。训练前及两次换权各用 5 题验证流程。六节点通过启动参数检查，尚未实训。两源共 493,840 条记录从数值轨迹重算动作一致。详细记录见同一评测目录的 <code>smoke.json</code> 和 <code>mix.json</code>。</p>
+<p><strong>V8 流程验收</strong>　4 卡 9B 全参，批量 16，训练 6 步。第 3、6 步保存并换权，8 个 HF 分片的哈希均变化。训练前及两次换权各用 5 题验证流程。云侧两份配置均用六节点 48 卡，单卡批量 1，梯度累积 4 次，完成 3,000 步。Qwen3.5 首千步剔除前 20 步、百步及紧接一步，普通步耗时中位数 6.18 秒，数据等待中位数 0.024 秒。第二个千步按相同口径统计，普通步耗时中位数 6.09 秒，数据等待中位数 0.023 秒。第 2,001–3,000 步相同口径的中位数为 7.80 和 0.024 秒。Qwen4 同期为 14.49 和 0.149 秒，前后向中位数为 14.20 秒。每个模型训练前和每 500 步共 7 个完整评测点，每次 3,938 题。两源共 493,840 条记录从数值轨迹重算动作一致。详细记录见同一评测目录的 <code>smoke.json</code> 和 <code>mix.json</code>。</p>
 <p><strong>云侧 Semantic</strong>　FineART、Honey 和验证集统一并发预取。六节点完成 3000 步，普通训练步平均 9.59 秒，含保存与评测平均 11.28 秒。30 轮验证 loss 从 1.0278 降至 0.8774，三轮 VQA 各 3938 题。</p>
 <p><strong>闭环适配</strong>　修复旧版 Arrow 丢失 <code>loss: false</code> 的问题，614 条历史验证样本仅监督当前回答。本机八卡 9B 完成 3 次换权。云侧六节点普通训练步平均 8.24 秒，1000 步完成 3938 题 VQA 并恢复训练。</p>
 <p><strong>纠错版数据</strong>　全量核对 1,808,422 个图像引用，按轨迹编号隔离。完整序列复核见上文。独立回放 4096 条训练与 1920 条验证窗口。Swift 实际编码训练前 1920 条和全部验证，最长分别为 4437 和 4571 tokens，历史与数字掩码通过。</p>
