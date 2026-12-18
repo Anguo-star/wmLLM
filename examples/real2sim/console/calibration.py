@@ -687,7 +687,11 @@ class Monitor:
             self.blocked[key] = label
 
     def status(self):
-        issues = [self.note] if self.note else []
+        return "。".join(filter(None, (self.note, self.alerts())))
+
+    def alerts(self):
+        """Only changes that affect the operator's use of the calibration."""
+        issues = []
         for k in self.mounts:
             if k not in self.active:
                 issues.append(

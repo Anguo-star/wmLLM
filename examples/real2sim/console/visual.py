@@ -100,7 +100,7 @@ def _natural(before, after, mask):
     )
     p, q = p[valid], q[valid]
     if len(p) < 6:
-        return _missing("通过双向复核的运动点不足，请检查遮挡或位移大小")
+        return _missing("跟踪不到足够的细节，请检查遮挡或选择移动更明显的两张图")
 
     # Ignore static pixels. Allow modest parallax, but reject a second coherent motion.
     delta = q - p

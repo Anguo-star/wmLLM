@@ -825,6 +825,7 @@ def run(
                 error=error or None,
                 warning=warning,
                 hold=refusals == 3 and not ended and turn < rounds,
+                calibration_alert=monitor.alerts() if profile is not None else "",
                 **receipt,
             )
             if cancelled:

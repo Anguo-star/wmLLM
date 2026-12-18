@@ -241,12 +241,13 @@ def test_runtime_deviation_is_directional_local_and_never_learned_from_contact(w
     assert not monitor.strikes
     monitor.compare(batch, arms, arms, {})
     assert not monitor.blocked and "超限" in monitor.status()
+    assert not monitor.alerts()
     moved = dict(arms, left=compose_arm_step(arms["left"], batch.steps[0]["left"]))
     monitor.compare(batch, arms, moved, {})
     monitor.compare(batch, arms, arms, {})
     assert not monitor.blocked
     monitor.compare(batch, arms, arms, {})
-    assert "停用" in monitor.status()
+    assert "停用" in monitor.alerts() and "超限" not in monitor.alerts()
     values = monitor.values(arms)
     assert values["left_plus"] == [None] + [1] * 6
     assert values["left_minus"] == values["right_plus"] == [1] * 7
@@ -268,6 +269,7 @@ def test_monitor_distinguishes_missing_frozen_and_changed_cameras(worker):
     worker.cam.K[0, 0] *= 2
     monitor.observe(obs, arms, {"images": {"front": "other", "left_wrist": "another"}})
     assert not monitor.active and len(monitor.invalid) == 2
+    assert "不引用像素读数" in monitor.alerts()
 
 
 def test_custom_layout_does_not_substitute_a_camera_or_send_excluded_images():
