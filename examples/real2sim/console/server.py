@@ -20,6 +20,19 @@ from urllib.parse import parse_qs, urlsplit
 PAGE = Path(__file__).with_name("index.html")
 
 
+def revision():
+    """Fingerprint the running console's sources, independent of Git and mtimes."""
+    package = PAGE.parents[3] / "wmllm"
+    files = [PAGE, package / "calibration.py", package / "real2sim.py"]
+    for path in (PAGE.parent, package / "api", package / "env/inspatio"):
+        files.extend(sorted(path.glob("*.py")))
+    digest = sha256()
+    for path in files:
+        digest.update(path.name.encode())
+        digest.update(path.read_bytes())
+    return digest.hexdigest()
+
+
 class Stopped(Exception):
     pass
 
@@ -80,6 +93,33 @@ class Session:
         self.reference = None
         self.ending = False
         self.turn_revision = self.turn_number = 0
+
+    def save(self, path):
+        """Only hand off a settled run. Live simulation state stays in this process."""
+        with self.lock:
+            if self.state not in ("idle", "finished", "error", "stopped"):
+                return False
+            if self.id:
+                record = {
+                    "id": self.id,
+                    "state": self.state,
+                    "selection": self.selection,
+                    "events": self.events,
+                }
+                path.parent.mkdir(parents=True, exist_ok=True)
+                with tempfile.NamedTemporaryFile(
+                    "w", dir=path.parent, delete=False, encoding="utf-8"
+                ) as tmp:
+                    json.dump(record, tmp, ensure_ascii=False)
+                Path(tmp.name).replace(path)
+            return True
+
+    def restore(self, path):
+        if path.exists():
+            record = json.loads(path.read_bytes())
+            self.id, self.state = record["id"], record["state"]
+            self.selection, self.events = record["selection"], record["events"]
+            path.unlink()
 
     def control(self, command, data):
         with self.lock:
@@ -444,8 +484,13 @@ def fit_record(data):
     return fit(**data)
 
 
-def create_server(port, catalog, session, preview, refresh, calibrations=None):
+def create_server(
+    port, catalog, session, preview, refresh, calibrations=None, handoff=None
+):
     logins = {}
+    version, page = revision(), PAGE.read_bytes()
+    if handoff is not None:
+        catalog["console_id"] = os.urandom(12).hex()
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -481,7 +526,7 @@ def create_server(port, catalog, session, preview, refresh, calibrations=None):
             url = urlsplit(self.path)
             params = parse_qs(url.query)
             if url.path == "/":
-                return self.reply(PAGE.read_bytes())
+                return self.reply(page)
             if url.path == "/config":
                 return self.reply(catalog)
             if url.path == "/calibration" and calibrations:
@@ -530,14 +575,41 @@ def create_server(port, catalog, session, preview, refresh, calibrations=None):
                     return self.reply(image_measurement(data))
                 if self.path == "/fit":
                     return self.reply(fit_record(data))
+                if self.path == "/refresh":
+                    refresh()
+                    return self.reply(catalog)
+                self.control(data)
+            except (TypeError, ValueError) as exc:
+                self.reply({"error": str(exc)}, 400)
+
+        def control(self, data):
+            # No run, calibration or login can start between the check and restart.
+            with session.lock:
+                if self.path == "/_sync" and handoff is not None:
+                    if self.headers.get("Origin") or data.get("workspace") != str(
+                        PAGE.parent.resolve()
+                    ):
+                        return self.reply({"error": "端口由另一份操作台使用"}, 409)
+                    if self.server.restarting:
+                        return self.reply({"state": "updating"})
+                    if version == revision():
+                        return self.reply({"state": "ready"})
+                    if (
+                        (calibrations and calibrations.job.get("running"))
+                        or any(job.poll() is None for job in logins.values())
+                        or not session.save(handoff)
+                    ):
+                        return self.reply({"state": "busy"})
+                    self.server.restarting = True
+                    self.reply({"state": "updating"})
+                    return self.server.shutdown()
+                if self.server.restarting:
+                    return self.reply({"error": "操作台正在升级，请稍后重试"}, 503)
                 if self.path == "/calibrate" and calibrations:
                     calibrations.control(
                         data.get("scene"), stop=data.get("stop") is True
                     )
                     return self.reply({"ok": True})
-                if self.path == "/refresh":
-                    refresh()
-                    return self.reply(catalog)
                 if self.path == "/login":
                     name = data.get("provider")
                     if (
@@ -608,15 +680,15 @@ def create_server(port, catalog, session, preview, refresh, calibrations=None):
                         raise ValueError("已有策略只执行预设任务，请切换到模型操控")
                 session.control(self.path[1:], data)
                 self.reply({"ok": True})
-            except (TypeError, ValueError) as exc:
-                self.reply({"error": str(exc)}, 400)
 
-    return ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    server.restarting = False
+    return server
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--port", type=int, default=8768)
     parser.add_argument(
         "--tasks", type=Path, help="PiPER placement task manifest (JSONL)"
     )
@@ -700,8 +772,6 @@ def main():
         finally:
             refreshing.release()
 
-    refresh()
-
     @lru_cache(maxsize=8)
     def preview(scene, native):
         worker = PiperWorker(high_rate=native)
@@ -735,11 +805,18 @@ def main():
             else None,
         )
 
+    workspace = sha256(str(PAGE.parent.resolve()).encode()).hexdigest()[:16]
+    handoff = inspatio_runtime() / "cache/console" / f"{workspace}-{args.port}.json"
+    session = Session(execute)
     with create_server(
-        args.port, catalog, Session(execute), preview, refresh, calibrations
+        args.port, catalog, session, preview, refresh, calibrations, handoff
     ) as server:
+        refresh()
+        session.restore(handoff)
         print(f"wmLLM · http://127.0.0.1:{server.server_port}", flush=True)
         server.serve_forever()
+    if server.restarting:
+        os.execv(sys.executable, [sys.executable, "-m", __spec__.name, *sys.argv[1:]])
 
 
 if __name__ == "__main__":

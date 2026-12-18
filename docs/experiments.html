@@ -397,7 +397,7 @@ a:hover{color:white}.reference pre{white-space:pre-wrap;overflow-wrap:anywhere}
   </ol>
   <div class="note gold"><b>换一个目标，结论会变。</b>　这局搬运时左爪开度从 64.1 毫米降到 0，罐子横倒在篮内。按默认目标，入篮、松爪、归位都已完成。若要求罐子保持直立，这次放置就失败了。</div>
   </details>
-  <div class="links"><a href="#console-start">云开发机怎么打开 ↓</a><a href="http://127.0.0.1:8765/" target="_blank" rel="noopener">本机已启动，打开操作台 ↗</a><a href="../configs/real2sim/scenes/inspatio/piper_retail.yaml">查看场景 YAML ↗</a></div>
+  <div class="links"><a href="#console-start">云开发机怎么打开 ↓</a><a href="http://127.0.0.1:8768/" target="_blank" rel="noopener">本机已启动，打开操作台 ↗</a><a href="../configs/real2sim/scenes/inspatio/piper_retail.yaml">查看场景 YAML ↗</a></div>
   <div class="note" id="bimanual-demo"><b>双罐装箱 · 两罐最后都站稳了，途中也一直直立吗？</b>　同样把红罐放在近端，两次参考程序的最大倾角分别为 12.43° 和 3.05°。切换指令可查看判定如何变化。模型实测另用 PiPER 单罐任务，保留成功与中断回放。
     <div class="links"><a href="assets/experiments/bimanual/index.html">切换指令与查看回放 ↗</a><a href="assets/experiments/bimanual/preview.png">查看静态全图 ↗</a></div>
   </div>
@@ -427,7 +427,7 @@ a:hover{color:white}.reference pre{white-space:pre-wrap;overflow-wrap:anywhere}
     <p><strong>采样间隔</strong>　上述历史实验每 20 毫秒或 4 毫秒采一次，短暂接触可能漏记。当前操作台在模型动作执行期间每 1 毫秒记录接触。点「物体碰容器上沿」可跳回第一次测到接触的画面。</p>
   </details>
   <details id="console-start"><summary>怎样自己试？先选场景，再给一句目标</summary>
-    <p><strong>云开发机 · 只有浏览器</strong>　在 JupyterLab 文件栏打开仓库里的 <code>examples/real2sim/console/操作台.ipynb</code>。选中代码格按 <b>Shift + Enter</b>，再点右上角「全屏」。画面和指令经 JupyterLab 传输，无需开放端口。内核重启后再运行一次即可。旧版仍在运行时，新版会另用 8766 端口，旧局保留在 8765。</p>
+    <p><strong>云开发机 · 只有浏览器</strong>　在 JupyterLab 文件栏打开仓库里的 <code>examples/real2sim/console/操作台.ipynb</code>。选中代码格按 <b>Shift + Enter</b>，再点右上角「全屏」。画面和指令经 JupyterLab 传输，无需开放端口。内核重启后再运行一次即可。操作台固定复用 8768 端口。更新代码后再运行单元格，空闲时会自动升级并保留最近一局。正在运行或暂停的任务不会中断，结束后再运行单元格即可。</p>
     <p><strong>自己的电脑</strong>　Windows x64 和 Linux x64 共用一套 uv 配置。先安装 Git 和 uv，在仓库根目录运行下方命令。浏览器打开终端显示的本机地址。使用参考程序、云模型或已有 API 时，无需本地部署模型。</p>
     <div class="codebox"><div class="spread">准备环境、下载场景并启动<button class="copy" data-target="console-command">复制命令</button></div><pre id="console-command"><code>uv run --no-project --python 3.12 scripts/env/setup_inspatio_env.py --start</code></pre></div>
     <p>Linux 使用 OSMesa，需系统提供该库。Windows 使用 GLFW，需要支持 OpenGL 的驱动。Linux 已新建环境实测，Windows 只完成依赖解析，尚未在真机上启动。首次运行需联网。已安装的机器可直接运行 <code>python -m examples.real2sim.console.server</code>。</p>

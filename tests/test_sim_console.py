@@ -1026,3 +1026,60 @@ def test_program_uses_read_only_measurements_and_rejects_missing_values():
     for source in ("left_plus = 9", "grip(left=left_plus[1])", "grip(left_plus=2)"):
         with pytest.raises(ValueError):
             compile_steps(source, arms, 89, readings)
+
+
+def test_notebook_reuses_one_port_and_defers_upgrade_until_settled(
+    tmp_path, monkeypatch
+):
+    from examples.real2sim.console import lab, server
+
+    catalog = {"models": {}, "views": {}, "scenes": {}}
+    job = SimpleNamespace(job={})
+    session = Session(None)
+    path = tmp_path / "handoff.json"
+    with server.create_server(0, catalog, session, None, None, job, path) as backend:
+        port = backend.server_port
+        thread = threading.Thread(target=backend.serve_forever, args=(0.01,))
+        thread.start()
+        try:
+            lab.ensure(port)
+            assert lab.request(port, "/config")["console_id"] == catalog["console_id"]
+            assert "error" in lab.request(port, "/_sync", {"workspace": "other"})
+            monkeypatch.setattr(server, "revision", lambda: "changed")
+            for state in ("running", "paused", "stopping"):
+                session.state = state
+                lab.ensure(port)
+                assert session.state == state and not backend.restarting
+            session.state = "finished"
+            job.job["running"] = True
+            lab.ensure(port)
+            assert not backend.restarting and not path.exists()
+            job.job.clear()
+            session.id = 7
+            session.selection = {"instruction": "保持直立"}
+            session.events = [{"kind": "frame", "step": i} for i in range(97)]
+            result = lab.request(port, "/_sync", {"workspace": str(lab.HERE)})
+            assert result["state"] == "updating"
+        finally:
+            backend.shutdown()
+            thread.join(timeout=2)
+    assert backend.restarting
+    restored = Session(None)
+    restored.restore(path)
+    assert restored.read() == session.read()
+    assert restored.events == session.events and not path.exists()
+
+
+def test_notebook_does_not_scan_or_replace_an_occupied_port(monkeypatch):
+    from examples.real2sim.console import lab
+
+    calls = []
+
+    def foreign(port, url):
+        calls.append((port, url))
+        return {"name": "another app"}
+
+    monkeypatch.setattr(lab, "request", foreign)
+    with pytest.raises(RuntimeError, match="占用"):
+        lab.ensure(lab.PORT)
+    assert calls == [(lab.PORT, "/config")]
