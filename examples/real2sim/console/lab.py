@@ -115,6 +115,10 @@ def ensure(port, *, explicit=False):
             raise RuntimeError(result.get("error", "无法检查操作台版本"))
         print("正在原端口升级操作台…")
 
+    wait_ready(port, current, process)
+
+
+def wait_ready(port, current, process):
     for _ in range(120):
         time.sleep(0.5)
         try:
@@ -129,7 +133,7 @@ def ensure(port, *, explicit=False):
             return
         if process and process.poll() is not None:
             raise RuntimeError("启动失败，请检查仿真环境与端口占用")
-    raise TimeoutError("启动较慢，请稍后再运行本单元格")
+    raise TimeoutError("启动较慢，请稍后重试")
 
 
 def show(port=None):

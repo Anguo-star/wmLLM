@@ -26,6 +26,7 @@ def revision():
     files = [PAGE, package / "calibration.py", package / "real2sim.py"]
     for path in (PAGE.parent, package / "api", package / "env/inspatio"):
         files.extend(sorted(path.glob("*.py")))
+    files.append(package.parent / "environments/sim/console/uv.lock")
     digest = sha256()
     for path in files:
         digest.update(path.name.encode())
@@ -493,6 +494,7 @@ def create_server(
     version, page = revision(), PAGE.read_bytes()
     if handoff is not None:
         catalog["console_id"] = os.urandom(12).hex()
+        catalog["launcher"] = True
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -594,7 +596,13 @@ def create_server(
                         return self.reply({"error": "端口由另一份操作台使用"}, 409)
                     if self.server.restarting:
                         return self.reply({"state": "updating"})
-                    if version == revision():
+                    action = data.get("action")
+                    if action is not None and (
+                        action not in ("start", "stop", "restart")
+                        or data.get("console_id") != catalog["console_id"]
+                    ):
+                        return self.reply({"error": "服务已切换，请重试"}, 409)
+                    if action in (None, "start") and version == revision():
                         return self.reply({"state": "ready"})
                     if (
                         (calibrations and calibrations.job.get("running"))
@@ -603,7 +611,8 @@ def create_server(
                     ):
                         return self.reply({"state": "busy"})
                     self.server.restarting = True
-                    self.reply({"state": "updating"})
+                    self.server.exit_for_launcher = action is not None
+                    self.reply({"state": "stopping" if action else "updating"})
                     return self.server.shutdown()
                 if self.server.restarting:
                     return self.reply({"error": "操作台正在升级，请稍后重试"}, 503)
@@ -687,6 +696,7 @@ def create_server(
 
     server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     server.restarting = False
+    server.exit_for_launcher = False
     return server
 
 
@@ -819,7 +829,7 @@ def main():
         session.restore(handoff)
         print(f"wmLLM · http://127.0.0.1:{server.server_port}", flush=True)
         server.serve_forever()
-    if server.restarting:
+    if server.restarting and not server.exit_for_launcher:
         os.execv(sys.executable, [sys.executable, "-m", __spec__.name, *sys.argv[1:]])
 
 

@@ -6,6 +6,19 @@
 
 用浏览器打开 `docs/index.html`。各页共用导航，仿真回放、CoT 标注、训练示例和实验表都能离线查看。
 
+## PiPER 仿真操作台
+
+首次使用需要 Git 和 [uv](https://docs.astral.sh/uv/)，Linux 还需要 OSMesa。首次启动会联网准备 Python 3.12、锁定依赖、InSpatio 和两个公开物体，可能需要几分钟。后续更新代码后再次启动即可。
+
+- Windows 双击根目录的 `console.cmd`，或在 PowerShell 运行 `.\console.cmd`。
+- Linux 在仓库根目录运行 `./console.sh`。无桌面时使用 `./console.sh --no-browser`，在本机运行 `ssh -N -L 8768:127.0.0.1:8768 user@host`，浏览器访问 [本地操作台](http://127.0.0.1:8768/)。
+- 查看状态、重启、停止分别加 `status`、`restart`、`stop`，例如 `.\console.cmd restart` 或 `./console.sh stop`。自定义端口时每次都带上相同的 `--port 8769`。关闭浏览器后服务继续运行。
+- 环境位置优先使用 `WM_RUNTIME`，其次为 `WM_AG_DATA/wm_runtime`。未指定时优先复用仓库旁已有的 `wm_runtime/envs/inspatio-py312`，否则沿用安装脚本默认位置。日志位于运行目录的 `cache/console/<端口>.log`。可通过 `UV` 指定 uv 可执行文件。
+
+启动器只管理同一代码目录的本地服务。重复启动会复用相同版本，操作台代码或锁文件更新后会在原端口重启并同步依赖。运行、暂停、标定或登录期间不会强制重启，请结束任务后重试。旧版服务需先保存回放再手动关闭。停止或升级时，最近一局已结束任务的画面和记录会暂存在运行目录，供下次启动恢复。
+
+参考演示无需模型账号。选择云模型运行时会发送任务、画面和动作记录，并消耗相应额度。
+
 ## 首次配置训练环境
 
 在 Linux x86_64 上安装 [uv](https://docs.astral.sh/uv/) 后，在仓库根目录指定训练配置。

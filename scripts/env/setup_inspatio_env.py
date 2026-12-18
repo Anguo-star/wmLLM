@@ -55,6 +55,27 @@ def checkout():
     run(*git, "diff", "--quiet", "HEAD")
 
 
+def normalize_cases(task):
+    """The upstream builder hashes the JSON before our CRLF to LF conversion."""
+    cases = task / "assets/cases_public_dev.json"
+    contract = task / "task_contract.yaml"
+    original = cases.read_bytes()
+    canonical = original.replace(b"\r\n", b"\n")
+    before = hashlib.sha256(original).hexdigest()
+    after = hashlib.sha256(canonical).hexdigest()
+    text = contract.read_text(encoding="utf-8")
+    field = f"dev_case_sha256: {before}"
+    if text.count(field) != 1:
+        raise ValueError("Unexpected dev case digest from InSpatio")
+    updated = text.replace(field, f"dev_case_sha256: {after}").encode()
+    config = ROOT / "configs/real2sim/scenes/inspatio/piper_retail.yaml"
+    expected = f"contract_sha256: {hashlib.sha256(updated).hexdigest()}"
+    if expected not in config.read_text(encoding="utf-8").splitlines():
+        raise ValueError("Generated task contract does not match piper_retail.yaml")
+    cases.write_bytes(canonical)
+    contract.write_bytes(updated)
+
+
 def assets():
     cli = PYTHON.with_name("r2s2r.exe" if os.name == "nt" else "r2s2r")
     ids = ["--ids", "obj_000022", "obj_000010"]
@@ -89,6 +110,8 @@ def assets():
                 stage / "piper_public",
                 cwd=SRC,
             )
+            if os.name == "nt":
+                normalize_cases(stage / "piper_public")
             records = []
             for name in ("objects", "piper_public"):
                 folder = stage / name
@@ -106,13 +129,17 @@ def assets():
                         )
                 shutil.copytree(folder, ASSETS / name, dirs_exist_ok=True)
             manifest.write_text("".join(records), encoding="utf-8")
+    verify_manifest(manifest)
+    run(cli, "assets", "verify", "--root", ASSETS / "objects", *ids, cwd=SRC)
+    for command in ("validate", "audit-assets"):
+        run(cli, "code-policy", command, ASSETS / "piper_public", cwd=SRC)
+
+
+def verify_manifest(manifest):
     for line in manifest.read_text(encoding="utf-8").splitlines():
         expected, name = line.split("  ", 1)
         if digest(ASSETS / name) != expected:
             raise SystemExit(f"Asset checksum mismatch: {name}")
-    run(cli, "assets", "verify", "--root", ASSETS / "objects", *ids, cwd=SRC)
-    for command in ("validate", "audit-assets"):
-        run(cli, "code-policy", command, ASSETS / "piper_public", cwd=SRC)
 
 
 def digest(file):
@@ -130,16 +157,7 @@ def main():
     os.environ.setdefault("UV_LINK_MODE", "copy")
     os.environ["PYTHONUTF8"] = "1"
     checkout()
-    run(
-        uv,
-        "sync",
-        "--project",
-        ROOT / "environments/sim/console",
-        "--frozen",
-        "--inexact",
-        UV_PROJECT_ENVIRONMENT=str(PYTHON.parent.parent),
-    )
-    run(uv, "pip", "install", "--python", PYTHON, "--no-deps", "-e", SRC)
+    sync(uv)
     os.environ.update(mujoco_environment(str(PYTHON)))
     assets()
     if args.start:
@@ -149,6 +167,23 @@ def main():
             "examples.real2sim.console.server",
             WM_CONSOLE_PYTHON=str(PYTHON),
         )
+
+
+def sync(uv):
+    run(
+        uv,
+        "sync",
+        "--project",
+        ROOT / "environments/sim/console",
+        "--frozen",
+        "--inexact",
+        UV_PROJECT_ENVIRONMENT=str(PYTHON.parent.parent),
+    )
+    if subprocess.run(
+        [PYTHON, "-c", "import r2s2r; print(r2s2r.__file__)"],
+        capture_output=True, text=True, encoding="utf-8",
+    ).stdout.strip() != str(SRC / "src/r2s2r/__init__.py"):
+        run(uv, "pip", "install", "--python", PYTHON, "--no-deps", "-e", SRC)
 
 
 if __name__ == "__main__":
