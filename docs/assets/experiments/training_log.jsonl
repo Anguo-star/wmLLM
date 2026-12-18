@@ -22,3 +22,13 @@
 {"date": "2026-12-15", "experiment": "qwen3_5_9b_fsdp2_bf16_fineart_hy_umi_honey_vqa_num_loss", "step": 1000, "note": "V7 全量在 HY-UMI 固定 192 条上的首步误差从 V6 的 15.65 降至 13.01 mm，放杯子仍为 0/10，450 轮都有动作，最近距离中位数从 163.4 增至 195.8 mm。"}
 {"date": "2026-12-15", "experiment": "qwen3_5_9b_lora_bf16_fineart_hy_umi_honey_vqa_num_loss", "step": 800, "note": "V7 LoRA 放杯子 0/10，450 轮都有动作，234 轮执行通过，最近距离中位数 156.3 mm。"}
 {"date": "2026-12-15", "experiment": "qwen3_5_9b_lora_bf16_fineart_hy_umi_honey_vqa_num_loss", "step": 1000, "note": "V7 LoRA 放杯子 0/10，272/450 轮执行通过，HY-UMI 首步误差 14.85 mm，修复休眠推理服务启动冲突后在原四卡补评 3,938 题。"}
+{"date": "2026-12-16", "experiment": "qwen3_5_9b_fsdp2_bf16_action_events_honey_vqa_num_loss", "step": 500, "note": "V8 放杯子 0/10，426/450 轮执行通过，同侧手最近距离中位数 154.0 mm，2 局进入 50 mm 内。"}
+{"date": "2026-12-16", "experiment": "qwen3_5_9b_fsdp2_bf16_action_events_honey_vqa_num_loss", "step": 1000, "note": "V8 放杯子 0/10，387/450 轮执行通过，同侧手最近距离中位数 140.3 mm，0 局进入 50 mm 内。"}
+{"date": "2026-12-16", "experiment": "qwen3_5_9b_fsdp2_bf16_action_events_honey_vqa_num_loss", "step": 1500, "note": "V8 放杯子 0/10，416/450 轮执行通过，同侧手最近距离中位数 85.4 mm，3 局进入 50 mm 内。"}
+{"date": "2026-12-16", "experiment": "qwen3_5_9b_fsdp2_bf16_action_events_honey_vqa_num_loss", "step": 2000, "note": "V8 放杯子 0/10，411/450 轮执行通过，同侧手最近距离中位数 79.7 mm，4 局进入 50 mm 内。"}
+{"date": "2026-12-17", "experiment": "qwen4_35b_a3b_fsdp2_bf16_action_events_honey_vqa_num_loss", "step": 1500, "note": "V8 原始 Qwen4 与 1,500 步同种子 50 项成功 4→5，去掉专家告警均为 4/45，放杯 1,500 步为 0/10。"}
+{"date": "2026-12-17", "experiment": "qwen3_5_9b_fsdp2_bf16_action_events_honey_vqa_num_loss", "step": 3000, "note": "V8 50 项成功 1/50，整轮执行通过 1,845/2,211，接触且抬升至少 20 mm 为 16/50。"}
+{"date": "2026-12-17", "experiment": "qwen4_35b_a3b_fsdp2_bf16_action_events_honey_vqa_num_loss", "step": 3000, "note": "V8 同一 50 项成功 5/50，整轮执行通过 1,255/2,052，接触且抬升至少 20 mm 为 24/50，1,500 到 3,000 步成功数持平。"}
+{"date": "2026-12-17", "experiment": "v9_action_transitions", "step": 0, "note": "V9 训练 489,051 条、验证 3,840 条，208,982 条训练历史含开合，修正 19,937 条当前标签，两模型编码抽验与数据回放通过，尚未训练。"}
+{"date": "2026-12-18", "experiment": "qwen4_35b_a3b_fsdp2_bf16_action_transitions_honey_vqa_num_loss", "step": 1000, "note": "V9 双源验证 loss 从第 100 步的 1.4767 降至 1.3042，四项 VQA 共 3,938 题，未发生上下文溢出。"}
+{"date": "2026-12-18", "experiment": "qwen4_35b_a3b_fsdp2_bf16_action_transitions_honey_vqa_num_loss", "step": 1000, "note": "V9 Qwen4 与 V8 三千步配对 50 局，成功 3 比 5，整轮通过率 88.8% 比 61.2%，接触并抬升 6 比 24，首次合爪偏早。"}
