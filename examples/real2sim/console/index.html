@@ -123,7 +123,7 @@ button#connect{color:var(--a)}
 #stage .title small{margin-right:auto}#stage .title button{max-width:100%;white-space:normal}
 @media(max-width:620px){#stage .title h2{margin-right:auto}}
 @media(max-width:620px){#status{white-space:nowrap}#annotator{padding:12px}#annotator small{display:block}#markInfo{font-size:11px}#tools button{padding:6px}#tools svg{display:none}#undoMark{margin-left:0}}
-@media(max-width:440px){.brand{font-size:0;gap:0}header .row{gap:5px}}
+@media(max-width:440px){.brand{font-size:0;gap:0}header{flex-wrap:wrap;gap:6px}header .row{gap:5px;margin-left:auto}}
 .turn .poses{margin:9px 0 4px;padding:7px 10px;border-radius:8px;background:#101e31;font-size:12px;line-height:1.85;font-variant-numeric:tabular-nums}
 .poses summary{color:var(--a)}.pose{display:grid;grid-template-columns:39px 1.15fr 1fr 48px;gap:4px;padding:3px 0;border-bottom:1px solid var(--line)}.pose span{overflow-wrap:normal}.pose span:last-child{text-align:right}.poses .measured{color:var(--c)}
 .turn .compact{margin:5px 5px 0 0}
@@ -140,12 +140,16 @@ button#connect{color:var(--a)}
 #aid{margin-left:auto;gap:6px}
 #aid button,#calOpen{font-size:13px;padding:6px 9px;color:#b9cde0;background:none;border:1px solid transparent;border-radius:7px;cursor:pointer}
 #aid button:enabled:hover,#calOpen:hover{background:#182d43;color:var(--fg)}
-#calState{font-size:12px;margin-left:8px;border-left:1px solid var(--line);padding-left:8px;color:var(--dim)}
+#calTools{display:flex;align-items:stretch;position:relative;border:1px solid #31546a;border-radius:9px;background:#10283b}
+#aid #calQuick{color:var(--a);padding-inline:12px;font-weight:550}
+#aid #calQuick:enabled:hover,#calOpen:hover{background:#193c52}
+#calState{font-size:12px;color:var(--dim)}
 #calState:empty{display:none}
-#calPicker{position:relative;margin:0}
-#calOpen{display:flex;align-items:center}
+#calPicker{margin:0}
+#calOpen{display:flex;align-items:center;justify-content:center;min-width:36px;height:100%;gap:8px}
+#calQuick:not([hidden])+#calPicker #calOpen{border-left-color:#31546a;border-radius:0 8px 8px 0}
 #calOpen::-webkit-details-marker{display:none}
-#calOpen:after{content:"";width:6px;height:6px;margin:-3px 1px 0 11px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg)}
+#calOpen:after{content:"";width:6px;height:6px;margin:-3px 1px 0;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg)}
 #calPicker[open] #calOpen:after{transform:rotate(225deg);margin-top:3px}
 #calPicker[open] #calOpen,#calOpen:hover{border-color:#32758a;color:var(--a)}
 #calMenu{position:absolute;z-index:5;top:calc(100% + 7px);right:0;width:224px;padding:5px;background:#122238;border:1px solid #354e6b;border-radius:12px;box-shadow:0 12px 35px #0007}
@@ -383,13 +387,16 @@ button#connect{color:var(--a)}
 <button data-control="policy" title="直接运行所选策略，不调用模型" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="m10 9 5 3-5 3z"/></svg>运行已有策略代码</button>
 </div>
 <div id="aid" class="row">
-<details id="calPicker" hidden>
-<summary id="calOpen">标定<span id="calState" aria-live="polite"></span></summary>
+<div id="calTools" hidden>
+<button id="calQuick" hidden aria-haspopup="dialog">开始标定</button>
+<details id="calPicker">
+<summary id="calOpen" aria-label="标定方式与记录" title="标定方式与记录"><span id="calState" aria-live="polite"></span></summary>
 <div id="calMenu">
-<button data-opt="marker" aria-haspopup="dialog">带标记标定<small>跟踪画面中相同编号的标记</small></button>
+<button data-opt="marker" aria-haspopup="dialog">带标记标定<small>用两张图测量同一标记的位移</small></button>
 <button data-opt="natural" aria-haspopup="dialog">无标记标定<small id="naturalHint">在仿真中自动试动，或跟踪纹理</small></button>
 </div>
 </details>
+</div>
 <button id="calArchive" hidden>本局标定记录</button>
 <button id="manual">使用手册</button></div>
 </div>
@@ -447,11 +454,11 @@ button#connect{color:var(--a)}
 <div class="route"><div><b>原生操控</b><span>模型直接给动作</span><small>每轮看画面和反馈，决定下一步</small></div><div><b>生成策略代码</b><span>模型写代码</span><small>试算后由模型修改或确认执行</small></div><div><b>运行已有策略代码</b><span>不调用模型</span><small>执行所选代码的配套任务</small></div></div>
 <p><b>Code as Policy</b>　用代码写出动作规则。选择「生成策略代码」时，模型根据当前任务和画面写代码。选择「运行已有策略代码」时，直接执行程序库里的代码。模型新写的代码不会自动加入程序库。</p>
 <h3>标定怎么选</h3>
-<p>可以不标定，直接运行任务。在仿真中想让模型知道手移动时画面会怎么变，选「标定 → 无标记标定」。</p>
+<p>选好场景，点上方「开始标定」即可自动试动。已有记录时，按钮显示「重新标定」。查看记录或用照片标定，点按钮旁的下拉箭头。也可以跳过标定直接运行任务。</p>
 <div class="route"><div><b>先选场景</b><span>无标记标定</span><small>不用贴标记，也不用准备图片</small></div><div><b>开始标定</b><span>在副本中试动</span><small>测量移动、转腕、开合和画面变化</small></div><div><b>启用标定</b><span>运行任务</span><small>模型参考测量值，自行决定动作</small></div></div>
 <p>标定时可切换视角，点某一步查看前后画面，点「跟随最新」回到当前进度。程序在仿真副本里试动，不调用模型。</p>
 <p>完成或取消后，点「保存标定过程」下载可离线打开的 HTML，内含各步画面和读数。请在下一次标定或重启服务前保存。可复用的标定数据另存为 JSON，取消不会替换原记录。</p>
-<p>已有记录时可直接点「启用标定」。换场景后要重新选择。运行已有策略代码时不使用标定。</p>
+<p>已有记录时，点下拉箭头，选「无标记标定」→「启用标定」，就能让模型参考测量值。换场景后需要重新选择。已有策略代码不使用标定。</p>
 <details><summary>有前后两张图，如何测量</summary>
 <p><b>带标记标定</b>　将 ArUco 标记固定在目标上，拍清同一编号。可以在面板里下载标记，打印时保留白边。</p>
 <p><b>无标记标定</b>　展开「用两张图标定」，选有清晰纹理的区域。也可以在回放中选两个时刻，分别取同一主视角的画面。</p>
@@ -530,7 +537,6 @@ const methods=document.querySelectorAll('[data-method]');
 function activeModel(){return method==='account'?$('model').value:method}
 function setMethod(value){
   method=value;
-  $('naturalHint').textContent=canProbe()?'在仿真中自动试动，或跟踪纹理':'跟踪物体表面的纹理';
   if(!recording)surveyStatus();
   if(method!=='script')lastModel=method;
   for(const button of methods)button.setAttribute('aria-pressed',button.dataset.method===method);
@@ -587,33 +593,42 @@ function setEffort(value){
   field.value=levels.choices.includes(value)?value:levels.default;
 }
 // The server owns the report. A run can reference only the reviewed revision.
-let calibration={},calScene='',chosen='',runCalibration,calPoll,calRequest=0;
+let calibration={},calScene='',chosen='',runCalibration,calPoll,calRequest=0,calPending=false;
 const calAxes=['x','y','z','roll','pitch','yaw','grip'];
 const calNames=['X','Y','Z','绕 X','绕 Y','绕 Z','开合'];
 const calLabel=key=>calNames[calAxes.indexOf(key)]||key;
 const fmt=v=>Number.isFinite(v)?String(Math.round(v*100)/100):'—';
-function canProbe(){return config.calibration&&method!=='script'&&!recording}
+function canProbe(){return config.calibration&&!recording}
+function canApply(){return canProbe()&&method!=='script'}
 function surveyStatus(){
   const {profile:p,running,revision,done,total}=calibration;
   const live=sessionActive(),selected=!!revision&&chosen===revision;
-  const used=live?!!runCalibration:selected;
+  const used=canApply()&&(live?!!runCalibration:selected);
   picker.dataset.state=state+pending;
   $('calOpen').dataset.active=String(used);
-  $('calState').textContent=!canProbe()?'':running?'标定中…':used?'无标记已启用':'';
+  $('calState').textContent=!canProbe()?'标定':used?'已启用':'';
+  $('naturalHint').textContent=!canProbe()?'跟踪物体表面的纹理':
+    config.visual?'自动试动、查看记录或用两张图测量':'自动试动或查看记录';
+  const quick=$('calQuick');
+  quick.hidden=!canProbe();
+  quick.disabled=pending||calPending;
+  quick.textContent=running?'查看标定进度':live?'查看标定':p?'重新标定':'开始标定';
+  quick.title=running||live?'查看当前场景的无标记标定':'在仿真副本中开始无标记标定，不调用模型';
   $('calInfo').textContent=recording?'本局使用了无标记标定':running?'正在标定'+(total?'　'+done+' / '+total:''):
     live?(used?'本局使用了无标记标定':'本局未启用标定'):
-    !p?'自动标定':!p.quality.ok?'请重新标定':selected?'已启用，下次运行时模型可参考测量值':'当前场景已有标定记录';
+    !p?'自动标定':!p.quality.ok?'请重新标定':used?'已启用，下次运行时模型可参考测量值':'当前场景已有标定记录';
   $('calUse').textContent=running?(calibration.label||'仿真副本正在试动，不调用模型。')+' 关闭窗口后会继续。':
     live?'本局结束后可更改标定。':
+    method==='script'?'可在仿真副本中试动。已有策略代码不会使用标定结果。':
     p?.quality.ok?(selected?'换场景后需要重新选择标定。':'启用后，模型会参考当前场景中动作和画面变化的对应关系。'):
     '在仿真副本中移动机械臂，测量实际动作和画面变化。当前场景保持不变。';
   $('calUse').hidden=!!recording;
   $('calApply').textContent=selected?'停用标定':calibration.message&&p?'启用上次标定':'启用标定';
-  $('calApply').hidden=!canProbe()||!p?.quality.ok||!revision||running||live;
+  $('calApply').hidden=!canApply()||!p?.quality.ok||!revision||running||live;
   $('calStart').textContent=running?'取消标定':p?'重新标定':'开始标定';
-  $('calStart').classList.toggle('primary',!p?.quality.ok&&!running);
+  $('calStart').classList.toggle('primary',$('calApply').hidden&&!running);
   $('calStart').hidden=!canProbe()||live;
-  $('calStart').disabled=$('calApply').disabled=pending;
+  $('calStart').disabled=$('calApply').disabled=quick.disabled;
 }
 function showSurvey(){
   const {profile:p,running,done,total,message}=calibration;
@@ -810,16 +825,22 @@ $('calArchive').onclick=()=>{
   $('optic').showModal();pausePlayer()
 };
 $('calView').onchange=$('calArm').onchange=showReadings;
-$('calStart').onclick=async()=>{
-  $('calStart').disabled=true;
+async function changeSurvey(){
+  if(calPending||pending||sessionActive()||!canProbe())return;
+  const scene=calScene;
+  calPending=true;surveyStatus();
   try{
     const stopping=!!calibration.running;
-    await request('/calibrate',{scene:calScene,stop:stopping});
+    await request('/calibrate',{scene,stop:stopping});
+    if(scene!==calScene)return;
     if(!stopping){$('calResult').open=false;chosen='';resetTrace()}
     await readSurvey();
-  }catch(e){$('calIssue').hidden=false;$('calIssue').textContent=e.message}
-  finally{$('calStart').disabled=pending}
-};
+  }catch(e){
+    if(scene===calScene){$('calIssue').hidden=false;$('calIssue').textContent=e.message}
+  }
+  finally{calPending=false;surveyStatus()}
+}
+$('calStart').onclick=changeSurvey;
 $('calApply').onclick=()=>{
   chosen=chosen?'':calibration.revision;
   surveyStatus();$('optic').close();
@@ -842,7 +863,7 @@ function selection(){
     const views=initial.views||initial.images;
     data.views=Object.keys(views).filter(name=>!disabledViews.has(name));
   }
-  if(chosen&&canProbe()&&calScene===data.scene)data.calibration=chosen;
+  if(chosen&&canApply()&&calScene===data.scene)data.calibration=chosen;
   if($('effort').value)data.effort=$('effort').value;
   if(method==='api'){
     data.endpoint=$('endpoint').value.trim();
@@ -1265,7 +1286,7 @@ function render(){
   $('default').hidden=busy||pending||!!recording||method==='script';
   $('task').disabled=busy||pending||!!recording||method==='script';
   $('connect').disabled=busy||pending;
-  picker.hidden=!!recording||!(config.visual||canProbe());
+  $('calTools').hidden=picker.hidden=!!recording||!(config.visual||canProbe());
   $('calArchive').hidden=!recording||!calibration.profile;
   if(!recording&&picker.dataset.state!==state+pending)surveyStatus();
   $('run').textContent=state==='running'?'Ⅱ　暂停':state==='paused'?'▶　继续':frames.length?'▶　重新运行':'▶　运行';
@@ -1689,8 +1710,8 @@ function setupOptics(){
     paint()
   }
   paint();
-  for(const b of picker.querySelectorAll('[data-opt]'))b.onclick=()=>{
-    closePicker();pausePlayer();fail();switchMode(b.dataset.opt);
+  function openOptics(next,start=false){
+    closePicker();pausePlayer();fail();switchMode(next);
     const marker=mode==='marker',auto=!marker&&canProbe();
     $('optTitle').textContent=marker?'带标记标定':'无标记标定';
     $('tagTools').hidden=!marker;$('survey').hidden=!auto;
@@ -1700,8 +1721,11 @@ function setupOptics(){
     $('optHint').textContent=marker?'让同一个标记在两张图中都清晰可见。有多个标记时，请指定编号。':'跟踪物体表面的纹理。画面中有多个物体在动时，请在第一张图中框选目标。';
     $('recordLab').open=$('calResult').open=false;
     $('optic').showModal();$('optic').scrollTop=0;
-    if(auto)readSurvey()
-  };
+    if(start)changeSurvey();
+    else if(auto)readSurvey();
+  }
+  for(const b of picker.querySelectorAll('[data-opt]'))b.onclick=()=>openOptics(b.dataset.opt);
+  $('calQuick').onclick=()=>openOptics('natural',!calibration.running&&!sessionActive());
 }
 
 async function init(){
