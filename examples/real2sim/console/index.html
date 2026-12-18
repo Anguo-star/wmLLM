@@ -13,28 +13,33 @@ button{touch-action:manipulation;transition:background .15s,border-color .15s;wh
 button:enabled:hover,select:enabled:hover{background:#1a3553;border-color:var(--a)}button:disabled,select:disabled{opacity:.48;cursor:default}
 :focus-visible{outline:2px solid var(--a);outline-offset:3px}button svg{vertical-align:-3px;margin-right:5px}
 [hidden]{display:none!important}.row,header,.brand,.controls,.title,.stats,.transport,.track-head{display:flex;align-items:center;gap:12px}
-header,.title,.stats,.track-head{justify-content:space-between}header{padding:22px 0}
+header,.title,.stats,.track-head{justify-content:space-between}header{padding:17px 0}
 .brand{color:var(--a);font-weight:750;font-size:20px;letter-spacing:-.5px}.brand svg{width:33px;height:33px}
 h1{border-left:1px solid #43536a;padding-left:16px;margin-left:5px;color:white;font-weight:580;font-size:17px}
 small,.muted,footer{font-size:13px;color:var(--dim)}.mono,time,.chip{font:13px var(--mono);font-variant-numeric:tabular-nums}
 .badge,.chip{display:inline-flex;gap:8px;align-items:center;border-radius:40px;color:var(--c);background:#0c302f;padding:5px 12px;font-size:13px}
 .badge:before,.light:before{content:"";height:7px;width:7px;display:inline-block;border-radius:50%;background:currentColor}
 .badge[data-state=paused],.badge[data-state=error],.badge[data-state=stopping],.badge[data-state=stopped]{color:var(--gold);background:#332b23}
-.panel,.controls{background:var(--bg);border:1px solid var(--line);border-radius:15px}
-.controls{padding:15px 18px;margin-bottom:17px;gap:15px;align-items:end;flex-wrap:wrap}
+.panel,#settings{background:var(--bg);border:1px solid var(--line);border-radius:15px}
+#settings{margin-bottom:16px}
+.controls{padding:14px 18px 17px;gap:12px;align-items:end;flex-wrap:wrap}
 label{flex:1;min-width:190px;color:var(--dim);font-size:12px}select{display:block;height:41px;color:var(--fg);width:100%;margin-top:4px;font-size:14px;background:#0a1423}
-.controls label:first-child{flex:1.2}.actions{display:flex;gap:9px}
+.controls label{min-width:0}.controls select{padding-inline:10px}.actions{display:flex;gap:9px}
 #run{font-weight:700;color:#041c2d;border-color:transparent;background:var(--a);min-width:96px}#run:hover{background:#a5edff}#stop:enabled{color:#ffadab}
 .layout{display:grid;grid-template-columns:minmax(0,1.97fr) minmax(356px,1fr);gap:17px}
 .panel{min-width:0;padding:17px 18px}.title{gap:8px;margin-bottom:14px}.title small{font-size:12px}
 .task{display:flex;gap:12px;align-items:center;margin-bottom:14px;color:#daeaf8;min-height:26px}
 .task b{padding:2px 9px;border-radius:5px;background:#153249;color:var(--a);font-size:12px;white-space:nowrap}
-#time{color:var(--a)}.cams{display:grid;grid-template-columns:2.04fr 1fr;gap:10px}
-.cam{min-width:0;padding:0;background:#09101c;border:0;position:relative;aspect-ratio:4/3;overflow:hidden;border-radius:10px;text-align:left}
-.cam:first-child{grid-row:span 2;align-self:center}.cam img{display:block;width:100%;height:100%;object-fit:contain}
-.cam span{position:absolute;top:10px;left:10px;padding:3px 10px;border:1px solid #ffffff23;background:#091427dc;border-radius:7px;font-size:12px;display:flex;align-items:center;gap:7px}
-.cam span:before{color:var(--a)}.cam:first-child span:before{color:var(--c)}.cam i{position:absolute;right:9px;bottom:8px;background:#111c2ccc;padding:0 6px;font-size:15px;color:white;font-style:normal;border-radius:5px}
-#cameras.zoom{grid-template-columns:1fr}#cameras.zoom .cam:not(:first-child){display:none}
+#time{color:var(--a)}.cams{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:10px}
+.cams:empty:before{content:"暂无相机画面";grid-column:1/-1;padding:40px;text-align:center;color:var(--dim);background:#09101c;border-radius:10px}
+.cam{grid-column:span var(--span,12);width:100%;min-width:0;padding:0;background:#09101c;border:0;position:relative;aspect-ratio:4/3;overflow:hidden;border-radius:10px;text-align:left}
+.cam img{display:block;width:100%;height:100%;object-fit:contain}
+.cams.focused .cam:first-child{grid-row:span 2;align-self:center}
+.cam span{max-width:calc(100% - 16px);overflow:hidden;white-space:nowrap;position:absolute;top:10px;left:10px;padding:3px 10px;border:1px solid #ffffff23;background:#091427dc;border-radius:7px;font-size:12px;display:flex;align-items:center;gap:7px}
+.cam span:before{flex-shrink:0;color:var(--a)}.cam:first-child span:before{color:var(--c)}.cam i{position:absolute;right:9px;bottom:8px;background:#111c2ccc;padding:0 6px;font-size:15px;color:white;font-style:normal;border-radius:5px}
+.cams.zoom .cam:first-child{grid-column:1/-1;grid-row:auto}
+.cams.zoom .cam:not(:first-child),.cams[data-n="1"] .cam i{display:none}
+.cams[data-n="1"] .cam{cursor:default}
 .stats{padding:12px 0 16px;gap:7px;flex-wrap:wrap;color:var(--dim);font-size:12px}.stats b{color:var(--fg);font-weight:520}
 .transport{border-top:1px solid var(--line);padding-top:14px;gap:10px}.compact{padding:5px 11px;font-size:13px}
 input[type=range]{min-width:55px;flex:1;accent-color:var(--a);cursor:pointer}.transport time{font-size:12px;color:var(--dim)}
@@ -56,8 +61,8 @@ input[type=range]{min-width:55px;flex:1;accent-color:var(--a);cursor:pointer}.tr
 footer{margin-top:16px;display:flex;gap:10px;flex-wrap:wrap;justify-content:space-between;font-size:12px}
 details{font-size:13px;color:var(--dim);margin-top:16px}summary{cursor:pointer;color:#bad1e7}
 details p{padding:6px 0;overflow-wrap:anywhere}
-@media(max-width:1020px){.layout{grid-template-columns:1fr}#log{height:480px}.actions{flex:1 0 100%}.actions button{flex:1}}
-@media(max-width:620px){main{padding:0 11px 18px}.controls,.panel{padding:12px}.controls{gap:9px}header{padding:14px 0}.brand{font-size:16px;gap:6px}.brand svg{width:26px;height:26px}h1{padding-left:9px;font-size:15px}header small,.title small{display:none}.actions{gap:5px}.actions button{padding:8px 3px;font-size:13px}#run{min-width:0}.cams{grid-template-columns:1fr 1fr;gap:6px}.cam:first-child{grid-column:span 2}.transport{gap:6px}.compact{padding:5px 7px}.transport time{font-size:11px}.cam span{left:6px;top:6px;padding:2px 6px}.stats{font-size:11px}#log{height:420px}label{flex-basis:100%!important}.task{font-size:13px}.layout{gap:12px}}
+@media(max-width:1020px){.layout{grid-template-columns:1fr}#log{height:480px}}
+@media(max-width:620px){main{padding:0 11px 18px}.controls,.panel{padding:12px}.controls{gap:9px}header{padding:14px 0}.brand{font-size:16px;gap:6px}.brand svg{width:26px;height:26px}h1{padding-left:9px;font-size:15px}header small,.title small{display:none}.actions{gap:5px}.actions button{padding:8px 3px;font-size:13px}#run{min-width:0}.cams{gap:6px}.transport{gap:6px}.compact{padding:5px 7px}.transport time{font-size:11px}.cam span{left:6px;top:6px;padding:2px 6px}.stats{font-size:11px}#log{height:420px}label{flex-basis:100%}.task{font-size:13px}.layout{gap:12px}}
 .task textarea{resize:vertical;flex:1;min-width:0;padding:7px 10px;border-radius:8px;border:1px solid #354860;background:#0b1424;color:var(--fg);font-family:inherit;font-size:14px;line-height:1.6}
 #log{contain:size}
 .task textarea:disabled,select:disabled{opacity:1;background:transparent;border-color:transparent}
@@ -71,12 +76,15 @@ button#connect{color:var(--a)}
 .turn p.rejected,.turn p.rejected span{color:var(--gold)}.cam img:not([src]){visibility:hidden}
 #privacy,#noPolicy{margin:-4px 0 14px;color:var(--gold);font-size:13px}
 @media(max-width:620px){#connect{font-size:12px;padding:4px 7px}.task{flex-wrap:wrap;gap:5px}.task textarea{flex:1 1 100%;order:3}.task b{margin-right:auto}.badge{font-size:12px;padding:4px 8px}header .row{gap:6px}h1{white-space:nowrap}}
-#level{flex:.58;min-width:142px}
-.methods{display:flex;align-items:center;gap:5px;margin:0 0 12px}
-.methods button{font-size:13px;color:var(--dim);background:none;border-color:transparent;padding:6px 12px}
-.methods [aria-pressed=true]{background:#14354c;color:var(--a);border-color:#305879;opacity:1}
+#level{flex:.72}
+#roundSettings{flex:0 0 85px}
+#sources{font-size:12px;color:var(--dim)}
+#sources>div{display:flex;gap:2px;margin-top:4px;background:#091525;border:1px solid #314661;border-radius:9px;height:41px;padding:3px}
+#sources button{flex:auto;color:#acbfd4;background:none;padding:0 9px;font-size:13px;border:0;border-radius:6px}
+#sources button[aria-pressed=true]{background:#1b3b51;color:#a0e7ff;opacity:1}
+#sources button:enabled:hover{color:white}
 .controls input{width:100%;font:14px var(--mono);padding:10px 12px;border-radius:9px;border:1px solid #314661;color:var(--fg);background:#0a1423;display:block;height:41px;margin-top:4px}
-#apiURL{flex:1.35;min-width:240px}
+#apiURL{flex:1.35}
 #coach{border-top:1px solid var(--line);margin-top:11px;padding-top:10px}
 #coach p{color:var(--dim);font-size:12px;margin:0 0 8px}
 #coach .row{gap:7px}
@@ -92,7 +100,7 @@ button#connect{color:var(--a)}
 #summary.failed{background:#391e29;color:#ffbdba}
 #summary b{display:block;margin-bottom:3px}
 .turn h3{font-size:13px;color:var(--gold)}
-@media(max-width:620px){#level{flex-basis:100%}}
+
 #mark{color:var(--a);border-color:#315b76}#mark.ready,#applyMarks{color:#041c2d;background:var(--a);font-weight:650}
 #annotator{width:min(94vw,900px);max-height:96dvh;background:var(--bg);border:1px solid #3c5272;color:var(--fg);padding:16px;border-radius:16px}
 #annotator::backdrop{background:#020815cc}#annotator .title{margin:0;flex-wrap:wrap}#markFrame{margin-right:auto;color:var(--c)}
@@ -103,56 +111,66 @@ button#connect{color:var(--a)}
 #undoMark{margin-left:auto}#pad{display:block;width:auto;height:auto;max-width:100%;max-height:60dvh;margin:10px auto;touch-action:none;cursor:crosshair;border-radius:8px;user-select:none}
 #annotator p{color:var(--dim);font-size:12px;margin-top:8px}#markInfo{flex:1;min-width:125px}#stage .title{flex-wrap:wrap}
 #stage .title small{margin-right:auto}#stage .title button{max-width:100%;white-space:normal}
+@media(max-width:620px){#stage .title h2{margin-right:auto}}
 @media(max-width:620px){#status{white-space:nowrap}#annotator{padding:12px}#annotator small{display:block}#markInfo{font-size:11px}#tools button{padding:6px}#tools svg{display:none}#undoMark{margin-left:0}}
 @media(max-width:440px){.brand{font-size:0;gap:0}header .row{gap:5px}}
 .turn .poses{margin:9px 0 4px;padding:7px 10px;border-radius:8px;background:#101e31;font-size:12px;line-height:1.85;font-variant-numeric:tabular-nums}
 .poses summary{color:var(--a)}.pose{display:grid;grid-template-columns:39px 1.15fr 1fr 48px;gap:4px;padding:3px 0;border-bottom:1px solid var(--line)}.pose span{overflow-wrap:normal}.pose span:last-child{text-align:right}.poses .measured{color:var(--c)}
 .turn .compact{margin:5px 5px 0 0}
-#modes{gap:10px;align-items:flex-end;flex-wrap:wrap}
-#modes button{padding:7px 14px;color:#c9d9eb;background:#111e32;border-color:#283d56}
-#choices{display:flex;gap:26px}
-#choices>div{display:flex;align-items:center;gap:2px}
-#choices small{font-size:12px;margin-right:9px;white-space:nowrap}
-#choices [data-control=program]{border-radius:8px 3px 3px 8px}
-#choices [data-control=policy]{border-radius:3px 8px 8px 3px}
-#choices button[aria-pressed=false]:enabled:hover{border-color:#47728e;color:var(--fg)}
-#choices button[aria-pressed=true]{background:#14394b;color:var(--a);border-color:#32758a}
-#roundSettings{margin-left:auto;display:flex;align-items:center;flex:0 0 auto;min-width:0;color:var(--dim);font-size:13px}
-#rounds{width:auto;height:33px;padding:4px 6px;margin:0 0 0 7px;color:var(--fg)}
+#modes,#choices,#choices button{display:flex;align-items:center}
+#modes{padding:0 18px;gap:12px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+#choices{gap:26px}
+#choices button{position:relative;gap:7px;height:49px;padding:0 3px;border:0;border-radius:0;background:none;color:#aec0d6}
+#choices svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;margin:0}
+#choices button:enabled:not([aria-pressed=true]):hover{color:var(--fg)}
+#choices [aria-pressed=true]{color:var(--a);opacity:1}
+#choices [aria-pressed=true]:after{content:"";position:absolute;bottom:-1px;left:0;right:0;height:2px;background:var(--a);border-radius:2px}
 .turn pre{font:12px/1.7 var(--mono);background:#091626;border-left:2px solid var(--b);padding:9px 11px;color:#d1c8ff;border-radius:6px;white-space:pre-wrap;overflow-wrap:anywhere}
 .turn .preview,.turn .preview span{color:var(--a)}
-@media(max-width:700px){#modes button{padding:7px 9px;flex:1}#sources{flex-wrap:wrap}#sources button{padding:5px 7px}#roundSettings{font-size:12px}}
-#aid{margin-left:auto;gap:8px;flex-wrap:wrap}
+#aid{margin-left:auto;gap:6px}
+#aid button,#calOpen{font-size:13px;padding:6px 9px;color:#b9cde0;background:none;border:1px solid transparent;border-radius:7px;cursor:pointer}
+#aid button:enabled:hover,#calOpen:hover{background:#182d43;color:var(--fg)}
 #calState{font-size:12px;margin-left:8px;border-left:1px solid var(--line);padding-left:8px;color:var(--dim)}
 #calState:empty{display:none}
 #calPicker{position:relative;margin:0}
-#calOpen{display:flex;align-items:center;gap:0;font-size:13px;padding:6px 11px;cursor:pointer;color:#c9d9eb;border:1px solid #283d56;background:#111e32;border-radius:9px}
+#calOpen{display:flex;align-items:center}
 #calOpen::-webkit-details-marker{display:none}
 #calOpen:after{content:"";width:6px;height:6px;margin:-3px 1px 0 11px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg)}
 #calPicker[open] #calOpen:after{transform:rotate(225deg);margin-top:3px}
 #calPicker[open] #calOpen,#calOpen:hover{border-color:#32758a;color:var(--a)}
 #calMenu{position:absolute;z-index:5;top:calc(100% + 7px);right:0;width:224px;padding:5px;background:#122238;border:1px solid #354e6b;border-radius:12px;box-shadow:0 12px 35px #0007}
-#modes #calMenu button{display:block;text-align:left;width:100%;padding:9px 12px;background:transparent;border:0;color:var(--fg);font-size:14px}
-#modes #calMenu button:is(:hover,:focus-visible){background:#19374c;color:var(--a)}
+#aid #calMenu button{display:block;text-align:left;width:100%;padding:9px 12px;background:transparent;border:0;color:var(--fg);font-size:14px}
+#aid #calMenu button:is(:hover,:focus-visible){background:#19374c;color:var(--a)}
 #calMenu small{display:block;font-size:12px;margin-top:2px}
 #calOpen[data-active=true] #calState{color:var(--c)}
-#aid #manual{background:transparent;color:#a9c0d7}
-@media(max-width:880px){
+@media(max-width:1300px){.controls select,.controls input{font-size:13px;padding-inline:8px}}
+@media(max-width:1220px){
+  .actions{flex:1 0 100%}.actions button{flex:1}
+}
+@media(max-width:960px){
+  #sources{flex:1 0 100%}
+  #sources>div{display:inline-flex;height:33px;margin:0 0 0 10px;vertical-align:middle}
   #choices{gap:18px}
-  #choices>div{display:grid;row-gap:4px}
-  #choices>div+div{grid-template-columns:auto auto}
-  #choices small{grid-column:1/-1;text-align:center;margin:0}
+  #choices button{font-size:13px}
 }
-@media(max-width:690px){#aid{margin:0;width:100%}#calMenu{left:0;right:auto}}
+@media(max-width:760px){
+  #modes{gap:0;padding:0 12px}
+  #calMenu{left:0;right:auto}
+  #choices{width:100%;justify-content:space-between;gap:0;border-bottom:1px solid var(--line)}
+  #choices button{padding:0;height:43px}
+  #aid{width:100%;justify-content:space-between;margin:3px 0}
+}
 @media(max-width:620px){
-  #choices{display:grid;width:100%;grid-template-columns:1fr 2.7fr;gap:12px}
-  #choices>div+div{grid-template-columns:1fr 1.23fr}
-  #choices button{padding:8px 3px;font-size:12px}
-  #modes #aid{gap:5px}#modes #aid button,#calOpen{padding:6px;font-size:12px}
-  #calState{padding-left:5px;margin-left:5px;font-size:11px}
+  #choices svg{display:none}
+  #choices button{font-size:clamp(12px,3.5vw,14px)}
+  #aid button,#calOpen{font-size:12px;padding:5px 6px}
+  #apiURL,#apiName,#policies{flex-basis:100%}
+  #sceneField{flex:1 1 150px}
+  #accountModel{flex:1.3 1 166px}
+  #level{flex:1 1 130px}
+  #sources{display:flex;align-items:center;justify-content:space-between}
+  .controls select{font-size:13px;padding-inline:7px}
 }
-@media(max-width:355px){#modes #aid button{padding-inline:4px}#calState{font-size:10px}}
-#aid button{font-size:13px;padding:6px 11px}
 #guide,#optic{margin:auto;background:var(--bg);color:var(--fg);border:1px solid #365170;border-radius:18px;width:min(824px,96vw);max-height:90vh;padding:clamp(14px,3vw,26px);line-height:1.7;overflow:auto;font-size:14px}
 #guide::backdrop,#optic::backdrop{background:#040c17c9}
 #guide p,#optic p,#survey figcaption{color:#b5c8dc;overflow-wrap:anywhere;font-size:13px;margin:7px 0}
@@ -203,15 +221,10 @@ button#connect{color:var(--a)}
 #photos canvas{display:block;width:100%;height:auto;background:#050e1a;border-radius:10px}
 #photos canvas:first-child{touch-action:none}#photos .row b{margin-right:auto;font-size:13px}
 #viewSwitch{display:flex;align-items:center;gap:6px;margin:0 0 10px;flex-wrap:wrap}
-#viewSwitch button{padding:3px 10px;font-size:12px;color:var(--dim)}
+#viewSwitch span{font-size:13px;color:#c9daeb;margin-right:4px}
+#viewSwitch button{max-width:100%;overflow:hidden;text-overflow:ellipsis;padding:3px 10px;font-size:12px;color:var(--dim)}
 #viewSwitch button[aria-pressed=true]{color:var(--c);border-color:#266358;background:#102828}
-#cameras[data-n="1"],#cameras[data-n="0"]{grid-template-columns:1fr}
-#cameras[data-n="2"]:not(.zoom){grid-template-columns:repeat(2,minmax(0,1fr))}
-#cameras[data-n="2"] .cam{grid-row:auto;grid-column:auto}
-.cams.many:not(.zoom){grid-template-columns:repeat(3,minmax(0,1fr))}
-.cams.many .cam:first-child{grid-column:span 2;grid-row:span 2}
 .cam.lost:after{content:'当前缺帧';color:var(--gold);position:absolute;inset:45% 0;text-align:center}
-.cam.off{opacity:.4}
 #grips{display:contents}
 #guide .route b{display:block;color:var(--a)}
 #guide .route span{display:block;font:14px var(--mono);color:var(--c)}
@@ -219,7 +232,7 @@ button#connect{color:var(--a)}
 #guide .route small{color:var(--dim)}
 #guide .route{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
 #guide .route div{padding:12px;border-radius:10px;background:#101f33}
-@media(max-width:620px){#optic .pair,#guide .route{grid-template-columns:1fr}#optic button{padding:6px 8px}#optic .row{gap:5px}#viewSwitch{gap:4px}.cams.many:not(.zoom){grid-template-columns:1fr 1fr}}
+@media(max-width:620px){#optic .pair,#guide .route{grid-template-columns:1fr}#optic button{padding:6px 8px}#optic .row{gap:5px}#viewSwitch{gap:4px}}
 
 </style>
 <main>
@@ -305,17 +318,12 @@ button#connect{color:var(--a)}
 <p id="optError" role="alert" hidden></p>
 </dialog>
 
-<div class="methods" id="modes" aria-label="操作方式">
+<section id="settings" aria-label="实验设置">
+<div id="modes">
 <div id="choices" role="group" aria-label="操控方式">
-<div role="group" aria-labelledby="directLabel">
-<small id="directLabel">直接给动作</small>
-<button data-control="native" disabled>原生操控</button>
-</div>
-<div role="group" aria-labelledby="policyLabel">
-<small id="policyLabel" lang="en">Code as Policy</small>
-<button data-control="program" disabled>生成策略代码</button>
-<button data-control="policy" disabled>运行已有策略代码</button>
-</div>
+<button data-control="native" title="模型直接发出动作指令" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3h8v4H8zM12 7v4m-6 8-2-5 4-3h8l4 3-2 5M9 21h6"/></svg>原生操控</button>
+<button data-control="program" title="模型根据当前任务编写策略代码" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16"/></svg>生成策略代码</button>
+<button data-control="policy" title="直接运行所选策略，不调用模型" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="m10 9 5 3-5 3z"/></svg>运行已有策略代码</button>
 </div>
 <div id="aid" class="row">
 <details id="calPicker" hidden>
@@ -328,21 +336,22 @@ button#connect{color:var(--a)}
 <button id="calArchive" hidden>本局标定记录</button>
 <button id="manual">使用手册</button></div>
 </div>
-<div class="methods" id="sources" aria-label="模型来源">
-<button data-method="account" disabled>GPT / Gemini</button>
-<button data-method="api" disabled>自定义 API</button>
-<label id="roundSettings">决策上限 <select id="rounds" disabled aria-label="决策上限"><option value="12">12 轮</option><option value="24">24 轮</option><option value="48">48 轮</option></select></label>
+<div class="controls">
+<div id="sources" role="group" aria-labelledby="sourceLabel">
+<span id="sourceLabel">模型来源</span>
+<div><button data-method="account" disabled>GPT / Gemini</button><button data-method="api" disabled>自定义 API</button></div>
 </div>
-<section class="controls" aria-label="实验设置">
 <label id="policies" hidden>策略代码 · 仅执行配套任务<select id="policy" disabled></select></label>
 <label id="accountModel">决策模型<select id="model" disabled></select></label>
 <label id="level" hidden>推理强度 · Effort<select id="effort" disabled></select></label>
 <label id="apiURL" hidden>API 地址 · OpenAI 兼容<input id="endpoint" type="url" placeholder="http://127.0.0.1:8000/v1" autocomplete="off" spellcheck="false"></label>
 <label id="apiName" hidden>模型名<input id="apiModel" placeholder="服务端模型 ID" autocomplete="off" spellcheck="false"></label>
-<label>仿真场景<select id="scene" disabled></select></label>
+<label id="sceneField">仿真场景<select id="scene" disabled></select></label>
+<label id="roundSettings">决策上限<select id="rounds" disabled><option value="12">12 轮</option><option value="24">24 轮</option><option value="48">48 轮</option></select></label>
 <div class="actions">
 <button id="run" disabled>▶　运行</button><button id="stop" disabled>■　停止</button>
 <button id="save" disabled>↓　保存回放</button>
+</div>
 </div>
 </section>
 <p id="noPolicy" role="status" hidden>当前场景没有可运行的策略代码</p>
@@ -350,9 +359,9 @@ button#connect{color:var(--a)}
 <div id="notice" role="alert" hidden></div>
 <div class="layout">
 <section class="panel" id="stage">
-<div class="title"><h2>同步画面</h2><small>点击小图切换主视角，再点主图放大</small><button class="compact" id="mark" hidden>标注画面</button><time id="time">0.00 s</time></div>
+<div class="title"><h2>同步画面</h2><small id="viewHint"></small><button class="compact" id="mark" hidden>标注画面</button><time id="time">0.00 s</time></div>
 <div class="task"><b>目标</b><textarea aria-label="目标指令" id="task" maxlength="500" rows="1" disabled placeholder="输入想让机器人完成的任务"></textarea><button id="default">恢复默认</button></div>
-<div id="viewSwitch" hidden></div>
+<div id="viewSwitch" role="group" aria-label="模型视角" hidden></div>
 <div class="cams" id="cameras"></div>
 <div class="stats"><div id="grips"></div><span>控制步　<b class="mono" id="step">—</b></span></div>
 <div class="transport"><button id="play" class="compact" disabled>▶ 回放</button><input id="seek" type="range" min="0" max="0" value="0" aria-label="查看任一帧" disabled><time id="counter">0 / 0</time><button id="latest" class="compact" disabled>最新帧</button></div>
@@ -388,7 +397,7 @@ button#connect{color:var(--a)}
 </details>
 <details><summary>其他设备和相机能用吗</summary>
 <p>仿真自动试动已接入 PiPER 双臂。展开「导入与导出动作数据」可试用单臂和弹性绳的仿真数据，也能导入已有记录。接入其他设备自动试动还需要适配动作接口和安全限制。</p>
-<p>在「模型视角」选择发给模型的相机。点击画面切换主视角只影响显示。相机掉线、参数变化或画面疑似冻结时，暂停引用相应读数。换机器、机位或起点后建议重新标定。</p>
+<p>在「模型视角」选择发给模型的相机，预览会跟着重排。点任一画面设为主视角，再点主画面可放大或收起。这些显示操作不会改变模型收到的视角。相机掉线、参数变化或画面疑似冻结时，暂停引用相应读数。换机器、机位或起点后建议重新标定。</p>
 </details>
 <h3>同一个动作，不同视角</h3>
 <figure id="calExample">
@@ -443,7 +452,7 @@ function setControl(value,policy){
   const fixed=value==='policy';
   for(const b of modes)b.setAttribute('aria-pressed',b.dataset.control===value);
   $('sources').hidden=fixed;
-  $('roundSettings').hidden=!config.policies;
+  $('roundSettings').hidden=fixed||!config.policies;
   $('policies').hidden=!fixed;
   if(fixed){
     const choices=config.policies?.[$('scene').value]||{inspatio:'InSpatio · 入篮归位'};
@@ -626,8 +635,10 @@ function selection(){
     if(method==='script')data.policy=$('policy').value;
     else{data.programming=controlMode==='program';data.rounds=budget()}
   }
-  if(method!=='script'&&config.camera_selection&&cameras.length&&(preview||frames.length)){
-    data.views=cameras.map(c=>c.name).filter(n=>!disabledViews.has(n));
+  if(method!=='script'&&config.camera_selection&&(preview||frames.length)){
+    const initial=frames[0]||preview;
+    const views=initial.views||initial.images;
+    data.views=Object.keys(views).filter(name=>!disabledViews.has(name));
   }
   if(chosen&&canProbe()&&calScene===data.scene)data.calibration=chosen;
   if($('effort').value)data.effort=$('effort').value;
@@ -637,9 +648,17 @@ function selection(){
   }
   return data;
 }
+function sizeTask(){
+  const field=$('task');
+  field.rows=1;
+  const css=getComputedStyle(field);
+  const height=field.scrollHeight-parseFloat(css.paddingTop)-parseFloat(css.paddingBottom);
+  field.rows=Math.min(4,Math.max(1,Math.round(height/parseFloat(css.lineHeight))));
+}
+window.addEventListener('resize',sizeTask);
 function selectScene(goal){
   $('task').value=goal||config.scenes[$('scene').value];
-  $('task').rows=Math.min(4,Math.max(1,Math.ceil($('task').value.length/(innerWidth<650?19:39))));
+  sizeTask();
   $('logTitle').textContent=method==='script'?'已有策略代码 · 执行记录':controlMode==='program'?'策略代码与执行反馈':'模型决策与反馈';
   $('boundary').textContent={
     native:'你给目标，模型决定双臂怎么移动、转向和开合。平台计算各关节怎么动，按限速执行。',
@@ -649,24 +668,48 @@ function selectScene(goal){
 }
 const handName=side=>side==='left'?'左':side==='right'?'右':side;
 const viewName=name=>Object.hasOwn(config.views,name)?config.views[name]:name;
-let viewKey,runViews;
+let runViews;
 const disabledViews=new Set();
+const cameraBox=$('cameras');
+function fitCameras(){
+  const box=cameraBox,n=box.childElementCount,width=box.clientWidth;
+  // Two rows beside the main view fit one or two columns of thumbnails.
+  const focused=(n===3&&width>=540)||(n===5&&width>=700);
+  const capacity=Math.max(2,Math.floor(width/175));
+  const cols=n===2&&width<420?1:Math.min(4,Math.ceil(Math.sqrt(n)),capacity);
+  const thumbnail=n===3?4:3;
+  box.dataset.n=n;
+  box.classList.toggle('focused',focused);
+  if(n<2)box.classList.remove('zoom');
+  const zoomed=box.classList.contains('zoom');
+  $('viewHint').textContent=n<2?'':zoomed?'点击主画面恢复多视角':'点画面切换主视角，再点放大';
+  if(!n)return;
+  // Put shorter rows first. Every row fills the same 12 grid tracks.
+  const shortRowItems=(Math.ceil(n/cols)*cols-n)*(cols-1);
+  Array.from(box.children).forEach((button,i)=>{
+    const span=focused?thumbnail*(i===0?2:1):12/(i<shortRowItems?cols-1:cols);
+    button.style.setProperty('--span',span);
+    button.tabIndex=n===1?-1:0;
+    button.title=n===1?'':i?'设为主视角':zoomed?'恢复多视角':'放大主视角';
+  });
+}
+new ResizeObserver(fitCameras).observe(cameraBox);
 function createCameras(views=config.views){
-  const key=JSON.stringify(views);
-  if(key===viewKey)return;
-  viewKey=key;
-  const box=$('cameras'),main=box.firstChild?.dataset?.view;
-  box.replaceChildren();box.classList.remove('zoom');cameras=[];
-  $('viewSwitch').replaceChildren(el('span','模型视角','light'));
+  if(cameras.length===Object.keys(views).length&&cameras.every(c=>views[c.name]===c.title))return;
+  const box=cameraBox,main=box.firstChild?.dataset.view;
+  if(!main||!Object.hasOwn(views,main))box.classList.remove('zoom');
+  box.replaceChildren();cameras=[];
+  $('viewSwitch').replaceChildren(el('span','模型视角'));
   for(const [name,title] of Object.entries(views)){
     const button=el('button',null,'cam'),img=el('img'),toggle=el('button',title);
-    button.dataset.view=name;
+    button.dataset.view=name;button.setAttribute('aria-label',title);
     img.alt=title+'相机';
     button.append(img,el('span',title,'light'),el('i','⤢'));
     button.onclick=()=>{
+      if(box.childElementCount<2)return;
       if(box.firstChild===button)box.classList.toggle('zoom');
       else box.prepend(button);
-      render()
+      fitCameras()
     };
     if(name===main)box.prepend(button);else box.append(button);
     toggle.onclick=()=>{
@@ -678,10 +721,9 @@ function createCameras(views=config.views){
       }
       notice('');render()
     };
-    $('viewSwitch').append(toggle);cameras.push({img,name,button,toggle});
+    $('viewSwitch').append(toggle);cameras.push({img,name,title,button,toggle});
   }
-  box.dataset.n=cameras.length;box.classList.toggle('many',cameras.length>3);
-  if(!cameras.length)box.append(el('p','本帧没有相机画面','light'));
+  fitCameras();
 }
 // A sketch belongs to the selected camera and one frozen frame, even after the arm moves.
 const editor=$('annotator'),pad=$('pad'),ctx=pad.getContext('2d');
@@ -798,18 +840,30 @@ $('mark').onclick=async()=>{
 };
 function showFrame(){
   const frame=frames[cursor]||preview;
-  if(frame)createCameras(frame.views||config.views);
+  // A missing image in a declared view is a dropped frame, not a new layout.
+  if(frame)createCameras(frame.views??Object.fromEntries(Object.keys(frame.images).map(k=>[k,viewName(k)])));
   const choose=!!preview&&!frames.length&&!!config.camera_selection&&method!=='script'&&!recording&&state==='idle';
   $('viewSwitch').hidden=!choose||!cameras.length;
+  let changed=false;
   for(const {img,name,button,toggle} of cameras){
     toggle.setAttribute('aria-pressed',String(!disabledViews.has(name)));
     toggle.disabled=pending;
-    button.classList.toggle('off',choose&&disabledViews.has(name));
+    const visible=!choose||!disabledViews.has(name);
+    if(visible!==!!button.parentNode)changed=true;
+    if(!visible)continue;
     button.classList.toggle('lost',!!frame&&!frame.images[name]);
     if(img.frame===frame)continue;
     img.frame=frame;
     if(frame?.images[name])img.src='data:image/jpeg;base64,'+frame.images[name];
     else img.removeAttribute('src');
+  }
+  if(changed){
+    const main=cameraBox.firstChild;
+    const selected=cameras.filter(c=>!choose||!disabledViews.has(c.name));
+    cameraBox.replaceChildren(...selected.map(c=>c.button));
+    if(main?.parentNode)cameraBox.prepend(main);
+    cameraBox.classList.remove('zoom');
+    fitCameras()
   }
   $('grips').replaceChildren(...Object.entries(frame?.grip||{}).map(([k,v])=>{
     const cell=el('span',handName(k)+'爪开度　');cell.append(el('b',v.toFixed(1)+' mm','mono'));return cell
@@ -979,7 +1033,7 @@ function render(){
   $('coach').hidden=!!recording||method==='script'||state==='idle'||state==='stopping'||(busy&&reviewing);
   const mark=$('mark');
   mark.hidden=!!recording||method==='script'||!config.marking;
-  mark.disabled=pending||!cameras.length||!(frames.length||preview)||state==='stopping'||(busy&&(reviewing||lastCommitted));
+  mark.disabled=pending||!cameraBox.childElementCount||!(frames.length||preview)||state==='stopping'||(busy&&(reviewing||lastCommitted));
   mark.classList.toggle('ready',!!draft);
   mark.textContent=draft?'已标注 · '+viewName(draft.view)+' '+draft.shapes.length+' 处':state==='running'?'暂停标注':state==='paused'?'标注最新帧':frames.length?'标注初始帧':'标注画面';
   mark.title='标注当前主视角。操作结束后只可标注重新运行的初始帧';
@@ -989,6 +1043,7 @@ function render(){
     lastCommitted?'最后一轮正在执行。结束后可带记录重试。':
     queued?'提示已收到，将随下一次决策发送。':'新提示会取消尚未提交的决定。已提交的动作会执行完。';
   $('run').disabled=!!recording||pending||state==='stopping'||(reviewing&&state==='running');
+  if(state==='idle'&&preview&&method!=='script'&&!cameraBox.childElementCount)$('run').disabled=true;
   $('stop').disabled=!busy||pending||state==='stopping';
   $('save').disabled=busy||!frames.length;
   $('scene').disabled=$('model').disabled=$('effort').disabled=busy||pending||!!recording;
@@ -1098,7 +1153,7 @@ $('model').onchange=()=>{setEffort();loadPreview($('task').value)};
 $('effort').onchange=()=>loadPreview($('task').value);
 $('endpoint').oninput=$('apiModel').oninput=$('task').oninput=()=>{
   if(state!=='idle'){const shot=frames[0], initial=draft;reset();draft=initial;preview=shot;state='idle';render()}
-  $('task').rows=Math.min(4,Math.max(1,Math.ceil($('task').value.length/(innerWidth<650?19:39))));
+  sizeTask();
 };
 function update(data){
   if(data.id!==session){
