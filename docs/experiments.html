@@ -249,6 +249,8 @@ a:hover{color:white}.reference pre{white-space:pre-wrap;overflow-wrap:anywhere}
 @media(max-width:420px){.top #chapters a{font-size:12px;padding:6px 3px}}
 @media(max-width:365px){.top #chapters a{font-size:11.5px;padding:6px 2px}.home-cover h1{font-size:21px}}
 
+</style>
+<style>
 /* Reuse each synchronized four-view frame for the camera selector. */
 .audit-sequence{position:relative;margin:12px 0 16px}
 .audit-sequence .sub{overflow-wrap:anywhere}
@@ -272,6 +274,12 @@ a:hover{color:white}.reference pre{white-space:pre-wrap;overflow-wrap:anywhere}
 #audit-all:checked~.audit-strip img{width:100%}
 #audit-all:checked~.audit-strip .audit-photo:after{display:none}
 @media(max-width:740px){.audit-strip{grid-template-columns:1fr}.audit-strip figure{padding-left:14px;border-left:2px solid var(--ink)}.audit-sequence label{padding:5px 10px}}
+#native-gap .timeline{padding:0}
+#native-gap .timeline li{margin:0}
+#native-gap .lead{margin-top:8px}
+#native-gap .pill{font-family:inherit}
+#native-gap .panel{background:var(--deep)}
+#native-gap .feedback>div:not(.c){background:var(--panel)}
 </style>
 </head>
 <body id="top">
@@ -292,7 +300,7 @@ a:hover{color:white}.reference pre{white-space:pre-wrap;overflow-wrap:anywhere}
 <div class="kicker"><i></i>wmLLM　/　实验迭代记录</div>
 <h1 class="chapter-title">版本对比与实验复盘</h1>
 <p class="lead">先看任务是否完成，再看动作、验证损失和通用能力。各版本的训练数据和损失函数不同，单个分数无法说明整体进步。</p>
-<div class="shortcuts"><a href="#native-eval">双臂操作台 · 三模型实测</a><a href="#cot-eval">CoT 与 Qwen4 对照</a><a href="#results-日志与评测路径">日志与评测路径</a><a href="#results-各版改动">各版改动</a><a href="#results-v7-数据筛选对照">V7 数据对照</a><a href="#results-v5-失效位置和-v6-对照">V5 失效分析</a><a href="https://swanlab.cn/@ag666/wmLLM">SwanLab ↗</a><a href="../reports/experiments/training_log.jsonl">训练日志 ↗</a></div>
+<div class="shortcuts"><a href="#native-eval">双臂操作台 · 三模型实测</a><a href="#native-gap">对标 GPT 与 Gemini</a><a href="#cot-eval">CoT 与 Qwen4 对照</a><a href="#results-日志与评测路径">日志与评测路径</a><a href="#results-各版改动">各版改动</a><a href="#results-v7-数据筛选对照">V7 数据对照</a><a href="#results-v5-失效位置和-v6-对照">V5 失效分析</a><a href="https://swanlab.cn/@ag666/wmLLM">SwanLab ↗</a><a href="../reports/experiments/training_log.jsonl">训练日志 ↗</a></div>
 <section class="panel" style="margin-bottom:18px" id="cot-audit" aria-labelledby="cot-audit-heading">
   <div class="spread"><h2 id="cot-audit-heading">FineART · 历史里有没有提前写答案？</h2><span class="pill c">已核对引用与时间</span></div>
   <p class="lead">核对 <code>global100_20261214</code> 的训练导出。100 条轨迹只有 3 项任务，适合检查标注流程，尚不能代表完整训练分布。</p>
@@ -454,6 +462,44 @@ a:hover{color:white}.reference pre{white-space:pre-wrap;overflow-wrap:anywhere}
     <p><strong>先测原版</strong>　B 让模型事先说明预期。RUA 让它读到执行反馈后再选动作。两者可以同时用。下一步在同一起点成对设置正常抓稳与意外滑落，允许重新抓取。固定动作预算，分别给新画面、旧画面和固定脚本，核对救回多少次、正常时误改多少次。</p>
     <p><strong>再决定怎么训练</strong>　先排查动作协议和相机。用同一批题复测更大的模型。缺少有效示范时，补少量经过核验的纠错样本。等同一题能产生可区分的成功和失败，再试 RL。<a href="cot.html#cot-plan">FineART 打标</a>和 <a href="cot.html#cot-sampling">FAST 对照</a>可以并行。</p>
   </details>
+</section>
+<section class="panel" id="native-gap" aria-labelledby="gap-title" style="margin-bottom:18px">
+  <div class="spread" style="flex-wrap:wrap;gap:8px"><h2 id="gap-title">小模型离 GPT、Gemini 还有多远？</h2><span class="pill gold">配对评测 · 待跑</span></div>
+  <p class="lead">先看同一道题能否独立做完，再看同一个错误能否自己补救。动作被程序接受、模型自称成功、物体最终放稳，分开记录。</p>
+  <div class="panel">
+    <div class="spread" style="flex-wrap:wrap;gap:8px"><h3>左手上移 5 毫米，右手不动</h3><span class="pill c">12 月 18 日 · PiPER 仿真 · Gemini Carbon High</span></div>
+    <div class="feedback">
+      <div class="a"><b>第一次　+4.32 毫米</b><p>起点高度 235.64，目标 240.64。实测 239.96，还差 0.68。</p></div>
+      <div class="b"><b>看读数再补　+0.78 毫米</b><p>模型改发 241.35。实测 240.74，累计上移 5.10。</p></div>
+      <div class="c"><b>保持 1 秒　+5.18 毫米</b><p>右手位置不变。左手高度误差 0.18，在允许的 ±0.25 毫米内。</p></div>
+    </div>
+    <p class="sub" style="margin-top:10px">这一次有几何辅助，未手动标定。它展示了看反馈再补偿的过程。单次微动无法证明能抓稳物体，也无法说明模型普遍能达到这个精度。</p>
+    <details><summary>为什么不能直接把这条记录转成 Fast Action？</summary>
+      <p><b>分开转，两轮都没有动作。合起来转，只剩一次上移。</b> 用这次记录的起点和两次反馈位姿做了编码测试。按轮输入，4.32 和 0.78 毫米两段都被省略。把三个时刻一起输入，结果只有 <code>move z +0.5</code>（厘米）。终点接近，看到偏差再补偿的过程却丢了。</p>
+      <p>复现时调用 <code>tools/data/action_events.py</code> 的 <code>encode</code>，只用这三个时刻，右手和夹爪保持不变。<code>_motion</code> 会先略过平移不足 5 毫米且转动很小的片段，之后才按单轴筛选。这是离线编码检查，未重放完整轨迹。</p>
+      <p><b>三个数都要存。</b> 前后目标高度相差 0.71 毫米，第二次目标比当时实测高 1.39 毫米，实际只升了 0.78 毫米。分别保存模型目标、执行回执和实测状态。保留原生动作的精度与决策轮次，转换后再同起点重放，核对轨迹、开合时机和成败。</p>
+      <p><b>这次也没有验证实时性。</b> 日志里前两轮从启动决策到收到动作约 153 秒和 193 秒，包含服务等待等开销。两次实际运动只用了 0.195 和 0.103 仿真秒。两种时钟要分开报，不能拿停表的成功案例估计并发速度。</p>
+    </details>
+  </div>
+  <h3 style="margin:20px 0 12px">先用 24 个例子找问题，再换新题盲测</h3>
+  <ol class="timeline">
+    <li class="a"><b>同一帧，判断对不对</b>给相同历史、画面和读数。先记录模型会怎么做。另给相同动作，请它预测结果，再用后续画面核对。</li>
+    <li class="b"><b>同一起点，能否独立做完</b>各自选动作。比较任务完成率，标出第一次偏离目标的时刻。用固定动作重放，排查解算拒绝、跟踪偏差或判分错误。</li>
+    <li class="c"><b>同一故障，能否自己救回</b>从同一份抓空、滑落或放偏后的状态继续。只有无提示地修正并达到稳定目标，才算自主恢复。另查正常时是否乱改。</li>
+  </ol>
+  <details><summary>怎么出题，怎样保证模型看到的条件一致？</summary>
+    <p>先做六类，每类四例。覆盖小幅位姿与补偿、双臂分工与交接、接触和开合、搬运避障、按指令改变落点或朝向、失败恢复。包含同场景换指令、部分视角缺失和无需补救的正常过程。每题先用参考动作确认可解，按指令定好稳定观察时长、成功和违规条件。</p>
+    <p><b>原生操控单测。</b> GPT、Gemini、原版 Qwen4、V9 与可用的 V10 断点使用相同动作协议、可用视角、观测频率、反馈字段、轮数与动作预算。记录模型版本、推理档位和解码设置。各轮只给任务、截至此刻的画面、自身读数和真实可获得的执行反馈。不得借用其他试次的记忆。</p>
+    <p>直接使用原生操控协议，解析失败单列。再用各模型原有动作格式做对照，确认问题出在表达方式还是动作选择。另测冻结画面、移除反馈、保持画面不变只改隐藏物理参数。检查模型是否真在利用新证据，动作前输入是否泄漏隐藏条件。</p>
+    <p>关闭额外几何提示、人工标记、预制策略和裁判信息。仿真接触对象名、物体真坐标、只在撞击时出现的额外图像都可能透露答案。看过这些信息的旧轨迹归入辅助组，删除文字也无法恢复成独立决策。单独报告允许标定或几何辅助的结果。</p>
+    <p>沿用 V8、V9 的 50 项单起点回归检查，V10 按 1,000、2,000、3,000 步比较。另留新起点、新布局和整类未见任务做正式盲测。所有改写指令、相邻帧和同源分支随原题一起划分。封题后不调提示、不选权重、不抽回训练。</p>
+  </details>
+  <details><summary>达到什么程度，才可以说“接近大模型”？</summary>
+    <p><b>分开对比 GPT 和 Gemini。</b> 每题用相同种子配对。主指标为独立完成率、固定故障后的自主恢复率。分母分别是全部有效任务和全部预设故障，不能只挑模型愿意尝试的题。超时和无效输出计未完成，无法裁决的题单列并同步复核。</p>
+    <p>先按任务等权汇总，再按任务成组重采样，报告“学生减参照”的差值及 95% 置信区间。建议预先约定两项差值的区间下限都不低于 −5 个百分点，同时不增加违规和误报成功。两个参照都通过，才称在这套题上接近两者。参照本身也低分时，只说明差距小。</p>
+    <p>24 例只定位问题。正式样本量根据开发集里模型表现不一致的比例和期望精度确定。另报预测正确率、看不清时的保留判断、首次合爪时机、恢复轮数、有效动作率和实际用时。若区间过宽，结论保留。</p>
+  </details>
+  <div class="links"><a href="cot.html#native-data">比较四组训练数据 →</a><a href="simulation.html#duplex">查看并发验证方法 →</a></div>
 </section>
 <section class="panel" style="margin-bottom:18px" id="cot-eval" aria-labelledby="cot-eval-heading">
   <div class="spread"><h2 id="cot-eval-heading">FineART · 换 Qwen4 能少用多少数据？</h2><span class="pill gold">对照方案 · 待跑</span></div>
@@ -1039,7 +1085,7 @@ a:hover{color:white}.reference pre{white-space:pre-wrap;overflow-wrap:anywhere}
 <ul>
 <li>前 5 轮最近距离中位数从 125.9 降至 77.6、59.0 mm。逐任务运动指令通过率的中位数从 53.0% 升至 84.6%、86.0%。一次回答可包含多个指令，因此整轮全部通过的要求更高。</li>
 <li>两个微调断点有 49 对物体轨迹可核验。接触时抬升至少 20 mm 从 16 增至 23 局。按相同动作预算复核，其中 48 对均走满 5 步，3,000 步更近 18 对、持平 8 对、更远 22 对。没有看到稳定的单位动作定位优势。</li>
-<li><a href="#results-v9-%E5%8D%83%E6%AD%A5%E9%97%AD%E7%8E%AF%E5%AF%B9%E7%85%A7">V9 千步闭环对照</a>沿用这 50 项任务，新增首次合爪与目标接触的时序分析。</li>
+<li><a href="#results-v9-%E9%97%AD%E7%8E%AF%E5%AF%B9%E7%85%A7">V9 闭环对照</a>沿用这 50 项任务，新增首次合爪与目标接触的时序分析。</li>
 </ul>
 <h3>后期断点的固定动作验证</h3>
 <p>FineART、HY-UMI 分别从 V8 验证中固定 128 个任务，每个任务 1 条，随机种子 42。逐行核对任务、索引、图像路径、样本哈希和参考动作。使用贪心解码，计算双手平移向量的平均欧氏误差，单位 mm。首步取第一个动作，累计取整段的净位移，无效回复按零位移计。原始 Qwen4 有 15 条无效，表中微调断点的 256 条均有效。</p>
@@ -1438,6 +1484,149 @@ bash "$audit/reproduce.sh" /scratch/v9-rebuild
 <p><strong>接近与抬升</strong>　和 V8 的 3,000 步比，前 5 轮按 10 mm 容差计，V9 更近 8 项、持平 5 项、更远 37 项。固定前 5 个动作步，分别为 17、5、28 项。接触并抬升这一项，V9 新增 2 项，失去 20 项。另取 V8 两个断点与 V9 都能核验轨迹的 49 项，V8 第 1,500 和 3,000 步分别抬升 16、23 项，V9 千步抬升 6 项。</p>
 <p><strong>首次合爪偏早</strong>　只看需要张爪且两版都实际执行过合爪目标的 24 项。以首次反馈的目标开度低于 0.2 为准，接触取任一夹爪与目标物的碰撞记录，距离取发令手到当步目标接触点的最近距离，缺少接触点时用物体中心。这个子集里，两版合爪后再向同手下达张开目标的都是 11/24。差距主要出现在抓取之前。下一步优先对齐起姿、目标相对位置和合爪时机，再分开看接触后的转移与松爪。</p>
 <p><strong>固定输入复核</strong>　沿用 V8 两源各 128 条验证样本，逐条核对图像和对话哈希。首步位移误差从 FineART 42.55、HY-UMI 22.23 mm 变为 46.49、23.61 mm。放杯的 10 个场景与 10 条指令交叉，V9 首轮有 47 次向目标侧下达合爪指令（开度低于 0.3），估算距离在 100 mm 内的 8 次只来自 3 个场景。这 100 个首轮预测不计闭环成功率。</p>
+</details><details id="results-v9-闭环对照"><summary>V9 闭环对照</summary>
+<p>Qwen4-35B-A3B 使用同一组 50 项 RoboTwin 任务，每项只有一个固定起点。V10 已校正部分开合时序，闭环效果待测。</p>
+<p><strong>先分清两种变化</strong>　V9 从 1,000 步到 3,000 步，接触并抬升新增 15 项，失去 1 项。固定在 3,000 步从 V8 换到 V9，同一指标新增 8 项，失去 12 项。前者是加训趋势，后者检验整套数据改动。两者都无法单独证明某一项改法的因果效果。</p>
+<p><strong>同一局为什么要看完</strong>　以把容器放到盘子上（<code>place_container_plate</code>）为例。两个版本均取 3,000 步，容器到盘子的初始平面距离均为 181 mm。V8 第 7 轮以约 53 mm 的距离完成任务。V9 第 3 轮已靠近至 50 mm，第 5 轮容器明显偏离盘子，最终失败。单看最近距离会把这次退步判成进步。</p>
+<div class="tablebox"><table>
+<thead>
+<tr>
+<th>RoboTwin · paused</th>
+<th style="text-align:right">V8 · 3,000 步</th>
+<th style="text-align:right">V9 · 1,000 步</th>
+<th style="text-align:right">V9 · 2,000 步</th>
+<th style="text-align:right">V9 · 3,000 步</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>成功 / 50</strong></td>
+<td style="text-align:right">5</td>
+<td style="text-align:right">3</td>
+<td style="text-align:right">3</td>
+<td style="text-align:right">4</td>
+</tr>
+<tr>
+<td>去掉专家回放告警后成功 / 45</td>
+<td style="text-align:right">5</td>
+<td style="text-align:right">3</td>
+<td style="text-align:right">3</td>
+<td style="text-align:right">4</td>
+</tr>
+<tr>
+<td>有效动作轮数</td>
+<td style="text-align:right">2,052/2,052</td>
+<td style="text-align:right">2,141/2,141</td>
+<td style="text-align:right">2,149/2,149</td>
+<td style="text-align:right">2,102/2,102</td>
+</tr>
+<tr>
+<td>整轮动作全部通过</td>
+<td style="text-align:right">1,255/2,052（61.2%）</td>
+<td style="text-align:right">1,901/2,141（88.8%）</td>
+<td style="text-align:right">1,856/2,149（86.4%）</td>
+<td style="text-align:right">1,678/2,102（79.8%）</td>
+</tr>
+<tr>
+<td>规划被拒后下一轮恢复</td>
+<td style="text-align:right">207/776</td>
+<td style="text-align:right">108/225</td>
+<td style="text-align:right">122/284</td>
+<td style="text-align:right">143/411</td>
+</tr>
+<tr>
+<td>前 5 轮最近距离中位数（mm）</td>
+<td style="text-align:right">59.0</td>
+<td style="text-align:right">112.3</td>
+<td style="text-align:right">67.3</td>
+<td style="text-align:right">57.7</td>
+</tr>
+<tr>
+<td>前 5 个动作步最近距离中位数（mm）</td>
+<td style="text-align:right">127.1</td>
+<td style="text-align:right">145.3</td>
+<td style="text-align:right">95.8</td>
+<td style="text-align:right">97.5</td>
+</tr>
+<tr>
+<td>接触目标 / 50</td>
+<td style="text-align:right">49</td>
+<td style="text-align:right">39</td>
+<td style="text-align:right">42</td>
+<td style="text-align:right">47</td>
+</tr>
+<tr>
+<td>接触且目标抬升 ≥20 mm / 50</td>
+<td style="text-align:right">24</td>
+<td style="text-align:right">6</td>
+<td style="text-align:right">12</td>
+<td style="text-align:right">20</td>
+</tr>
+<tr>
+<td>连续两步接触并抬升同一目标 / 50</td>
+<td style="text-align:right">23</td>
+<td style="text-align:right">4</td>
+<td style="text-align:right">11</td>
+<td style="text-align:right">18</td>
+</tr>
+<tr>
+<td>需要张爪的任务中，同手合后再开 / 30</td>
+<td style="text-align:right">11</td>
+<td style="text-align:right">12</td>
+<td style="text-align:right">11</td>
+<td style="text-align:right">12</td>
+</tr>
+<tr>
+<td>共同合爪子集首次合爪轮次中位数（24 项）</td>
+<td style="text-align:right">10.5</td>
+<td style="text-align:right">2.5</td>
+<td style="text-align:right">4.5</td>
+<td style="text-align:right">7</td>
+</tr>
+<tr>
+<td>截至首次合爪已接触目标 / 24</td>
+<td style="text-align:right">22</td>
+<td style="text-align:right">9</td>
+<td style="text-align:right">17</td>
+<td style="text-align:right">20</td>
+</tr>
+<tr>
+<td>首次合爪未接触且距离 &gt;100 mm / 24</td>
+<td style="text-align:right">2</td>
+<td style="text-align:right">11</td>
+<td style="text-align:right">6</td>
+<td style="text-align:right">3</td>
+</tr>
+<tr>
+<td>有平面目标的任务中接触并抬升 / 20</td>
+<td style="text-align:right">10</td>
+<td style="text-align:right">1</td>
+<td style="text-align:right">4</td>
+<td style="text-align:right">8</td>
+</tr>
+<tr>
+<td>抬升时距平面目标比初始缩短 &gt;10 mm / 20</td>
+<td style="text-align:right">6</td>
+<td style="text-align:right">0</td>
+<td style="text-align:right">3</td>
+<td style="text-align:right">6</td>
+</tr>
+<tr>
+<td>结束时距平面目标仍缩短 &gt;10 mm / 20</td>
+<td style="text-align:right">4</td>
+<td style="text-align:right">0</td>
+<td style="text-align:right">1</td>
+<td style="text-align:right">3</td>
+</tr>
+<tr>
+<td>有平面目标的任务成功 / 20</td>
+<td style="text-align:right">1</td>
+<td style="text-align:right">0</td>
+<td style="text-align:right">0</td>
+<td style="text-align:right">0</td>
+</tr>
+</tbody>
+</table></div>
 </details><details id="results-日志与评测路径"><summary>日志与评测路径</summary>
 <p>训练根目录以各配置的 <code>output_dir</code> 为准。文件名新增的 <code>vN_</code> 前缀仅用于排序，原输出目录、实验名和断点路径保持不变。以下依次是根目录下的训练子目录，以及 <code>logs/swanlab/</code> 下的目录。训练指标查 <code>&lt;训练子目录&gt;/logging.jsonl</code>，VQA 成绩和逐题回复查 <code>&lt;训练子目录&gt;/benchmarks/step-&lt;步数&gt;/{summary.json,predictions.jsonl}</code>。控制台日志在 <code>logs/console/node-*-*.log</code>。</p>
 <ul>

@@ -249,6 +249,8 @@ a:hover{color:white}.reference pre{white-space:pre-wrap;overflow-wrap:anywhere}
 @media(max-width:420px){.top #chapters a{font-size:12px;padding:6px 3px}}
 @media(max-width:365px){.top #chapters a{font-size:11.5px;padding:6px 2px}.home-cover h1{font-size:21px}}
 
+</style>
+<style>
 .training-map{display:grid;grid-template-columns:1.15fr 7% 1fr 5% 1fr 5% 1fr;align-items:center;position:relative;margin:14px 0 16px;border:1px solid var(--line);border-radius:14px;padding:22px;background:radial-gradient(#30405c77 .8px,transparent .9px) 0 0/16px 16px,var(--deep)}
 .training-map a{display:flex;align-items:center;justify-content:center;gap:9px;padding:14px 6px;border-radius:10px;border:1px solid color-mix(in srgb,var(--ink) 35%,var(--line));background:color-mix(in srgb,var(--ink) 6%,var(--deep));color:var(--muted);text-decoration:none;font-size:13px;line-height:1.65}
 .training-map a:hover{border-color:var(--ink)}
@@ -305,23 +307,23 @@ a:hover{color:white}.reference pre{white-space:pre-wrap;overflow-wrap:anywhere}
 </section>
 <section class="block directions">
 <div class="spread" id="training-path"><h2>模型怎么学，环境怎么用</h2><span class="sub">双臂先验证，再换任务和机器人</span></div>
-<p class="lead"><a href="experiments.html#native-eval">训练前先试原版模型 →</a>　在双臂操作台选模型和场景，换一句目标，边看三路画面边检查它为什么改动作。可以和打标、FAST 对照同时做。</p>
-<figure class="training-map" aria-label="真机和仿真数据汇入推理训练，再用仿真训练策略和独立评测">
+<p class="lead">小模型能否像 GPT、Gemini 一样，看见抓空就自己改动作？先用相同的画面和读数比较判断，再看机械臂运动时，模型能否提前想好下一步。</p>
+<figure class="training-map" aria-label="真机和仿真数据共同训练小模型，先独立评测，再决定是否用强化学习">
   <div class="map-sources">
-    <a class="a" href="cot.html#cot-plan"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M5 38h18m-14 0v-5l10-12M7 30l7-14m6-4h14l4 7H21M35 20v6m-6 6v-6h12v6"/><circle cx="17" cy="16" r="5"/><rect x="32" y="34" width="6" height="6" fill="currentColor"/></svg><span><b>真机示范</b>原动作，实际结果</span></a>
-    <a class="b" href="simulation.html#cot-fork"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M5 33l19-9 19 9-19 10zM14 37l20-9m0 9-20-9" opacity=".55"/><path d="M16 14l8-4 8 4v9l-8 4-8-4zm0 0 8 4 8-4m-8 4v9M9 13Q3 17 8 23l4 2m-6 1 6-1-2-5m28-6q6 4 1 10" /></svg><span><b>仿真分支</b>同一起点，换动作</span></a>
+    <a class="a" href="cot.html#cot-plan"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M5 38h18m-14 0v-5l10-12M7 30l7-14m6-4h14l4 7H21M35 20v6m-6 6v-6h12v6"/><circle cx="17" cy="16" r="5"/><rect x="32" y="34" width="6" height="6" fill="currentColor"/></svg><span><b>真机示范</b>看懂接触和滑落</span></a>
+    <a class="b" href="simulation.html#cot-fork"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M5 33l19-9 19 9-19 10zM14 37l20-9m0 9-20-9" opacity=".55"/><path d="M16 14l8-4 8 4v9l-8 4-8-4zm0 0 8 4 8-4m-8 4v9M9 13Q3 17 8 23l4 2m-6 1 6-1-2-5m28-6q6 4 1 10" /></svg><span><b>仿真交互</b>试动作，学补救</span></a>
   </div>
   <svg class="map-merge" viewBox="0 0 66 100" preserveAspectRatio="none" aria-hidden="true">
     <path stroke="var(--a)" d="M0 25H13C34 25 21 50 42 50"/><path stroke="var(--b)" d="M0 75H13C34 75 21 50 42 50"/><path d="M42 50H63m-7-4 7 4-7 4"/>
   </svg>
-  <a class="a" href="cot.html#cot-flow"><svg viewBox="0 0 48 48" aria-hidden="true"><rect x="6" y="7" width="28" height="25" rx="5"/><path d="M13 15h14M13 21h9m-9 6h4M24 26l6 6 12-14M13 37h24a4 4 0 0 0 4-4v-6"/></svg><span><b>CoT 监督微调</b>学计划和后果预测</span></a>
+  <a class="a" href="cot.html#native-data"><svg viewBox="0 0 48 48" aria-hidden="true"><rect x="6" y="7" width="28" height="25" rx="5"/><path d="M13 15h14M13 21h9m-9 6h4M24 26l6 6 12-14M13 37h24a4 4 0 0 0 4-4v-6"/></svg><span><b>CoT 监督微调</b>预测后果，选动作</span></a>
   <i aria-hidden="true">→</i>
-  <a class="b" href="rl.html#rl-data"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M39 19A16 16 0 0 0 9 17l-1 4m-3-9 3 9 9-3M9 29a16 16 0 0 0 30 2l1-4m3 9-3-9-9 3M21 18l9 6-9 6z"/></svg><span><b>RL 训练</b>执行、判分、再试</span></a>
+  <a class="c" href="experiments.html#native-gap"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M7 7v33h34M15 32v-8m9 8V21m9 11V17M13 12l5 5L30 5"/></svg><span><b>独立评测</b>同题比完成和纠错</span></a>
   <i aria-hidden="true">→</i>
-  <a class="c" href="experiments.html#cot-eval"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M7 7v33h34M15 32v-8m9 8V21m9 11V17M13 12l5 5L30 5"/></svg><span><b>独立评测</b>换任务和视角验证</span></a>
-  <div class="map-env">同一套仿真环境也供 RL 训练和评测使用</div>
+  <a class="b" href="rl.html#rl-data"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M39 19A16 16 0 0 0 9 17l-1 4m-3-9 3 9 9-3M9 29a16 16 0 0 0 30 2l1-4m3 9-3-9-9 3M21 18l9 6-9 6z"/></svg><span><b>按需做 RL</b>执行、判分、再试</span></a>
+  <div class="map-env">训练和评测共享执行接口，起点和任务分开留出</div>
 </figure>
-<p class="sub"><a href="cot.html#cot-sampling">FAST 对照</a>　同一批示范，比较直接输出动作和先推演再动作。看哪里容易出错，再补对应的示范。</p>
+<p class="sub"><a href="experiments.html#results-v9-闭环对照">Fast Action 进展</a>　同训 3,000 步，V8 到 V9 整轮动作通过率从 61.2% 升至 79.8%，完成任务从 5/50 变为 4/50。每题只有一个起点，差一题还分不出优劣。V10 重点验证夹爪开合时机。</p>
 <details><summary>推演、反馈和强化学习如何配合？</summary>
 <ol class="timeline">
 <li class="a"><b>01　用示范学推演</b>普通动作直接学。接触、换目标或出错时，A 说明依据和短计划，B 再预测物体位置和抓持状态。两版共用语言动作原语。</li>
@@ -329,13 +331,14 @@ a:hover{color:white}.reference pre{white-space:pre-wrap;overflow-wrap:anywhere}
 <li class="c"><b>03　用结果练策略</b>固定初态和目标，反复尝试，按执行结果做 RL。另设一组跳过推演示范直接练，比较示范带来的收益。</li>
 </ol>
 </details>
-<div class="note gold"><b>当前先做 FineART 双臂打标</b>　用 96 条轨迹、384 个窗口校准 Astra。另选 1 万条做首轮训练，验证 Qwen4 能否用更少示范达到 9B 的水平。<div class="links"><a href="cot.html#cot-plan">真机样例与配额 →</a><a href="cot.html#cot-sources">数据分布与下载 →</a><a href="experiments.html#cot-eval">验收标准 →</a></div></div>
+<div class="note gold"><b>下一步先做三件事</b>　同题比较原版和已训练模型，定位第一次误判。真机和仿真各核验 60 个决策片段。同步测试提前推理，先记建议，不下发动作。
+<div class="links"><a href="experiments.html#native-gap">01　怎样和大模型比 →</a><a href="cot.html#native-data">02　四组数据怎么配 →</a><a href="simulation.html#duplex">03　边动边想的时间线 →</a></div></div>
 </section>
 <section class="block directions">
 <div class="spread"><h2>四个专题</h2><span class="sub">各自维护，按需查看</span></div>
 <div class="tiles">
-<a id="sim" href="simulation.html" class="tile a"><div><h3>仿真设计</h3><p>如何从一个工位批量生成任务？怎样验收纯仿真结果和真机回放？</p><span>Real2Sim　·　任务生成　·　精度核验</span></div><i>↗</i></a>
-<a id="cot" href="cot.html" class="tile gold"><div><h3>CoT 数据构造</h3><p>从哪些真机任务取样？哪些时刻要打标，如何用后续画面复核？</p><span>FineART　·　标注示例　·　数据与下载</span></div><i>↗</i></a>
+<a id="sim" href="simulation.html" class="tile a"><div><h3>仿真设计</h3><p>怎么建模、检验精度和批量出题？执行中怎样提前规划和纠偏？</p><span>Real2Sim　·　任务生成　·　精度核验</span></div><i>↗</i></a>
+<a id="cot" href="cot.html" class="tile gold"><div><h3>CoT 数据构造</h3><p>真机示范和仿真试错怎么混？如何把一次抓空变成纠错示范？</p><span>FineART　·　标注示例　·　数据与下载</span></div><i>↗</i></a>
 <a id="rl" href="rl.html" class="tile b"><div><h3>RL 设计</h3><p>如何绑定初态与目标，让模型试不同动作，再按结果判分？</p><span>交互反馈　·　奖励计算　·　训练与评测</span></div><i>↗</i></a>
 <a id="experiments" href="experiments.html" class="tile c"><div><h3>实验迭代记录</h3><p>每版改了什么、在哪些条件下测过、失败在哪里？</p><span>版本对比　·　日志　·　复盘</span></div><i>↗</i></a>
 </div>

@@ -249,6 +249,8 @@ a:hover{color:white}.reference pre{white-space:pre-wrap;overflow-wrap:anywhere}
 @media(max-width:420px){.top #chapters a{font-size:12px;padding:6px 3px}}
 @media(max-width:365px){.top #chapters a{font-size:11.5px;padding:6px 2px}.home-cover h1{font-size:21px}}
 
+</style>
+<style>
 .label-flow{padding:18px 20px;margin:12px 0 16px;border-radius:14px;border:1px solid var(--line);background:var(--deep)}
 .label-flow h2{font-size:19px}
 .label-task{position:relative;display:grid;grid-template-columns:repeat(4,1fr);gap:5px;margin-top:12px}
@@ -377,6 +379,29 @@ a:hover{color:white}.reference pre{white-space:pre-wrap;overflow-wrap:anywhere}
 .cot-table+ .sub{margin-top:8px}
 @media(max-width:940px){.cot-pair{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:550px){.cot-count small{display:block;margin:2px 0 0;font-size:12px}.pick{gap:4px}.cot-pair .panel{padding:13px}.cot-count em{min-width:41px}.cot-table td:first-child{white-space:normal}}
+#native-data .spread{flex-wrap:wrap;gap:6px;margin-bottom:10px}
+#native-data .sub{margin-top:10px}
+#native-data .card{gap:4px;padding:16px 18px}
+#native-data .card>b{font-size:13px}
+#native-data .card h3{font-size:17px}
+.mix-key,.mix-line{display:flex;align-items:center;color:var(--muted);font-size:13px}
+.mix-key{gap:5px 20px;flex-wrap:wrap;margin:12px 0}
+.mix-key span:before{content:"";display:inline-block;background:var(--tone);width:9px;height:9px;margin-right:6px;border-radius:3px}
+.mix-line{display:grid;grid-template-columns:5em minmax(0,1fr) 12em;gap:14px;margin:10px 0;font-variant-numeric:tabular-nums}
+.mix-line b{color:var(--text)}
+.mix-line div{display:flex;overflow:hidden;border-radius:4px;height:13px}
+.mix-line i{background:var(--tone)}
+.mix-key span:first-child,.mix-line i:first-child{--tone:#557ba4}
+.mix-key span:nth-child(2),.mix-line i:nth-child(2){--tone:#cda867}
+.mix-key span:nth-child(3),.mix-line i:nth-child(3){--tone:var(--a)}
+.mix-key span:nth-child(4),.mix-line i:nth-child(4){--tone:var(--b)}
+@media(max-width:620px){
+  #mix-pilot{padding:14px}
+  .mix-key{display:grid;grid-template-columns:1fr 1fr}
+  .mix-line{grid-template-columns:auto 1fr;gap:3px 5px;margin:12px 0}
+  .mix-line div{grid-area:2/1/3/3}
+  .mix-line span{text-align:right;font-size:12px}
+}
 </style>
 <noscript><style>
 /* A fragment in an embedded preview can point to the host page. Keep jumps inside this document. */
@@ -401,9 +426,9 @@ summary noscript{position:absolute}
 </nav></div></header>
 <main><noscript><input class="locator" type="radio" name="location" id="loc-top" tabindex="-1" aria-hidden="true"></noscript>
   <section class="block cot-head" id="sec-sft">
-    <div id="cot-plan" class="spread"><div class="kicker"><i></i>FineART　/　双臂真机示范</div><span class="pill gold">首轮方案 · 待验收</span></div>
+    <div id="cot-plan" class="spread"><div class="kicker"><i></i>原生操控　/　真机与仿真</div><span class="pill gold">首轮方案 · 待验收</span></div>
     <h1 class="chapter-title">CoT 数据构造</h1>
-    <div class="toolbar-nav"><a href="#cot-flow">标注流程图</a><noscript><label for="loc-cot-flow">标注流程图</label></noscript><a href="#cot-pilot">校准任务</a><noscript><label for="loc-cot-pilot">校准任务</label></noscript><a href="#cot-sampling">抽样分布</a><noscript><label for="loc-cot-sampling">抽样分布</label></noscript><a href="#cot-labeling">怎么打标</a><noscript><label for="loc-cot-labeling">怎么打标</label></noscript><a href="#cot-sources">数据与下载</a><noscript><label for="loc-cot-sources">数据与下载</label></noscript><a href="#examples">A / B 样本</a><noscript><label for="loc-examples">A / B 样本</label></noscript><a href="#camera-views">缺视角验证</a><noscript><label for="loc-camera-views">缺视角验证</label></noscript><a href="#rua-data">RUA 数据</a><noscript><label for="loc-rua-data">RUA 数据</label></noscript></div>
+    <div class="toolbar-nav"><a href="#native-data">真机与仿真怎么混</a><noscript><label for="loc-native-data">真机与仿真怎么混</label></noscript><a href="#cot-flow">标注流程图</a><noscript><label for="loc-cot-flow">标注流程图</label></noscript><a href="#cot-pilot">校准任务</a><noscript><label for="loc-cot-pilot">校准任务</label></noscript><a href="#cot-sampling">抽样分布</a><noscript><label for="loc-cot-sampling">抽样分布</label></noscript><a href="#cot-labeling">怎么打标</a><noscript><label for="loc-cot-labeling">怎么打标</label></noscript><a href="#cot-sources">数据与下载</a><noscript><label for="loc-cot-sources">数据与下载</label></noscript><a href="#examples">A / B 样本</a><noscript><label for="loc-examples">A / B 样本</label></noscript><a href="#camera-views">缺视角验证</a><noscript><label for="loc-camera-views">缺视角验证</label></noscript><a href="#rua-data">RUA 数据</a><noscript><label for="loc-rua-data">RUA 数据</label></noscript></div>
     <figure class="label-flow" id="cot-flow"><noscript><input class="locator" type="radio" name="location" id="loc-cot-flow" tabindex="-1" aria-hidden="true"></noscript>
       <figcaption class="spread"><h2>怎样把一段录像做成训练样本？</h2><span class="pill a">以放骰子为例</span></figcaption>
       <div class="label-task" role="group" aria-label="同一段录像，切换训练任务，查看输入和答案的变化">
@@ -461,7 +486,7 @@ summary noscript{position:absolute}
       </div>
       <div class="flow-return"><span aria-hidden="true">↶</span><b>下一轮记忆</b>　看到骰子留在盒内，才记下“已放入黄盒”。只看到夹爪张开时，落点仍是未知。<a href="simulation.html#cot-leak-test">看抓稳与滑落的对照 ↗</a></div>
     </figure>
-    <p class="lead">先用 384 个窗口校准 GPT-6.3 Astra（medium）。再从其他轨迹选 1 万条，最多 6,000 条交给教师标注，首轮用 Qwen4-35B-A3B 试训。</p>
+    <p class="lead">真机样本效率实验先用 384 个窗口校准 GPT-6.3 Astra（medium）。再从其他轨迹选 1 万条，最多 6,000 条交给教师标注，首轮用 Qwen4-35B-A3B 试训。</p>
     <div class="cot-pair">
       <article class="panel">
         <div class="spread"><h3>松开了，骰子放好了吗？</h3><span class="pill c">真机 · FineART</span></div>
@@ -579,8 +604,59 @@ summary noscript{position:absolute}
     </details>
   </section>
 
+  <section class="block" id="native-data">
+    <noscript><input class="locator" type="radio" name="location" id="loc-native-data" tabindex="-1" aria-hidden="true"></noscript>
+    <div class="spread"><h2>小模型该跟谁学？</h2><span class="pill gold">原生操控 · 小试方案</span></div>
+    <p class="lead">建议混合。用仿真教小模型自己选动作、试错和补救，用真机录像教它看懂接触和滑落。先做四组对照，再决定各用多少。</p>
+    <div class="grid2">
+      <article class="card a"><b class="ink">真机　·　学看结果</b><h3>手抬起来了，物体跟上来了吗？</h3>
+        <p>先用 FineART。已有 100 条轨迹、3,908 段事后解释。后续画面能核实抓稳、滑落和落点。需要模型自己选动作时，另开一次只看当时信息的标注。</p>
+      </article>
+      <article class="card b"><b class="ink">仿真　·　学做选择</b><h3>没抓稳，还要继续搬吗？</h3>
+        <p>让 GPT 和 Gemini 分别操控，再让学生自己试。保留顺利、失败和自主补救三种过程。需要教师接手时，从学生犯错后的状态继续，记录谁做了哪一步。</p>
+      </article>
+    </div>
+    <div class="feedback" aria-label="同一动作拆成三个时间点">
+      <div class="a"><b>① 动手前</b><p>夹爪已合。先轻抬，预计物体跟着抬起。</p></div>
+      <div class="b"><b>② 执行中</b><p>手在上升，物体还在桌面。暂缓横移，等抬升结束再看。</p></div>
+      <div class="c"><b>③ 有新证据后</b><p>物体仍在桌面。重新对准再抓，确认物体跟手后再搬。</p></div>
+    </div>
+    <p class="sub">抓空示例。每轮只用当时可见的信息，写下观察、可验证的预期和具体动作。后续画面只用于核对结果或下一轮输入。</p>
+    <div class="panel" id="mix-pilot">
+      <div class="spread"><h3>先跑四组，找出数据的作用</h3><span class="sub">建议的采样占比 · 待验证</span></div>
+      <div class="mix-key"><span>Fast Action</span><span>通用问答</span><span>新增真机</span><span>新增仿真</span></div>
+      <div class="mix-line"><b>原配方</b><div aria-hidden="true"><i style="flex:80"></i><i style="flex:20"></i></div><span>80% 动作 + 20% 问答</span></div>
+      <div class="mix-line"><b>只补真机</b><div aria-hidden="true"><i style="flex:70"></i><i style="flex:20"></i><i style="flex:10"></i></div><span>10% 真机</span></div>
+      <div class="mix-line"><b>只补仿真</b><div aria-hidden="true"><i style="flex:70"></i><i style="flex:20"></i><i style="flex:0"></i><i style="flex:10"></i></div><span>10% 仿真</span></div>
+      <div class="mix-line"><b>混合补充</b><div aria-hidden="true"><i style="flex:70"></i><i style="flex:20"></i><i style="flex:5"></i><i style="flex:5"></i></div><span>5% 真机 + 5% 仿真</span></div>
+      <p class="sub">后三组固定 70% 快速动作、20% 通用问答。只替换余下的 10%。先用对半混合作对照，最终看哪组在新起点更会纠错、放稳，且保住原有能力。</p>
+    </div>
+    <details><summary>第一批采什么，多少够做一次小试？</summary>
+      <p><b>先核对各 60 个决策窗口。</b> 真机沿用 Astra medium 标注流程，另取训练轨迹。仿真先从 PiPER 取放、Trossen 分拣和清障中选能独立复核的片段。两边都过关，再各积累到 600 个合格决策窗口。它们是候选池，同一父轨迹的多视角和分支不重复充数。</p>
+      <p><b>每个来源暂按 240 / 240 / 120 取样。</b> 240 次动作决策，覆盖目标、分工与开合时机。240 次给定动作预测后果，覆盖接触、搬运、释放后稳定和正常无变化。120 次有证据的失败恢复，优先抓空、滑落、放偏。正常继续的对照放在前两类，避免一有变化就停。某类不足时缩小两边同类配额，公布缺口。</p>
+      <p>交叉检查初始手腕朝向、开度、物体位置、主动手、视角缺失与遮挡。额外采集张爪朝前、拒绝后改姿态、双臂交接。真机没有对应样本的仿真分支单列。按父轨迹、仿真初态及所有衍生分支整组隔离，封存的校准、验证和盲测样本不进训练。</p>
+      <p><b>两笔预算分开记。</b> 这次小试比较数据来源。1 万条 FineART 用于检验样本效率，下表的 3 万条是扩展预算。合格窗口可以复用，按来源和窗口去重，不把 1,200 再加到总量里。</p>
+    </details>
+    <details><summary>动作和标注怎么接到现有训练？</summary>
+      <p><b>优先补抬起之后的判断。</b> V9 训到 3,000 步，在 20 项能算目标平面距离的任务中，8 项有接触并抬升，最终 0 项完成。先补“物体还跟手吗、到目标了吗、松手后稳吗”，同时保留接近和合爪。<a href="experiments.html#results-v9-闭环对照">看原始对照 →</a></p>
+      <p><b>先统一新样本的输出。</b> 使用操作台的观察、预期和绝对目标点，按本体声明坐标、末端轴、角度与夹爪行程。保留 Fast Action 原有的 <code>progress + steps</code> 提示与答案，分模板训练。只有状态、没有可验证指令的真机片段可以教判断，不把下一帧关节读数当控制命令。</p>
+      <p><b>保留三份数。</b> 分开存模型请求、已执行的点和实测状态。按时刻记录图像、视角、指令版本、控制来源和核验结果。保留补偿轮次，<a href="experiments.html#native-gap">5 毫米实测例子</a>里，两次微调合并后就丢失了纠错过程。视频回放、训练和评测共用时间对齐规则。若转换成相对动作，先对齐参考位姿、厘米与毫米、相对旋转和夹爪归一化，再同起点重放，查轨迹误差、先后和成败翻转。</p>
+      <p><b>别把答案提前写进理由。</b> 旧版 <code>_build_slow_act_think</code> 会读动作后状态和分支失败码。事前规划须隔离重标。只筛成功局的导出会漏掉失败现场，缺图也要单独处理。历史、错误动作和外部回执都不计模仿损失。只学通过复核的决策和修正，分开标明自主、人工提示和教师接手。</p>
+      <p>图片索引、消息和训练标签都离线生成。先查动作转换和损失掩码，训练时直接读缓存，不启动仿真或调用教师。对比吞吐、取数等待和被截断样本。</p>
+    </details>
+    <details><summary>怎样控制预算，怎样确认提升来自推理？</summary>
+      <p>原版 Qwen4、V9 和可用的 V10 断点先在同一操作台测。四组都从同一份 Qwen4 权重开始，Fast Action 中 FineART 与 HY-UMI 维持 3∶1，通用问答沿用 Honey。按全局批量 192、25 步试通，每组计划抽 4,800 条，新增单源约 480 条或两源各约 240 条。核对最先耗尽的数据源、有效监督 token 和图像数，池子不够就一起缩短。</p>
+      <p>25 步只检查输入、输出和训练能否跑通。正式对照要按步数和实际抽样量扩池，记录重复率。固定任务和预算，先比较来源，再对同一批动作分别保留或去掉短预测、失败反馈和恢复示范。匹配实际参与训练的回答长度和图像量，复测未见布局、整类留出任务、快速动作和通用问答。若只提升格式通过率，先查动作表达和失败片段。</p>
+    </details>
+    <details><summary>看到什么结果，才值得扩数据或做 RL？</summary>
+      <p>仿真组更会救回失败，就补学生常犯的错误和教师接手后的修正。真机组更会判断滑落与放稳，就补关键时刻的真机画面。混合组两项都好，再扩大混合采样。差距不清楚时先增加独立测试起点。</p>
+      <p>先在 Qwen4-35B-A3B 上确认有效配方，换更小的模型后重新验证。若模型已经能提出可执行的不同方案，独立裁判也能稳定区分好坏，再用相同训练起点比较继续监督微调与加入 RL 的增益。</p>
+    </details>
+    <div class="links"><a href="experiments.html#native-gap">怎么和 GPT、Gemini 比 →</a><a href="simulation.html#duplex">执行中的观测怎么采 →</a></div>
+  </section>
+
   <section class="block" id="cot-sources"><noscript><input class="locator" type="radio" name="location" id="loc-cot-sources" tabindex="-1" aria-hidden="true"></noscript>
-    <div class="spread"><h2>哪些数据已有，哪些值得下载？</h2><span class="pill c">首轮只用 FineART</span></div>
+    <div class="spread"><h2>哪些数据已有，哪些值得下载？</h2><span class="pill c">样本效率实验先用 FineART</span></div>
     <p class="lead">先把双臂真机上的标注做准。若缺失败对照，先取 ViFailback 小样。需要验证换本体时，再申请 YAM 数据。下表是扩展到 3 万条的预算，含首轮，按通过验收的窗口计。</p>
     <div class="tablebox cot-table">
       <table aria-label="按来源与监督类型划分的三万条目标"><thead><tr><th>来源与本体</th><th>现状</th><th>常规</th><th>计划</th><th>后果</th><th>反事实</th><th>恢复</th><th>合计</th></tr></thead>
