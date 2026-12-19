@@ -6,6 +6,7 @@ import json
 import math
 import os
 import subprocess
+import time
 import urllib.request
 from dataclasses import dataclass
 from functools import partial
@@ -19,7 +20,7 @@ from wmllm.env.inspatio import SCENES, public_tasks
 from wmllm.env.inspatio.skills import skill
 from wmllm.env.inspatio.trace import ContactTrace
 
-from . import cameras, stations
+from . import cameras, duplex, stations
 from .cameras import VIEWS
 from .retail import EXTRA_SCENE, extra_tasks
 
@@ -56,6 +57,10 @@ NATIVE = """直接执行时输出一行 JSON 数组。数组从左到右按时�
 动作 [{"left":[null,null,230,null,null,null,42],"right":[null,null,null,null,null,null,30]},{"left":[null,null,null,null,null,null,25]}]
 仅检查时，在最前加 check 和空格。不要照抄数值，每轮只选一种，写完 JSON。"""
 PATHS = """可在数组前写 line 强制整段按直线和最短转角插值，或 ptp 仅指定各终点、按关节插值（途中位置和姿态可能偏离）。"""
+PREDICT = """全双工预判。机械臂仍在执行上一段，实时画面是中途采样。根据实测进展推测交接时手和物体的状态，不要把在途目标当成已到达，也不要为正常在途偏差重复补偿。
+在“预期”里说明交接条件和何时要改计划，动作行后另写一行“接续 空载”、“接续 持物”或“接续 复看”。
+仅当两段均不改变开度指令和接触状态，且对比前后画面、实测和历史后确信无需再看，才可选空载或持物并给出下一段绝对目标，开度填 null。持物还需同一只手双指持续接触、开度稳定受阻，且看清物体随手运动。双指持续接触也可能沿指面滑动。
+本段或下段涉及夹取、松手、改变接触，或有遮挡、疑似滑动、缺少持物证据、需核对结果时，选复看。可预拟下一段动作，交接后须根据新图和实际反馈重新决定。"""
 POLICIES = {"inspatio": "InSpatio · 入篮归位", "upright": "wmLLM · 直立入篮归位"}
 
 
@@ -257,6 +262,8 @@ def decide(
     programming=False,
     waypoints=False,
     prior=None,
+    predicting=False,
+    cancelled=None,
 ):
     from . import program
 
@@ -273,12 +280,18 @@ def decide(
     rules = program.PROMPT if programming else NATIVE
     if not programming and not waypoints:
         rules += PATHS
+    if predicting:
+        rules += "\n" + PREDICT
     prompt = PROMPT + (WAYPOINTS if waypoints else PIPER) + OUTPUT
     messages = image_messages(
         prompt + "\n" + rules + "\n" + text, frame, reference, prior
     )
     output = visible = ""
+    if cancelled is not None and cancelled.is_set():
+        raise InterruptedError("模型请求已撤销")
     for chunk in model.generate(messages):
+        if cancelled is not None and cancelled.is_set():
+            raise InterruptedError("模型请求已撤销")
         output += chunk
         if len(output) > 65536:
             raise ValueError("模型输出过长")
@@ -295,7 +308,9 @@ def decide(
         raise ValueError("模型没有返回完整的操作记录，未执行")
     fields = {}
     for line in lines:
-        if line[:2] in ("观察", "动作", "预期"):
+        if line[:2] in ("观察", "动作", "预期") or (
+            predicting and line.startswith("接续")
+        ):
             if line[:2] in fields:
                 if line.startswith("动作"):
                     raise ValueError(
@@ -325,7 +340,10 @@ def decide(
             if programming
             else "请用一行 JSON 目标点数组、check 或 stop"
         )
-    return fields["动作"], {k: fields[k][:180] for k in ("观察", "预期")}
+    plan = {k: fields[k][:180] for k in ("观察", "预期")}
+    if predicting:
+        plan["接续"] = fields.get("接续")
+    return fields["动作"], plan
 
 
 def contact_summary(trace, side):
@@ -517,7 +535,7 @@ class Superseded(Exception):
     """A newer hint arrived before the first control step."""
 
 
-def submit(emit, guidance, action, rows=None):
+def submit(emit, guidance, action, rows=None, *, expected_revision=None):
     op = action.split(maxsplit=1)[0]
     label = {"plan": "程序试算 · ", "check": "位姿试算 · ", "run": "执行程序 · "}.get(
         op, ""
@@ -532,11 +550,18 @@ def submit(emit, guidance, action, rows=None):
         label = "结束操作" if action == "stop" else "指令有误"
     revision = emit(
         "action",
-        name=action[:650],
+        name=action,
         targets=rows,
         code=action[5:] if op == "plan" else None,
         label=label,
+        **(
+            {"expected_revision": expected_revision}
+            if expected_revision is not None
+            else {}
+        ),
     )
+    if revision == -1:
+        raise Superseded("控制状态或提示已变，旧决定未执行。")
     if revision is not None and revision != len(guidance):
         raise Superseded("提示已变，旧决定未执行。按新提示重新决策。")
 
@@ -596,7 +621,16 @@ def run(
     rounds=12,
     profile=None,
     views=None,
+    execution="serial",
+    overlap=duplex.DEFAULT_OVERLAP,
+    delay_ms=duplex.DEFAULT_DELAY_MS,
+    revision=None,
 ):
+    duplex.validate(
+        execution, overlap, delay_ms, native=model is not None and not programming
+    )
+    parallel = execution == "duplex"
+    revision = revision or (lambda: None)
     if profile is not None and model is None:
         raise ValueError("已有策略代码不读取试动标定记录")
     if model is None and policy is None:
@@ -614,18 +648,216 @@ def run(
 
     from wmllm.env.inspatio.judges import PLACE
     from wmllm.env.inspatio.trace import contact_changes, describe_contacts
-    from wmllm.env.inspatio.worker import PiperWorker
 
     from . import motion
 
     placement = (0.0, 0.0) if model is None and policy == "upright" else None
     min_up = 1.0
     max_travel = 0.0
+    prediction = abandoned = None
+
+    def describe(shot, arms, pose, number, issued):
+        estimate = "" if waypoints else f"初始视觉估计（毫米）{scene}。"
+        text = (
+            f"{instruction}\n{estimate}初始双臂 {initial}。\n"
+            f"第 {shot['step']} 步双臂实测 {pose}，开度范围 0 到 {worker.opening:g} mm。"
+            f"已下发开度指令（毫米）{issued}。"
+        )
+        if waypoints and worker.robotwin:
+            text += "本轮最后一个点执行后，保持指令 0.4 秒再采样。读数仍可能变化。"
+        if not waypoints:
+            joints = {s: degrees(arm.qpos) for s, arm in arms.items()}
+            text += (
+                f"当前关节角（度）{joints}，逐轴下限和上限 {limits}。"
+                f"本局剩余仿真时间 {(worker.max_steps - shot['step']) / worker.hz:.2f} 秒。"
+            )
+            if (
+                worker.judge == PLACE
+                and instruction == task.instruction
+                and not any(e["kind"] == "hint" for e in guidance)
+            ):
+                text += (
+                    park_requirements(worker.opening)
+                    + f"。起始关节角 {degrees(worker.startup)}，停放关节角 {degrees(worker.park)}。"
+                    + f"停放关节角对应的末端位姿（全开时）{rest}。同一末端位姿可能有多组关节解。"
+                )
+        if profile is not None:
+            text += "\n" + monitor.context(arms)
+        if point is not None:
+            text += f"用户标记在桌面平面上的投影 xy 约 {point} mm。请结合画面和当前要求决定如何操作。"
+        return text + f"本局第 {number}/{rounds} 轮。"
+
+    def on_planned(total):
+        nonlocal planned, sample_at
+        planned = total
+        sample_at = duplex.trigger(total, overlap)
+
+    def commit():
+        submit(emit, guidance, action, rows, expected_revision=version)
+        if profile is not None:
+            monitor.note = ""
+
+    def dispatch():
+        nonlocal grip
+        commit()
+        if selected:
+            selected.report(emit, "used", "交接核验通过，采用预判")
+        if lookahead:
+            grip = duplex.Grip(
+                start, held, rows, frame["step"], last_contacts, worker.opening
+            )
+            if waypoints:
+                on_planned(len(rows))
+            if sample_at is None:
+                emit(
+                    "duplex",
+                    status="skipped",
+                    turn=turn + 1,
+                    step=frame["step"],
+                    reason="本段没有中途观测点",
+                )
+
+    def sample(position, shot, obs, command=None):
+        nonlocal prediction
+        if position != sample_at:
+            return
+        info = {
+            "turn": turn + 1,
+            "revision": version,
+            "step": shot["step"],
+            "time": shot["time"],
+            "planned": planned,
+            "position": position,
+            "completed": len(samples),
+            "guidance_count": len(guidance),
+            "unit": "waypoint" if waypoints else "step",
+            "views": shot["views"].copy(),
+            "sides": None
+            if waypoints
+            else duplex.bilateral(trace.contacts, shot["step"]),
+        }
+        reason = ""
+        if revision() != version:
+            reason = "控制状态或提示已变"
+        elif grip.fault:
+            reason = grip.fault
+        elif abandoned and not abandoned.done.is_set():
+            reason = "上次撤销的预判请求尚未结束"
+        elif not duplex.updated(shot, frame):
+            reason = "视角已变或缺少同步的新画面"
+        elif profile is not None and monitor.alerts():
+            reason = "现场标定告警，等执行后复看"
+        if reason:
+            emit("duplex", status="skipped", reason=reason, **info)
+            return
+        if waypoints:
+            arms, issued = obs.arms, held
+        else:
+            arms = {s: worker._arm(s, obs) for s in worker.sides}
+            issued = {
+                **held,
+                **{s: round(v * 1000, 2) for s, v in command.gripper_targets.items()},
+            }
+        prompt = describe(shot, arms, motion.state(arms), turn + 1, issued)
+        expected = duplex.endpoint(start, rows)
+        unit = "目标点" if waypoints else "控制步"
+        prompt += (
+            f"\n第 {turn} 轮仍在执行，已走 {position}/{planned} 个{unit}，"
+            f"采样时刻 {shot['time']} 仿真秒。已完成的目标点实测 {samples}。"
+            f"本段指令 {action}，未完成的目标点 {rows[len(samples) :]}。"
+            f"本段指令预计终点 {expected}，尚非实测。下一段位姿的 null 以交接后的实测为准，开度的 null 延续原指令。"
+            f"执行前观察和预期 {plan}。"
+        )
+        if grip.review:
+            prompt += grip.review + "，请选复看。"
+        if not waypoints:
+            prompt += (
+                f"预计第 {frame['step'] + planned} 步发完，末尾最多另等 0.4 仿真秒收稳。"
+                f"截至采样的接触记录 {describe_contacts(trace, worker.hz) or '无'}。"
+                f"当前双指同时接触的手 {info['sides']}。"
+            )
+        # Materialize the snapshot on the physics thread. Nothing in the inference
+        # thread may read live robot state, mutate the history, or post UI events.
+        predict = partial(
+            decide,
+            model,
+            prompt,
+            shot,
+            history.copy(),
+            guidance=guidance,
+            waypoints=waypoints,
+            prior=frame,
+            predicting=True,
+        )
+        prediction = duplex.Prediction(predict, expected, **info)
+        prediction.report(emit, "started", "已取执行中的画面，预判下一轮")
+
+    def poll():
+        nonlocal prediction, abandoned
+        if revision() != version or grip.fault:
+            prediction.cancelled.set()
+            prediction.report(emit, "discarded", grip.fault or "控制状态或提示已变")
+            abandoned, prediction = prediction, None
+        else:
+            prediction.poll(emit)
+
+    def on_waypoint(index, shot):
+        grip.observe(shot["grip"])
+        sample(index, shot, worker.obs)
+        if prediction:
+            poll()
+
+    def handover():
+        nonlocal abandoned
+        reason = ""
+        sides = duplex.bilateral(last_contacts, frame["step"])
+        prediction.info["sides"] = sides
+        if ended or error or ticks < planned or len(samples) != len(rows):
+            reason = "本段未完整执行或仿真已结束"
+        elif not duplex.updated(frame, prediction.info):
+            reason = "交接时视角已变或缺少更新的完整画面"
+        elif not waypoints and not outcome.info.get("settled"):
+            reason = "机械臂尚未收稳，按新画面复看"
+        elif profile is not None and (
+            monitor.alerts() or sum(monitor.strikes.values()) > strikes
+        ):
+            reason = "现场标定告警，按新画面复看"
+        else:
+            reason = grip.fault or duplex.check_pose(
+                prediction.expected, held, actual, sides or ()
+            )
+        result = prediction.resolve(emit, checkpoint, revision, delay_ms, reason)
+        if result is None:
+            if not prediction.done.is_set():
+                abandoned = prediction
+            return None
+        proposal, notes = result
+        if proposal == "stop" or proposal.startswith("check "):
+            reason = "结束或试算须按最新画面决定"
+        else:
+            try:
+                _, targets = prepare(proposal, worker, actual, None, guidance)
+                if waypoints and path_mode(proposal) != "auto":
+                    reason = "该场景不支持候选插值方式"
+                else:
+                    reason = grip.authorize(notes.get("接续"), targets, held)
+                    if not reason and prediction.mode != "复看":
+                        reason = duplex.check_angles(
+                            prediction.expected, actual, targets
+                        )
+            except ValueError:
+                reason = "预判未通过目标点校验"
+        if reason:
+            prediction.report(emit, "discarded", reason)
+            return None
+        return prediction
 
     def on_tick(env, command, obs):
         nonlocal min_up, max_travel
         impacts = len(trace.impacts)
         trace(env, command, obs)
+        if grip is not None:
+            grip.observe(obs.gripper_pos, scale=1000)
         b = env._bundle
         min_up = min(min_up, b.data.xmat[b.item_bid, 8])
         max_travel = max(max_travel, math.dist(item_start, b.data.xipos[b.item_bid]))
@@ -637,17 +869,24 @@ def run(
                     "actual": motion.state({s: worker._arm(s) for s in worker.sides}),
                 }
             )
-        if obs.step % stride == 0 or len(trace.impacts) > impacts:
-            emit("frame", **capture(obs, mounts))
+        due = sample_at is not None and obs.step - frame["step"] == sample_at
+        if due or obs.step % stride == 0 or len(trace.impacts) > impacts:
+            shot = capture(obs, mounts)
+            emit("frame", **shot)
+            if due:
+                sample(sample_at, shot, obs, command)
+        if prediction:
+            poll()
         checkpoint()
 
-    worker = (
-        stations.Station(task)
-        if waypoints
-        else PiperWorker(
+    if waypoints:
+        worker = stations.Station(task)
+    else:
+        from wmllm.env.inspatio.worker import PiperWorker
+
+        worker = PiperWorker(
             on_tick=on_tick, high_rate=model is not None, placement=placement
         )
-    )
     try:
         observed = worker.reset(task)
         prior = None
@@ -692,11 +931,19 @@ def run(
             stride = max(1, round(stride * worker.hz / 50))
             worker.views = []
             frame = capture(worker.obs, mounts)
-        emit("frame", **frame)
+        initial = motion.state(observed.arms) if model is not None else None
+        emit(
+            "frame",
+            **frame,
+            actual=initial,
+            opening_mm=worker.opening,
+            contact_sensing=not waypoints,
+            gripper_measurement="single_finger" if waypoints else "total_opening",
+        )
         history = []
         held = {}
         last_touch = {}
-        initial = motion.state(observed.arms) if model is not None else None
+        last_contacts = None if waypoints else {}
         refusals = 0
         if model is not None and not waypoints:
             scene = motion.tabletop(worker, mounts)
@@ -705,14 +952,26 @@ def run(
             rest = motion.state(
                 {s: worker.arm_at(s, worker.park, worker.opening) for s in worker.sides}
             )
-        pending = None
+        pending = upcoming = None
         turn = 0
         while turn < rounds:
             turn += 1
+            lookahead = parallel and turn < rounds
             cancelled = False
             rejected = False
             checkpoint()
+            version = revision() if parallel else None
             guidance = emit("turn", number=turn) or []
+            selected, upcoming = upcoming, None
+            prediction = planned = sample_at = grip = None
+            if selected and (
+                selected.info["revision"] != version
+                or revision() != version
+                or selected.info["turn"] != turn
+                or selected.info["guidance_count"] != len(guidance)
+            ):
+                selected.report(emit, "discarded", "场次、控制状态或提示已变")
+                selected = None
             trace = ContactTrace()
             error = warning = diagnosis = ""
             plan = {}
@@ -725,51 +984,35 @@ def run(
             submitted = False
             ended = False
             if model is not None:
+                if not frame["images"]:
+                    raise ValueError("当前没有同步的相机画面，未下发动作")
                 reference = guidance[-1].get("reference") if guidance else None
                 point = None if waypoints else mark_xy(reference, worker)
                 start = motion.state(observed.arms)
-                estimate = "" if waypoints else f"初始视觉估计（毫米）{scene}。"
-                context = (
-                    f"{instruction}\n{estimate}初始双臂 {initial}。\n"
-                    f"第 {frame['step']} 步双臂实测 {start}，开度范围 0 到 {worker.opening:g} mm。"
-                )
-                context += f"已下发开度指令（毫米）{held}。"
-                if waypoints and worker.robotwin:
-                    context += (
-                        "本轮最后一个点执行后，保持指令 0.4 秒再采样。读数仍可能变化。"
-                    )
-                if not waypoints:
-                    joints = {s: degrees(arm.qpos) for s, arm in observed.arms.items()}
-                    context += (
-                        f"当前关节角（度）{joints}，逐轴下限和上限 {limits}。"
-                        f"本局剩余仿真时间 {(worker.max_steps - worker.obs.step) / worker.hz:.2f} 秒。"
-                    )
-                    if (
-                        worker.judge == PLACE
-                        and instruction == task.instruction
-                        and not any(e["kind"] == "hint" for e in guidance)
-                    ):
-                        context += (
-                            park_requirements(worker.opening)
-                            + f"。起始关节角 {degrees(worker.startup)}，停放关节角 {degrees(worker.park)}。"
-                            + f"停放关节角对应的末端位姿（全开时）{rest}。同一末端位姿可能有多组关节解。"
-                        )
                 readings = None
                 if profile is not None:
                     monitor.observe(worker.obs, observed.arms, frame)
-                    context += "\n" + monitor.context(observed.arms)
-                    monitor.note = ""
-                    if programming:
-                        readings = monitor.values(observed.arms)
-                        context += (
-                            "\n程序可按下标读七项标定量，origin 为基准位姿和开度。"
-                            "若提供 plus / minus，数值为正向 / 反向的局部实测变化与指令之比，"
-                            f"角增益按世界轴旋转向量计算，None 不可用。{readings}"
-                        )
-                if point is not None:
-                    context += f"用户标记在桌面平面上的投影 xy 约 {point} mm。请结合画面和当前要求决定如何操作。"
+                context = describe(frame, observed.arms, start, turn, held)
+                if selected and selected.mode == "复看":
+                    proposal, notes = selected.result
+                    context += (
+                        f"\n第 {selected.info['step']} 步在途草稿，仅供本轮参考，未执行。"
+                        f"当时预期 {notes['预期']}。备选动作 {proposal}。"
+                        "对照交接后的实时画面和上一段实测，重新判断条件是否成立。"
+                        "可以修改或放弃草稿，请重新输出完整决定。"
+                    )
+                    selected.report(
+                        emit, "review", "草稿未执行，由模型按交接新图重新决定"
+                    )
+                    selected = None
+                if profile is not None and programming:
+                    readings = monitor.values(observed.arms)
+                    context += (
+                        "\n程序可按下标读七项标定量，origin 为基准位姿和开度。"
+                        "若提供 plus / minus，数值为正向 / 反向的局部实测变化与指令之比，"
+                        f"角增益按世界轴旋转向量计算，None 不可用。{readings}"
+                    )
                 previous, pending = pending, None
-                context += f"本局第 {turn}/{rounds} 轮。"
                 if programming:
                     ready = previous is not None and previous[0] == len(guidance)
                     context += (
@@ -778,22 +1021,41 @@ def run(
                         else "当前无可执行程序，请试算或编写 plan。"
                     )
                 try:
-                    action, plan = decide(
-                        model,
-                        context,
-                        frame,
-                        history,
-                        emit,
-                        guidance,
-                        programming=programming,
-                        waypoints=waypoints,
-                        prior=prior,
-                    )
+                    if selected:
+                        action, plan = selected.result
+                        emit("text", text=f"观察 {plan['观察']}\n预期 {plan['预期']}")
+                    else:
+                        decide_now = partial(
+                            decide,
+                            model,
+                            context,
+                            frame,
+                            history.copy() if parallel else history,
+                            guidance=guidance,
+                            programming=programming,
+                            waypoints=waypoints,
+                            prior=prior,
+                        )
+                        if parallel:
+                            request = duplex.Request(decide_now)
+                            decision = request.read(
+                                emit, checkpoint, revision, version, abandoned
+                            )
+                            if decision is None:
+                                if not request.done.is_set():
+                                    abandoned = request
+                                cancelled = True
+                            else:
+                                action, plan = decision
+                        else:
+                            action, plan = decide_now(emit)
                 except ValueError as exc:
                     action = "无有效指令"
                     error = str(exc)
                 checkpoint()
                 try:
+                    if cancelled:
+                        raise Superseded("控制状态或提示已变，旧决定未执行。")
                     try:
                         if not error and action != "stop":
                             op, rows = prepare(
@@ -805,11 +1067,19 @@ def run(
                                         "此场景只支持目标点，请去掉 line 或 ptp"
                                     )
                                 if op not in ("plan", "check"):
-                                    submit(emit, guidance, action, rows)
+                                    dispatch()
                                     submitted = True
                                     error, ended = worker.execute(
-                                        rows, held, checkpoint, samples, emit, views
+                                        rows,
+                                        held,
+                                        checkpoint,
+                                        samples,
+                                        emit,
+                                        views,
+                                        on_waypoint=on_waypoint if lookahead else None,
                                     )
+                                    if prediction:
+                                        prediction.boundary = time.monotonic()
                                     ticks = len(samples)
                                     observed = worker.obs
                                     if ended and error:
@@ -824,20 +1094,27 @@ def run(
                                     outcome = worker.step(
                                         batch,
                                         path=path_mode(action),
-                                        before_execute=partial(
-                                            submit, emit, guidance, action, rows
-                                        ),
+                                        before_execute=dispatch,
+                                        on_planned=on_planned if lookahead else None,
                                     )
+                                    if prediction:
+                                        prediction.boundary = time.monotonic()
                                     ticks = outcome.executed_steps
                     except ValueError as exc:
                         if submitted or (
                             not waypoints and worker.obs.step != frame["step"]
                         ):
                             raise
-                        error = execution_error(exc)
+                        error = str(exc) if waypoints else execution_error(exc)
+                        if selected:
+                            raise Superseded(
+                                "预判未通过执行校验，按新画面重算。" + error
+                            ) from exc
                     if not ticks and not submitted:
-                        submit(emit, guidance, action, rows)
+                        commit()
                 except Superseded as exc:
+                    if selected:
+                        selected.report(emit, "discarded", str(exc))
                     cancelled = True
                     error, warning = "", str(exc)
                 if ticks and not waypoints:
@@ -846,6 +1123,7 @@ def run(
                         "+".join(sorted(row)) for row in rows[: len(samples)]
                     )
                     if profile is not None:
+                        strikes = sum(monitor.strikes.values())
                         monitor.compare(
                             batch,
                             observed.arms,
@@ -854,6 +1132,7 @@ def run(
                         )
                     observed = outcome.observation
                     ended = outcome.terminated or outcome.truncated
+                    last_contacts = trace.contacts
                     warning = contact_changes(trace, last_touch, worker.obs.step, held)
                 elif not (ticks or cancelled or error):
                     ended = action == "stop"
@@ -895,7 +1174,15 @@ def run(
             emit("frame", **frame)
             if model is not None:
                 actual = motion.state(observed.arms)
-                diagnosis = "" if waypoints else describe_contacts(trace, worker.hz)
+                diagnosis = (
+                    "此后端未提供接触读数"
+                    if waypoints
+                    else describe_contacts(trace, worker.hz)
+                )
+                if grip and ticks and not error:
+                    grip.fault = grip.check(last_contacts, frame["step"], actual, held)
+                    if grip.fault:
+                        warning = "。".join(filter(None, [warning, grip.fault]))
                 receipt = {
                     "actual": actual,
                     "command_mm": held.copy(),
@@ -953,6 +1240,8 @@ def run(
                     **receipt,
                 }
             )
+            if prediction:
+                upcoming = handover()
             if ended:
                 break
         checkpoint()
@@ -992,4 +1281,6 @@ def run(
             reason = f"已用完 {rounds} 轮。" + reason
         emit("result", label=label, reason=reason, source=source)
     finally:
+        if prediction:
+            prediction.cancelled.set()
         worker.close()

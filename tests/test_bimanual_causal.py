@@ -293,6 +293,7 @@ def test_paired_cot_synthesis_direct_free_rl_and_dual_backend_causal_parity(tmp_
         episodes_per_scenario=1,
         scenarios=("handover_reorient", "hold_and_pull"),
         seed_offset=200,
+        render_outcomes=True,
         include_perturbation=True,
         cot_style="both",
     )
@@ -305,6 +306,22 @@ def test_paired_cot_synthesis_direct_free_rl_and_dual_backend_causal_parity(tmp_
     assert summary["sample_type_counts"]["slow_start_plan"] == 2
     assert summary["sample_type_counts"]["slow_perturbation_replan"] == 2
     assert summary["sample_type_counts"]["counterfactual_predict"] == 8
+    for training_file in synth_dir.glob("sft_*.jsonl"):
+        assert "/result_" not in training_file.read_text()
+    records = (synth_dir / "world_state_records.jsonl").read_text().splitlines()
+    assert len(records) == 8
+    for record in map(json.loads, records):
+        replay = record["ee_delta_execution"]
+        assert len(replay["images_after"]) == len(record["images_before"]) == 4
+        assert set(replay["images_after"]).isdisjoint(record["images_before"])
+        assert all((synth_dir / path).stat().st_size for path in replay["images_after"])
+        assert replay["position_unit"] == "cm" and replay["requested_action"]["steps"]
+        assert 0 <= replay["executed_steps"] <= len(replay["requested_action"]["steps"])
+        if record["branch_type"] == "counterfactual":
+            assert record["action_payload"] is None
+            assert not replay["task_success"]
+        else:
+            assert replay["requested_action"] == record["action_payload"]
 
     # Verify SFT JSONL loads directly through wmLLM's `chat_files` dataset registry
     sft_sim_jsonl = synth_dir / "sft_sim_cot.jsonl"

@@ -13,8 +13,9 @@ from uuid import uuid4
 
 HERE = Path(__file__).resolve().parent
 PORT = 8768
-READ = {"/calibration", "/config", "/preview", "/events"}
+READ = {"/production", "/calibration", "/config", "/preview", "/events"}
 WRITE = {
+    "/production",
     "/calibrate",
     "/measure",
     "/fit",

@@ -2,9 +2,8 @@
 """Synthesize paired `free_cot` & `sim_cot` bimanual causal SFT + RLVR datasets.
 
 Implements the "Code-First, Sparse Render" pipeline on the headless Trossen MuJoCo engine:
-- Renders 4-camera RGB views (`cam_high`, `cam_low`, `cam_left_wrist`, `cam_right_wrist`) ONLY at
-  `t=0` (`I_0`) and at event-triggered mid-episode slip perturbations (`I_t`), with 0 rendering
-  across all intermediate forward & counterfactual branches.
+- Renders the initial, checkpoint and perturbation views. Optional --render-outcomes also saves
+  the last observed views of each physical replay, exclusively for offline inspection.
 - Emits strictly paired, anti-leakage-verified files in `--out-dir`:
   1. `sft_free_cot.jsonl`       : Natural-language reasoning `<think>` (past/now -> what-if consequence -> horizon)
                                   + long-horizon or checkpointed `ee_delta` action chains (Track Free-CoT).
@@ -252,12 +251,15 @@ def synthesize_dataset(
     position_unit: str = "cm",
     robot_prompt_file: Path | None = None,
     render_frames: bool = True,
+    render_outcomes: bool = False,
     render_width: int = 640,
     render_height: int = 360,
     workers: int = 1,
     predict_ratio: float = 1.0,
     relative_image_paths: bool = True,
 ) -> dict[str, Any]:
+    if render_outcomes and not render_frames:
+        raise ValueError("--render-outcomes requires rendering. Remove --no-render.")
     if cot_style not in {"sim", "free", "both"}:
         raise ValueError(f"cot_style must be 'sim', 'free', or 'both', got {cot_style!r}")
     if not (0.0 <= float(predict_ratio) <= 1.0):
@@ -300,18 +302,36 @@ def synthesize_dataset(
             for sc_idx, sc_name in enumerate(scenarios)
             for ep_i in range(episodes_per_scenario)
         ]
+        frame_base = out_dir if relative_image_paths else None
+
+        def inspect(env: Any, name: str, seed: int) -> dict[str, Any]:
+            info = env.inspect_scenario(
+                name,
+                seed=seed,
+                render_init=render_frames,
+                render_perturbation=bool(include_perturbation and render_frames),
+                render_checkpoint=render_frames,
+                render_outcomes=render_outcomes,
+                render_width=render_width,
+                render_height=render_height,
+            )
+            if render_outcomes:
+                # Flush evidence per scene instead of retaining every replay's images in memory.
+                branches = [info["nominal"], *info["counterfactuals"]]
+                random.Random(seed * 104729 + 37).shuffle(branches)
+                for index, branch in enumerate(branches):
+                    frames = branch.pop("ee_delta_frames_after")
+                    if not frames or [f["camera"] for f in frames] != [f["camera"] for f in info["frames_0"]]:
+                        raise RuntimeError(f"Missing replay views for {name} seed {seed}")
+                    branch["images_after"] = _save_frames(
+                        frames, frames_root / f"{name}_s{seed:04d}", f"result_{index}", base_dir=frame_base
+                    )
+            return info
+
         inspected_by_key: dict[tuple[int, int], dict[str, Any]] = {}
         if n_workers == 1:
             for sc_idx, sc_name, ep_i, seed in job_specs:
-                inspected_by_key[(sc_idx, ep_i)] = env_pool[0].inspect_scenario(
-                    sc_name,
-                    seed=seed,
-                    render_init=render_frames,
-                    render_perturbation=bool(include_perturbation and render_frames),
-                    render_checkpoint=render_frames,
-                    render_width=render_width,
-                    render_height=render_height,
-                )
+                inspected_by_key[(sc_idx, ep_i)] = inspect(env_pool[0], sc_name, seed)
         else:
             avail_q: queue.Queue[Any] = queue.Queue()
             for e_inst in env_pool:
@@ -321,15 +341,7 @@ def synthesize_dataset(
                 s_idx, s_name, e_idx, sd_val = job
                 worker_env = avail_q.get()
                 try:
-                    res_info = worker_env.inspect_scenario(
-                        s_name,
-                        seed=sd_val,
-                        render_init=render_frames,
-                        render_perturbation=bool(include_perturbation and render_frames),
-                        render_checkpoint=render_frames,
-                        render_width=render_width,
-                        render_height=render_height,
-                    )
+                    res_info = inspect(worker_env, s_name, sd_val)
                     return (s_idx, e_idx), res_info
                 finally:
                     avail_q.put(worker_env)
@@ -367,7 +379,6 @@ def synthesize_dataset(
                         )
                     replay_verified_counts["counterfactual_rejected"] += 1
 
-                frame_base = out_dir if relative_image_paths else None
                 ep_frame_dir = frames_root / scene_id
                 i0_paths = _save_frames(info["frames_0"], ep_frame_dir, "t0", base_dir=frame_base) if render_frames else []
                 obs0 = _obs_from_saved(i0_paths, info["arms_0"], step_index=0)
@@ -643,6 +654,10 @@ def synthesize_dataset(
                         nom_last["after_state"],
                         long_act_payload,
                         {
+                            # Replay uses cm, even if the exported training template uses mm.
+                            "position_unit": "cm",
+                            "requested_action": info["nominal"]["ee_delta_payload"],
+                            "images_after": info["nominal"].get("images_after", []),
                             "task_success": bool(info["nominal"].get("ee_delta_verified")),
                             "progress": float(info["nominal"].get("ee_delta_progress", 0.0)),
                             "error": info["nominal"].get("ee_delta_error"),
@@ -664,6 +679,11 @@ def synthesize_dataset(
                             cf_fail["after_state"],
                             None,
                             {
+                                # Evidence only. Keep failed commands out of imitation targets.
+                                "position_unit": "cm",
+                                "requested_action": cf["ee_delta_payload"],
+                                "images_after": cf.get("images_after", []),
+                                "executed_steps": cf["ee_delta_executed_steps"],
                                 "task_success": bool(cf.get("ee_delta_task_success", False)),
                                 "progress": float(cf.get("ee_delta_progress", 0.0)),
                                 "error": cf.get("ee_delta_error"),
@@ -844,6 +864,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--scenarios", default=",".join(SCENARIO_NAMES), help="Comma-separated scenarios or 'all'")
     ap.add_argument("--seed-offset", "--seed", dest="seed_offset", type=int, default=100)
     ap.add_argument("--no-perturbation", action="store_true")
+    ap.add_argument("--render-outcomes", action="store_true", help="Save replay end views as offline evidence")
     ap.add_argument("--no-render", action="store_true", help="Pure headless synthesis without camera rendering")
     ap.add_argument("--render-width", type=int, default=640)
     ap.add_argument("--render-height", type=int, default=360)
@@ -869,6 +890,7 @@ def main(argv: list[str] | None = None) -> int:
         position_unit=args.position_unit,
         robot_prompt_file=args.robot_prompt_file,
         render_frames=not args.no_render,
+        render_outcomes=args.render_outcomes,
         render_width=args.render_width,
         render_height=args.render_height,
         workers=args.workers,

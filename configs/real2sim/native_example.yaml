@@ -1,0 +1,26 @@
+# 在仓库根目录运行，不调用外部模型。每次指定一个新目录。
+# python -m tools.data.native_pipeline --recipe configs/real2sim/native_example.yaml --out demo
+steps:
+  - {id: inventory, op: bank, action: stats}
+  - id: source
+    op: simulate
+    scenarios: [dual_bin_sort]
+    seed_offset: 101
+    episodes_per_scenario: 1
+    render_width: 480
+    render_height: 270
+    workers: 1
+  - id: questions
+    op: prepare
+    sim: ['@source/world_state_records.jsonl']
+
+# 需要模型时，取消下方注释并在命令末加 --allow-models。
+# 每步独立选 model 和 effort。下方仅为示例，可对调、用同一模型，或用 model 和 endpoint 指向自定义服务。
+# 可只选一种标注，并删去 review 中对应的另一个输入。
+#  - {id: blind, op: annotate, questions: '@questions/predict.jsonl', model: 'codex:gpt-6.3-astra', effort: medium, limit: 1}
+#  - {id: after, op: annotate, questions: '@questions/posthoc.jsonl', model: 'agy:gemini-4-carbon', effort: high, limit: 1}
+#  - id: review
+#    op: prepare
+#    sim: ['@source/world_state_records.jsonl']
+#    answers: '@blind/answers.jsonl'
+#    posthoc: '@after/posthoc_drafts.jsonl'

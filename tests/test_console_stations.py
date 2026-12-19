@@ -1,5 +1,6 @@
 """Interactive control must work from observations alone, with no probe or task oracle."""
 
+from threading import Event
 from types import SimpleNamespace
 
 import pytest
@@ -128,3 +129,166 @@ def test_dry_run_does_not_erase_refusals_or_trigger_a_pause(monkeypatch):
     assert len(sent) == 3
     assert [v["hold"] for v in feedback] == [False, False, False, True, False]
     assert [v["step"] for v in feedback] == [1, 2, 2, 3, 3]
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "accept",
+        "late",
+        "pause",
+        "hint",
+        "partial",
+        "offset",
+        "closed",
+        "recheck",
+        "carrying",
+        "glitch",
+        "stale",
+        "invalid",
+    ],
+)
+def test_inflight_observation_and_guarded_handover(monkeypatch, case):
+    from examples.real2sim.console.server import Session
+
+    session = Session(None)
+    session.state = "running"
+    session.selection = {"model": "api", "rounds": 2}
+    started, release = Event(), Event()
+    seen, moves = [], []
+
+    def step(batch):
+        moves.append(batch.steps[0]["left"][0].value)
+        i = len(moves)
+        if i == 2:
+            # The second motion and the live prediction must overlap.
+            if case not in ("stale", "glitch"):
+                assert started.wait(3)
+            if case == "hint":
+                session.control("hint", {"id": 0, "hint": "取消后续移动"})
+            if case == "pause":
+                session.control("pause", {"id": 0})
+                session.control("resume", {"id": 0})
+            if case == "partial":
+                return StepOutcome(observation(1, 105), 0, execution_error="不可达")
+            return StepOutcome(observation(i, 120 if case == "offset" else 109), 1)
+        obs = observation(i, 100 + 5 * i)
+        if case == "glitch":
+            obs.arms["left"] = ArmState((5, 10, 105), (0, 0, 0, 1), 28)
+        if case == "stale":
+            obs = Observation(
+                1,
+                (CameraFrame("cam_high", image_base64="cam_high1", timestamp_s=0.1),),
+                obs.arms,
+            )
+        return StepOutcome(obs, 1)
+
+    def generate(req):
+        text = str(req)
+        seen.append(text)
+        if "请检查任务是否完成" in text:
+            yield "结果 无法确认\n原因 只测试接续"
+            return
+        if "全双工预判" in text:
+            started.set()
+            if case == "late":
+                release.wait(5)
+            grip = 10 if case == "closed" else "null"
+            mode = {"recheck": "复看", "carrying": "持物"}.get(case, "空载")
+            action = f'[{{"left":[null,null,115,null,null,null,{grip}]}}]'
+            if case == "invalid":
+                action = "[]"
+            yield f"观察 提前候选\n预期 空载\n动作 {action}\n接续 {mode}"
+        elif len(seen) == 1:
+            yield (
+                '观察 起点\n预期 上移\n动作 [{"left":[null,null,105,null,null,null,null]},'
+                '{"left":[null,null,110,null,null,null,null]}]'
+            )
+        else:
+            yield "观察 新画面\n预期 停止\n动作 stop"
+
+    env = SimpleNamespace(
+        reset=lambda _: observation(0, 100), step=step, close=lambda: None
+    )
+    monkeypatch.setattr(stations, "create_env", lambda *a, **k: env)
+    try:
+        episode.run(
+            TaskSpec("example", "正常移动", "bimanual_code"),
+            "移到目标",
+            SimpleNamespace(generate=generate),
+            session.emit,
+            session.checkpoint,
+            1,
+            execution="duplex",
+            delay_ms=0 if case == "late" else 2000,
+            views=["cam_high"],
+            rounds=2,
+            revision=session.version,
+        )
+    finally:
+        release.set()
+    events = [e for e in session.events if e["kind"] == "duplex"]
+    assert events[0]["sides"] is None
+    if case in ("stale", "glitch"):
+        assert events[0]["status"] == "skipped"
+        if case == "glitch":
+            assert "途中变化" in events[0]["reason"] and "途中变化" in seen[1]
+        assert not started.is_set() and "cam_high2" in seen[1]
+        return
+    assert "cam_high1" in seen[1] and "cam_high2" not in seen[1]
+    assert "world_state" not in seen[1] and "hidden" not in seen[1]
+    assert events[0]["status"] == "started" and events[0]["step"] == 1
+    if case == "accept":
+        assert [e["status"] for e in events] == ["started", "ready", "used"]
+        assert moves == [
+            5,
+            5,
+            6,
+        ]  # The last move starts at measured 109, not commanded 110.
+        assert len(seen) == 3  # Two decisions and one review.
+    elif case == "recheck":
+        assert events[-1]["status"] == "review" and events[-1]["mode"] == "复看"
+        assert "cam_high2" in seen[2] and "在途草稿" in seen[2]
+        assert "115" in seen[2] and moves == [5, 5]
+        assert "在途草稿" not in seen[-1]  # The draft is never execution history.
+    else:
+        assert events[-1]["status"] == "discarded"
+        assert moves == [5, 5]
+        assert len(seen) == 4 and "提前候选" not in seen[2]
+        if case == "carrying":
+            assert "无接触读数" in events[-1]["reason"]
+        if case == "hint":
+            assert "取消后续移动" in seen[2]
+        if case == "late":
+            assert events[-1]["wait_ms"] == 0
+            assert "时限" in events[-1]["reason"]
+
+
+def test_timing_is_explicit_and_cannot_bypass_model_control():
+    from examples.real2sim.console import duplex, server
+
+    assert duplex.trigger(64, 40) == 38
+    assert duplex.trigger(1, 40) is None
+    assert duplex.trigger(2, 99) == duplex.trigger(2, 1) == 1
+    for args in (
+        {"overlap": True},
+        {"overlap": 0},
+        {"overlap": 100},
+        {"delay_ms": -1},
+        {"delay_ms": 0.5},
+        {"delay_ms": duplex.MAX_DELAY_MS + 1},
+        {"execution": "unknown"},
+        {"execution": "duplex", "programming": True},
+        {"execution": "duplex", "model": "script"},
+    ):
+        with pytest.raises(ValueError):
+            server.configure_mode({"model": "api", **args}, {})
+
+    session = server.Session(None)
+    session.state = "running"
+    session.emit("turn", number=1)
+    version = session.version()
+    session.control("pause", {"id": 0})
+    session.control("resume", {"id": 0})
+    assert session.emit("action", name="old", expected_revision=version) == -1
+    assert not any(e["kind"] == "action" for e in session.events)

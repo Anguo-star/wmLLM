@@ -296,9 +296,9 @@ a:hover{color:white}.reference pre{white-space:pre-wrap;overflow-wrap:anywhere}
 <section class="hero home-cover">
 <div class="intro">
 <div><div class="kicker"><i></i>wmLLM　/　总规划　·　技术路线</div>
-<h1>从真机示范到<span class="ink">双臂操作</span></h1>
-<p>从真机示范学会下一步怎么做、做完会怎样。再从同一仿真起点换个动作试，观察哪里出错、怎样挽回。最后用独立真机记录检验判断。</p>
-<div class="facts"><span class="pill c">可用 · 回放与动作对照</span><span class="pill gold">待核验 · 真机成败预测</span></div>
+<h1>让模型看图行动，<span class="ink">学会自己纠错</span></h1>
+<p>先用双臂验证两件事。模型能不能根据画面决定下一步，遇到错误自己改？系统能不能在机械臂运动时提前看图，减少等待？</p>
+<div class="facts"><a class="pill c" href="cot.html#steps">造数据 · 先跑一题 →</a><a class="pill a" href="cot.html#student">看 Qwen4 实测 →</a><a class="pill gold" href="simulation.html#duplex">看动作接续 →</a></div>
 </div>
 <a class="cover-shot" href="simulation.html#demo" aria-label="打开真机、仿真和改动作同步对照">
 <div class="coverpair"><div><div class="poster" data-row="0"></div><span>真机 · 原动作</span></div><div><div class="poster" data-row="1"></div><span>仿真 · 原动作</span></div></div>
@@ -307,7 +307,7 @@ a:hover{color:white}.reference pre{white-space:pre-wrap;overflow-wrap:anywhere}
 </section>
 <section class="block directions">
 <div class="spread" id="training-path"><h2>模型怎么学，环境怎么用</h2><span class="sub">双臂先验证，再换任务和机器人</span></div>
-<p class="lead">小模型能否像 GPT、Gemini 一样，看见抓空就自己改动作？先用相同的画面和读数比较判断，再看机械臂运动时，模型能否提前想好下一步。</p>
+<p class="lead">真机录像用来核对结果，仿真允许从同一起点换动作。先用独立题目检验小模型学到了什么，再决定是否进入强化学习。</p>
 <figure class="training-map" aria-label="真机和仿真数据共同训练小模型，先独立评测，再决定是否用强化学习">
   <div class="map-sources">
     <a class="a" href="cot.html#cot-plan"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M5 38h18m-14 0v-5l10-12M7 30l7-14m6-4h14l4 7H21M35 20v6m-6 6v-6h12v6"/><circle cx="17" cy="16" r="5"/><rect x="32" y="34" width="6" height="6" fill="currentColor"/></svg><span><b>真机示范</b>看懂接触和滑落</span></a>
@@ -331,8 +331,8 @@ a:hover{color:white}.reference pre{white-space:pre-wrap;overflow-wrap:anywhere}
 <li class="c"><b>03　用结果练策略</b>固定初态和目标，反复尝试，按执行结果做 RL。另设一组跳过推演示范直接练，比较示范带来的收益。</li>
 </ol>
 </details>
-<div class="note gold"><b>下一步先做三件事</b>　同题比较原版和已训练模型，定位第一次误判。真机和仿真各核验 60 个决策片段。同步测试提前推理，先记建议，不下发动作。
-<div class="links"><a href="experiments.html#native-gap">01　怎样和大模型比 →</a><a href="cot.html#native-data">02　四组数据怎么配 →</a><a href="simulation.html#duplex">03　边动边想的时间线 →</a></div></div>
+<div class="note gold"><b>当前进展</b>　开发机有 24 个起点、43 道题。采集和标注可独立运行，也能按配方组合。下一步用留出的新布局，比较学生自己修正与教师介入的差别。
+<div class="links"><a href="experiments.html#native-gap">01　怎样和大模型比 →</a><a href="cot.html#production">02　如何采集和标注 →</a><a href="simulation.html#duplex">03　边动边想的时间线 →</a></div></div>
 </section>
 <section class="block directions">
 <div class="spread"><h2>四个专题</h2><span class="sub">各自维护，按需查看</span></div>

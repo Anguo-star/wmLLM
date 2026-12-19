@@ -38,6 +38,11 @@ SCENARIO_NAMES: tuple[str, ...] = (
 ALL_SCENARIO_NAMES: tuple[str, ...] = SCENARIO_NAMES + ("dual_bin_sort",)
 
 
+def layout_key(name: str, state: dict[str, Any]) -> tuple:
+    # Ignore textures, camera order and seed. The serialized coordinates are rounded to millimeters.
+    return name, tuple(sorted((obj["name"], *obj["pos_cm"]) for obj in state["objects"]))
+
+
 class _MujocoRpcBackend(SubprocessRpcEnvBackend):
     """One isolated resident simulator process per environment."""
 
@@ -146,6 +151,7 @@ class BimanualCodeEnvBackend(_MujocoRpcBackend):
         seed: int = 0,
         render_init: bool = True,
         render_checkpoint: bool = False,
+        render_outcomes: bool = False,
         render_perturbation: bool = False,
         render_width: int = 640,
         render_height: int = 360,
@@ -158,6 +164,7 @@ class BimanualCodeEnvBackend(_MujocoRpcBackend):
                 "seed": int(seed),
                 "render_init": bool(render_init),
                 "render_checkpoint": bool(render_checkpoint),
+                "render_outcomes": bool(render_outcomes),
                 "render_perturbation": bool(render_perturbation),
                 "render_width": int(render_width),
                 "render_height": int(render_height),

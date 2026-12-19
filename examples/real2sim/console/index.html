@@ -185,9 +185,9 @@ button#connect{color:var(--a)}
   #sources{display:flex;align-items:center;justify-content:space-between}
   .controls select{font-size:13px;padding-inline:7px}
 }
-#guide,#optic{margin:auto;background:var(--bg);color:var(--fg);border:1px solid #365170;border-radius:18px;width:min(824px,96vw);max-height:90vh;padding:clamp(14px,3vw,26px);line-height:1.7;overflow:auto;font-size:14px}
-#guide::backdrop,#optic::backdrop{background:#040c17c9}
-#guide p,#optic p,#survey figcaption{color:#b5c8dc;overflow-wrap:anywhere;font-size:13px;margin:7px 0}
+#factory,#guide,#optic{margin:auto;background:var(--bg);color:var(--fg);border:1px solid #365170;border-radius:18px;width:min(824px,96vw);max-height:90vh;padding:clamp(14px,3vw,26px);line-height:1.7;overflow:auto;font-size:14px}
+#factory::backdrop,#guide::backdrop,#optic::backdrop{background:#040c17c9}
+#factory p,#guide p,#optic p,#survey figcaption{color:#b5c8dc;overflow-wrap:anywhere;font-size:13px;margin:7px 0}
 #guide .row{flex-wrap:wrap;gap:9px}
 #guide h3{font-size:16px;margin:18px 0 6px}
 #survey select{width:auto;margin:0;padding:5px 10px;height:34px}
@@ -274,6 +274,68 @@ button#connect{color:var(--a)}
 #guide .route div{padding:12px;border-radius:10px;background:#101f33}
 @media(max-width:620px){#optic .pair,#guide .route{grid-template-columns:1fr}#optic button{padding:6px 8px}#optic .row{gap:5px}#viewSwitch{gap:4px}}
 
+#tempo{display:flex;align-items:center;gap:12px 20px;flex-wrap:wrap;padding:10px 18px;border-top:1px solid var(--line);font-size:13px;color:var(--dim)}
+#tempo>div,#leadSettings label{display:flex;align-items:center;gap:10px}
+#tempoButtons{display:flex;gap:3px;border-radius:9px;padding:3px;background:#091525;border:1px solid #2a4058}
+#tempoButtons button{background:none;border:none;font-size:13px;padding:4px 10px;color:#b6c7db;border-radius:6px}
+#tempoButtons button[aria-pressed=true]{color:var(--a);background:#19374d;opacity:1}
+#tempoButtons button:enabled:hover{color:white}
+#leadSettings{flex:1;min-width:min(100%,280px);flex-wrap:wrap}
+#leadSettings label{flex:none;min-width:0;gap:6px;font-size:13px}
+#leadSettings input{font:13px var(--mono);width:60px;padding:6px 4px;border-radius:6px;border:1px solid #374e67;background:#0a1423;color:var(--fg);text-align:center}
+#leadSettings #delay{width:80px}
+#leadSettings input:invalid{border-color:var(--gold)}
+#triggerPreview{flex:1;min-width:190px;max-width:500px;margin:2px 6px;display:grid;grid-template-columns:auto 1fr;align-items:center;gap:2px 8px;font-size:11px;line-height:1.25}
+#triggerPreview i{display:block;height:4px;border-radius:4px;background:var(--a);width:100%}
+#triggerPreview i:last-child{width:var(--early,40%);justify-self:end;background:var(--b)}
+#tempo small{font-size:12px;color:var(--dim)}
+#tempo #tempoError{color:var(--gold)}
+#leadSettings small{flex:1;min-width:198px}
+.turn .advance{padding:7px 10px;border-left:2px solid var(--b);background:#181f38;border-radius:0 6px 6px 0;margin-top:8px;font-size:12px;color:#cbdcf0}
+.advance strong{color:var(--b);margin-right:6px}
+.advance small{display:block;font-variant-numeric:tabular-nums;color:var(--dim);font-size:12px}
+.advance[data-status=used]{border-color:var(--c);background:#102e34}
+.advance[data-status=used] strong{color:var(--c)}
+.advance[data-status=discarded] strong{color:var(--gold)}
+.advance[data-status=review]{background:#14273e;border-color:var(--a)}
+.advance[data-status=review] strong{color:var(--a)}
+.advance[data-status=skipped]{border-color:var(--line);background:#101e31}
+.advance[data-status=skipped] strong{color:var(--dim)}
+#guide .timingDiagram{display:grid;grid-template-columns:4em 1fr;align-items:center;gap:6px 10px;padding:14px;background:#091524;border-radius:10px;margin-top:12px;font-size:13px;color:var(--dim)}
+.timingDiagram div{display:flex;gap:3px;height:27px}
+.timingDiagram b{display:grid;place-items:center;font-size:12px;color:#0c1c2c;background:var(--a);border-radius:5px;white-space:nowrap}
+.timingDiagram .think{background:var(--b)}
+.timingDiagram .next{background:var(--c)}
+@media(max-width:760px){
+ #tempo{padding:10px 12px;gap:9px}
+ #leadSettings{flex-basis:100%}
+ #tempo #leadSettings{gap:8px 14px}
+ #leadSettings #delay{width:74px}
+ #leadSettings label{font-size:12px}
+ #leadSettings small{min-width:100%}
+ #triggerPreview{display:none}
+}
+#factory .lineup{display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:center;margin:14px 0}
+#factory label{min-width:0;display:block;font-size:13px;color:var(--dim)}
+#factory select{display:block;width:100%;min-width:0;margin-top:5px}
+#factory .row{gap:15px;flex-wrap:wrap}
+#factory .sheet,#jobInfo{margin:12px 0;padding:13px 16px;border:1px solid var(--line);background:#101f33;border-radius:12px}
+#factory #newGoal input{width:100%;padding:9px;background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:7px}
+#factory #newGoal label{margin:10px 0}
+#factory #saveNote{display:block;overflow-wrap:anywhere;color:var(--c)}
+#factory .sheet .row{gap:8px}
+#factory .footer{justify-content:flex-end;margin-top:16px;gap:9px}
+#factory input{width:auto;vertical-align:middle;accent-color:var(--a)}
+#factory #flowPreview{color:var(--a);font-weight:600}
+#modelNote{color:var(--dim);display:block;overflow-wrap:anywhere}
+#jobInfo{color:var(--c);white-space:pre-line;overflow-wrap:anywhere}
+#beginBatch{background:var(--a);color:#081927;font-weight:700}
+#factory .stageChoice{display:grid;grid-template-columns:100px minmax(0,1fr) 145px;align-items:center;gap:8px;margin:9px 0;font-size:13px}
+#factory .stageChoice select{margin:0}
+#factory .stageApi{grid-column:2/-1;display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:8px}
+#factory .stageApi input{width:100%;min-width:0;padding:9px;background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:7px}
+#factory .stageChoice [hidden],#factory [hidden]{display:none}
+@media(max-width:580px){#factory .lineup{grid-template-columns:1fr}#factory .stageChoice{grid-template-columns:minmax(0,1fr) 106px}#factory .stageChoice b,#factory .stageApi{grid-column:1/-1}#factory .stageApi{grid-template-columns:1fr}}
 </style>
 <main>
 <header>
@@ -398,6 +460,7 @@ button#connect{color:var(--a)}
 </details>
 </div>
 <button id="calArchive" hidden>本局标定记录</button>
+<button id="openFactory" hidden>题库与数据</button>
 <button id="manual">使用手册</button></div>
 </div>
 <div class="controls">
@@ -421,6 +484,19 @@ button#connect{color:var(--a)}
 </div>
 </div>
 <p id="roundError" role="alert" hidden></p>
+<div id="tempo" hidden>
+ <div>下一步<div id="tempoButtons" role="group" aria-label="何时决定下一步">
+  <button data-execution="serial" aria-pressed="true" title="每段结束后看图，再决定下一段">执行完再想</button>
+  <button data-execution="duplex" aria-pressed="false" title="全双工 · 当前动作还在执行时，提前看图预判">边执行边想</button>
+ </div></div>
+ <div id="leadSettings" hidden>
+  <label>提前量<input id="overlap" type="number" required min="1" max="99" value="40" aria-describedby="timingHint">%</label>
+  <label>最多等<input id="delay" type="number" required min="0" max="600" step="0.001" value="180" aria-describedby="timingHint">秒</label>
+  <div id="triggerPreview" aria-hidden="true"><span>执行</span><i></i><span>预判</span><i></i></div>
+  <small id="timingHint"></small>
+ </div>
+ <small id="tempoError" role="alert" hidden>提前量填 1–99 的整数，等待填 0–600 秒，最多三位小数。</small>
+</div>
 </section>
 <p id="noPolicy" role="status" hidden>当前场景没有可运行的策略代码</p>
 <p id="privacy" hidden>将通过所选云端账号发送任务、所选仿真画面和动作记录。点击运行后开始调用，消耗对应额度。</p>
@@ -448,11 +524,61 @@ button#connect{color:var(--a)}
 </section>
 </div>
 <footer><span id="boundary"></span><span>仿真时间与实际用时不同</span></footer>
+<dialog id="factory" aria-labelledby="factoryTitle">
+<div class="title"><h2 id="factoryTitle">题库与数据生产</h2><button class="compact" id="closeFactory">关闭</button></div>
+<p id="bankInfo"></p>
+<div class="lineup">
+<label>场景<select id="bankScene"></select></label>
+<label>采集方式<select id="origin"><option value="collect">模型在线操作</option><option value="simulate">同起点换动作</option></select></label>
+</div>
+<label>选择指令<select id="problem"></select></label>
+<div class="sheet"><b id="problemText"></b><p id="problemInfo"></p><div class="row"><button id="applyGoal" class="compact">带到操作台试一试</button><button id="editGoal" class="compact">新增指令或起点</button></div>
+<div id="newGoal" hidden>
+<label>新增目标<input id="newText" maxlength="500" placeholder="输入新指令。只换起点时留空"></label>
+<label id="newSeedField">新布局的种子<input id="newSeed" type="number" min="0" max="4294967295" placeholder="留空沿用当前起点"></label>
+<button id="saveGoal" class="compact">另存为新题库</button></div>
+<small id="saveNote"></small>
+</div>
+<div class="lineup">
+<label id="roleField">记录为<select id="actor"><option value="student">学生尝试</option><option value="teacher">教师示范</option></select></label>
+<div><strong>可选标注</strong><div class="row">
+<label id="blindField"><input type="checkbox" id="blind">事前盲预测</label>
+<label><input type="checkbox" id="after">事后判断</label></div></div>
+</div>
+<div id="stageModels"></div>
+<template id="stageTemplate">
+  <div class="stageChoice">
+    <b></b><select></select><select title="推理强度"></select>
+    <div class="stageApi" hidden><input placeholder="API 地址 · http://…/v1" autocomplete="off" spellcheck="false"><input placeholder="模型名" autocomplete="off" spellcheck="false"></div>
+  </div>
+</template>
+<p id="flowPreview"></p>
+<small id="modelNote"></small>
+<div class="row footer"><button id="exportRecipe">下载配方</button><button id="beginBatch">开始生产</button></div>
+<div role="status" id="jobInfo" hidden></div>
+</dialog>
 <dialog id="guide" aria-labelledby="guideTitle">
 <div class="title"><h2 id="guideTitle">操作台使用手册</h2><button class="compact" id="dismissGuide">关闭</button></div>
+<h3>怎么出题和批量采集</h3>
+<p>点「题库与数据」选择场景和指令。「带到操作台试一试」可以改写目标。在线操作、事前盲预测和事后判断各自选模型，也可用同一个。只勾选要做的标注。点「开始生产」会另外启动一批，使用题库原指令。运行中的采集会独立执行，关闭窗口不会中断。重新打开可查看进度。打开输出目录的 run.json 查看各步结果。下载配方后，命令行也能运行同一流程。</p>
 <h3>怎么控制机械臂</h3>
 <div class="route"><div><b>原生操控</b><span>模型直接给动作</span><small>每轮看画面和反馈，决定下一步</small></div><div><b>生成策略代码</b><span>模型写代码</span><small>试算后由模型修改或确认执行</small></div><div><b>运行已有策略代码</b><span>不调用模型</span><small>执行所选代码的配套任务</small></div></div>
 <p><b>Code as Policy</b>　用代码写出动作规则。选择「生成策略代码」时，模型根据当前任务和画面写代码。选择「运行已有策略代码」时，直接执行程序库里的代码。模型新写的代码不会自动加入程序库。</p>
+<h3>什么时候决定下一步？</h3>
+<p>原生操控有两种节奏。「执行完再想」每段都等反馈，适合看清每个判断。「边执行边想」让模型在运动中看一帧新画面，先准备下一段。只在核对通过后才接着执行。</p>
+<div class="timingDiagram" aria-label="提前量四成时的示意图">
+<span>逐段</span><div><b style="flex:5">本段动作</b><b class="think" style="flex:2">看图</b><b class="next" style="flex:3">下一段</b></div>
+<span>全双工</span><div><b style="flex:5">本段动作</b><b class="next" style="flex:3">核对后接续</b><i style="flex:2"></i></div>
+<span>模型</span><div><i style="flex:3"></i><b class="think" style="flex:2">预判</b><i style="flex:5"></i></div>
+</div>
+<p><b>提前量 40%</b>　走到约六成时看图。PiPER 按控制步取图，其他场景按最接近的中间目标点取图。只有一个目标点又不能中途取图时，照常执行完再想。</p>
+<p><b>最多等 180 秒</b>　本段结束后，只等这次预判的剩余时间，收到就核对。填 0 表示不等，0.5 表示最多再等半秒。超时就丢弃，用新画面重新决策。等待按实际时间计，等待期间仿真不向前走。提前发问可能多用一次模型额度，实际能否提速取决于响应速度。</p>
+<div class="route"><div><b>直接接续</b><span>空手或持物移动</span><small>模型明确同意，位姿和开度吻合。持物还需双指持续接触。</small></div><div><b>看新图再决定</b><span>夹取、放下、改变开度</span><small>预判只作草稿。模型看最新画面，可以改动作或放弃。</small></div><div><b>丢弃预判</b><span>触碰异常、回复过期</span><small>用真实执行记录重新判断。未执行的草稿不当作历史动作。</small></div></div>
+<details><summary>哪些情况需要特别留意？</summary>
+<p>双指一直碰着物体，仍可能沿指面滑动。模型还要看图判断。没有接触读数的场景不能直接接续持物动作。查看预判画面，再对照本段结束后的画面，才能看清实际变化。</p>
+<p>模型决定路径和开合时机。平台核对实测，检查能否沿用预判。暂停、改指令和停止都会让旧预判失效。</p>
+<p>右侧记录显示何时开始预判、是否采用和具体原因。重叠时间是模型与当前动作同时进行的时长，不等于节省的总时间。保存回放可复查每次交接。</p>
+</details>
 <h3>第一次用这个场景</h3>
 <div class="route"><div><b>直接运行</b><span>选择原生操控</span><small>用默认目标或自己写一句</small></div><div><b>观察变化</b><span>对照动作前后画面</span><small>看实测位移、开度和失败原因</small></div><div><b>继续调整</b><span>模型决定下一步</span><small>随时暂停，补充提示再继续</small></div></div>
 <p>所有场景都可以跳过标定。想看模型怎么适应新机器，可以试试「先把左手抬高 5 毫米，观察实际变化，再回到原位」。模型可以在任务中试探，本局经验不会自动写入长期标定。</p>
@@ -532,8 +658,35 @@ const modes=document.querySelectorAll('[data-control]');
 const budget=()=>Number($('rounds').value);
 const budgets={native:12,program:24};
 let runRounds;
+let runTiming={};
+const tempoButtons=document.querySelectorAll('[data-execution]');
+const timingInputs=[$('overlap'),$('delay')];
+function timing(){
+  if(controlMode!=='native')return {};
+  if($('leadSettings').hidden)return {execution:'serial'};
+  return {execution:'duplex',overlap:Number($('overlap').value),delay_ms:Math.round(Number($('delay').value)*1000)};
+}
+function setTiming(mode){
+  for(const b of tempoButtons)b.setAttribute('aria-pressed',b.dataset.execution===mode);
+  $('leadSettings').hidden=mode!=='duplex';
+}
+function renderTiming(locked){
+  const enabled=timing().execution==='duplex';
+  for(const b of tempoButtons)b.disabled=locked;
+  for(const input of timingInputs)input.disabled=locked||!enabled;
+  const invalid=enabled&&timingInputs.some(input=>!input.validity.valid);
+  $('tempoError').hidden=!invalid;
+  if(invalid)$('run').disabled=$('sendHint').disabled=true;
+  if(!enabled||invalid)return;
+  const {overlap,delay_ms}=timing();
+  $('triggerPreview').style.setProperty('--early',overlap+'%');
+  $('timingHint').textContent='约执行到 '+(100-overlap)+'% 时看图。'+(delay_ms?'结束后最多等 '+delay_ms/1000+' 秒。':'结束时没答完就重新看图。')+'可能多一次调用。';
+}
+for(const b of tempoButtons)b.onclick=()=>{setTiming(b.dataset.execution);render()};
+for(const input of timingInputs)input.oninput=()=>render();
 function setControl(value,policy){
   controlMode=value;
+  $('tempo').hidden=value!=='native';
   const fixed=value==='policy';
   for(const b of modes)b.setAttribute('aria-pressed',b.dataset.control===value);
   $('sources').hidden=fixed;
@@ -597,8 +750,12 @@ function reset(){
   for(const {img} of cameras)img.removeAttribute('src');
 }
 function setEffort(value){
-  const levels=config.efforts?.[activeModel()], field=$('effort');
-  $('level').hidden=!levels;
+  fillEffort(activeModel(),$('effort'),value);
+  $('level').hidden=$('effort').hidden;
+}
+function fillEffort(model,field,value){
+  const levels=config.efforts?.[model];
+  field.hidden=!levels;
   field.replaceChildren();
   if(!levels)return;
   for(const name of levels.choices){
@@ -872,7 +1029,7 @@ function selection(){
   const data={scene:$('scene').value,model:activeModel(),instruction:$('task').value.trim()};
   if(config.policies){
     if(method==='script')data.policy=$('policy').value;
-    else{data.programming=controlMode==='program';data.rounds=budget()}
+    else{data.programming=controlMode==='program';data.rounds=budget();Object.assign(data,timing())}
   }
   if(method!=='script'&&config.camera_selection&&(preview||frames.length)){
     const initial=frames[0]||preview;
@@ -1132,7 +1289,12 @@ function ingest(event){
       $('past').hidden=false;
       $('past').append(el('pre','第 '+event.run+' 局\n'+event.text));break;
     case 'frame':frames.push(event);break;
-    case 'turn':turns.push({number:event.number,start:Math.max(0,frames.length-1)});break;
+    case 'turn':turns.push({number:event.number,actor:event.actor,model:event.model,start:Math.max(0,frames.length-1)});break;
+    case 'duplex':{
+      const parent=turns.findLast(t=>t.number===event.turn-1);
+      if(parent)(parent.advance??=[]).push({event,index:frames.length-1});
+      break;
+    }
     case 'text':last.text=event.text;break;
     case 'action':last.action=event;break;
     case 'feedback':{
@@ -1203,6 +1365,37 @@ function contactLog(turn){
   details.append(el('div',turn.feedback.actual?'每步 1 毫秒。接触先后只能说明时序。':'相邻采样之间的短暂接触可能漏记。'));
   return details;
 }
+function predictionLog(turn){
+  const updates=turn.advance;
+  const item=updates?.findLast(u=>u.index<=cursor);
+  if(!item)return;
+  const {status,turn:number,reason,overlap_ms,wait_ms,mode,sides}=item.event;
+  const done=state==='stopped'||state==='error';
+  const phase=done&&['started','ready'].includes(status)?'cancelled':status;
+  const labels={started:'正在预判',ready:'已返回',used:mode==='持物'?'持物接续':mode==='空载'?'空载接续':'已采用预判',review:'看新图再决定',discarded:'预判已丢弃',skipped:'未预判',cancelled:'已取消'};
+  const panel=el('div',null,'advance');
+  panel.dataset.status=phase;
+  const {position,planned,unit}=item.event;
+  const sample=position?'在第 '+position+'/'+planned+' 个'+(unit==='step'?'控制步':'目标点')+'看图':'';
+  const detail={cancelled:'本局已中止',started:sample,ready:'等待本段结束后核对',used:sample,review:'草稿未执行，模型按最新画面重新决定。'};
+  const explanation=(reason||'').replace(/^left /,'左手').replace(/^right /,'右手');
+  panel.append(el('strong','第 '+number+' 轮 · '+labels[phase]),detail[phase]||explanation);
+  if(sides===null)panel.append(el('small','当前场景没有接触读数'));
+  else if(sides?.length){
+    const arms=sides.map(s=>({left:'左手',right:'右手'}[s]||s)).join('、');
+    panel.append(el('small',arms+(phase==='used'&&mode==='持物'?'双指持续接触，开度稳定':'双指在采样时均有接触')));
+  }
+  const start=updates[0];
+  if(start.event.status==='started'){
+    const link=el('button','↶ 预判画面','compact');
+    link.onclick=()=>jump(start.index,turn);
+    if(phase!=='started'&&overlap_ms!=null){
+      panel.append(el('small','与动作重叠 '+overlap_ms+' 毫秒　额外等待 '+(wait_ms||0)+' 毫秒'));
+    }
+    panel.append(link);
+  }
+  return panel;
+}
 function renderLog(){
   const log=$('feed'), old=log.scrollTop, nearBottom=log.scrollHeight-old-log.clientHeight<42;
   log.replaceChildren();$('chapters').replaceChildren();
@@ -1214,6 +1407,7 @@ function renderLog(){
       controlMode==='program'?'M125 42l7 7 16-16':'M132 32l15 10-15 10Z';
     empty.innerHTML='<svg viewBox="0 0 276 85" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g stroke="#335270"><path d="M66 42h39m-6-5 6 5-6 5M170 42h39m-6-5 6 5-6 5"/><circle cx="32" cy="42" r="28"/><circle cx="138" cy="42" r="28"/><circle cx="244" cy="42" r="28"/></g><g stroke="#65d7ff">'+first+'</g><path stroke="#c6acff" d="'+second+'"/><path stroke="#60e1bd" d="M233 55h17m-13 0-5-13 12-11 10 9m-4 3v6m8-6v6m-8-6h8"/></svg>';
     const flow={native:'看图　→　选动作　→　执行',program:'模型写代码　→　试算　→　模型确认',policy:'选择代码　→　运行　→　看结果'};
+    if(timing().execution==='duplex')flow.native='执行中看图　→　预判　→　核对接续';
     empty.append(el('strong',flow[controlMode]),el('div',state==='running'?'正在复位环境，准备第一帧':controlMode==='program'?'试算不移动机械臂，模型确认后才执行':controlMode==='policy'?'运行后可查看每一步的动作与结果':'运行后，逐轮对照模型输出与执行结果'));
     log.append(empty);
   }
@@ -1229,6 +1423,7 @@ function renderLog(){
     const at=el('button','↶ '+(frames[turn.start]?.time||0).toFixed(2)+' s');
     at.onclick=()=>jump(turn.start,turn);at.title='查看动作前的画面';
     head.append(el('b',String(turn.number).padStart(2,'0')+'　'+title),at);box.append(head);
+    if(turn.actor)box.append(row('决策者',(turn.actor==='student'?'学生 · ':'教师 · ')+turn.model));
     for(const note of events.filter(e=>e.kind==='hint'&&e.turn===i+1)){
       box.append(row('提示',note.text,'hint'));
       if(note.marks){
@@ -1261,6 +1456,8 @@ function renderLog(){
       }
       if(Object.keys(turn.feedback.contacts||{}).length)box.append(contactLog(turn));
     }
+    const advance=predictionLog(turn);
+    if(advance)box.append(advance);
     log.append(box);
   });
   log.scrollTop=(!follow||nearBottom)?log.scrollHeight:old;
@@ -1296,6 +1493,7 @@ function render(){
   $('roundDown').disabled=rounds.disabled||budget()<=1;
   $('roundError').hidden=$('roundSettings').hidden||rounds.validity.valid;
   if(!$('roundError').hidden)$('run').disabled=$('sendHint').disabled=true;
+  renderTiming(rounds.disabled);
   for(const button of modes){
     button.disabled=$('model').disabled||(button.dataset.control==='program'&&!config.policies);
   }
@@ -1364,6 +1562,7 @@ async function control(command){
   const data=command==='run'?selection():{id:session};
   if(command==='retry'){
     data.calibration=selection().calibration||null;
+    Object.assign(data,timing());
     if(config.policies&&method!=='script')data.rounds=budget();
   }
   if(draft&&['run','hint','retry'].includes(command))data.marks=draft;
@@ -1418,6 +1617,10 @@ function update(data){
     if(scene!==calScene)readSurvey();
     setControl(model==='script'?'policy':data.selection.programming?'program':'native',data.selection.policy);
     runRounds=data.selection.rounds;
+    const {execution='serial',overlap=40,delay_ms=180000}=data.selection;
+    setTiming(execution);
+    $('overlap').value=overlap;$('delay').value=delay_ms/1000;
+    runTiming=timing();
     $('rounds').value=runRounds??12;
     setMethod(['script','api'].includes(model)?model:'account');
     if(method==='account')$('model').value=model;
@@ -1454,7 +1657,7 @@ async function poll(){
 $('save').onclick=()=>{
   const model=activeModel(),scene=$('scene').value;
   const record={config:{scene_info:{[scene]:sceneInfo()},policies:config.policies?{[scene]:config.policies[scene]}:undefined,models:{[model]:config.models[model]},efforts:{[model]:config.efforts?.[model]},scenes:{[scene]:config.scenes[scene]},views:config.views},
-    data:{selection:{...selection(),rounds:runRounds,views:runViews,calibration:runCalibration},state,id:1,events,start:0}};
+    data:{selection:{...selection(),...runTiming,rounds:runRounds,views:runViews,calibration:runCalibration},state,id:1,events,start:0}};
   savePage(record,'wmLLM-'+scene.replaceAll('/','-')+'-'+session+'.html');
 };
 function savePage(record,name){
@@ -1463,6 +1666,179 @@ function savePage(record,name){
   const url=URL.createObjectURL(new Blob(['<!doctype html>',page],{type:'text/html;charset=utf-8'}));
   const link=el('a');link.href=url;link.download=name;link.click();
   setTimeout(()=>URL.revokeObjectURL(url),30000);
+}
+function setupFactory(){
+  const dialog=$('factory');
+  let bank=config.bank;
+  let timer, busy=false;
+  const fork=()=>$('origin').value==='simulate';
+  const question=()=>bank.items.find(q=>q.id===$('problem').value);
+  const roleNames={collect:'在线操作',predict:'事前盲预测',posthoc:'事后判断'};
+  const fields={};
+  for(const [key,label] of Object.entries(roleNames)){
+    const box=$('stageTemplate').content.firstElementChild.cloneNode(true);
+    const [model,effort]=box.querySelectorAll('select'), [endpoint,name]=box.querySelectorAll('input');
+    box.querySelector('b').textContent=label;
+    box.dataset.stage=key;
+    for(const [node,text] of [[model,'模型'],[effort,'推理强度'],[endpoint,'API 地址'],[name,'模型名']]){
+      node.setAttribute('aria-label',label+' · '+text);
+    }
+    model.add(new Option('选择模型',''));
+    for(const [id,text] of Object.entries(config.models)){
+      if(id!=='script')model.add(new Option(text,id));
+    }
+    model.onchange=()=>{
+      fillEffort(model.value,effort);
+      box.querySelector('.stageApi').hidden=model.value!=='api';
+      updatePlan();
+    };
+    fields[key]={box,model,effort,endpoint,name};
+    $('stageModels').append(box);
+  }
+  function selectedModels(){
+    const options={};
+    for(const [key,{box,model,effort,endpoint,name}] of Object.entries(fields)){
+      if(box.hidden)continue;
+      const pick={model:model.value};
+      if(model.value==='api')Object.assign(pick,{name:name.value.trim(),endpoint:endpoint.value.trim()});
+      else if(effort.value)pick.effort=effort.value;
+      options[key]=pick;
+    }
+    return options;
+  }
+  function updatePlan(){
+    const q=question();
+    if(!q)return;
+    $('problemText').textContent=q.instruction;
+    $('problemInfo').textContent=[{easy:'基础',medium:'进阶',hard:'复杂'}[q.difficulty],q.grading==='auto'?'仿真自动判分':'需要复核',q.id].join(' · ');
+    $('newSeedField').hidden=!config.forks[q.id];
+    $('roleField').hidden=fork();
+    $('blindField').hidden=!fork();
+    if(!fork())$('blind').checked=false;
+    const stages=[fork()?'参考与替代动作':'原生操控','整理证据'];
+    if($('blind').checked)stages.push('事前盲预测');
+    if($('after').checked)stages.push('事后判断');
+    $('flowPreview').textContent=[...stages,'待审核'].join('  →  ');
+    fields.collect.box.hidden=fork();
+    fields.predict.box.hidden=!$('blind').checked;
+    fields.posthoc.box.hidden=!$('after').checked;
+    const active=Object.values(selectedModels());
+    $('modelNote').textContent=active.length?
+      (fork()?'每个分支独立提问。':'串行采集，默认视角，最多 '+budget()+' 轮。')+'各环节可以选同一模型或不同模型。开始后会发送仿真图文并消耗模型额度。':
+      '只用本地仿真，不调用模型。输出供复核，未加入训练。';
+    $('beginBatch').disabled=busy||active.some(o=>!o.model);
+    $('applyGoal').disabled=sessionActive()||pending;
+    $('editGoal').disabled=busy||sessionActive()||pending;
+  }
+  function fill(){
+    const key=$('bankScene').value;
+    const items=bank.items.filter(q=>q.scene===key&&(!fork()||config.forks[q.id]));
+    $('problem').replaceChildren(...items.map((q,i)=>new Option((i+1)+'　'+q.instruction,q.id)));
+    updatePlan();
+  }
+  function scenes(current){
+    const select=$('bankScene');
+    select.replaceChildren();
+    for(const [key,goal] of Object.entries(config.scenes)){
+      if(!bank.items.some(q=>q.scene===key&&(!fork()||config.forks[q.id])))continue;
+      const meta=config.scene_info[key];
+      select.add(new Option(meta.group.split(' · ')[0]+' · '+(meta.name||goal),key));
+    }
+    if([...select.options].some(opt=>opt.value===current))select.value=current;
+    fill();
+  }
+  function report(job){
+    clearTimeout(timer);
+    busy=job.status==='running';
+    for(const id of ['origin','bankScene','problem','actor','blind','after','saveGoal'])$(id).disabled=busy;
+    for(const node of $('stageModels').querySelectorAll('select,input'))node.disabled=busy;
+    const box=$('jobInfo');
+    box.hidden=job.status==='idle';
+    const state={running:'正在生产',failed:'本批中止',completed:'本批完成 · 等待复核'};
+    const names={source:'采集',questions:'出题',predict:'预测',posthoc:'事后判断',review:'送审'};
+    const steps=(job.steps||[]).map(s=>(names[s.id]||s.id)+(s.status==='completed'?' ✓':s.status==='failed'?' ×':' …'));
+    const n=job.steps?.find(s=>s.id==='questions')?.counts;
+    const counts=n&&'decide.jsonl' in n?'决策 '+n['decide.jsonl']+'　预测 '+n['predict.jsonl']+'　事后判断 '+n['posthoc.jsonl']+'　（题数）':'';
+    box.textContent=[state[job.status],steps.join('　'),counts,job.reason,job.path].filter(Boolean).join('\n');
+    updatePlan();
+    if(busy&&dialog.open)timer=setTimeout(refresh,1300);
+  }
+  async function refresh(){
+    try{report(await request('/production'))}catch(e){report({status:'failed',reason:e.message})}
+  }
+  async function produce(start){
+    const args={question:question().id,source:$('origin').value,actor:$('actor').value,predict:$('blind').checked,
+      posthoc:$('after').checked,models:selectedModels(),rounds:budget(),start};
+    if(start)busy=true;
+    updatePlan();$('beginBatch').disabled=true;
+    try{
+      const data=await request('/production',args);
+      if(start)return report(data);
+      const a=el('a');
+      a.download='wmLLM-recipe.json';
+      a.href=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));
+      a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000);
+    }catch(e){if(start)busy=false;$('jobInfo').hidden=false;$('jobInfo').textContent=e.message}
+    finally{updatePlan()}
+  }
+  function totals(){
+    const s=bank.stats;
+    $('bankInfo').textContent=s.layouts+' 个起点　/　'+Object.keys(s.task).length+' 类任务　/　'+s.total+' 道题　/　'+(s.grading.auto||0)+' 道自动判分';
+  }
+  $('editGoal').onclick=()=>{
+    $('newGoal').hidden=!$('newGoal').hidden;
+    $('newText').value=$('newSeed').value='';
+    $('newText').focus();
+  };
+  $('saveGoal').onclick=async()=>{
+    const old=new Set(bank.items.map(q=>q.id));
+    const seed=$('newSeedField').hidden||!$('newSeed').value?undefined:Number($('newSeed').value);
+    const instruction=$('newText').value.trim()||undefined;
+    $('saveGoal').disabled=true;
+    try{
+      config=await request('/production',{add:true,scene:$('bankScene').value,seed,instruction});
+      bank=config.bank;totals();
+      const q=bank.items.filter(q=>!old.has(q.id)).at(-1);
+      $('origin').value='collect';$('newGoal').hidden=true;
+      populate();scenes(q.scene);$('problem').value=q.id;updatePlan();
+      $('saveNote').textContent='已载入新题库。配置保存在 '+config.bank_config;
+    }catch(e){$('saveNote').textContent=e.message}
+    finally{$('saveGoal').disabled=false}
+  };
+  $('openFactory').hidden=false;
+  $('openFactory').onclick=()=>{
+    totals();
+    $('newGoal').hidden=true;
+    $('origin').options[1].disabled=!Object.keys(config.forks).length;
+    $('origin').value='collect';
+    $('after').checked=false;
+    $('actor').value='student';
+    for(const {box,model,effort,name,endpoint} of Object.values(fields)){
+      model.value=activeModel()==='script'?'':activeModel();
+      fillEffort(model.value,effort,$('effort').value);
+      box.querySelector('.stageApi').hidden=model.value!=='api';
+      name.value=$('apiModel').value;
+      endpoint.value=$('endpoint').value;
+    }
+    scenes($('scene').value);
+    const chosen=bank.items.find(q=>q.scene===$('scene').value&&q.instruction===$('task').value.trim());
+    if(chosen)$('problem').value=chosen.id;
+    updatePlan();dialog.showModal();refresh();
+  };
+  $('closeFactory').onclick=()=>dialog.close();
+  dialog.onclose=()=>clearTimeout(timer);
+  $('origin').onchange=()=>{$('newGoal').hidden=true;scenes($('bankScene').value)};
+  $('bankScene').onchange=()=>{$('newGoal').hidden=true;fill()};
+  $('problem').onchange=$('after').onchange=$('blind').onchange=updatePlan;
+  $('applyGoal').onclick=()=>{
+    if(sessionActive()||pending)return;
+    const q=question();
+    dialog.close();$('scene').value=q.scene;disabledViews.clear();savedGoal='';
+    if(controlMode!=='native')$('rounds').value=String(budgets.native);
+    setControl('native');setMethod(lastModel);setEffort($('effort').value);loadPreview(q.instruction);
+  };
+  $('exportRecipe').onclick=()=>produce(false);
+  $('beginBatch').onclick=()=>produce(true);
 }
 function populate(){
   for(const key of ['scene','model']){
@@ -1759,6 +2135,7 @@ async function init(){
   const archive=recording?JSON.parse(recording):null;
   if(archive?.kind==='calibration')return openTrace(archive);
   config=archive?.config||await request('/config');
+  if(!archive&&config.bank)setupFactory();
   $('rounds').max=config.max_rounds||999;
   $('roundError').textContent='决策上限请输入 1 至 '+$('rounds').max+' 的整数。';
   if(archive)$('endpoint').placeholder='离线回放';

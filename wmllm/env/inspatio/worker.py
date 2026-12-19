@@ -437,7 +437,13 @@ class PiperWorker:
         )
 
     def step(
-        self, action: ActionBatch | ActionChunk, *, retry_rejected=False, before_execute=None, path="auto"
+        self,
+        action: ActionBatch | ActionChunk,
+        *,
+        retry_rejected=False,
+        before_execute=None,
+        path="auto",
+        on_planned=None,
     ):
         if self.obs is None or self.result is not None:
             raise RuntimeError("Reset before stepping a new episode")
@@ -462,6 +468,8 @@ class PiperWorker:
         actions[-1] = replace(
             actions[-1], done=finish and not defer_done, hold=chunk.metadata.get("hold") is True
         )
+        if on_planned is not None:
+            on_planned(len(actions))
         if before_execute is not None:
             before_execute()
         for count, cmd in enumerate(actions, 1):
@@ -470,8 +478,8 @@ class PiperWorker:
             if done or expired:
                 break
         # Joint trajectories and explicit waits retain their exact timing.
+        stable = 0
         if settle and not (done or expired):
-            stable = 0
             for tick in range(min(settle, self.max_steps - self.obs.step)):
                 if defer_done and (stable >= 2 or tick + 1 == settle):
                     cmd = replace(cmd, done=True)
@@ -492,7 +500,11 @@ class PiperWorker:
             terminated=done,
             truncated=expired,
             success=self.result["task_success"] if self.result else None,
-            info={"control_steps": self.obs.step, "evaluated": self.result is not None},
+            info={
+                "control_steps": self.obs.step,
+                "evaluated": self.result is not None,
+                "settled": not settle or stable >= 2,
+            },
         )
 
     def rpc_finalize(self):

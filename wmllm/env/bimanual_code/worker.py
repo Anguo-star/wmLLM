@@ -78,6 +78,10 @@ class BimanualCodeWorkerBackend:
         ctrl_mode = str(kw.get("controller_mode") or ("xyz_nullspace" if kw.get("track_orientation") is False else "pose_6dof"))
 
         self._instance = build_scenario_instance(scenario_name, seed=self._seed)
+        if task.metadata.get("split") and (
+            task.seed != self._seed or task.instruction != self._instance.instruction
+        ):
+            raise ValueError("Task goal or seed disagrees with the bimanual scene")
         self._engine = HeadlessTrossenEngine(
             list(self._instance.objects),
             table_rgba=self._instance.table_rgba,
@@ -556,6 +560,7 @@ class BimanualCodeWorkerBackend:
         render_init: bool = True,
         render_perturbation: bool = False,
         render_checkpoint: bool = False,
+        render_outcomes: bool = False,
         render_width: int = 640,
         render_height: int = 360,
         **_kwargs: Any,
@@ -568,6 +573,14 @@ class BimanualCodeWorkerBackend:
             render_width=int(render_width),
             render_height=int(render_height),
         )
+        def outcome_frames() -> list[dict[str, str]]:
+            if not render_outcomes:
+                return []
+            return [
+                {"camera": frame.camera, "data_b64": frame.image_base64 or ""}
+                for frame in eng.observation(render=True).frames
+            ]
+
         try:
             init_obs = eng.observation(render=render_init)
             s0 = eng.build_world_state().to_dict()
@@ -706,6 +719,7 @@ class BimanualCodeWorkerBackend:
                 nom_ee_ok = False
                 nom_ee_prog = 0.0
             nom_ee_after_state = eng.build_world_state().to_dict()
+            nom_ee_frames = outcome_frames()
 
             if checkpoint_payload is not None:
                 eng.restore(snap0)
@@ -756,7 +770,7 @@ class BimanualCodeWorkerBackend:
                     orientation_fn=eng.make_6dof_orientation_fn(),
                 )
                 cf_batch = proto_cm.parse_response(_json.dumps(cf_ee_payload, ensure_ascii=False))
-                _, cf_ee_err = eng.execute_ee_delta_batch(cf_batch)
+                cf_ee_steps, cf_ee_err = eng.execute_ee_delta_batch(cf_batch)
                 cf_ee_ok, cf_ee_prog, _ = evaluate_scenario_goal(eng, inst)
                 if cf_ee_err is not None:
                     cf_ee_ok = False
@@ -772,10 +786,13 @@ class BimanualCodeWorkerBackend:
                         "steps": cf_steps,
                         "task_success": cf_ok,
                         "final_progress": cf_prog,
+                        "ee_delta_payload": cf_ee_payload,
+                        "ee_delta_executed_steps": cf_ee_steps,
                         "ee_delta_task_success": cf_ee_ok,
                         "ee_delta_progress": cf_ee_prog,
                         "ee_delta_error": cf_ee_err,
                         "ee_delta_after_state": cf_ee_after_state,
+                        "ee_delta_frames_after": outcome_frames(),
                     }
                 )
 
@@ -805,6 +822,7 @@ class BimanualCodeWorkerBackend:
                     "ee_delta_executed_steps": nom_exec_n,
                     "ee_delta_progress": nom_ee_prog,
                     "ee_delta_after_state": nom_ee_after_state,
+                    "ee_delta_frames_after": nom_ee_frames,
                 },
                 "checkpoint": checkpoint_payload,
                 "counterfactuals": cf_results,

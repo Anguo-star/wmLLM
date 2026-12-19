@@ -1,0 +1,47 @@
+# 只在已有工位上扩展。seed 交给 Trossen 自带的场景生成器。
+version: 1
+layouts:
+  - {scene: bimanual_code/dual_bin_sort, seed: 101}
+  - {scene: bimanual_code/obstacle_deconfliction, seed: 101}
+  - {scene: bimanual_code/hold_and_pull, seed: 101}
+  - {scene: bimanual_code/handover_reorient, seed: 101}
+  - {scene: bimanual_code/simultaneous_lift, seed: 101}
+
+# 附加目标由人工复核。难度是按目标复杂度给出的标签。
+instructions:
+  - scene: bimanual_code/dual_bin_sort
+    task: sort_one
+    difficulty: medium
+    instruction: 只把蓝块放进蓝盒，橙块留在原处。
+  - scene: bimanual_code/dual_bin_sort
+    task: sort_one
+    difficulty: medium
+    instruction: 只收好橙色方块，把它放进同色盒子，蓝块别动。
+  - scene: bimanual_code/obstacle_deconfliction
+    task: clear_tray
+    difficulty: medium
+    instruction: 清空黄色托盘，让红块留在托盘外的桌上，绿块保持原位。
+  - scene: bimanual_code/hold_and_pull
+    task: drawer_gap
+    difficulty: medium
+    instruction: 把抽屉打开一道约 3 厘米的缝，柜子留在原位。
+  - scene: bimanual_code/handover_reorient
+    task: lift_rod
+    difficulty: medium
+    instruction: 把蓝杆拿离桌面，留在左侧供我检查，露出橙色端头。
+  - scene: bimanual_code/simultaneous_lift
+    task: lower_beam
+    difficulty: hard
+    instruction: 让紫杆水平离开桌面，再把它平稳放回原处并松开。
+  - scene: fineart_replay/fineart_08691_443
+    task: lift_cube
+    difficulty: medium
+    instruction: 举起黄块让我看清楚，结束时黄块仍在桌面上方，两个分拣箱都留空。
+  - scene: robotwin/place_container_plate
+    task: lift_container
+    difficulty: medium
+    instruction: 把容器拿起来留在盘子上方，暂时别放下。
+  - scene: robotwin/open_laptop
+    task: laptop_gap
+    difficulty: medium
+    instruction: 只把笔记本电脑的屏幕打开到大约 45 度，底座保持在桌上。

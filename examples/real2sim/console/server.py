@@ -20,6 +20,7 @@ from urllib.parse import parse_qs, urlsplit
 
 PAGE = Path(__file__).with_name("index.html")
 MAX_ROUNDS = 999
+TIMING_FIELDS = ("execution", "overlap", "delay_ms")
 
 
 def validate_rounds(rounds):
@@ -47,6 +48,13 @@ def revision():
     files.extend(
         sorted((package.parent / "configs/real2sim/scenes/inspatio").glob("*.yaml"))
     )
+    for p in (
+        "configs/real2sim/console_bank.yaml",
+        "tools/data/native_pipeline.py",
+        "tools/data/collect_native.py",
+        "tools/data/prepare_native_review.py",
+    ):
+        files.append(package.parent / p)
     files.append(package.parent / "environments/sim/console/uv.lock")
     digest = sha256()
     for path in files:
@@ -115,6 +123,11 @@ class Session:
         self.reference = None
         self.ending = False
         self.turn_revision = self.turn_number = 0
+        self.control_version = 0
+
+    def version(self):
+        with self.lock:
+            return self.control_version
 
     def save(self, path):
         """Only hand off a settled run. Live simulation state stays in this process."""
@@ -197,6 +210,7 @@ class Session:
                         raise ValueError("本局没有剩余决策，请用带记录重试")
                     if marks:
                         self.reference = None
+                    self.control_version += 1
                     self.events.append(hint)
                     self.state = "running"
                     self.lock.notify_all()
@@ -205,9 +219,12 @@ class Session:
                 if self.state in ("running", "paused", "stopping"):
                     raise ValueError("已有任务运行中")
                 if command == "retry":
+                    timing = {k: data[k] for k in TIMING_FIELDS if k in data}
+                    validate_timing({**self.selection, **timing})
                     if "rounds" in data:
                         validate_rounds(data["rounds"])
                         self.selection["rounds"] = data["rounds"]
+                    self.selection.update(timing)
                     if "calibration" in data:
                         if data["calibration"] is None:
                             self.selection.pop("calibration", None)
@@ -237,6 +254,7 @@ class Session:
                 self.reference = None
                 self.ending = False
                 self.id += 1
+                self.control_version += 1
                 self.state = "running"
                 threading.Thread(target=self._run, daemon=True).start()
                 return
@@ -248,6 +266,7 @@ class Session:
             }
             if (self.state, command) not in transition:
                 raise ValueError("当前状态不支持此操作")
+            self.control_version += 1
             self.state = transition[self.state, command]
             self.lock.notify_all()
 
@@ -261,6 +280,11 @@ class Session:
         with self.lock:
             self.checkpoint()
             if kind == "action":
+                if (
+                    data.pop("expected_revision", self.control_version)
+                    != self.control_version
+                ):
+                    return -1
                 revision = sum(e["kind"] in ("hint", "history") for e in self.events)
                 if revision != self.turn_revision:
                     return revision
@@ -269,6 +293,7 @@ class Session:
                 ) == "stop" or self.turn_number >= self.selection.get("rounds", 12)
             self.events.append(dict(kind=kind, **data))
             if kind == "feedback" and data.get("hold"):
+                self.control_version += 1
                 self.state = "paused"
             if kind == "turn":
                 notes = [e for e in self.events if e["kind"] in ("hint", "history")]
@@ -439,8 +464,16 @@ class CalibrationStore:
             self.job.update(running=False, message=error)
 
 
+def validate_timing(data):
+    from .duplex import validate
+
+    native = data.get("model") != "script" and not data.get("programming")
+    validate(native=native, **{k: data[k] for k in TIMING_FIELDS if k in data})
+
+
 def configure_mode(data, catalog):
     """Policy selection is explicit. Never dispatch based on a goal or an image."""
+    validate_timing(data)
     if data.get("model") == "script":
         policy = data.setdefault("policy", "inspatio")
         if (
@@ -524,7 +557,14 @@ def fit_record(data):
 
 
 def create_server(
-    port, catalog, session, preview, refresh, calibrations=None, handoff=None
+    port,
+    catalog,
+    session,
+    preview,
+    refresh,
+    calibrations=None,
+    handoff=None,
+    production=None,
 ):
     logins = {}
     version, page = revision(), PAGE.read_bytes()
@@ -567,6 +607,8 @@ def create_server(
             params = parse_qs(url.query)
             if url.path == "/":
                 return self.reply(page)
+            if url.path == "/production" and production:
+                return self.reply(production.read())
             if url.path == "/config":
                 return self.reply(catalog)
             if url.path == "/calibration" and calibrations:
@@ -648,6 +690,7 @@ def create_server(
                         return self.reply({"state": "ready"})
                     if (
                         (calibrations and calibrations.job.get("running"))
+                        or (production and production.state["status"] == "running")
                         or any(job.poll() is None for job in logins.values())
                         or not session.save(handoff)
                     ):
@@ -658,6 +701,16 @@ def create_server(
                     return self.server.shutdown()
                 if self.server.restarting:
                     return self.reply({"error": "操作台正在升级，请稍后重试"}, 503)
+                if self.path == "/production" and production:
+                    from .production import recipe
+
+                    if data.get("add") is True:
+                        return self.reply(production.add(data))
+                    plan = recipe(data, catalog)
+                    if data.get("start") is True:
+                        production.start(plan)
+                        return self.reply(production.read())
+                    return self.reply(plan)
                 if self.path == "/calibrate" and calibrations:
                     calibrations.control(
                         data.get("scene"), stop=data.get("stop") is True
@@ -686,6 +739,7 @@ def create_server(
                     if (
                         set(data)
                         - {
+                            *TIMING_FIELDS,
                             "effort",
                             "marks",
                             "programming",
@@ -775,15 +829,25 @@ def main():
 
     from wmllm.env.inspatio.worker import PiperWorker
 
-    from . import calibration, cameras, stations
+    from . import bank, calibration, cameras, stations
     from .accounts import discover
     from .episode import VIEWS, api_model, capture, policies, run, scenes
+    from .production import Production
 
     tasks, providers = scenes(args.tasks), {}
     if not tasks:
         parser.error("没有可选场景")
+    root = inspatio_runtime() / "outputs/native"
+    questions = bank.catalog(tasks) if not args.tasks else None
     catalog = {"views": VIEWS, "scenes": {k: t.instruction for k, t in tasks.items()}}
+    production = None
+    if questions:
+        catalog["bank"] = questions
+        production = Production(root, tasks, catalog)
     info = {k: stations.scene_info(t) for k, t in tasks.items()}
+    for key, entry in info.items():
+        if key.endswith("-hold") and key[:-5] in info:
+            entry["name"] = info[key[:-5]].get("name", key) + " · 持物"
     catalog.update(
         scene_info=info,
         marking=True,
@@ -868,6 +932,8 @@ def main():
             programming=selection.get("programming", False),
             policy=selection.get("policy"),
             rounds=selection.get("rounds", 12),
+            revision=session.version,
+            **{k: selection[k] for k in TIMING_FIELDS if k in selection},
             views=selection.get("views"),
             profile=calibrations.resolve(selection["scene"], selection["calibration"])
             if "calibration" in selection
@@ -878,7 +944,7 @@ def main():
     handoff = inspatio_runtime() / "cache/console" / f"{workspace}-{args.port}.json"
     session = Session(execute)
     with create_server(
-        args.port, catalog, session, preview, refresh, calibrations, handoff
+        args.port, catalog, session, preview, refresh, calibrations, handoff, production
     ) as server:
         refresh()
         session.restore(handoff)

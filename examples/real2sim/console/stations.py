@@ -1,5 +1,6 @@
 """Optional scenes using the same measured-state and camera RPC as offline tests."""
 
+import math
 import os
 from dataclasses import replace
 from pathlib import Path
@@ -149,19 +150,28 @@ class Station:
         return self.obs
 
     def frame(self, views=None):
-        images = {f.camera: f.image_base64 for f in self.obs.frames if f.image_base64}
-        names = list(images) if views is None else views
-        if not names or not set(names) <= images.keys():
+        frames = {f.camera: f for f in self.obs.frames if f.image_base64}
+        names = list(frames) if views is None else views
+        if not names or not set(names) <= frames.keys():
             raise ValueError("未收到所选相机的画面，请重新选择视角")
         return {
-            "images": {k: images[k] for k in names},
+            # Atomic RPCs need not supply per-camera timestamps. Never relabel a
+            # known stale camera as a current view, even if another camera is fresh.
+            "images": {
+                k: frames[k].image_base64
+                for k in names
+                if frames[k].timestamp_s is None
+                or math.isclose(
+                    frames[k].timestamp_s, self.obs.timestamp_s, abs_tol=1e-6
+                )
+            },
             "views": {k: CAMERAS.get(k, k) for k in names},
             "step": self.obs.step_index,
             "time": round(self.obs.timestamp_s, 3),
             "grip": {s: round(a.carriage_mm, 2) for s, a in self.obs.arms.items()},
         }
 
-    def execute(self, rows, held, checkpoint, samples, emit, views):
+    def execute(self, rows, held, checkpoint, samples, emit, views, on_waypoint=None):
         # No hidden path or retry. Relative commands are based on the latest measurements.
         for i, row in enumerate(rows, 1):
             checkpoint()
@@ -187,7 +197,10 @@ class Station:
             if result.truncated:
                 return (f"第 {i + 1} 个目标点起未执行" if i < len(rows) else ""), True
             if i < len(rows):
-                emit("frame", **self.frame(views))
+                frame = self.frame(views)
+                emit("frame", **frame)
+                if on_waypoint is not None:
+                    on_waypoint(i, frame)
         return "", False
 
     def close(self):
