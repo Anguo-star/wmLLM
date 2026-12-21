@@ -132,6 +132,142 @@ class NativeReviewTest(unittest.TestCase):
         self.assertEqual(len(rows(a, "posthoc")), 3)
         self.assertEqual(rows(a, "sft_chat"), [])
 
+    def test_real_evidence_keeps_measurements_and_requests_language(self):
+        r = self.real()
+        r["result"]["outcome"] = "failed"
+        r["action"]["effectors"] = [{"id": "left", "parameters": {
+            "observed_translation_delta_mm": [2, -1, 0], "target_translation_delta_mm": [99, 0, 0]}}]
+        packet = self.run_tool(real=[r])
+        item, = rows(packet, "evidence")
+        self.assertEqual(item["input_id"], rows(packet, "posthoc")[0]["input_id"])
+        self.assertEqual(item["row_sha256"], rows(packet)[0]["row_sha256"])
+        self.assertEqual((item["status"], item["reasons"]), ("review", ["language_gap"]))
+        self.assertEqual(item["facts"]["observed_delta_mm"], {"left": [2, -1, 0]})
+        self.assertNotIn("SECRET", str(item))
+        self.assertFalse(rows(packet)[0]["proposals"])
+        self.assertFalse(rows(self.run_tool(real=[r], holdout=[{"episode": 52}]), "evidence"))
+
+    def test_real_retrospective_is_only_a_source_annotation(self):
+        r = self.real()
+        r["transition_reasoning"] = "SECRET retrospective based on future frames"
+        r["result"]["outcome"] = "succeeded"
+        original = self.run_tool(real=[r])
+        item, = rows(original, "evidence")
+        self.assertEqual(item["status"], "covered")
+        self.assertEqual(item["source_annotation"], {"has_retrospective": True, "outcome": "succeeded"})
+        self.assertNotIn("succeeded", str(item["facts"]))
+        self.assertNotIn("SECRET", str(item))
+        self.assertFalse(rows(original)[0]["proposals"])
+        for outcome in ("failed", "partial", "uncertain", None):
+            if outcome:
+                r["result"]["outcome"] = outcome
+            else:
+                del r["result"]["outcome"]
+            packet = self.run_tool(real=[r])
+            check, = rows(packet, "evidence")
+            self.assertEqual(check["source_annotation"]["outcome"], outcome)
+            self.assertEqual((check["status"], check["reasons"]), ("review", ["source_outcome_review"]))
+            for task in ("describe", "posthoc"):
+                self.assertEqual(rows(packet, task), rows(original, task))
+        r["result"]["outcome"] = "succeeded"
+        for text in (None, "  ", "N/A", {}, "<think>private text</think>"):
+            r["transition_reasoning"] = text
+            packet = self.run_tool(real=[r])
+            check, = rows(packet, "evidence")
+            self.assertEqual((check["status"], check["reasons"]), ("review", ["language_gap"]))
+            for task in ("describe", "posthoc"):
+                self.assertEqual(rows(packet, task), rows(original, task))
+
+    def test_incomplete_views_and_readings_cannot_silently_cover_motion(self):
+        for views in (None, ["front", "wrist"], ["front", None]):
+            a, b = self.online(), self.online(2)
+            a["expected_views"] = views
+            item = rows(self.run_tool(online=[a, b]), "evidence")[0]
+            self.assertEqual(item["reasons"], ["missing_views"])
+        a = self.online()
+        del a["after"]["images"]
+        packet = self.run_tool(online=[a])
+        self.assertFalse(rows(packet, "evidence"))
+        self.assertFalse(rows(packet, "posthoc"))
+
+    def test_sim_evidence_uses_executed_replay_and_keeps_source_identity(self):
+        r = self.sim(1)
+        r["before_state"] = {"objects": [{"name": "a", "pos_cm": [2, 3, 4]},
+                                         {"name": "b", "pos_cm": [3, 0, 0]}], "relations": []}
+        r["after_state"] = r["skill_after_state"] = {"objects": [], "relations": ["SECRET"]}
+        r["ee_delta_execution"].update(error=None, after_state={
+            "objects": [{"name": "b", "pos_cm": [3, 0, 0]}, {"name": "a", "pos_cm": [1, 3, 7]}],
+            "relations": [["a", "inside", "b"]]})
+        unexpected = dict(r, branch_type="nominal")
+        packet = self.run_tool(sim=[r, unexpected, r])
+        known, check = rows(packet, "evidence")
+        self.assertEqual(known["facts"]["object_delta_cm"], {"a": [-1, 0, 3], "b": [0, 0, 0]})
+        self.assertEqual(known["facts"]["relations_after"], [["a", "inside", "b"]])
+        self.assertEqual((known["status"], check["status"]), ("covered", "review"))
+        self.assertEqual(check["reasons"], ["unexpected_result"])
+        self.assertNotIn("SECRET", str(known))
+        self.assertNotEqual(known["row_sha256"], check["row_sha256"])
+        self.assertEqual(known["input_id"], check["input_id"])
+        self.assertEqual(len(rows(packet, "posthoc")), 1)
+        summary = json.loads((packet / "summary.json").read_text())
+        self.assertEqual(summary["evidence"], {"covered": 1, "review": 1})
+        self.assertEqual(summary["reasons"], {"unexpected_result": 1})
+        r["ee_delta_execution"].update(task_success=True, after_state=None)
+        missing, = rows(self.run_tool(sim=[r]), "evidence")
+        self.assertIn("unexpected_result", missing["reasons"])
+        self.assertIn("unmatched_object_positions", missing["reasons"])
+        self.assertNotIn("object_delta_cm", missing["facts"])
+        r["ee_delta_execution"].update(error="ARM_ARM_COLLISION", task_success=False)
+        self.assertIn("collision", rows(self.run_tool(sim=[r]), "evidence")[0]["reasons"])
+
+    def test_online_coverage_needs_a_verified_next_observation(self):
+        a, b = self.online(), self.online(2)
+        a["result"] = {"label": "成功", "source": "模型复核"}
+        b["decision"]["observation"] = "SECRET"
+        p = self.run_tool(online=[a, b])
+        first, last = rows(p, "evidence")
+        self.assertEqual(first["status"], "covered")
+        self.assertEqual(first["next_row_sha256"], last["row_sha256"])
+        self.assertEqual(first["facts"]["delta_mm"]["left"], [1, 0, 0])
+        self.assertNotIn("SECRET", str(first))
+        self.assertNotIn("模型复核", str(first))
+        self.assertEqual(last["reasons"], ["missing_next_observation"])
+        for bad in (dict(b, episode_id="other"), dict(b, model_input=None), dict(b, before=a["before"])):
+            packet = self.run_tool(online=[a, bad])
+            orphan = rows(packet, "evidence")[0]
+            self.assertNotIn("next_row_sha256", orphan)
+            self.assertEqual(orphan["reasons"], ["missing_next_observation"])
+            for task in ("decide", "posthoc"):
+                self.assertEqual(rows(packet, task)[0], rows(p, task)[0])
+
+    def test_zero_step_records_are_not_physical_failures(self):
+        a = self.online()
+        a.update(executed=False, after=a["before"], feedback={"ticks": 0, "error": "blocked"})
+        for action, reason in (("check []", "preview"), ("[]", "rejected"), ("stop", "stop")):
+            a["decision"]["action"] = action
+            item, = rows(self.run_tool(online=[a]), "evidence")
+            self.assertEqual((item["status"], item["reasons"]), ("nonmotion", [reason]))
+        r = self.sim(1)
+        r["ee_delta_execution"]["executed_steps"] = 0
+        self.assertEqual(rows(self.run_tool(sim=[r]), "evidence")[0]["status"], "nonmotion")
+
+    def test_executed_anomalies_are_review_signals_even_with_next_observation(self):
+        a, b = self.online(), self.online(2)
+        a["feedback"].update(ticks=3, error="interrupted", contacts={
+            "arm_bin": [[1, 1]], "right_both_pads": [[1, 2]], "item_table": [[1, 3]]})
+        a["decision"]["action"] = 'ptp [{"left":[10,null,null,null,null,null,null]}]'
+        a["after"]["step"] = b["before"]["step"] = b["model_input"]["step"] = 3
+        b["after"]["step"] = 4
+        packet = self.run_tool(online=[a, b])
+        first, last = rows(packet, "evidence")
+        self.assertEqual(first["status"], "review")
+        self.assertEqual(first["next_row_sha256"], last["row_sha256"])
+        self.assertCountEqual(first["reasons"], ["execution_error", "arm_contact", "contact_ended", "target_mismatch"])
+        self.assertEqual(first["facts"]["first_contact_step"]["right_both_pads"], 1)
+        self.assertEqual(first["facts"]["last_contact_step"]["right_both_pads"], 2)
+        self.assertFalse(rows(packet, "sft_posthoc"))
+        self.assertFalse(rows(packet, "sft_chat"))
+
     def test_isolate_fast_holdout_and_transitive_twins(self):
         online = self.online()
         twin = dict(self.online(), episode_id="other", source_episode_index=52)

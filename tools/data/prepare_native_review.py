@@ -9,6 +9,8 @@ families before running. Aliases and exact layout matches are joined transitivel
 
 Give each blind annotator only one describe.jsonl, decide.jsonl or predict.jsonl question
 and the images it lists. Keep posthoc.jsonl for a separate retrospective pass.
+evidence.jsonl links each posthoc input_id to measurements and reasons for
+optional review. It is never included in any question or training example.
 Optional --answers rows are {input_id,author,answer}
 for descriptions and predictions. Use --posthoc separately for result annotations.
 Repeat --answers, --posthoc or --reviews for independent files.
@@ -30,7 +32,6 @@ import argparse
 import hashlib
 import io
 import json
-import math
 import sys
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -41,6 +42,7 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from examples.real2sim.console.motion import waypoints
 from tools.data.collect_native import actor_for, public
+from tools.data.native_evidence import complete_views, evidence, number, valid_pose
 from wmllm.api.protocol import FineARTEeDeltaProtocol
 from wmllm.dataset.fineart_fast import CAMERAS
 from wmllm.env.bimanual_code.env import layout_key
@@ -64,9 +66,9 @@ def read(path):
 def reviews_by_proposal(paths):
     values = {}
     for path in paths:
-        for number, row in read(path):
+        for line_no, row in read(path):
             if row["proposal_id"] in values:
-                raise ValueError(f"{path}:{number} duplicate proposal_id")
+                raise ValueError(f"{path}:{line_no} duplicate proposal_id")
             values[row["proposal_id"]] = row
     return values
 
@@ -74,10 +76,6 @@ def reviews_by_proposal(paths):
 def require(condition, reason):
     if not condition:
         raise ValueError(reason)
-
-
-def number(x):
-    return type(x) in (int, float) and math.isfinite(x)
 
 
 def layout(name, state):
@@ -211,7 +209,7 @@ def real_packet(row, images, record):
         require(len(pos) == 3 and all(map(number, [*pos, gap])), "invalid gripper measurement")
         arms[side] = {"position_mm": pos, "carriage_mm": gap}
     record.update(mode="posthoc", record_id=row["record_id"], frame=start, confirmed_frame=end,
-                  outcome=result["outcome"], images_after=view(result, end))
+                  outcome=result.get("outcome"), images_after=view(result, end))
     views = view(before, start)
     measured = {e["id"]: {k: v for k, v in e["parameters"].items() if k.startswith("observed_")}
                 for e in action["effectors"]}
@@ -230,9 +228,9 @@ def sim_packet(row, images, record):
     require(type(count) is int and 0 <= count <= len(steps), "invalid execution count")
     require(len(row["images_before"]) == len(execution["images_after"]) == 4, "incomplete views")
     record.update(mode="scripted", branch=row["branch_id"], branch_type=row["branch_type"],
-                  requested_steps=len(steps), executed_steps=count, task_success=execution["task_success"],
+                  requested_steps=len(steps), executed_steps=count, task_success=execution.get("task_success"),
                   error=execution["error"], images_after=images(execution["images_after"]),
-                  measured_state=execution["after_state"])
+                  measured_state=execution.get("after_state"))
     arms = {}
     for side in ("left", "right"):
         arm = row["arms_before"][side]
@@ -248,12 +246,6 @@ def sim_packet(row, images, record):
     return {"predict": question(PREDICT, views, row["task"], plan),
             "posthoc": question(POSTHOC, views + record["images_after"], row["task"], evidence),
             "decide": question("根据当前画面和实测选择下一步，说明可见依据和预期变化。", views, row["task"], state)}
-
-
-def valid_pose(actual):
-    return (isinstance(actual, dict) and actual.keys() == {"left", "right"}
-            and all(isinstance(v, list) and len(v) == 7 and all(map(number, v))
-                    for v in actual.values()))
 
 
 def original_question(packet, images, before, history):
@@ -359,7 +351,7 @@ def online_packet(row, images, record, episodes):
     record["reply"] = f"观察 {observation}\n预期 {expectation}\n动作 {action}"
     evidence = dict(state, before_count=len(views), command=action, end_step=a["step"],
                     ticks=feedback["ticks"], error=feedback["error"], actual_after=a.get("actual"),
-                    grip_after_mm=a["grip"])
+                    grip_after_mm=a.get("grip"))
     q["posthoc"] = question(POSTHOC, views + record["images_after"], row["task"], evidence)
     episodes[episode] = (mode, row, prior)
     if action == "stop" or preview or not row["executed"] or feedback["error"]:
@@ -377,7 +369,7 @@ def online_packet(row, images, record, episodes):
     elif not record.get("original_request"):
         record["diagnostic"] = "missing original request"
     elif not (valid_pose(b.get("actual")) and valid_pose(a.get("actual")) and "opening_mm" in state
-              and unit != "unknown" and sorted(row.get("expected_views") or []) == camera_names):
+              and unit != "unknown" and complete_views(row)):
         record["diagnostic"] = "incomplete readings"
     else:
         waypoints(action.partition(" ")[2] if action.startswith(("line ", "ptp ")) else action, b["grip"], opening)
@@ -511,7 +503,18 @@ def prepare(args, root):
     stats = defaultdict(Counter)
     seen = set()
     forks = {}
-    with (root / "review.jsonl").open("w", encoding="utf-8") as stream:
+
+    def write_evidence(row, record, following=None):
+        if "posthoc" in record["inputs"]:
+            item = evidence(row, record, following)
+            evidence_stream.write(encode(item) + "\n")
+            stats["evidence"][item["status"]] += 1
+            stats["reasons"].update(item["reasons"])
+            stats["output"]["evidence"] += 1
+
+    with ((root / "review.jsonl").open("w", encoding="utf-8") as stream,
+          (root / "evidence.jsonl").open("w", encoding="utf-8") as evidence_stream):
+        stats["output"]["evidence"] = 0
         for kind, path, line, row in rows:
             stats["sources"][kind] += 1
             group = groups[aliases(kind, row)[0]]
@@ -553,12 +556,18 @@ def prepare(args, root):
             for task, q in questions.items():
                 prompts[task][q["input_id"]] = q
             propose(record, questions, answers, reviews, approved)
+            if kind != "online":
+                write_evidence(row, record)
             stats["modes"][record.get("mode", "unknown")] += 1
             if "diagnostic" in record:
                 stats["diagnostics"][record["diagnostic"]] += 1
             for item in record["proposals"]:
                 stats["proposals"][item["verdict"]] += 1
             stream.write(encode(record) + "\n")
+        for turns in online.values():
+            for i, (row, record) in enumerate(turns):
+                following = turns[i + 1][1] if i + 1 < len(turns) else None
+                write_evidence(row, record, following)
     require(not reviews, "unknown or stale proposal_id")
     require(not (early.keys() - (prompts["describe"].keys() | prompts["predict"].keys())),
             "unknown or unsupported answer input_id")

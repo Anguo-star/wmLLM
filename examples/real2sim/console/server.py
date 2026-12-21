@@ -51,6 +51,8 @@ def revision():
     for p in (
         "configs/real2sim/console_bank.yaml",
         "tools/data/native_pipeline.py",
+        "tools/data/native_posthoc.py",
+        "tools/data/native_evidence.py",
         "tools/data/collect_native.py",
         "tools/data/prepare_native_review.py",
     ):
@@ -608,6 +610,30 @@ def create_server(
             if url.path == "/":
                 return self.reply(page)
             if url.path == "/production" and production:
+                if "cot" in params:
+                    from .cot import published
+
+                    try:
+                        return self.reply(
+                            published(
+                                params.get("dataset", [None])[0],
+                                params.get("episode", [None])[0],
+                            )
+                        )
+                    except ValueError as exc:
+                        return self.reply({"error": str(exc)}, 400)
+                if "history" in params:
+                    return self.reply(
+                        [
+                            {
+                                "id": key,
+                                "count": p["count"],
+                                "evidence": p["evidence"],
+                                "answered": bool(p["answers"]),
+                            }
+                            for key, p in production.history().items()
+                        ]
+                    )
                 return self.reply(production.read())
             if url.path == "/config":
                 return self.reply(catalog)
@@ -659,6 +685,16 @@ def create_server(
                 data = json.loads(self.rfile.read(length))
                 if not isinstance(data, dict):
                     raise TypeError("请求格式错误")
+                if (
+                    self.path == "/production"
+                    and production
+                    and data.get("preview") is True
+                ):
+                    from tools.data.native_posthoc import preview
+
+                    if data.get("source") != "history":
+                        raise ValueError("仅可预览历史批次")
+                    return self.reply(preview(production.plan(data)["steps"][0]))
                 if self.path == "/measure":
                     return self.reply(image_measurement(data))
                 if self.path == "/fit":
@@ -702,11 +738,9 @@ def create_server(
                 if self.server.restarting:
                     return self.reply({"error": "操作台正在升级，请稍后重试"}, 503)
                 if self.path == "/production" and production:
-                    from .production import recipe
-
                     if data.get("add") is True:
                         return self.reply(production.add(data))
-                    plan = recipe(data, catalog)
+                    plan = production.plan(data)
                     if data.get("start") is True:
                         production.start(plan)
                         return self.reply(production.read())

@@ -31,7 +31,57 @@ def _model(options, catalog):
     return result
 
 
-def recipe(data, catalog):
+def _posthoc(data, catalog, choices, questions):
+    from tools.data.native_posthoc import validate
+
+    # A checked box in an older client meant all questions.
+    selection = data.get("candidates", data.get("posthoc"))
+    if selection is True:
+        selection = "all"
+    if selection not in ("flagged", "sample", "all"):
+        raise ValueError("请选择事后标注范围")
+    validate(questions, selection, data.get("percent"), data.get("seed"))
+    step = {
+        "id": "candidates",
+        "op": "preview",
+        "questions": questions,
+        "selection": selection,
+    }
+    if "candidates" not in data:
+        # Compatibility for explicitly requested legacy drafts only.
+        step.update(
+            id="posthoc", op="annotate", **_model(choices.get("posthoc", data), catalog)
+        )
+    if selection == "sample":
+        step.update(percent=data["percent"], seed=data.get("seed", 0))
+    return step
+
+
+def recipe(data, catalog, *, history=None):
+    choices = data.get("models", {})
+    if not isinstance(choices, dict) or choices.keys() - {
+        "collect",
+        "predict",
+        "posthoc",
+    }:
+        raise ValueError("请检查各环节的模型设置")
+    predict = data.get("predict") is True
+    if "candidates" in data and data.get("posthoc"):
+        raise ValueError("候选清单不能同时请求旧版草稿")
+    post = data.get("candidates", data.get("posthoc", False))
+    if data.get("source") == "history":
+        if not history or predict or not isinstance(post, str) or not post:
+            raise ValueError("请选择已完成的题包和事后标注范围")
+        if post == "flagged" and not history["evidence"]:
+            raise ValueError("旧题包缺少筛选证据，请选择抽样或全量")
+        step = _posthoc(data, catalog, choices, history["questions"])
+        if (
+            step["op"] == "annotate"
+            and history["answers"]
+            and data.get("repeat") is not True
+        ):
+            step["skip_answers"] = history["answers"]
+        return {"steps": [step]}
     question = next(
         (q for q in catalog["bank"]["items"] if q["id"] == data.get("question")), None
     )
@@ -40,16 +90,8 @@ def recipe(data, catalog):
     fork = data.get("source") == "simulate"
     if not fork and data.get("source") != "collect":
         raise ValueError("请选择采集方式")
-    predict, post = data.get("predict") is True, data.get("posthoc") is True
     if predict and not fork:
         raise ValueError("事前盲预测需要未执行的候选动作")
-    choices = data.get("models", {})
-    if not isinstance(choices, dict) or choices.keys() - {
-        "collect",
-        "predict",
-        "posthoc",
-    }:
-        raise ValueError("请检查各环节的模型设置")
     if fork:
         scenario = catalog["forks"].get(question["id"])
         if not scenario:
@@ -84,20 +126,20 @@ def recipe(data, catalog):
         evidence = {"online": ["@source/online.jsonl"]}
     steps = [first, dict(id="questions", op="prepare", **evidence)]
     answers = {}
-    for enabled, name, field, file in (
-        (predict, "predict", "answers", "answers"),
-        (post, "posthoc", "posthoc", "posthoc_drafts"),
-    ):
-        if enabled:
-            steps.append(
-                dict(
-                    id=name,
-                    op="annotate",
-                    questions=f"@questions/{name}.jsonl",
-                    **_model(choices.get(name, data), catalog),
-                )
+    if predict:
+        steps.append(
+            dict(
+                id="predict",
+                op="annotate",
+                questions="@questions/predict.jsonl",
+                **_model(choices.get("predict", data), catalog),
             )
-            answers[field] = f"@{name}/{file}.jsonl"
+        )
+        answers["answers"] = "@predict/answers.jsonl"
+    if post:
+        steps.append(_posthoc(data, catalog, choices, "@questions/posthoc.jsonl"))
+        if steps[-1]["op"] == "annotate":
+            answers["posthoc"] = "@posthoc/posthoc_drafts.jsonl"
     if answers:
         steps.append(dict(id="review", op="prepare", **evidence, **answers))
     return {"steps": steps}
@@ -158,6 +200,72 @@ class Production:
         current.update(bank=questions, bank_config=str(path))
         self._forks()
         return current
+
+    def history(self):
+        """Only completed question packs under the console root. No browser file paths."""
+        root = self.root.resolve()
+        packages, drafts = {}, {}
+        for manifest in sorted(root.glob("*/run.json"), reverse=True):
+            batch = manifest.parent
+            if manifest.resolve() != manifest:
+                continue
+            try:
+                steps = json.loads(manifest.read_bytes())["steps"]
+                prepared = []
+                for step in steps:
+                    folder = batch / step["id"]
+                    if folder.parent != batch or folder.resolve() != folder:
+                        continue
+                    if step["op"] == "prepare" and step["status"] == "completed":
+                        path = folder / "posthoc.jsonl"
+                        count = step["counts"].get(path.name)
+                        if not count or not path.is_file() or path.is_symlink():
+                            continue
+                        if (
+                            step["id"] == "review"
+                            and f"{batch.name}/questions" in packages
+                        ):
+                            continue
+                        evidence = folder / "evidence.jsonl"
+                        if evidence.is_symlink():
+                            continue
+                        prepared.append(str(path))
+                        packages[f"{batch.name}/{folder.name}"] = {
+                            "questions": str(path),
+                            "count": count,
+                            "evidence": evidence.is_file(),
+                            "answers": [],
+                        }
+                    elif step["op"] == "annotate":
+                        receipt = folder / "selection.json"
+                        out = folder / "posthoc_drafts.jsonl"
+                        if (
+                            not out.is_file()
+                            or out.is_symlink()
+                            or receipt.is_symlink()
+                        ):
+                            continue
+                        # Old runs did not record the question file. IDs are checked again at selection.
+                        key = (
+                            json.loads(receipt.read_bytes())["questions"]
+                            if receipt.is_file()
+                            else prepared[0]
+                            if len(prepared) == 1
+                            else None
+                        )
+                        if key:
+                            drafts.setdefault(key, []).append(str(out))
+            except (OSError, KeyError, ValueError, TypeError, AttributeError):
+                continue
+        for pack in packages.values():
+            pack["answers"] = drafts.get(pack["questions"], [])
+        return packages
+
+    def plan(self, data):
+        previous = None
+        if data.get("source") == "history":
+            previous = self.history().get(data.get("batch"))
+        return recipe(data, self.catalog, history=previous)
 
     def start(self, plan):
         if self.state["status"] == "running":

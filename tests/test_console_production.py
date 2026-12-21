@@ -148,3 +148,137 @@ def test_models_per_stage_are_independent(jobs, tmp_path):
     trial, _, review, _ = recipe(data, cat)["steps"]
     assert trial["model"] == "local" and review["model"] == a["model"]
     assert "endpoint" not in review
+
+
+def test_history_only_allows_completed_local_questions(jobs, tmp_path):
+    from tools.data.native_posthoc import preview
+
+    path = tmp_path / "batch" / "q"
+    path.mkdir(parents=True)
+    q = path / "posthoc.jsonl"
+    q.write_text('{"input_id":"x"}\n')
+    manifest = path.parent / "run.json"
+    stage = {"id": "q", "op": "prepare", "counts": {q.name: 1}, "status": "running"}
+    manifest.write_text(json.dumps({"steps": [stage]}))
+    assert jobs.history() == {}
+    stage["status"] = "completed"
+    manifest.write_text(json.dumps({"steps": [stage]}))
+    data = {
+        "source": "history",
+        "batch": "batch/q",
+        "posthoc": "flagged",
+        "model": "codex:m",
+    }
+    with pytest.raises(ValueError, match="旧题包"):
+        jobs.plan(data)
+    for bad in ("../batch/q", str(q), "missing"):
+        with pytest.raises(ValueError):
+            jobs.plan(dict(data, batch=bad))
+    with pytest.raises(ValueError):
+        jobs.plan(dict(data, predict=True))
+    (path / "evidence.jsonl").write_text(
+        '{"input_id":"x","status":"review","source":"sim"}\n'
+    )
+    reply = tmp_path / "retry" / "posthoc"
+    reply.mkdir(parents=True)
+    (reply.parent / "run.json").write_text(
+        json.dumps({"steps": [{"id": "posthoc", "op": "annotate", "status": "failed"}]})
+    )
+    (reply / "selection.json").write_text(json.dumps({"questions": str(q)}))
+    (reply / "posthoc_drafts.jsonl").write_text(
+        '{"input_id":"x","author":"m","answer":"ok"}\n'
+    )
+    with pytest.raises(ValueError):
+        jobs.plan(dict(data, posthoc=True))
+    plan = jobs.plan(dict(data, repeat="false"))
+    assert len(plan["steps"]) == 1 and plan["steps"][0]["op"] == "annotate"
+    assert preview(plan["steps"][0])["selected"] == 0
+    assert preview(jobs.plan(dict(data, repeat=True))["steps"][0])["selected"] == 1
+    list(_plan(plan, tmp_path, True))
+    assert q.read_text() == '{"input_id":"x"}\n'
+    q.rename(tmp_path / "outside.jsonl")
+    try:
+        q.symlink_to(tmp_path / "outside.jsonl")
+    except OSError:
+        pytest.skip("symlinks unavailable")
+    assert jobs.history() == {}
+
+
+def test_console_candidates_do_not_label_or_skip_old_drafts(jobs, tmp_path):
+    from tools.data.native_pipeline import run
+
+    options = {
+        "source": "simulate",
+        "question": jobs.catalog["bank"]["items"][0]["id"],
+        "candidates": "flagged",
+    }
+    stages = jobs.plan(options)["steps"]
+    assert [step["op"] for step in stages] == ["simulate", "prepare", "preview"]
+    assert not any("model" in step for step in stages)
+    with pytest.raises(ValueError):
+        jobs.plan(dict(options, posthoc="all"))
+
+    q = tmp_path / "old" / "posthoc.jsonl"
+    q.parent.mkdir()
+    q.write_text('{"input_id":"test"}\n')
+    review = q.with_name("review.jsonl")
+    review.write_text('{"inputs":{"posthoc":"test"}}\n')
+    pack = {"questions": str(q), "answers": ["legacy_draft.jsonl"], "evidence": False}
+    plan = recipe(
+        {"source": "history", "candidates": "all"}, jobs.catalog, history=pack
+    )
+    out = tmp_path / "selected"
+    run(plan, out)
+    ref = json.loads((out / "candidates/candidates.jsonl").read_text())
+    assert ref == {"questions": str(q), "review": str(review), "input_id": "test"}
+    assert not list(out.rglob("posthoc_drafts.jsonl"))
+
+
+def test_cot_ui_only_reads_indexed_actions(tmp_path, monkeypatch):
+    from examples.real2sim.console.cot import published
+
+    monkeypatch.setenv("WM_COT_DATA", str(tmp_path))
+    assert published() == {}
+    folder = tmp_path / "datasets" / "sim" / "v2"
+    item = folder / "episodes" / "ep3" / "cot_actions.jsonl"
+    item.parent.mkdir(parents=True)
+    index = folder / "index.jsonl"
+    row = {"episode": 3, "task": "Lift", "actions": 1}
+    index.write_text(json.dumps(dict(row, path="episodes/ep3/cot_actions.jsonl")))
+    data = {
+        "source": {"episode_id": 3},
+        "action": {
+            "name": "Raise",
+            "start_frame": 2,
+            "end_frame_exclusive": 8,
+            "description": "Raise the hand.",
+        },
+        "result": {"action_end_frame": 8, "confirmed_frame": 10, "outcome": "failed"},
+        "transition_reasoning": "The object stayed on the table.",
+        "other": "private",
+    }
+    item.write_text(json.dumps(data))
+    assert published() == {"sim/v2": [row]}
+    (action,) = published("sim/v2", 3)
+    assert (action["confirmed"], action["reasoning"]) == (
+        10,
+        data["transition_reasoning"],
+    )
+    assert action["end"] == 8
+    assert "private" not in str(action)
+    for key, ep in (("sim/v2", 4), ("../sim/v2", 3)):
+        with pytest.raises(ValueError):
+            published(key, ep)
+    item.write_text(json.dumps(dict(data, source={"episode_id": 4})))
+    with pytest.raises(ValueError):
+        published("sim/v2", 3)
+    external = tmp_path / "cot_actions.jsonl"
+    external.write_text(json.dumps(data))
+    index.write_text(json.dumps(dict(row, path=str(external))))
+    with pytest.raises(ValueError):
+        published("sim/v2", 3)
+    link = folder / "episodes" / "external"
+    link.symlink_to(tmp_path, target_is_directory=True)
+    index.write_text(json.dumps(dict(row, path="episodes/external/cot_actions.jsonl")))
+    with pytest.raises(ValueError):
+        published("sim/v2", 3)

@@ -9,10 +9,14 @@ import argparse
 import base64
 import json
 import re
+import sys
 from copy import copy
 from dataclasses import replace
 from hashlib import sha256
 from pathlib import Path
+
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 
 def public(text):
@@ -479,17 +483,42 @@ def annotate(args):
     path = args.questions
     if path.name not in {"predict.jsonl", "describe.jsonl", "posthoc.jsonl"}:
         raise ValueError("只接收 predict、describe 或 posthoc 问题文件")
-    model = provider(args)
-    output = "posthoc_drafts.jsonl" if path.name == "posthoc.jsonl" else "answers.jsonl"
+    chosen = model = None
+    if path.name == "posthoc.jsonl":
+        from tools.data.native_posthoc import choose
+
+        chosen, summary = choose(
+            path,
+            selection=getattr(args, "selection", None),
+            percent=getattr(args, "percent", None),
+            seed=getattr(args, "seed", None),
+            skip_answers=getattr(args, "skip_answers", ()),
+            limit=args.limit,
+        )
+        (args.out / "selection.json").write_text(
+            json.dumps(dict(summary, questions=str(path.resolve())), ensure_ascii=False)
+            + "\n",
+            encoding="utf-8",
+        )
+    output = "posthoc_drafts.jsonl" if chosen is not None else "answers.jsonl"
     with (
         path.open(encoding="utf-8") as src,
         (args.out / output).open("x", encoding="utf-8") as out,
     ):
-        for i, line in enumerate(src):
-            if args.limit is not None and i >= args.limit:
+        written = 0
+        for line in src:
+            if not line.strip():
+                continue
+            if (chosen is not None and not chosen) or written == args.limit:
                 break
             q = json.loads(line)
+            if chosen is not None:
+                if q["input_id"] not in chosen:
+                    continue
+                chosen.remove(q["input_id"])
             request = question_messages(q, path.parent)
+            if model is None:
+                model = provider(args)
             answer = public("".join(model.generate(request)).rsplit("</think>", 1)[-1])
             row = {
                 "input_id": q["input_id"],
@@ -498,7 +527,8 @@ def annotate(args):
             }
             out.write(json.dumps(row, ensure_ascii=False) + "\n")
             out.flush()
-            print(i + 1, output, row["input_id"])
+            written += 1
+            print(written, output, row["input_id"])
 
 
 def main(argv=None):
@@ -526,6 +556,21 @@ def main(argv=None):
         help="Send only this question file and its views to --model",
     )
     parser.add_argument("--limit", type=int, help="Answer at most N questions")
+    parser.add_argument(
+        "--selection",
+        choices=("all", "flagged", "sample"),
+        help="Posthoc questions only. Default: all, for compatibility.",
+    )
+    parser.add_argument(
+        "--percent", type=int, help="Sample 1–100 percent of posthoc questions"
+    )
+    parser.add_argument(
+        "--skip-answers",
+        type=Path,
+        action="append",
+        default=[],
+        help="Exclude already answered posthoc input IDs. Repeat for multiple files.",
+    )
     parser.add_argument("--manifest", type=Path)
     parser.add_argument(
         "--model", help="codex:…, agy:…, local:… or configured API model"
@@ -577,7 +622,19 @@ def main(argv=None):
         parser.error(
             "请用 --question 或 --task 选择题库原题，勿同时指定 --instruction 或 --manifest"
         )
-    if (args.seed is not None or args.count is not None) and (
+    from tools.data.native_posthoc import validate
+
+    try:
+        validate(
+            args.questions,
+            args.selection,
+            args.percent,
+            args.seed if args.questions else None,
+            args.skip_answers,
+        )
+    except ValueError as exc:
+        parser.error(str(exc))
+    if ((args.seed is not None and not args.questions) or args.count is not None) and (
         not (args.task or args.balance) or (args.count is not None and args.count < 1)
     ):
         parser.error("--seed 与正整数 --count 仅适用于 --task 或 --balance 抽样")

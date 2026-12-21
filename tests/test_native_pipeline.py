@@ -207,3 +207,107 @@ def test_simulation_publishes_only_evidence(tmp_path, monkeypatch):
     report = pipeline.run(recipe, out)
     assert report["steps"][0]["counts"] == {"world_state_records.jsonl": 4}
     assert not (out / "sim/sft_chat.jsonl").exists()
+
+def test_preview_and_empty_selection_use_no_model(tmp_path, monkeypatch):
+    from tools.data import collect_native
+
+    monkeypatch.setattr(collect_native, "provider", lambda _: pytest.fail("model was resolved"))
+    out = tmp_path / "new"
+    batch = [
+        {"id": "old", "op": "collect", "replay": str(replay(tmp_path))},
+        {"id": "q", "op": "prepare", "online": ["@old/online.jsonl"]},
+        {"id": "check", "op": "preview", "questions": "@q/posthoc.jsonl", "selection": "flagged"},
+    ]
+    pipeline.run({"steps": batch}, out)
+    preview = json.loads((out / "check/summary.json").read_text())
+    assert preview["total"] == 1 and preview["selected"] == 0
+    # Even if explicitly authorized, a stop needs neither login nor inference.
+    step = dict(batch[-1], op="annotate", model="any", questions=out / "q/posthoc.jsonl")
+    report = pipeline.run({"steps": [step]}, tmp_path / "newer", allow_models=True)
+    assert report["steps"][0]["selection"] == preview
+    assert report["steps"][0]["counts"]["posthoc_drafts.jsonl"] == 0
+
+
+@pytest.mark.parametrize("options", [
+    {"selection": "flagged", "questions": "predict.jsonl"},
+    {"selection": "all", "questions": "describe.jsonl"},
+    {"selection": "sample", "percent": 0},
+    {"selection": "sample", "percent": True},
+    {"selection": "sample", "percent": 101},
+    {"selection": "sample", "percent": 10, "seed": -1},
+    {"selection": "all", "percent": 50},
+    {"selection": "whatever"},
+])
+def test_invalid_selection_stops_before_first_step(tmp_path, options):
+    job = {"id": "job", "op": "annotate", "model": "m", "questions": "posthoc.jsonl", **options}
+    with pytest.raises(ValueError):
+        pipeline.run({"steps": [{"id": "first", "op": "bank"}, job]}, tmp_path / "run", allow_models=True)
+    assert not (tmp_path / "run").exists()
+
+
+def test_sampling_is_stable_stratified_and_retries_do_not_expand_it(tmp_path):
+    from tools.data.native_posthoc import choose
+
+    def save(name, rows):
+        p = tmp_path / name
+        p.write_text("".join(json.dumps(row) + "\n" for row in rows))
+        return p
+
+    ids = [str(i) for i in range(20)]
+    rows = [{"input_id": k} for k in ids]
+    path = save("posthoc.jsonl", rows)
+    options = {"selection": "sample", "percent": 25, "seed": 8}
+    assert choose(path, **options)[1]["sampling"] == "uniform"
+    with pytest.raises(ValueError, match="证据"):
+        choose(path, selection="flagged")
+    groups = [{"input_id": k, "source": "sim", "status": "covered"} for k in ids]
+    # The same question may be covered in one source and need review in another.
+    groups += [{"input_id": k, "source": "real", "status": "review"} for k in ids[:4]]
+    save("evidence.jsonl", groups)
+    assert choose(path, selection="flagged")[0] == set(ids[:4])
+    selected, stats = choose(path, **options)
+    assert stats["sampling"] == "stratified" and len(selected) == 5
+    assert len(selected.intersection(ids[:4])) == 1
+    save("posthoc.jsonl", rows[::-1])
+    save("evidence.jsonl", groups[::-1])
+    assert choose(path, **options)[0] == selected
+    done = save("done.jsonl", [{"input_id": k, "author": "m", "answer": "ok"} for k in selected])
+    chosen, stats = choose(path, **options, skip_answers=[done])
+    assert not chosen and stats["answered"] == 5
+    save("done.jsonl", [{"input_id": "1", "answer": "<think>invalid", "author": "m"}])
+    with pytest.raises(ValueError):
+        choose(path, **options, skip_answers=[done])
+    save("evidence.jsonl", groups[1:14])
+    with pytest.raises(ValueError, match="编号"):
+        choose(path, selection="flagged")
+
+
+def test_only_selected_public_evidence_reaches_model(tmp_path, monkeypatch):
+    from tools.data import collect_native
+    from tools.data.prepare_native_review import digest
+
+    out = tmp_path / "run"
+    pipeline.run({"steps": [
+        {"id": "old", "op": "collect", "replay": str(replay(tmp_path))},
+        {"id": "q", "op": "prepare", "online": ["@old/online.jsonl"]},
+    ]}, out)
+    path = out / "q/posthoc.jsonl"
+    q = json.loads(path.read_text())
+    other = {"images": q["images"], "messages": [q["messages"][0], {"role": "user", "content": "NOT_SELECTED"}]}
+    other["input_id"] = digest(other)
+    other["images"] = ["does-not-exist"]
+    path.write_text(json.dumps(other) + "\n" + json.dumps(q) + "\n")
+    ev = path.with_name("evidence.jsonl")
+    ev.write_text("".join(json.dumps({"input_id": row["input_id"], "status": status, "source": "online",
+                                     "facts": {"label": "AUDIT_ONLY"}}) + "\n"
+                          for row, status in [(q,"review"), (other,"covered")]))
+    seen = []
+    def generate(messages):
+        seen.append(json.dumps(messages))
+        yield "evidence"
+    monkeypatch.setattr(collect_native, "provider", lambda _: SimpleNamespace(generate=generate))
+    step = {"op": "annotate", "id": "job", "questions": path, "selection": "flagged", "model": "demo"}
+    pipeline.run({"steps": [step]}, tmp_path / "draft", allow_models=True)
+    assert len(seen) == 1 and "AUDIT_ONLY" not in seen[0] and "NOT_SELECTED" not in seen[0]
+    row = json.loads((tmp_path / "draft/job/posthoc_drafts.jsonl").read_text())
+    assert row["input_id"] == q["input_id"]

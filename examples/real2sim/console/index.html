@@ -315,17 +315,34 @@ button#connect{color:var(--a)}
  #leadSettings small{min-width:100%}
  #triggerPreview{display:none}
 }
+.factoryTabs,.cotNav{display:flex;align-items:center;gap:8px}
+.factoryTabs{margin-bottom:15px;border-bottom:1px solid var(--line)}
+.factoryTabs button{font-size:14px;background:none;border:0;border-bottom:2px solid transparent;border-radius:0;padding:7px 10px;color:var(--dim)}
+.factoryTabs [aria-pressed=true]{color:var(--a);border-color:var(--a)}
+#factory #cotNote,#cotResult[data-outcome=succeeded]{color:var(--c);font-weight:600}
+#cotResult{color:var(--gold)}
+#cotResult[data-outcome=failed]{color:#ffadab}
+#factory #cotAction{margin:0;flex:1}
+#cotSheet .row{margin:12px 0;justify-content:space-between}
+#cotDetail{margin:0;padding-top:12px;border-top:1px solid var(--line);display:grid;grid-template-columns:66px minmax(0,1fr);gap:10px}
+#cotDetail dt{color:var(--a);font-size:13px}
+#cotDetail dd{margin:0;overflow-wrap:anywhere}
+@media(max-width:560px){#cotDetail{display:block}#cotDetail dd+dt{margin-top:10px}.factoryTabs button{padding:7px 5px}}
 #factory .lineup{display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:center;margin:14px 0}
 #factory label{min-width:0;display:block;font-size:13px;color:var(--dim)}
 #factory select{display:block;width:100%;min-width:0;margin-top:5px}
 #factory .row{gap:15px;flex-wrap:wrap}
 #factory .sheet,#jobInfo{margin:12px 0;padding:13px 16px;border:1px solid var(--line);background:#101f33;border-radius:12px}
-#factory #newGoal input{width:100%;padding:9px;background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:7px}
+#factory #draw input{display:block;margin-top:5px}
+#factory label small{display:block;margin-top:6px;color:var(--dim)}
+#factory #scopeInfo{font-size:13px;margin-bottom:12px}
+#factory #draw input,#factory #newGoal input{width:100%;padding:9px;background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:7px}
 #factory #newGoal label{margin:10px 0}
 #factory #saveNote{display:block;overflow-wrap:anywhere;color:var(--c)}
 #factory .sheet .row{gap:8px}
 #factory .footer{justify-content:flex-end;margin-top:16px;gap:9px}
 #factory input{width:auto;vertical-align:middle;accent-color:var(--a)}
+#factory #estimate{color:var(--c);font-weight:600}
 #factory #flowPreview{color:var(--a);font-weight:600}
 #modelNote{color:var(--dim);display:block;overflow-wrap:anywhere}
 #jobInfo{color:var(--c);white-space:pre-line;overflow-wrap:anywhere}
@@ -526,11 +543,35 @@ button#connect{color:var(--a)}
 <footer><span id="boundary"></span><span>仿真时间与实际用时不同</span></footer>
 <dialog id="factory" aria-labelledby="factoryTitle">
 <div class="title"><h2 id="factoryTitle">题库与数据生产</h2><button class="compact" id="closeFactory">关闭</button></div>
+<div class="factoryTabs" role="group" aria-label="数据工作区">
+<button id="showBatch" aria-pressed="true">采集与筛选</button>
+<button id="showCot" aria-pressed="false">事后 CoT · ljx</button>
+</div>
+<div id="cotPane" hidden>
+<p id="cotNote" role="status"></p>
+<div class="lineup" id="cotSource" hidden>
+<label>数据集 / 版本<select id="cotDataset"></select></label>
+<label>轨迹<select id="cotEpisode"></select></label>
+</div>
+<div class="sheet" id="cotSheet" hidden>
+<div class="cotNav">
+<button class="compact" id="cotPrev" aria-label="上一动作">←</button>
+<select id="cotAction" aria-label="选择动作"></select>
+<button class="compact" id="cotNext" aria-label="下一动作">→</button>
+</div>
+<div class="row"><small id="cotFrames"></small><span id="cotResult"></span></div>
+<dl id="cotDetail"></dl>
+</div>
+<small>只读 ljx 发布的动作记录。标注、复核和发布都在 cot-data 中完成。</small>
+</div>
+<div id="batchPane">
 <p id="bankInfo"></p>
 <div class="lineup">
-<label>场景<select id="bankScene"></select></label>
-<label>采集方式<select id="origin"><option value="collect">模型在线操作</option><option value="simulate">同起点换动作</option></select></label>
+<label>数据来源<select id="origin"><option value="collect">模型在线操作</option><option value="simulate">同起点换动作</option><option value="history">筛选历史批次</option></select></label>
+<label id="scenePick">场景<select id="bankScene"></select></label>
+<label id="batchPick" hidden>已保存的问题<select id="batch"></select></label>
 </div>
+<div id="newTrial">
 <label>选择指令<select id="problem"></select></label>
 <div class="sheet"><b id="problemText"></b><p id="problemInfo"></p><div class="row"><button id="applyGoal" class="compact">带到操作台试一试</button><button id="editGoal" class="compact">新增指令或起点</button></div>
 <div id="newGoal" hidden>
@@ -539,12 +580,21 @@ button#connect{color:var(--a)}
 <button id="saveGoal" class="compact">另存为新题库</button></div>
 <small id="saveNote"></small>
 </div>
+</div>
 <div class="lineup">
 <label id="roleField">记录为<select id="actor"><option value="student">学生尝试</option><option value="teacher">教师示范</option></select></label>
-<div><strong>可选标注</strong><div class="row">
-<label id="blindField"><input type="checkbox" id="blind">事前盲预测</label>
-<label><input type="checkbox" id="after">事后判断</label></div></div>
+<label id="blindField"><input type="checkbox" id="blind"> 事前盲预测<small>只看起点和候选动作</small></label>
+<label>事后 CoT 候选清单<select id="after">
+<option value="off">关闭</option><option value="flagged">仅异常与不确定片段</option>
+<option value="sample">按比例抽样</option><option value="all">全量</option>
+<option value="" hidden disabled>请选择筛选范围</option>
+</select></label>
 </div>
+<div id="draw" class="lineup" hidden>
+<label>抽样比例（%）<input type="number" id="percent" value="10" min="1" max="100" step="1" required></label>
+<label>随机种子<input type="number" id="drawSeed" value="42" min="0" max="4294967295" step="1" required></label>
+</div>
+<p id="scopeInfo"></p><p id="estimate" aria-live="polite" hidden></p>
 <div id="stageModels"></div>
 <template id="stageTemplate">
   <div class="stageChoice">
@@ -556,11 +606,15 @@ button#connect{color:var(--a)}
 <small id="modelNote"></small>
 <div class="row footer"><button id="exportRecipe">下载配方</button><button id="beginBatch">开始生产</button></div>
 <div role="status" id="jobInfo" hidden></div>
+</div>
 </dialog>
 <dialog id="guide" aria-labelledby="guideTitle">
 <div class="title"><h2 id="guideTitle">操作台使用手册</h2><button class="compact" id="dismissGuide">关闭</button></div>
 <h3>怎么出题和批量采集</h3>
-<p>点「题库与数据」选择场景和指令。「带到操作台试一试」可以改写目标。在线操作、事前盲预测和事后判断各自选模型，也可用同一个。只勾选要做的标注。点「开始生产」会另外启动一批，使用题库原指令。运行中的采集会独立执行，关闭窗口不会中断。重新打开可查看进度。打开输出目录的 run.json 查看各步结果。下载配方后，命令行也能运行同一流程。</p>
+<p>「带到操作台试一试」允许临时改目标。「开始生产」使用题库里的指令另开一批。关掉弹窗仍会继续，重新打开可查进度。下载配方可从命令行运行同一流程。</p>
+<h3>怎样看事后 CoT？</h3>
+<p>「题库与数据」→「事后 CoT · ljx」，选择数据集、轨迹和动作。箭头切换相邻动作。显示内容来自 cot-data 已发布的记录。</p>
+<p>在「采集与筛选」里可另存候选清单，或选「筛选历史批次」复用记录。只保存线索，不调用事后模型，也不会向 ljx 提交任务。仿真轨迹还需要 ljx 侧接入数据源。</p>
 <h3>怎么控制机械臂</h3>
 <div class="route"><div><b>原生操控</b><span>模型直接给动作</span><small>每轮看画面和反馈，决定下一步</small></div><div><b>生成策略代码</b><span>模型写代码</span><small>试算后由模型修改或确认执行</small></div><div><b>运行已有策略代码</b><span>不调用模型</span><small>执行所选代码的配套任务</small></div></div>
 <p><b>Code as Policy</b>　用代码写出动作规则。选择「生成策略代码」时，模型根据当前任务和画面写代码。选择「运行已有策略代码」时，直接执行程序库里的代码。模型新写的代码不会自动加入程序库。</p>
@@ -1667,13 +1721,82 @@ function savePage(record,name){
   const link=el('a');link.href=url;link.download=name;link.click();
   setTimeout(()=>URL.revokeObjectURL(url),30000);
 }
+function setupCot(){
+  const dataset=$('cotDataset'), episode=$('cotEpisode'), action=$('cotAction'), note=$('cotNote');
+  let releases={}, rows=[], revision=0;
+  function show(){
+    const a=rows[action.selectedIndex];
+    $('cotPrev').disabled=action.selectedIndex<1;
+    $('cotNext').disabled=action.selectedIndex>=rows.length-1;
+    action.title=a.name;
+    $('cotResult').dataset.outcome=a.outcome;
+    $('cotFrames').textContent='起点 '+a.start+'　→　动作结束 '+a.end+'　→　结果确认 '+a.confirmed+' 帧';
+    $('cotResult').textContent=({succeeded:'成功',failed:'失败',partial:'部分完成',unknown:'不确定',uncertain:'不确定',in_progress:'进行中'})[a.outcome]||a.outcome;
+    const parts=[['动作',a.motion],['物理变化',a.reasoning],['物体变化',a.changes],['记忆更新',a.memory]];
+    const detail=$('cotDetail');
+    detail.replaceChildren();
+    for(const [key,value] of parts){
+      const text=Array.isArray(value)?value.join(' '):value;
+      if(text)detail.append(el('dt',key),el('dd',text));
+    }
+  }
+  async function load(){
+    const version=++revision;
+    $('cotSheet').hidden=true;
+    note.textContent='正在读取动作…';
+    try{
+      const data=await request('/production?cot=1&dataset='+encodeURIComponent(dataset.value)+'&episode='+episode.value);
+      if(version!==revision)return;
+      rows=data;
+      action.replaceChildren(...rows.map((r,i)=>new Option((i+1)+' / '+rows.length+'　'+r.name,i)));
+      note.textContent='已发布　·　'+releases[dataset.value].length+' 条轨迹　·　'+releases[dataset.value].reduce((s,e)=>s+e.actions,0).toLocaleString()+' 个动作';
+      $('cotSheet').hidden=false;
+      show();
+    }catch(e){if(version===revision)note.textContent=e.message}
+  }
+  dataset.onchange=()=>{
+    episode.replaceChildren(...releases[dataset.value].map(r=>new Option('EP '+r.episode+'　'+r.task,r.episode)));
+    load();
+  };
+  episode.onchange=load;
+  action.onchange=show;
+  $('cotPrev').onclick=()=>{action.selectedIndex--;show()};
+  $('cotNext').onclick=()=>{action.selectedIndex++;show()};
+  async function switchPane(cot){
+    const version=++revision;
+    $('batchPane').hidden=cot;
+    $('cotPane').hidden=!cot;
+    $('showBatch').setAttribute('aria-pressed',!cot);
+    $('showCot').setAttribute('aria-pressed',cot);
+    if(!cot)return;
+    $('cotSheet').hidden=$('cotSource').hidden=true;
+    note.textContent='正在读取 ljx 发布索引…';
+    try{
+      const data=await request('/production?cot=1');
+      if(version!==revision)return;
+      releases=data;
+      const keys=Object.keys(data);
+      if(!keys.length){
+        note.textContent='未找到已发布的轨迹。请在服务端用 WM_COT_DATA 指向 cot-data 仓库。';
+        return;
+      }
+      dataset.replaceChildren(...keys.map(k=>new Option(k,k)));
+      $('cotSource').hidden=false;
+      dataset.onchange();
+    }catch(e){if(version===revision)note.textContent=e.message}
+  }
+  $('showBatch').onclick=()=>switchPane(false);
+  $('showCot').onclick=()=>switchPane(true);
+}
 function setupFactory(){
+  setupCot();
   const dialog=$('factory');
   let bank=config.bank;
-  let timer, busy=false;
+  let timer, busy=false, batches=[], estimateTimer, revision=0;
+  const historyMode=()=>$('origin').value==='history';
   const fork=()=>$('origin').value==='simulate';
   const question=()=>bank.items.find(q=>q.id===$('problem').value);
-  const roleNames={collect:'在线操作',predict:'事前盲预测',posthoc:'事后判断'};
+  const roleNames={collect:'在线操作',predict:'事前盲预测'};
   const fields={};
   for(const [key,label] of Object.entries(roleNames)){
     const box=$('stageTemplate').content.firstElementChild.cloneNode(true);
@@ -1707,28 +1830,64 @@ function setupFactory(){
     return options;
   }
   function updatePlan(){
-    const q=question();
-    if(!q)return;
-    $('problemText').textContent=q.instruction;
-    $('problemInfo').textContent=[{easy:'基础',medium:'进阶',hard:'复杂'}[q.difficulty],q.grading==='auto'?'仿真自动判分':'需要复核',q.id].join(' · ');
-    $('newSeedField').hidden=!config.forks[q.id];
-    $('roleField').hidden=fork();
+    const past=historyMode(), q=question();
+    $('scenePick').hidden=$('newTrial').hidden=past;
+    $('batchPick').hidden=!past;
+    $('bankInfo').hidden=past;
+    if(!past&&q){
+      $('problemText').textContent=q.instruction;
+      $('problemInfo').textContent=[{easy:'基础',medium:'进阶',hard:'复杂'}[q.difficulty],q.grading==='auto'?'仿真自动判分':'需要复核',q.id].join(' · ');
+      $('newSeedField').hidden=!config.forks[q.id];
+    }
+    $('roleField').hidden=past||fork();
     $('blindField').hidden=!fork();
     if(!fork())$('blind').checked=false;
-    const stages=[fork()?'参考与替代动作':'原生操控','整理证据'];
+    const pack=past&&batches.find(b=>b.id===$('batch').value);
+    const legacy=pack&&!pack.evidence;
+    const scope=$('after');
+    scope.options[0].disabled=past;
+    scope.options[1].disabled=!!legacy;
+    if(legacy&&scope.value==='flagged')scope.value='';
+    const mode=scope.value, sample=mode==='sample', post=mode&&mode!=='off';
+    $('draw').hidden=!sample;
+    const hints={
+      off:'保留动作前后画面和执行记录，可稍后筛选。',
+      flagged:'选出执行中断、测量异常或缺少后续观察等片段。',
+      sample:(legacy?'按题目随机抽样。':'按来源和证据状态分层抽样。')+'数量向上取整，相同种子可复现选择。',
+      all:'收录全部问题，含停止、试算和被拒的记录。'
+    };
+    $('scopeInfo').textContent=[
+      past&&!pack?(batches.length?'请选择历史批次。':'未找到已整理的问题。请先运行一次采集。'):'',
+      legacy?'旧批次缺少筛选证据，可抽样或选全量。':'',hints[mode],
+      post?'只留候选清单，不自动提交给 ljx。':''
+    ].filter(Boolean).join(' ');
+    const stages=past?['读取历史题目']:[fork()?'参考与替代动作':'原生操控','整理证据'];
     if($('blind').checked)stages.push('事前盲预测');
-    if($('after').checked)stages.push('事后判断');
-    $('flowPreview').textContent=[...stages,'待审核'].join('  →  ');
-    fields.collect.box.hidden=fork();
+    if(post)stages.push('保存候选清单');
+    $('flowPreview').textContent=stages.join('  →  ');
+    fields.collect.box.hidden=past||fork();
     fields.predict.box.hidden=!$('blind').checked;
-    fields.posthoc.box.hidden=!$('after').checked;
     const active=Object.values(selectedModels());
     $('modelNote').textContent=active.length?
-      (fork()?'每个分支独立提问。':'串行采集，默认视角，最多 '+budget()+' 轮。')+'各环节可以选同一模型或不同模型。开始后会发送仿真图文并消耗模型额度。':
-      '只用本地仿真，不调用模型。输出供复核，未加入训练。';
-    $('beginBatch').disabled=busy||active.some(o=>!o.model);
+      (fork()?'预测只看起点和候选动作。':'默认视角，最多 '+budget()+' 轮。')+'运行会发送相应图文并消耗额度。':
+      past?'复用已有记录，不重跑仿真，不调用模型。':'只用本地仿真，不调用模型。';
+    $('beginBatch').textContent=past?'保存候选清单':'开始生产';
+    $('beginBatch').disabled=$('exportRecipe').disabled=busy||(past?(!pack||!post):!q)||active.some(o=>!o.model);
     $('applyGoal').disabled=sessionActive()||pending;
     $('editGoal').disabled=busy||sessionActive()||pending;
+    clearTimeout(estimateTimer);
+    const check=++revision, label=$('estimate');
+    label.hidden=true;
+    if(past&&!$('beginBatch').disabled&&(!sample||($('percent').validity.valid&&$('drawSeed').validity.valid))){
+      estimateTimer=setTimeout(async()=>{
+        try{
+          const stats=await request('/production',{...batchOptions(),preview:true});
+          if(check!==revision)return;
+          label.textContent='共 '+stats.total+' 题　·　选中 '+stats.selected+' 题';
+        }catch(e){if(check!==revision)return;label.textContent=e.message}
+        label.hidden=false;
+      },180);
+    }
   }
   function fill(){
     const key=$('bankScene').value;
@@ -1750,25 +1909,35 @@ function setupFactory(){
   function report(job){
     clearTimeout(timer);
     busy=job.status==='running';
-    for(const id of ['origin','bankScene','problem','actor','blind','after','saveGoal'])$(id).disabled=busy;
+    for(const id of ['origin','bankScene','problem','actor','blind','after','saveGoal','percent','drawSeed','batch'])$(id).disabled=busy;
     for(const node of $('stageModels').querySelectorAll('select,input'))node.disabled=busy;
     const box=$('jobInfo');
     box.hidden=job.status==='idle';
-    const state={running:'正在生产',failed:'本批中止',completed:'本批完成 · 等待复核'};
-    const names={source:'采集',questions:'出题',predict:'预测',posthoc:'事后判断',review:'送审'};
+    const state={running:'正在生产',failed:'本批中止',completed:'本批完成'};
+    const names={source:'采集',questions:'出题',predict:'预测',posthoc:'旧版草稿',candidates:'筛选',review:'送审'};
     const steps=(job.steps||[]).map(s=>(names[s.id]||s.id)+(s.status==='completed'?' ✓':s.status==='failed'?' ×':' …'));
     const n=job.steps?.find(s=>s.id==='questions')?.counts;
     const counts=n&&'decide.jsonl' in n?'决策 '+n['decide.jsonl']+'　预测 '+n['predict.jsonl']+'　事后判断 '+n['posthoc.jsonl']+'　（题数）':'';
-    box.textContent=[state[job.status],steps.join('　'),counts,job.reason,job.path].filter(Boolean).join('\n');
+    const picked=job.steps?.find(s=>s.id==='candidates')?.counts['candidates.jsonl'];
+    const totals=picked==null?'':'候选 '+picked+' 题　·　candidates/candidates.jsonl　·　未提交给 ljx';
+    box.textContent=[state[job.status],steps.join('　'),counts,totals,job.reason,job.path].filter(Boolean).join('\n');
     updatePlan();
     if(busy&&dialog.open)timer=setTimeout(refresh,1300);
   }
   async function refresh(){
     try{report(await request('/production'))}catch(e){report({status:'failed',reason:e.message})}
   }
+  function batchOptions(){
+    const mode=$('after').value;
+    const args={source:$('origin').value,models:selectedModels(),candidates:mode==='off'?false:mode};
+    if(historyMode())args.batch=$('batch').value;
+    else Object.assign(args,{question:question().id,actor:$('actor').value,predict:$('blind').checked,rounds:budget()});
+    if(mode==='sample')Object.assign(args,{percent:Number($('percent').value),seed:Number($('drawSeed').value)});
+    return args;
+  }
   async function produce(start){
-    const args={question:question().id,source:$('origin').value,actor:$('actor').value,predict:$('blind').checked,
-      posthoc:$('after').checked,models:selectedModels(),rounds:budget(),start};
+    if($('after').value==='sample'&&(!$('percent').reportValidity()||!$('drawSeed').reportValidity()))return;
+    const args={...batchOptions(),start};
     if(start)busy=true;
     updatePlan();$('beginBatch').disabled=true;
     try{
@@ -1807,11 +1976,12 @@ function setupFactory(){
   };
   $('openFactory').hidden=false;
   $('openFactory').onclick=()=>{
+    $('showBatch').click();
     totals();
     $('newGoal').hidden=true;
     $('origin').options[1].disabled=!Object.keys(config.forks).length;
     $('origin').value='collect';
-    $('after').checked=false;
+    $('after').value='off';
     $('actor').value='student';
     for(const {box,model,effort,name,endpoint} of Object.values(fields)){
       model.value=activeModel()==='script'?'':activeModel();
@@ -1827,7 +1997,30 @@ function setupFactory(){
   };
   $('closeFactory').onclick=()=>dialog.close();
   dialog.onclose=()=>clearTimeout(timer);
-  $('origin').onchange=()=>{$('newGoal').hidden=true;scenes($('bankScene').value)};
+  $('origin').onchange=async()=>{
+    $('newGoal').hidden=true;
+    $('jobInfo').hidden=true;
+    $('after').value='off';
+    if(!historyMode())return scenes($('bankScene').value);
+    batches=[];$('batch').replaceChildren();
+    updatePlan();
+    $('scopeInfo').textContent='正在读取历史批次…';
+    try{
+      batches=await request('/production?history=1');
+      if(!historyMode())return;
+      $('batch').replaceChildren(...batches.map(b=>new Option(b.id+' · '+b.count+' 题',b.id)));
+      const current=batches.find(b=>b.evidence);
+      if(current)$('batch').value=current.id;
+      $('after').value=current?'flagged':'';
+      updatePlan();
+    }catch(e){$('scopeInfo').textContent=e.message}
+  };
+  $('batch').onchange=()=>{
+    $('jobInfo').hidden=true;
+    if(!$('after').value)$('after').value='flagged';
+    updatePlan();
+  };
+  $('percent').oninput=$('drawSeed').oninput=updatePlan;
   $('bankScene').onchange=()=>{$('newGoal').hidden=true;fill()};
   $('problem').onchange=$('after').onchange=$('blind').onchange=updatePlan;
   $('applyGoal').onclick=()=>{

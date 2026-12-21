@@ -21,6 +21,7 @@ from pathlib import Path
 import yaml
 
 MODEL = {"model", "effort", "endpoint"}
+SELECTION = {"questions", "limit", "selection", "percent", "seed", "skip_answers"}
 FIELDS = {
     "bank": {"action", "bank_config", "scene", "task", "seed", "count", "instruction", "difficulty", "balance"},
     "collect": MODEL | {
@@ -28,13 +29,14 @@ FIELDS = {
         "actor", "teacher", "teacher_effort", "teacher_endpoint", "handoff_after", "mode",
         "parent_episode_id", "views", "instruction", "rounds", "reference",
     },
-    "annotate": MODEL | {"questions", "limit"},
+    "annotate": MODEL | SELECTION,
+    "preview": SELECTION,
     "prepare": {"real", "sim", "online", "holdout", "splits", "answers", "posthoc", "reviews",
                 "real_limit", "variant"},
     "simulate": {"scenarios", "episodes_per_scenario", "seed_offset", "workers", "render_width",
                  "render_height", "position_unit", "no_perturbation", "render_outcomes"},
 }
-REPEAT = {"real", "sim", "online", "holdout", "answers", "posthoc", "reviews"}
+REPEAT = {"real", "sim", "online", "holdout", "answers", "posthoc", "reviews", "skip_answers"}
 MULTI = {"replay", "scene", "question", "views"}
 QUESTIONS = {"describe.jsonl", "predict.jsonl", "posthoc.jsonl"}
 
@@ -98,12 +100,26 @@ def _plan(recipe, out, allow_models):
                 raise ValueError(f"{name} needs exactly one collection source")
             if "replay" in fields and fields.keys() - {"replay", "reference"}:
                 raise ValueError("offline replay accepts only replay and reference")
-        if op == "annotate" and "questions" not in fields:
-            raise ValueError(f"{name} needs questions")
+        if op in ("preview", "annotate"):
+            from tools.data.native_posthoc import validate
+
+            if "questions" not in fields:
+                raise ValueError(f"{name} needs questions")
+            validate(fields["questions"], fields.get("selection"), fields.get("percent"),
+                     fields.get("seed"), fields.get("skip_answers"))
+            if "limit" in fields and (type(fields["limit"]) is not int or fields["limit"] < 1):
+                raise ValueError(f"{name} needs a positive limit")
         uses_model = op == "annotate" or (op == "collect" and "replay" not in fields)
         if uses_model and (allow_models is not True or not fields.get("model")):
             raise ValueError(f"{name} requires an explicit model and --allow-models")
-        if op == "simulate":
+        if op == "preview":
+            if Path(fields["questions"]).name != "posthoc.jsonl":
+                raise ValueError("preview requires posthoc.jsonl")
+            fields["questions"] = _reference(fields["questions"], prior)
+            skip = fields.get("skip_answers", [])
+            fields["skip_answers"] = [_reference(p, prior) for p in (skip if isinstance(skip, list) else [skip])]
+            options = fields
+        elif op == "simulate":
             options = _simulation_options(fields)
         elif op == "bank":
             action = fields.pop("action", "stats")
@@ -160,6 +176,13 @@ def _bank(action, config, fields, dest):
 
 
 def _execute(op, options, dest):
+    if op == "preview":
+        from tools.data.native_posthoc import preview
+
+        dest.mkdir()
+        summary = preview(options, dest / "candidates.jsonl")
+        _write(dest / "summary.json", summary)
+        return
     if op == "bank":
         return _bank(*options, dest)
     if op == "simulate":
@@ -210,6 +233,10 @@ def run(recipe, out, *, allow_models=False):
                     if path.suffix == ".jsonl":
                         with path.open("rb") as stream:
                             entry["counts"][path.name] = sum(1 for line in stream if line.strip())
+            if op == "annotate" and (dest / "selection.json").exists():
+                stats = json.loads((dest / "selection.json").read_bytes())
+                stats.pop("questions")
+                entry["selection"] = stats
             entry["status"] = "completed"
         except Exception as exc:
             report["status"] = entry["status"] = "failed"
