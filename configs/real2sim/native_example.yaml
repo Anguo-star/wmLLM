@@ -18,7 +18,7 @@ steps:
   - {id: preview, op: preview, questions: '@questions/posthoc.jsonl', selection: flagged}
 
 # 需要模型时，取消下方注释并在命令末加 --allow-models。
-# 下方只做事前盲预测，模型可换成自定义服务。事后 CoT 在 ljx 的 cot-data 中完成。
+# 下方只做事前盲预测，模型可换成自定义服务。事后 CoT 由独立的标注流程生成和复核。
 #  - {id: blind, op: annotate, questions: '@questions/predict.jsonl', model: 'codex:gpt-6.3-astra', effort: medium, limit: 1}
 #  - id: review
 #    op: prepare

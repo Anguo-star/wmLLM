@@ -4,6 +4,8 @@ import json
 import os
 from pathlib import Path
 
+from wmllm.real2sim import inspatio_runtime
+
 
 def _rows(path):
     with path.open(encoding="utf-8") as stream:
@@ -29,7 +31,7 @@ def _catalog(root):
 
 def published(dataset=None, episode=None):
     """Expose only indexed releases. Never accept a file path from the browser."""
-    default = Path(__file__).resolve().parents[5] / "ljx/cot-data"
+    default = inspatio_runtime() / "cot-data"
     root = (Path(os.environ.get("WM_COT_DATA") or default) / "datasets").resolve()
     try:
         releases = dict(_catalog(root))
@@ -74,4 +76,4 @@ def published(dataset=None, episode=None):
             raise ValueError("动作数与发布索引不一致")
         return actions
     except (OSError, ValueError, TypeError, KeyError, RuntimeError) as exc:
-        raise ValueError("无法读取该发布记录，请检查 ljx 的索引和动作文件") from exc
+        raise ValueError("无法读取该发布记录，请检查发布索引和动作文件") from exc

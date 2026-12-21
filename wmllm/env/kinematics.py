@@ -8,6 +8,7 @@ import json
 import math
 import os
 import xml.etree.ElementTree as ET
+from functools import lru_cache
 from pathlib import Path
 
 from wmllm.api.types import (
@@ -29,19 +30,45 @@ def digest(value):
     return hashlib.sha256(raw.encode()).hexdigest()
 
 
+def asset_sha256(path: Path) -> str:
+    stat = path.stat()
+    return _asset_sha(path, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
+
+
+@lru_cache(maxsize=16)
+def _asset_sha(path: Path, *_identity) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
 def _urdf(path):
     base = Path(os.getenv("WM_AG_DATA", Path(__file__).resolve().parents[4]))
     assets = (Path(os.getenv("WM_RUNTIME", base / "wm_runtime")) / "assets").resolve()
     file = (assets / path).resolve()
     if not file.is_relative_to(assets) or file.suffix != ".urdf":
         raise ValueError("Expected a URDF under WM_RUNTIME/assets")
-    return file.read_bytes()
+    return file
+
+
+def _validate_robot(robot, fps):
+    if type(fps) not in (int, float) or not math.isfinite(fps) or fps <= 0:
+        raise ValueError("Expected a positive finite fps")
+    arms = robot.get("arms")
+    if not isinstance(arms, dict) or not arms or any(
+        not isinstance(name, str) or not name.strip() or not isinstance(arm, dict)
+        for name, arm in arms.items()
+    ):
+        raise ValueError("Expected named robot arms")
 
 
 def make_model(profile_id, robot, fps):
     robot = dict(robot, profile_id=profile_id)
+    _validate_robot(robot, fps)
     if "urdf" in robot:
-        checksum = hashlib.sha256(_urdf(robot["urdf"])).hexdigest()
+        checksum = asset_sha256(_urdf(robot["urdf"]))
         if robot.setdefault("urdf_sha256", checksum) != checksum:
             raise ValueError("Robot URDF differs from the scene")
     model = {"program": PROGRAM, "env_name": ENV, "robot": robot, "fps": fps}
@@ -80,7 +107,7 @@ def bind(model, obs):
 def _load_chain(robot):
     import mujoco
 
-    raw = _urdf(robot["urdf"])
+    raw = _urdf(robot["urdf"]).read_bytes()
     if hashlib.sha256(raw).hexdigest() != robot["urdf_sha256"]:
         raise ValueError("Robot URDF differs from the model")
     root = ET.fromstring(raw)
@@ -152,14 +179,17 @@ class KinematicWorker:
         self.snapshots.clear()
         kw = _without_nulls(task.init_kwargs)
         robot = kw["robot"]
-        if task.env_name != ENV or not robot["arms"] or not math.isfinite(kw["fps"]) or kw["fps"] <= 0:
+        if task.env_name != ENV:
             raise ValueError("Invalid kinematic replay task")
+        _validate_robot(robot, kw["fps"])
         expected = {"program": PROGRAM, "env_name": ENV, "robot": robot, "fps": kw["fps"]}
         if digest(expected) != task.metadata.get("model_version"):
             raise ValueError("Robot configuration differs from the bound model")
         if self.robot != robot:
             self.fk = _load_chain(robot) if "urdf" in robot else None
             self.robot = copy.deepcopy(robot)
+        elif "urdf" in robot and asset_sha256(_urdf(robot["urdf"])) != robot["urdf_sha256"]:
+            raise ValueError("Robot URDF differs from the model")
         self.space = ActionSpace.JOINT_POS if self.fk else ActionSpace.EE_POSE
         self.fps = kw["fps"]
         self.current = self._observe(kw["arms"], 0)
@@ -176,6 +206,8 @@ class KinematicWorker:
             if "gripper" in self.robot:
                 fields.add("gripper")
                 (raw[name],) = _numbers([target.get("gripper")], 1)
+                if self.robot["gripper"] == "closed_fraction" and not 0 <= raw[name] <= 1:
+                    raise ValueError("Expected gripper closed fraction in [0,1]")
             if target.keys() != fields:
                 raise ValueError(f"Expected {sorted(fields)} for {name}")
             if self.fk:
@@ -187,8 +219,6 @@ class KinematicWorker:
                     lo, hi = m.jnt_range[idx]
                     value = raw[name]
                     if self.robot["gripper"] == "closed_fraction":
-                        if not 0 <= value <= 1:
-                            raise ValueError("Expected gripper closed fraction in [0,1]")
                         value = hi - (hi - lo) * value
                     elif self.robot["gripper"] != "carriage_m":
                         raise ValueError("Unknown finger units")
@@ -198,9 +228,10 @@ class KinematicWorker:
             else:
                 pos = _numbers(target["position_m"], 3)
                 quat = _numbers(target["quaternion_xyzw"], 4)
-                if abs(math.hypot(*quat) - 1) > 1e-3:
+                norm = math.hypot(*quat)
+                if abs(norm - 1) > 1e-3:
                     raise ValueError("Expected a unit quaternion in xyzw order")
-                result[name] = ArmState(tuple(v * 1000 for v in pos), quat, None)
+                result[name] = ArmState(tuple(v * 1000 for v in pos), tuple(v / norm for v in quat), None)
         if self.fk:
             import mujoco
 

@@ -328,6 +328,30 @@ button#connect{color:var(--a)}
 #cotDetail dt{color:var(--a);font-size:13px}
 #cotDetail dd{margin:0;overflow-wrap:anywhere}
 @media(max-width:560px){#cotDetail{display:block}#cotDetail dd+dt{margin-top:10px}.factoryTabs button{padding:7px 5px}}
+#factory .rsNumbers{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,120px),1fr));gap:10px}
+#factory .rsNumbers input{display:block;margin-top:5px;width:100%;height:41px;border:1px solid #314661;border-radius:9px;background:#0a1423;color:var(--fg);padding:9px 12px;font:14px var(--mono)}
+#factory #rsStart{background:var(--a);color:#081927;font-weight:700}
+#factory #rsStatus{flex:1;min-width:120px;overflow-wrap:anywhere}
+#factory #rsStatus[data-error=true]{color:#ffadab}
+#rsResult summary,#rsResult b{color:var(--c)}
+#rsResult summary{font-size:13px;cursor:pointer}
+#rsResult details{margin-top:12px}
+#rsResult #rsPath{white-space:pre-line}
+#rsTitle{overflow-wrap:anywhere}
+#rsPlot{width:100%;height:112px;display:block;margin:14px 0 8px;background:#0a1423;border-radius:8px}
+#rsTime{flex:1;min-width:72px}
+#rsCoords{font:13px var(--mono);line-height:1.85}
+#rsCoords small{display:block}
+#rsCoords span{display:inline-block;margin-right:10px}
+#rsKind{font-size:12px}
+#rsAudit table{border-collapse:collapse;width:100%;font-size:13px;font-variant-numeric:tabular-nums}
+#rsAudit td,#rsAudit th{border-bottom:1px solid var(--line);padding:6px 3px;text-align:right}
+#rsAudit th{color:var(--dim);font-weight:500}
+#rsAudit :is(th,td):first-child{text-align:left}
+#rsAudit .bad{color:var(--gold)}
+#rsAudit h3{font-size:14px;margin-top:12px}
+#rsResult summary{overflow-wrap:anywhere}
+@media(max-width:520px){.factoryTabs{gap:0;justify-content:space-between}.factoryTabs button{font-size:12px;padding:6px 3px}#rsCoords{width:100%}#rsPlayer .row{gap:7px}}
 #factory .lineup{display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:center;margin:14px 0}
 #factory label{min-width:0;display:block;font-size:13px;color:var(--dim)}
 #factory select{display:block;width:100%;min-width:0;margin-top:5px}
@@ -544,8 +568,40 @@ button#connect{color:var(--a)}
 <dialog id="factory" aria-labelledby="factoryTitle">
 <div class="title"><h2 id="factoryTitle">题库与数据生产</h2><button class="compact" id="closeFactory">关闭</button></div>
 <div class="factoryTabs" role="group" aria-label="数据工作区">
+<button id="showReal" aria-pressed="false">Real2Sim</button>
 <button id="showBatch" aria-pressed="true">采集与筛选</button>
-<button id="showCot" aria-pressed="false">事后 CoT · ljx</button>
+<button id="showCot" aria-pressed="false">事后 CoT</button>
+</div>
+<div id="realPane" hidden>
+<div class="lineup">
+<label>使用方式<select id="rsMode"><option value="sample">回放真机轨迹</option><option value="observe">用观测初始化场景</option><option value="audit">核验回放误差</option><option value="history">打开已保存结果</option></select></label>
+<label id="rsPicker"><span id="rsCaption">数据集</span><select id="rsSelect"></select></label>
+</div>
+<div id="rsFields">
+<div class="rsNumbers">
+<label id="rsPartition">分区<select id="rsPart"></select></label>
+<label>轨迹编号<input id="rsEpisode" type="number" min="0" value="0" required></label>
+<label>起始帧<input id="rsFrame" type="number" min="0" value="0" required></label>
+<label>帧数<input id="rsCount" type="number" min="1" max="1000" value="8" required></label>
+</div>
+</div>
+<p id="rsInfo"></p>
+<div class="row footer"><small id="rsStatus" role="status"></small><button id="rsStart">生成并回放</button></div>
+<div id="rsResult" class="sheet" hidden>
+<div class="title"><b id="rsTitle"></b><small id="rsKind"></small></div>
+<div id="rsPlayer">
+<div class="row">
+<label>查看末端<select id="rsArm"></select></label>
+<div id="rsCoords" aria-live="polite"></div>
+</div>
+<canvas id="rsPlot" width="1200" height="206" aria-label="末端 X、Y、Z 相对首帧的位移曲线"></canvas>
+<div class="row"><button id="rsPlay" class="compact">播放</button><input id="rsTime" type="range" aria-label="查看轨迹帧" min="0" value="0"><small id="rsTick"></small></div>
+<p id="rsMetric"></p>
+</div>
+<div id="rsAudit" hidden></div>
+<div id="rsBound"><p id="rsTask"></p><p id="rsViews"></p><button id="rsOpen" class="compact">在操作台打开</button></div>
+<details><summary>查看版本与保存位置</summary><p id="rsPath"></p></details>
+</div>
 </div>
 <div id="cotPane" hidden>
 <p id="cotNote" role="status"></p>
@@ -562,7 +618,7 @@ button#connect{color:var(--a)}
 <div class="row"><small id="cotFrames"></small><span id="cotResult"></span></div>
 <dl id="cotDetail"></dl>
 </div>
-<small>只读 ljx 发布的动作记录。标注、复核和发布都在 cot-data 中完成。</small>
+<small>这里只展示已发布的结果。左右切换动作，查看执行前后的变化。</small>
 </div>
 <div id="batchPane">
 <p id="bankInfo"></p>
@@ -612,9 +668,13 @@ button#connect{color:var(--a)}
 <div class="title"><h2 id="guideTitle">操作台使用手册</h2><button class="compact" id="dismissGuide">关闭</button></div>
 <h3>怎么出题和批量采集</h3>
 <p>「带到操作台试一试」允许临时改目标。「开始生产」使用题库里的指令另开一批。关掉弹窗仍会继续，重新打开可查进度。下载配方可从命令行运行同一流程。</p>
+<h3>怎样把真机数据放进仿真？</h3>
+<p>「题库与数据」→「Real2Sim」。选「回放真机轨迹」，按数据集和分区读取指定帧，查看各末端的位移。它只校核运动，不判断抓放。</p>
+<p>已有场景和观测时选「用观测初始化场景」。能交互的任务可在操作台打开，画面来自仿真。选「打开已保存结果」可再看之前的记录。</p>
+<p>「核验回放误差」需要带真机参考轨迹的配置。分别看手臂末端、角度和夹爪误差。可以回放不代表抓放与真机一致。</p>
 <h3>怎样看事后 CoT？</h3>
-<p>「题库与数据」→「事后 CoT · ljx」，选择数据集、轨迹和动作。箭头切换相邻动作。显示内容来自 cot-data 已发布的记录。</p>
-<p>在「采集与筛选」里可另存候选清单，或选「筛选历史批次」复用记录。只保存线索，不调用事后模型，也不会向 ljx 提交任务。仿真轨迹还需要 ljx 侧接入数据源。</p>
+<p>「题库与数据」→「事后 CoT」。选择数据集和轨迹，用左右箭头逐个查看动作、结果和确认帧。</p>
+<p>「采集与筛选」可从新批次或历史记录保存候选清单。保存清单不会启动标注，标注和复核完成后才能在这里看到结果。</p>
 <h3>怎么控制机械臂</h3>
 <div class="route"><div><b>原生操控</b><span>模型直接给动作</span><small>每轮看画面和反馈，决定下一步</small></div><div><b>生成策略代码</b><span>模型写代码</span><small>试算后由模型修改或确认执行</small></div><div><b>运行已有策略代码</b><span>不调用模型</span><small>执行所选代码的配套任务</small></div></div>
 <p><b>Code as Policy</b>　用代码写出动作规则。选择「生成策略代码」时，模型根据当前任务和画面写代码。选择「运行已有策略代码」时，直接执行程序库里的代码。模型新写的代码不会自动加入程序库。</p>
@@ -1721,7 +1781,180 @@ function savePage(record,name){
   const link=el('a');link.href=url;link.download=name;link.click();
   setTimeout(()=>URL.revokeObjectURL(url),30000);
 }
+function setupReal2Sim(){
+  const mode=$('rsMode'),select=$('rsSelect'),part=$('rsPart'),start=$('rsStart'),status=$('rsStatus');
+  const arm=$('rsArm'),time=$('rsTime'),play=$('rsPlay'),open=$('rsOpen');
+  const inputs=[mode,select,part,$('rsEpisode'),$('rsFrame'),$('rsCount')];
+  let info,record,key,runner,timer,version=0;
+  const options=(node,items)=>node.replaceChildren(...items.map(([id,title])=>new Option(title,id)));
+  function note(text,error=false){status.dataset.error=error;status.textContent=text}
+  function stop(){clearTimeout(runner);runner=null;play.textContent='播放'}
+  function clear(){stop();$('rsResult').hidden=true;note('')}
+  function change(){
+    clear();
+    const sample=mode.value==='sample',history=mode.value==='history';
+    const src=sample?info.sources[select.value]:null;
+    $('rsFields').hidden=!sample;
+    $('rsPartition').hidden=!src?.subsets[0];
+    if(src)options(part,src.subsets.map(k=>[k,k]));
+    start.disabled=sample?!src?.subsets.length:!select.value;
+    start.textContent=sample?'生成并回放':history?'查看结果':mode.value==='audit'?'核验误差':'初始化场景';
+    $('rsInfo').textContent=sample?src?
+      [src.robot,src.arms.join(' / '),src.layout==='joints'?'按关节回放':'按末端位姿回放','不模拟物体接触，不判任务成败。'].join('　·　'):'未配置真机数据源。':
+      history?'读取已保存的轨迹、任务或误差报告。':mode.value==='audit'?'按指定帧和自动选帧分别回放，比较实测记录与模拟结果。':'读取同目录的 scene.yaml 与 observation.json。先重置仿真，再查看是否支持交互。';
+    if(start.disabled)note(sample?'数据未就绪，请检查 DATA_DIR 和数据配置。':history?'尚无保存记录。':mode.value==='audit'?'没有带参考轨迹的回放配置。':'请检查 WM_REAL2SIM_SCENES 下的场景和观测。');
+  }
+  function fill(){
+    const sample=mode.value==='sample',history=mode.value==='history';
+    $('rsCaption').textContent=sample?'数据集':history?'已保存结果':mode.value==='audit'?'参考轨迹配置':'场景与观测';
+    const items=sample?Object.entries(info.sources).map(([k,s])=>[k,s.name+(!s.subsets.length?' · 未就绪':'')]):
+      history?Object.entries(info.history).sort(([a],[b])=>b.localeCompare(a)).map(([k,v])=>[k,v+'　·　'+k.split('-').slice(0,2).join(' ')]):(mode.value==='audit'?info.audits:info.scenes).map(k=>[k,k]);
+    const old=select.value;
+    options(select,items);
+    if(items.some(([k])=>k===old))select.value=old;
+    else if(sample)select.value=items.find(([k])=>info.sources[k].subsets.length)?.[0]||items[0]?.[0]||'';
+    change();
+  }
+  function draw(){
+    const {track,check}=record,i=+time.value,side=arm.value,f=track[i],p=f.arms[side];
+    $('rsTick').textContent='帧 '+f.frame+' · '+(f.time-track[0].time).toFixed(2)+' s';
+    const colors=['#65d7ff','#60e1bd','#ffc579'], box=$('rsCoords');
+    box.replaceChildren();
+    p.position_mm.forEach((v,j)=>{
+      const tag=el('span','XYZ'[j]+' '+v.toFixed(2));tag.style.color=colors[j];box.append(tag);
+    });
+    const g=p.carriage_mm!=null?'滑块 '+p.carriage_mm+' mm':f.gripper?.[side]!=null?'夹爪原值 '+f.gripper[side].toFixed(4):'';
+    box.append(el('small','坐标 / mm　'+g));
+    const canvas=$('rsPlot'),ctx=canvas.getContext('2d'),w=canvas.width,h=canvas.height;
+    const points=track.map(r=>r.arms[side].position_mm.map((x,j)=>x-track[0].arms[side].position_mm[j]));
+    const peak=Math.max(.01,...points.flat().map(Math.abs)),duration=track.at(-1).time-track[0].time;
+    const x=k=>duration?90+(w-108)*(track[k].time-track[0].time)/duration:w/2;
+    const y=v=>h/2-(h/2-18)*v/peak;
+    ctx.clearRect(0,0,w,h);
+    ctx.strokeStyle='#37516e';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(90,h/2);ctx.lineTo(w-18,h/2);ctx.moveTo(x(i),6);ctx.lineTo(x(i),h-6);ctx.stroke();
+    ctx.fillStyle='#afc8df';ctx.font='21px system-ui';
+    ctx.fillText('+'+peak.toFixed(2),6,25,78);ctx.fillText('0',6,h/2+6);ctx.fillText('−'+peak.toFixed(2),6,h-10,78);
+    colors.forEach((color,j)=>{
+      ctx.strokeStyle=ctx.fillStyle=color;ctx.lineWidth=3;ctx.beginPath();
+      points.forEach((a,k)=>ctx.lineTo(x(k),y(a[j])));ctx.stroke();
+      ctx.beginPath();ctx.arc(x(i),y(points[i][j]),6,0,Math.PI*2);ctx.fill();
+    });
+  }
+  function next(){
+    if(+time.value===+time.max)return stop();
+    const i=+time.value;
+    runner=setTimeout(()=>{time.value=i+1;draw();next()},1000*(record.track[i+1].time-record.track[i].time));
+  }
+  play.onclick=()=>{
+    if(runner)return stop();
+    if(+time.value===+time.max){time.value=0;draw()}
+    play.textContent='暂停';next();
+  };
+  time.oninput=()=>{stop();draw()};arm.onchange=draw;
+  async function show(id,v){
+    const r=await request('/production?real2sim=1&result='+encodeURIComponent(id));
+    if(v!==version)return;
+    record=r;key=id;info.history[id]=r.label;
+    const sample=r.mode==='sample',audit=r.mode==='audit';
+    $('rsPlayer').hidden=!sample;$('rsBound').hidden=sample||audit;$('rsAudit').hidden=!audit;
+    $('rsTitle').textContent=r.label;$('rsKind').textContent=sample?'运动学回放':'场景已初始化';
+    if(audit){
+      const panel=$('rsAudit');
+      panel.replaceChildren();
+      $('rsKind').textContent='误差 P95';
+      $('rsPath').textContent=r.path+'/audit.json';
+      for(const [method,m] of Object.entries(r.audit)){
+        const ok=Object.values(m.checks).length&&Object.values(m.checks).every(x=>x===true);
+        panel.append(el('h3',({selected:'指定帧',automatic:'自动选帧'})[method]||method));
+        const table=el('table'),head=table.insertRow();
+        for(const t of ['末端','位置 mm','姿态 °','滑块 mm'])head.append(el('th',t));
+        for(const [name,a] of Object.entries(m.summary)){
+          if(!a?.waypoint_mm?.n)continue;
+          const row=table.insertRow();
+          row.insertCell().textContent=({left:'左臂',right:'右臂',pooled:'合计'})[name]||name;
+          for(const v of [a.waypoint_mm,a.angle_deg,a.carriage_mm])row.insertCell().textContent=v?.p95?.toFixed(2)??'—';
+        }
+        panel.append(table,el('p',ok?'工程检查通过，真机精度未验收。':'工程检查未通过，请查看报告。',ok?'':'bad'));
+        $('rsPath').textContent+='\n'+method+' · '+m.version;
+      }
+      panel.append(el('p','位置与姿态对照实录关节算出的末端。滑块误差单列，工程检查没有用它判定通过。'));
+    }else $('rsPath').textContent=r.backend+' · 模型 '+r.version+'\n'+r.path+'\n'+(sample?'scene.yaml · observation.json · check.json · trace.json · ':'')+'model.json · task.jsonl';
+    if(sample){
+      const c=r.check;
+      options(arm,Object.keys(c.initial).map(k=>[k,k]));
+      time.value=0;time.max=r.track.length-1;time.disabled=play.disabled=r.track.length<2;
+      $('rsMetric').textContent='曲线为相对首帧的位移（mm）。'+(c.recorded_tip_max_mm==null?'没有独立的末端对照读数。':
+        (c.recorded_tip_arm||'')+' 与记录末端的最大差值为 '+c.recorded_tip_max_mm.toPrecision(3)+' mm、'+c.recorded_tip_max_deg.toPrecision(3)+'°。')+' 不评估接触或任务成败。';
+      draw();
+    }else if(!audit){
+      $('rsTask').textContent=r.instruction;
+      $('rsViews').textContent=[r.robot,...r.objects,r.views.length+' 路仿真画面','真机精度未验收'].join(' · ');
+      if(r.contacts)$('rsViews').textContent+='。初态最大接触重叠 '+r.contacts.overlap_mm.toFixed(3)+' mm'+(r.contacts.pair.length?'（'+r.contacts.pair.join(' / ')+'）':'');
+      open.hidden=!r.views.length;
+    }
+    $('rsResult').hidden=false;note(mode.value==='history'?'已读取':'已保存');
+  }
+  open.onclick=async()=>{
+    if(sessionActive()||pending)return note('请先结束当前操作。',true);
+    try{
+      const data=await request('/production',{real2sim:'open',result:key});
+      config=data.config;populate();useScene(data.scene,config.scenes[data.scene]);
+    }catch(e){note(e.message,true)}
+  };
+  function lock(busy){for(const node of [...inputs,start])node.disabled=busy}
+  async function follow(job,v){
+    if(v!==version)return;
+    if(job.status==='running'){
+      note(job.real2sim?(mode.value==='audit'?'正在回放参考动作与对照分支…':'正在读取记录并重置仿真…'):'请等待当前批次完成。');
+      timer=setTimeout(async()=>{try{await follow(await request('/production'),v)}catch(e){fail(e,v)}},850);
+      return;
+    }
+    if(job.real2sim&&job.status==='failed')throw Error(job.reason);
+    if(job.replay){
+      await show(job.replay,v);
+      if(v===version)lock(false);
+    }else{lock(false);change()}
+  }
+  function fail(e,v){
+    if(v!==version)return;
+    const msg=e.message.includes('zero quaternion')?'四元数全零，末端朝向无效。请更换轨迹或起始帧。'+e.message.split(': ').at(-1):
+      e.message.includes('crosses the episode boundary')?'超出轨迹长度，请调小起始帧或帧数。':
+      e.message.includes('Missing or duplicate episode')?'该轨迹编号不存在或有重复，请检查分区和编号。':e.message;
+    lock(false);note(msg,true);
+  }
+  start.onclick=async()=>{
+    if(mode.value==='sample'&&!inputs.slice(3).every(n=>n.reportValidity()))return;
+    const v=++version;
+    clear();lock(true);
+    try{
+      if(mode.value==='history'){await show(select.value,v);if(v===version)lock(false);return}
+      const args=mode.value==='sample'?{dataset:select.value,subset:part.value,episode:+$('rsEpisode').value,frame:+$('rsFrame').value,count:+$('rsCount').value}:{scene:select.value};
+      await follow(await request('/production',{real2sim:'run',mode:mode.value,...args}),v);
+    }catch(e){fail(e,v)}
+  };
+  mode.onchange=fill;select.onchange=change;
+  for(const node of inputs.slice(2))node.oninput=clear;
+  return async visible=>{
+    const v=++version;
+    stop();clearTimeout(timer);
+    if(!visible)return;
+    clear();lock(true);note('正在读取配置…');
+    try{
+      const [catalog,job]=await Promise.all([request('/production?real2sim=1'),request('/production')]);
+      if(v!==version)return;
+      info=catalog;lock(false);fill();
+      if(job.status==='running'){lock(true);await follow(job,v)}
+    }catch(e){if(v===version){lock(true);note(e.message,true)}}
+  };
+}
+function useScene(scene,instruction){
+  $('factory').close();$('scene').value=scene;disabledViews.clear();savedGoal='';
+  if(controlMode!=='native')$('rounds').value=String(budgets.native);
+  setControl('native');setMethod(lastModel);setEffort($('effort').value);loadPreview(instruction);
+}
 function setupCot(){
+  const replay=setupReal2Sim();
+  $('factory').addEventListener('close',()=>replay(false));
   const dataset=$('cotDataset'), episode=$('cotEpisode'), action=$('cotAction'), note=$('cotNote');
   let releases={}, rows=[], revision=0;
   function show(){
@@ -1762,22 +1995,23 @@ function setupCot(){
   action.onchange=show;
   $('cotPrev').onclick=()=>{action.selectedIndex--;show()};
   $('cotNext').onclick=()=>{action.selectedIndex++;show()};
-  async function switchPane(cot){
+  async function switchPane(name){
     const version=++revision;
-    $('batchPane').hidden=cot;
-    $('cotPane').hidden=!cot;
-    $('showBatch').setAttribute('aria-pressed',!cot);
-    $('showCot').setAttribute('aria-pressed',cot);
-    if(!cot)return;
+    for(const [key,id] of [['Real','realPane'],['Batch','batchPane'],['Cot','cotPane']]){
+      $(id).hidden=key!==name;
+      $('show'+key).setAttribute('aria-pressed',key===name);
+    }
+    replay(name==='Real');
+    if(name!=='Cot')return;
     $('cotSheet').hidden=$('cotSource').hidden=true;
-    note.textContent='正在读取 ljx 发布索引…';
+    note.textContent='正在读取已发布的轨迹…';
     try{
       const data=await request('/production?cot=1');
       if(version!==revision)return;
       releases=data;
       const keys=Object.keys(data);
       if(!keys.length){
-        note.textContent='未找到已发布的轨迹。请在服务端用 WM_COT_DATA 指向 cot-data 仓库。';
+        note.textContent='未找到已发布的轨迹。请检查服务端的标注数据目录。';
         return;
       }
       dataset.replaceChildren(...keys.map(k=>new Option(k,k)));
@@ -1785,8 +2019,7 @@ function setupCot(){
       dataset.onchange();
     }catch(e){if(version===revision)note.textContent=e.message}
   }
-  $('showBatch').onclick=()=>switchPane(false);
-  $('showCot').onclick=()=>switchPane(true);
+  for(const key of ['Real','Batch','Cot'])$('show'+key).onclick=()=>switchPane(key);
 }
 function setupFactory(){
   setupCot();
@@ -1859,7 +2092,7 @@ function setupFactory(){
     $('scopeInfo').textContent=[
       past&&!pack?(batches.length?'请选择历史批次。':'未找到已整理的问题。请先运行一次采集。'):'',
       legacy?'旧批次缺少筛选证据，可抽样或选全量。':'',hints[mode],
-      post?'只留候选清单，不自动提交给 ljx。':''
+      post?'仅保存候选清单，不启动标注。':''
     ].filter(Boolean).join(' ');
     const stages=past?['读取历史题目']:[fork()?'参考与替代动作':'原生操控','整理证据'];
     if($('blind').checked)stages.push('事前盲预测');
@@ -1912,15 +2145,15 @@ function setupFactory(){
     for(const id of ['origin','bankScene','problem','actor','blind','after','saveGoal','percent','drawSeed','batch'])$(id).disabled=busy;
     for(const node of $('stageModels').querySelectorAll('select,input'))node.disabled=busy;
     const box=$('jobInfo');
-    box.hidden=job.status==='idle';
+    box.hidden=job.status==='idle'||(job.real2sim&&!busy);
     const state={running:'正在生产',failed:'本批中止',completed:'本批完成'};
     const names={source:'采集',questions:'出题',predict:'预测',posthoc:'旧版草稿',candidates:'筛选',review:'送审'};
     const steps=(job.steps||[]).map(s=>(names[s.id]||s.id)+(s.status==='completed'?' ✓':s.status==='failed'?' ×':' …'));
     const n=job.steps?.find(s=>s.id==='questions')?.counts;
     const counts=n&&'decide.jsonl' in n?'决策 '+n['decide.jsonl']+'　预测 '+n['predict.jsonl']+'　事后判断 '+n['posthoc.jsonl']+'　（题数）':'';
     const picked=job.steps?.find(s=>s.id==='candidates')?.counts['candidates.jsonl'];
-    const totals=picked==null?'':'候选 '+picked+' 题　·　candidates/candidates.jsonl　·　未提交给 ljx';
-    box.textContent=[state[job.status],steps.join('　'),counts,totals,job.reason,job.path].filter(Boolean).join('\n');
+    const totals=picked==null?'':'候选 '+picked+' 题　·　candidates/candidates.jsonl　·　未启动标注';
+    box.textContent=[job.real2sim?'Real2Sim 正在运行':state[job.status],steps.join('　'),counts,totals,job.reason,job.path].filter(Boolean).join('\n');
     updatePlan();
     if(busy&&dialog.open)timer=setTimeout(refresh,1300);
   }
@@ -2026,9 +2259,7 @@ function setupFactory(){
   $('applyGoal').onclick=()=>{
     if(sessionActive()||pending)return;
     const q=question();
-    dialog.close();$('scene').value=q.scene;disabledViews.clear();savedGoal='';
-    if(controlMode!=='native')$('rounds').value=String(budgets.native);
-    setControl('native');setMethod(lastModel);setEffort($('effort').value);loadPreview(q.instruction);
+    useScene(q.scene,q.instruction);
   };
   $('exportRecipe').onclick=()=>produce(false);
   $('beginBatch').onclick=()=>produce(true);

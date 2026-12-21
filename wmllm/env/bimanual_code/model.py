@@ -9,6 +9,7 @@ import argparse
 import copy
 import json
 import math
+import os
 from pathlib import Path
 
 import numpy as np
@@ -65,11 +66,14 @@ def load_model(path: Path):
     if config["program"] == kinematics.PROGRAM:
         robot = config["robot"]
         if isinstance(robot, str):
-            profiles = json.loads(kinematics.PROFILES.read_text())["robots"]
+            path = Path(os.environ.get("WM_REAL2SIM_PROFILES") or kinematics.PROFILES)
+            profiles = json.loads(path.read_text(encoding="utf-8"))["robots"]
             if robot not in profiles:
                 raise ValueError(f"Unknown robot profile: {robot}")
             return kinematics.make_model(robot, profiles[robot], config["fps"])
         return kinematics.make_model(robot["profile_id"], robot, config["fps"])
+    if config["program"] != "trossen_tabletop_v1":
+        raise ValueError("This backend cannot bind the supplied scene program")
     task = config["task"]
     template = {"schema": 1, "robot": config["robot"], "scene": config["scene"], "goal": task["goal"]}
     return _tabletop_model(
@@ -228,6 +232,14 @@ def _observe_tabletop(model, obs, root, diagnostics):
     kw = copy.deepcopy(model["template"])
     kw["q14_start"] = obs["q14"]
     kw["cameras"] = obs.get("cameras", [])
+    cameras = kw["cameras"]
+    if (
+        not isinstance(cameras, list)
+        or any(not isinstance(cam, str) for cam in cameras)
+        or len(cameras) != len(set(cameras))
+        or not set(cameras).issubset(kw["scene"]["cameras"])
+    ):
+        raise ValueError("Expected a unique subset of the scene cameras")
     for flag in ("render_init", "render_steps"):
         if flag in obs:
             if not isinstance(obs[flag], bool):
@@ -258,7 +270,7 @@ def _observe_tabletop(model, obs, root, diagnostics):
             pos = [*_project(plane["matrix"], [uv])[0].tolist(), plane["z_m"]]
             estimated.append(name)
         yaw = pose.get("yaw_rad", obj.get("yaw_rad", 0.0))
-        if len(pos) != 3 or not all(math.isfinite(v) for v in (*pos, yaw)):
+        if len(pos) != 3 or not all(type(v) in (int, float) and math.isfinite(v) for v in (*pos, yaw)):
             raise ValueError("Nonfinite pose")
         obj.update(pos_m=pos, yaw_rad=yaw)
     return TaskSpec(
@@ -315,6 +327,7 @@ def main():
         worker = kinematics.KinematicWorker() if task.env_name == kinematics.ENV else FineARTReplayWorker()
         try:
             worker.reset(task)
+            initial = worker.initial_contacts() if isinstance(worker, FineARTReplayWorker) else None
         finally:
             worker.close()
         data, name = task.to_dict(), "task.jsonl"
@@ -326,6 +339,8 @@ def main():
         write_scene(model, args.out_dir / "scene.yaml")
     elif args.model.suffix.lower() in (".yaml", ".yml"):
         (args.out_dir / "model.json").write_text(json.dumps(model, indent=2, allow_nan=False) + "\n")
+    if args.command == "observe" and initial is not None:
+        (args.out_dir / "initial_contacts.json").write_text(json.dumps(initial, allow_nan=False) + "\n")
     if diagnostics:
         (args.out_dir / "localization.json").write_text(
             json.dumps(diagnostics, indent=2, allow_nan=False) + "\n"

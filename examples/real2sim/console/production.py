@@ -267,22 +267,30 @@ class Production:
             previous = self.history().get(data.get("batch"))
         return recipe(data, self.catalog, history=previous)
 
-    def start(self, plan):
+    def start(self, plan, *, replay=False):
         if self.state["status"] == "running":
             raise ValueError("已有一批正在运行，完成后再开始")
         path = self.root / (datetime.now().strftime("%Y%m%d-%H%M%S-") + uuid4().hex[:6])
-        self.state = {"status": "running", "path": str(path)}
-        threading.Thread(target=self._work, args=(plan, path), daemon=True).start()
+        self.state = {"status": "running", "path": str(path), "real2sim": replay}
+        threading.Thread(
+            target=self._work, args=(plan, path, replay), daemon=True
+        ).start()
 
-    def _work(self, plan, path):
+    def _work(self, plan, path, replay):
         try:
-            from tools.data.native_pipeline import run
+            if replay:
+                from . import recordings
 
-            result = run(plan, path, allow_models=True)
-            self.state = {**result, "path": str(path)}
+                result = recordings.run(plan, path)
+            else:
+                from tools.data.native_pipeline import run
+
+                result = run(plan, path, allow_models=True)
+            self.state = {**result, "path": str(path), "real2sim": replay}
         except (Exception, SystemExit) as exc:  # noqa: BLE001 - report failures at the job boundary
             self.state = {
                 "status": "failed",
+                "real2sim": replay,
                 "path": str(path),
                 "reason": str(exc)[:420],
             }

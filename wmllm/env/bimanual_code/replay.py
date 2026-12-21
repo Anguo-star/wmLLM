@@ -3,15 +3,14 @@
 from __future__ import annotations
 
 import copy
-import hashlib
 import math
 from dataclasses import replace
-from pathlib import Path
 from typing import Any
 
 import mujoco
 
 from wmllm.api.types import ActionBatch, ActionChunk, Observation, StepOutcome, TaskSpec
+from wmllm.env.kinematics import asset_sha256 as _sha256_file
 from wmllm.env.rpc.server import StdioJsonRpcServer
 
 from .engine import (
@@ -20,14 +19,6 @@ from .engine import (
     SceneObjectSpec,
     discover_trossen_urdf,
 )
-
-
-def _sha256_file(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as f:
-        for chunk in iter(lambda: f.read(1024 * 1024), b""):
-            h.update(chunk)
-    return h.hexdigest()
 
 
 def asset_fields(shape: str) -> set[str]:
@@ -110,8 +101,12 @@ def validate_scene(robot: dict, scene: dict, goal: dict) -> None:
     for key, val in expected.items():
         if robot.get(key) != val:
             raise ValueError(f"Unsupported robot setting {key}: {robot.get(key)}")
-    if _sha256_file(discover_trossen_urdf()) != robot["urdf_sha256"]:
+    urdf = discover_trossen_urdf()
+    if _sha256_file(urdf) != robot["urdf_sha256"]:
         raise ValueError("Engine robot asset differs from task")
+    calibration = urdf.parent / "cameras/intrinsics.json"
+    if calibration.is_file() and _sha256_file(calibration) != robot["intrinsics_sha256"]:
+        raise ValueError("Engine camera calibration differs from task")
     cams = scene["cameras"]
     if len(cams) != len(set(cams)) or not set(cams).issubset(CAMERA_ORDER):
         raise ValueError("Unknown or duplicate camera")
@@ -167,12 +162,9 @@ class FineARTReplayWorker:
         free = () if empty_scene else tuple(o for o in objects if not o.static)
         layout = (robot, dict(scene, objects=fixed), goal, empty_scene)
         if self.engine is not None and layout == self._layout:
-            for obj in scene["objects"]:
-                validate_asset(obj)
             self.engine.reset_home(free_objects=free)
             return
         self.close()
-        validate_scene(robot, scene, goal)
         w, h = scene["render_resolution"]
         self.engine = HeadlessTrossenEngine(
             [] if empty_scene else fixed,
@@ -194,6 +186,8 @@ class FineARTReplayWorker:
         robot, scene, goal = kw["robot"], kw["scene"], kw["goal"]
         q = kw["q14_start"]
         validate_q14(q)
+        # Check before both caches. A changed local asset invalidates the binding.
+        validate_scene(robot, scene, goal)
         self.cameras = tuple(kw.get("cameras", scene["cameras"]))
         if len(set(self.cameras)) != len(self.cameras) or not set(self.cameras).issubset(scene["cameras"]):
             raise ValueError("Expected a unique subset of the scene cameras")
@@ -216,6 +210,17 @@ class FineARTReplayWorker:
                 self._initial_frames = self.engine.render_cameras(self.cameras)
             obs = replace(obs, frames=self._initial_frames)
         return obs
+
+    def initial_contacts(self):
+        """Measured depth at reset, not a claim about grasp or task accuracy."""
+        data, model = self.engine.data, self.engine.model
+        deepest = min(data.contact, key=lambda c: c.dist, default=None)
+        if deepest is None or deepest.dist >= 0:
+            return {"overlap_mm": 0.0, "pair": []}
+        return {
+            "overlap_mm": round(-1000 * float(deepest.dist), 5),
+            "pair": [model.geom(i).name or model.body(model.geom_bodyid[i]).name for i in deepest.geom],
+        }
 
     def _observe(self, render: bool) -> Observation:
         e = self.engine

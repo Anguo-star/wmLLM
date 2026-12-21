@@ -1,6 +1,7 @@
 """Robot identity, source dimensions and cross-profile reset contracts."""
 
 import json
+import math
 import os
 import subprocess
 import sys
@@ -8,10 +9,10 @@ from unittest.mock import patch
 
 import pytest
 
-from tools.sim.sample_real2sim import PROFILES, ROOT, decode
+from tools.sim.sample_real2sim import PROFILES, ROOT, decode, read_window, sample
 from wmllm.api.types import ActionChunk, ActionSpace
 from wmllm.env import create_env
-from wmllm.env.kinematics import bind, make_model
+from wmllm.env.kinematics import KinematicWorker, bind, digest, make_model
 from wmllm.env.rpc import RpcProtocolError
 from wmllm.real2sim import discover_mujoco_python
 
@@ -40,6 +41,105 @@ def test_recording_layouts():
     for bad in ([0] * 14, [float("nan")] * 7, [False] * 7):
         with pytest.raises(ValueError, match="finite"):
             read("droid", bad, 0.1)
+
+
+def test_custom_pose_units_and_dimensions():
+    robot = {"arms": {"tool": {}}, "gripper": "closed_fraction"}
+    for fps in (True, 0, -1, float("nan"), "5"):
+        with pytest.raises(ValueError, match="fps"):
+            make_model("local", robot, fps)
+    model = make_model("local", robot, 5)
+    source = {"order": ["tool"], "layout": "xyz_xyzw", "fields": [["pose", 7], ["grip", 1]]}
+    row = {"pose": [0.2, 0, 0, 0, 0, 0, -0.9999], "grip": 0.25}
+    arms = decode(row, source, robot)
+    worker = KinematicWorker()
+    obs = worker.reset(bind(model, {"profile_id": "local", "id": "a", "arms": arms}))
+    assert obs.arms["tool"].quaternion_xyzw == (0, 0, 0, -1)
+    assert obs.arms["tool"].carriage_mm is None
+    assert obs.extra["gripper"] == {"tool": 0.25}
+    with pytest.raises(ValueError, match="closed fraction"):
+        worker.step(ActionChunk.from_arm_targets([decode(dict(row, grip=1.1), source, robot)]))
+    with pytest.raises(ValueError, match="gripper"):
+        decode(row, dict(source, indices=list(range(7))), robot)
+    with pytest.raises(ValueError, match="indices"):
+        decode(row, dict(source, indices=[0] * 8), robot)
+
+
+def test_bind_and_reused_worker_reject_stale_versions_and_nonfinite_json():
+    model = make_model("local", ROBOTS["widowx_bridge"], 5)
+    state = decode({"observation.state": [0.0] * 7}, SOURCES["bridge"], model["robot"])
+    obs = {"profile_id": "local", "id": "start", "arms": state}
+    with pytest.raises(ValueError, match="version"):
+        bind(dict(model, fps=6), obs)
+    task = bind(model, obs)
+    worker = KinematicWorker()
+    worker.reset(task)
+    task.metadata["model_version"] = "stale"
+    with pytest.raises(ValueError, match="bound model"):
+        worker.reset(task)
+    with pytest.raises(ValueError):
+        digest(json.loads('{"state": [NaN]}'))
+
+
+def test_reference_arm_is_explicit_and_outside_reset(tmp_path):
+    (tmp_path / "meta").mkdir()
+    (tmp_path / "meta/info.json").write_text('{"fps":10}')
+    source = {
+        "robot": "pair",
+        "fields": [["poses", 12]],
+        "layout": "xyz_rpy",
+        "order": ["base", "probe"],
+        "reference": "tip",
+        "reference_arm": "probe",
+    }
+    profiles = {"sources": {"local": source}, "robots": {"pair": {"arms": {"base": {}, "probe": {}}}}}
+    tip = [0.25, 0, 0, 0, 0, 0]
+    row = {"frame_index": 0, "timestamp": 1.0, "poses": [0] * 6 + tip, "tip": tip}
+    with patch("tools.sim.sample_real2sim.read_window", return_value=[row]), patch(
+        "tools.sim.sample_real2sim.create_env", return_value=KinematicWorker()
+    ):
+        sample("local", profiles, tmp_path, 0, 0, 1, tmp_path / "probe")
+        check = json.loads((tmp_path / "probe/check.json").read_text())
+        assert check["recorded_tip_arm"] == "probe" and check["recorded_tip_field"] == "tip"
+        assert check["recorded_tip_max_mm"] == 0
+        del source["reference_arm"]
+        sample("local", profiles, tmp_path, 0, 0, 1, tmp_path / "base")
+        check = json.loads((tmp_path / "base/check.json").read_text())
+        assert check["recorded_tip_arm"] == "base" and check["recorded_tip_max_mm"] == 250
+        assert (tmp_path / "probe/task.jsonl").read_bytes() == (tmp_path / "base/task.jsonl").read_bytes()
+        source["reference_arm"] = "missing"
+        with pytest.raises(ValueError, match="reference_arm"):
+            sample("local", profiles, tmp_path, 0, 0, 1, tmp_path / "missing")
+
+
+@pytest.mark.parametrize(
+    "frames,times",
+    [([0, 2], [1, 2]), ([1, 1], [1, 2]), ([1, 2], [1, 1]), ([1, 2], [1, None]), ([1, 2], [1, float("nan")])],
+)
+def test_reject_invalid_frame_or_time(tmp_path, frames, times):
+    pa = pytest.importorskip("pyarrow")
+    pq = pytest.importorskip("pyarrow.parquet")
+    data = tmp_path / "data/chunk-000"
+    meta = tmp_path / "meta/episodes"
+    data.mkdir(parents=True)
+    meta.mkdir(parents=True)
+    index = {
+        "episode_index": [8],
+        "dataset_from_index": [90],
+        "dataset_to_index": [93],
+        "data/chunk_index": [0],
+        "data/file_index": [0],
+    }
+    rows = {
+        "episode_index": [8, 8],
+        "frame_index": frames,
+        "timestamp": times,
+        "observation.state": [[0] * 7] * 2,
+    }
+    pq.write_table(pa.table(index), meta / "index.parquet")
+    pq.write_table(pa.table(rows), data / "file-000.parquet")
+    with pytest.raises(ValueError, match="state window"):
+        read_window(tmp_path, SOURCES["bridge"], 8, 1, 2)
 
 
 @needs_worker
@@ -83,6 +183,7 @@ def test_switch_robot_without_changing_worker(tmp_path):
         assert reset.extra["gripper"] == {"arm": 1.07}
         with pytest.raises(RpcProtocolError, match="ee_pose"):
             env.step(act)
+        env.reset(task)  # Same profile on the next reset. Revalidate even with a warm FK cache.
         path.write_text(path.read_text() + "\n")
         with pytest.raises(RpcProtocolError, match="URDF differs"):
             env.reset(task)
@@ -124,38 +225,39 @@ def test_legacy_scene_binds_named_arms(tmp_path):
 def test_sample_keeps_reference_out_of_reset(tmp_path):
     pa = pytest.importorskip("pyarrow")
     pq = pytest.importorskip("pyarrow.parquet")
-    data = tmp_path / "data/chunk-003"
-    meta = tmp_path / "meta/episodes"
+    root = tmp_path / "custom/local"
+    data = root / "parts"
+    meta = root / "meta/episodes"
     data.mkdir(parents=True)
     meta.mkdir(parents=True)
-    (meta.parent / "info.json").write_text('{"fps":5}')
+    info = {"fps": 5, "chunks_size": 8, "data_path": "parts/{chunk_index}-{file_index}.parquet"}
+    (meta.parent / "info.json").write_text(json.dumps(info))
     pq.write_table(
         pa.table(
             {
                 "episode_index": [42],
                 "dataset_from_index": [125],
-                "dataset_to_index": [127],
+                "dataset_to_index": [128],
                 "data/chunk_index": [3],
                 "data/file_index": [7],
             }
         ),
         meta / "index.parquet",
     )
-    pq.write_table(
-        pa.table(
-            {
-                "episode_index": [42, 42],
-                "frame_index": [0, 1],
-                "timestamp": [0.0, 0.2],
-                "observation.state": [[0.2, 0, 0, 0, 0, 0, 1.04], [0.3, 0, 0, 0, 0, 0, 0.42]],
-            }
-        ),
-        data / "file-007.parquet",
-    )
+    rows = {
+        "episode_index": [42, 42, 42],
+        "frame_index": [0, 1, 2],
+        "timestamp": [2.8, 3.0, 3.27],
+        "observation.state": [[0.0] * 7, [0.2, 0, 0, 0, 0, 0, 1.04], [0.3, 0, 0, 0, 0, 0, 0.42]],
+        "tip": [[0.0] * 6, [0.2, 0, 0, 0, 0, math.tau], [0.303, 0.004, 0, 0, 0, math.pi / 2]],
+    }
+    pq.write_table(pa.table(rows).slice(0, 2), data / "3-7.parquet")
+    pq.write_table(pa.table(rows).slice(2), data / "4-0.parquet")
     # The exported scene must still work when the original custom registry disappears.
     profiles = tmp_path / "custom.json"
+    source = dict(SOURCES["bridge"], robot="local_arm", dataset="custom", subset="other", reference="tip")
     custom = {
-        "sources": {"bridge": dict(SOURCES["bridge"], robot="local_arm")},
+        "sources": {"local": source},
         "robots": {"local_arm": ROBOTS["widowx_bridge"]},
     }
     profiles.write_text(json.dumps(custom))
@@ -165,20 +267,22 @@ def test_sample_keeps_reference_out_of_reset(tmp_path):
         "-m",
         "wmllm.real2sim",
         "sample",
-        "--root",
-        str(tmp_path),
         "--source",
-        "bridge",
-        "--profiles",
-        str(profiles),
+        "local",
         "--episode",
         "42",
+        "--frame",
+        "1",
     ]
 
-    def run(count):
+    def run(count, name=None):
+        opts = ["--subset", "local", "--trace"]
+        if count == 1:
+            opts = ["--root", str(root), "--profiles", str(profiles)]
         return subprocess.run(
-            [*cmd, "--count", str(count), "--out-dir", str(tmp_path / str(count))],
+            [*cmd, *opts, "--count", str(count), "--out-dir", str(tmp_path / (name or str(count)))],
             cwd=ROOT,
+            env={**os.environ, "DATA_DIR": str(tmp_path), "WM_REAL2SIM_PROFILES": str(profiles)},
             capture_output=True,
             text=True,
             check=False,
@@ -189,9 +293,22 @@ def test_sample_keeps_reference_out_of_reset(tmp_path):
         assert proc.returncode == 0, proc.stderr
     assert (tmp_path / "1/task.jsonl").read_bytes() == (tmp_path / "2/task.jsonl").read_bytes()
     assert not (tmp_path / "1/reference.jsonl").exists()
+    assert not (tmp_path / "1/trace.json").exists()
+    track = json.loads((tmp_path / "2/trace.json").read_text())
+    assert [(r["frame"], r["time"], r["gripper"]["arm"]) for r in track] == [(1, 3.0, 1.04), (2, 3.27, 0.42)]
+    check = json.loads((tmp_path / "2/check.json").read_text())
+    assert check["initial"] == track[0]["arms"]
+    assert check["recorded_tip_max_mm"] == pytest.approx(5)
+    assert check["recorded_tip_max_deg"] == pytest.approx(90)
+    assert json.loads((tmp_path / "1/check.json").read_text())["recorded_tip_max_deg"] == pytest.approx(0)
     assert json.loads((tmp_path / "2/reference.jsonl").read_text())["arms"]["arm"]["gripper"] == 0.42
     assert "episode boundary" in run(3).stderr and not (tmp_path / "3").exists()
     assert (tmp_path / "1/scene.yaml").read_bytes() == (tmp_path / "2/scene.yaml").read_bytes()
+    rows["tip"][2][-1] = float("nan")
+    pq.write_table(pa.table(rows).slice(2), data / "4-0.parquet")
+    err = run(2, "bad")
+    assert err.returncode != 0 and "finite numbers for tip at frame 2" in err.stderr
+    assert "Traceback" not in err.stderr and not (tmp_path / "bad").exists()
     profiles.rename(tmp_path / "unused.json")
     out = tmp_path / "bound"
     subprocess.run(

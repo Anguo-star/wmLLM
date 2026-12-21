@@ -1,6 +1,6 @@
 """Build separate blind questions, physical evidence and reviewed chat_files rows.
 
-Run with --real (ljx training/cot_actions.jsonl), --sim (world_state_records.jsonl
+Run with --real (published training/cot_actions.jsonl), --sim (world_state_records.jsonl
 with --render-outcomes) and/or --online (serial online.jsonl). Repeat options
 for additional files. --holdout takes FAST audit/*.jsonl, Trossen
 val/rlvr_manifest.jsonl or online.jsonl. --splits takes {"train":["layout:..."],"holdout":
@@ -84,7 +84,7 @@ def layout(name, state):
 
 def aliases(kind, row):
     if kind == "real":
-        require(row["source"]["dataset_id"] == "FineART", "expected ljx FineART")
+        require(row["source"]["dataset_id"] == "FineART", "expected FineART action export")
         return ["fineart:" + str(int(row["source"]["episode_id"]))]
     keys = []
     if row.get("source_episode_index") is not None:

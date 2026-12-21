@@ -50,6 +50,9 @@ def revision():
     )
     for p in (
         "configs/real2sim/console_bank.yaml",
+        "wmllm/env/kinematics.py",
+        "tools/sim/audit_real2sim.py",
+        "tools/sim/sample_real2sim.py",
         "tools/data/native_pipeline.py",
         "tools/data/native_posthoc.py",
         "tools/data/native_evidence.py",
@@ -610,6 +613,25 @@ def create_server(
             if url.path == "/":
                 return self.reply(page)
             if url.path == "/production" and production:
+                if "real2sim" in params:
+                    from . import recordings
+
+                    try:
+                        if "result" in params:
+                            return self.reply(
+                                recordings.result(production.root, params["result"][0])
+                            )
+                        return self.reply(recordings.catalog(production.root))
+                    except (
+                        KeyError,
+                        TypeError,
+                        ValueError,
+                        OSError,
+                        RuntimeError,
+                    ) as exc:
+                        return self.reply(
+                            {"error": f"请检查 Real2Sim 配置或记录。{exc}"}, 400
+                        )
                 if "cot" in params:
                     from .cot import published
 
@@ -738,6 +760,20 @@ def create_server(
                 if self.server.restarting:
                     return self.reply({"error": "操作台正在升级，请稍后重试"}, 503)
                 if self.path == "/production" and production:
+                    if "real2sim" in data:
+                        from . import recordings
+
+                        try:
+                            if data["real2sim"] == "open":
+                                return self.reply(
+                                    recordings.activate(production, data.get("result"))
+                                )
+                            if data["real2sim"] != "run":
+                                raise ValueError("未知 Real2Sim 操作")
+                            production.start(recordings.plan(data), replay=True)
+                            return self.reply(production.read())
+                        except (KeyError, OSError, RuntimeError) as exc:
+                            raise ValueError(f"请检查 Real2Sim 数据。{exc}") from exc
                     if data.get("add") is True:
                         return self.reply(production.add(data))
                     plan = production.plan(data)
