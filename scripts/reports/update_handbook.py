@@ -1,6 +1,6 @@
 """Sync the common theme, navigation and two Markdown chapters of the manual.
 
-Run python3 scripts/reports/update_handbook.py [--check] with markdown-it-py
+Run python3 scripts/reports/update_handbook.py [--page experiments] [--check] with markdown-it-py
 and beautifulsoup4. No simulator, model or network access is required.
 """
 import argparse
@@ -15,12 +15,12 @@ from markdown_it import MarkdownIt
 ROOT = Path(__file__).resolve().parents[2]
 DOCS = ROOT / "docs"
 GUIDE = ROOT / "examples/real2sim/README.md"
-RESULTS = ROOT / "docs/assets/experiments/qwen3_5_9b_versions.md"
+RESULTS = ROOT / "docs/assets/experiments/fast_action.md"
 
 
 def chapter(source, prefix):
     raw = source.read_text(encoding="utf-8")
-    start = "## 一个场景一份 YAML" if source == GUIDE else "## 实验总对比表"
+    start = "## 一个场景一份 YAML" if source == GUIDE else "## 实验背景"
     raw = raw[raw.index(start):]
     md = MarkdownIt("commonmark").enable("table")
     doc = BeautifulSoup(md.render(raw), "html.parser")
@@ -44,19 +44,23 @@ def chapter(source, prefix):
         box.insert(0, BeautifulSoup(toolbar, "html.parser"))
     for table in doc.find_all("table"):
         table.wrap(doc.new_tag("div", attrs={"class": "tablebox"}))
-    if source == RESULTS:
-        table = doc.table
-        if table.find_all("th")[-2].get_text(strip=True) != "放杯子":
-            raise ValueError("Check closed-loop result column before filtering")
-        table["id"] = "benchmarks"
-    for i, heading in enumerate(doc.find_all("h2")):
+    # Keep the report visible. Only the appendices and their subsections fold.
+    appendix = False
+    for i, heading in enumerate(doc.select("h2, h3, h4" if source == RESULTS else "h2")):
         name = heading.get_text(strip=True)
         slug = re.sub(r"[^\w -]", "", name.lower()).replace(" ", "-")
-        section = doc.new_tag("details", id=f"{prefix}-{slug}")
-        if i == 0:
+        anchor = f"{prefix}-{slug}"
+        if source == RESULTS:
+            if heading.name == "h2":
+                appendix = name.startswith("附录")
+            if not appendix or heading.name == "h4":
+                heading["id"] = anchor
+                continue
+        section = doc.new_tag("details", id=anchor)
+        if source == GUIDE and i == 0:
             section["open"] = ""
         heading.insert_before(section)
-        while heading.next_sibling and heading.next_sibling.name != "h2":
+        while heading.next_sibling and heading.next_sibling.name != heading.name:
             section.append(heading.next_sibling.extract())
         heading.name = "summary"
         section.insert(0, heading.extract())
@@ -73,13 +77,15 @@ def split_block(page, start, end):
 
 
 def main():
+    pages = ("simulation", "cot", "rl", "experiments")
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--page", choices=pages, help="Sync or check only this page")
     parser.add_argument("--check", action="store_true", help="Fail on stale pages without writing")
     args = parser.parse_args()
     # The overview owns the common theme and navigation. The other pages work offline.
     home = (DOCS / "index.html").read_text(encoding="utf-8")
     common = [('<style id="theme">', '</style>'), ('<header class="top">', '</header>')]
-    for name in ("simulation", "cot", "rl", "experiments"):
+    for name in (args.page,) if args.page else pages:
         path = DOCS / f"{name}.html"
         current = path.read_text(encoding="utf-8")
         page = current

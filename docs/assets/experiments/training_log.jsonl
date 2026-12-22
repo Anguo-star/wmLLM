@@ -10,7 +10,7 @@
 {"date": "2026-12-11", "experiment": "sft_sglang_key_argparse", "note": "修复 SGLang 将前导连字符的临时密钥误读为启动选项，本机 9B 八卡 DP=8 验证两轮评分、休眠和换权。"}
 {"date": "2026-12-12", "experiment": "sft_stream_prefetch", "note": "FineART、HoneyVQA 与验证 loss 共用有序预取，9B 八卡 28 步稳定在 20.34 秒/步，六节点 Honey 32 路重启后第 23–99 步由 90.46 降至 14.24 秒/步。"}
 {"date": "2026-12-12", "experiment": "sft_stream_cold_read", "note": "六节点 v4 仅 Honey 用 32 路，第 200 步评测前后分别为 38.06 和 38.34 秒/步，统一预取后本机八卡同输入从 34.39 降至 20.62 秒/步。"}
-{"date": "2026-12-13", "experiment": "qwen3_5_9b_fsdp2_bf16_fineart_semantic_honey_vqa_num_loss", "step": 3000, "note": "验证 loss 0.8774，放杯子 450 轮动作均可解析但成功 0/10，恢复基座标定后跟踪误差中位数从 17.56 降至 3.03 mm，详见 qwen3_5_9b_versions.md。"}
+{"date": "2026-12-13", "experiment": "qwen3_5_9b_fsdp2_bf16_fineart_semantic_honey_vqa_num_loss", "step": 3000, "note": "验证 loss 0.8774，放杯子 450 轮动作均可解析但成功 0/10，恢复基座标定后跟踪误差中位数从 17.56 降至 3.03 mm，详见 fast_action.md。"}
 {"date": "2026-12-13", "experiment": "qwen3_5_9b_fsdp2_bf16_fineart_closed_loop_honey_vqa_num_loss", "step": 3, "note": "新数据引入微动过滤、坐标平移与仅供上下文的历史示范，本机八卡 9B 完成 3 次验证、保存和 SGLang 换权，含训练前共 4 轮小样本流程验收，闭环增益待测。"}
 {"date": "2026-12-14", "experiment": "qwen3_5_9b_fsdp2_bf16_fineart_closed_loop_honey_vqa_num_loss", "step": 1000, "note": "验证 loss 0.9920，放杯子 0/10，6 局持续误写回位。首轮 Place 误判 33/40，仅换 Put 降到 0/40，历史文字错误会延续。"}
 {"date": "2026-12-14", "experiment": "qwen3_5_9b_fsdp2_bf16_fineart_recovery_honey_vqa_num_loss", "step": 9, "note": "60 万条优先起手、排除回位目标、引入放置同义指令和掩码历史纠错。八卡 9B 九步三次保存换权通过，正式闭环表现待测。"}
@@ -32,3 +32,22 @@
 {"date": "2026-12-17", "experiment": "v9_action_transitions", "step": 0, "note": "V9 训练 489,051 条、验证 3,840 条，208,982 条训练历史含开合，修正 19,937 条当前标签，两模型编码抽验与数据回放通过，尚未训练。"}
 {"date": "2026-12-18", "experiment": "qwen4_35b_a3b_fsdp2_bf16_action_transitions_honey_vqa_num_loss", "step": 1000, "note": "V9 双源验证 loss 从第 100 步的 1.4767 降至 1.3042，四项 VQA 共 3,938 题，未发生上下文溢出。"}
 {"date": "2026-12-18", "experiment": "qwen4_35b_a3b_fsdp2_bf16_action_transitions_honey_vqa_num_loss", "step": 1000, "note": "V9 Qwen4 与 V8 三千步配对 50 局，成功 3 比 5，整轮通过率 88.8% 比 61.2%，接触并抬升 6 比 24，首次合爪偏早。"}
+{"date": "2026-12-18", "experiment": "qwen4_35b_a3b_fsdp2_bf16_action_transitions_honey_vqa_num_loss", "step": 3000, "note": "相同 50 项各一局，V9 千步至三千步成功 3 → 3 → 4，接触并抬升 6 → 12 → 20，V8 末步成功 5 项，V9 末步放置子集成功 0/20。"}
+{"date": "2026-12-18", "experiment": "qwen4_35b_a3b_fsdp2_bf16_action_aligned_honey_vqa_num_loss", "step": 0, "note": "V10 双源离线校准 14,163 行，训练本轮大幅迟发 3,212 → 2,847，历史 3,691 → 3,085，验证 loss 固定沿用 V9，闭环待测。"}
+{"date": "2026-12-19", "experiment": "qwen4_35b_a3b_fsdp2_bf16_action_aligned_honey_vqa_num_loss", "step": 100, "note": "V10 以 6 节点 48 卡从初始权重训练，沿用 V9 的 3,840 条验证样本，第 100 步验证 loss 1.4864、num_loss 2.7827，闭环待测。"}
+{"date": "2026-12-19", "experiment": "qwen4_35b_a3b_fsdp2_bf16_action_aligned_honey_vqa_num_loss", "step": 500, "note": "V10 第 500 步验证 loss 1.3487、num_loss 2.4259，对齐 V9 全部 3,938 道题，CV 2D 高 1.14 个百分点，另三项低 0.67–0.75 个百分点。"}
+{"date": "2026-12-19", "experiment": "qwen4_35b_a3b_fsdp2_bf16_action_aligned_honey_vqa_num_loss", "step": 500, "note": "V10 首批 50 局仅按铃成功，接触 27、抬升 3、持续抓持 2，需张爪的 30 局中 20 局首次合爪过远，仅 1 局同手再开。"}
+{"date": "2026-12-19", "experiment": "qwen4_35b_a3b_fsdp2_bf16_action_aligned_honey_vqa_num_loss", "step": 1000, "note": "V10 前千步比 V9 多用 8 小时 49 分 37 秒，94.9% 差额出在训练步内，取数等待累计仅多 122 秒。"}
+{"date": "2026-12-20", "experiment": "qwen4_35b_a3b_fsdp2_bf16_action_aligned_honey_vqa_num_loss", "step": 1000, "note": "V10 千步验证 loss 1.2998、num_loss 2.3247，四项 VQA 共 3,938 题，MMMU 62.00%、ERQA 50.75%、CV 2D 82.06%、CV 3D 92.67%。"}
+{"date": "2026-12-20", "experiment": "qwen4_35b_a3b_fsdp2_bf16_action_aligned_honey_vqa_num_loss", "step": 500, "note": "V10 第 500 步合并两组固定场景后成功 3/100，接触 58、抬升 9、持续抓持 5，需张爪的 60 局中仅 2 局同手再开。"}
+{"date": "2026-12-20", "experiment": "qwen4_35b_a3b_fsdp2_bf16_action_aligned_honey_vqa_num_loss", "step": 1000, "note": "V10 千步在同一批 100 局中成功 6 局、抬升 21 局、持续抓持 16 局，需张爪的 60 局中 25 局同手再开，40 局平面目标任务仍未完成。"}
+{"date": "2026-12-20", "experiment": "qwen4_35b_a3b_fsdp2_bf16_action_aligned_honey_vqa_num_loss", "step": 1321, "note": "V10 第 1,001–1,321 步中位耗时 88.72 秒，取数等待仅 0.20 秒，6 次短暂恢复间隔 67.24–67.61 分钟。"}
+{"date": "2026-12-20", "experiment": "qwen4_35b_a3b_fsdp2_bf16_action_aligned_honey_vqa_num_loss", "step": 1039, "note": "V10 换主节点从千步续训，第 1,017–1,023 步从 89.59 降至 16.61 秒，第 1,037–1,039 步从 19.43 升至 103.70 秒，提速起点与旧任务的 67.5 分钟周期预测仅差约 15 秒。"}
+{"date": "2026-12-20", "experiment": "qwen4_35b_a3b_fsdp2_bf16_action_aligned_honey_vqa_num_loss", "step": 1432, "note": "V9、V10 在同一台 8 卡 H800 正反两轮对照，稳定步中位数分别为 41.95、41.12 秒，未复现云侧约 67.5 分钟一次的周期性提速。"}
+{"date": "2026-12-20", "experiment": "qwen4_35b_a3b_fsdp2_bf16_action_aligned_honey_vqa_num_loss", "step": 1500, "note": "旧代码 V9、当前代码 V9 和 V10 在本机八卡使用原 AdamW 时分别为 109.34、106.37 和 112.36 秒／步，V9 只改显存分配后为 81.06 秒，云侧周期性降速仍需逐节点核对。"}
+{"date": "2026-12-20", "experiment": "qwen4_35b_a3b_fsdp2_bf16_action_aligned_honey_vqa_num_loss", "step": 1500, "note": "V10 千步续训至 1,500 步，验证 loss 1.2697，3,938 题无溢出，48 组固定输入仍有 24 组偏向新版夹爪时序。"}
+{"date": "2026-12-20", "experiment": "qwen4_35b_a3b_fsdp2_bf16_action_aligned_honey_vqa_num_loss", "step": 1500, "note": "V10 第 1,500 步配对 100 局成功 8 局，持续抓持 25 局，同手再开 8/60，需再开且有平面目标的 9 局持续抓持均未在合爪执行后的轮次要求同手大幅张开。"}
+{"date": "2026-12-21", "experiment": "qwen4_35b_a3b_fsdp2_bf16_action_aligned_honey_vqa_num_loss", "step": 2000, "note": "V10 第 2,000 步复核 100 局，成功 6 局与 V9 同步数持平，较自身 1,500 步实测再开从 6/60 增至 20/60，持续抓持从 25/100 降到 18/100。"}
+{"date": "2026-12-21", "experiment": "qwen4_35b_a3b_fsdp2_bf16_action_aligned_honey_vqa_num_loss", "step": 2000, "note": "第 2,000 步云侧重启后在本机补测 3,938 题，MMMU、ERQA、CV-Bench 2D 和 3D 分别为 62.11%、48.50%、82.41%、93.67%，无输入溢出。"}
+{"date": "2026-12-21", "experiment": "qwen4_35b_a3b_fsdp2_bf16_action_aligned_honey_vqa_num_loss", "step": 2500, "note": "V10 第 2,500 步验证 loss 为 1.2364，RoboTwin 同场成功从 6/100 增至 8/100，抬升从 19 局增至 33 局，有明确平面目标的 40 局仍未完成。"}
+{"date": "2026-12-22", "experiment": "qwen4_35b_a3b_fsdp2_bf16_action_aligned_honey_vqa_num_loss", "step": 3000, "note": "V10 第 3,000 步验证 loss 为 1.2332，RoboTwin 成功 7/100，V9 同步数为 12/100，远距离合爪从 7/59 增至 17/59，V11 优先核验同目标下继续搬运与松爪的示范。"}

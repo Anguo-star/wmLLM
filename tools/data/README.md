@@ -98,7 +98,7 @@ PYTHONPATH=.:../nanoAstra OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 \
 - 对约一半符合条件的 Pick and Place 或 Pick & Place 任务，从任务名生成 Place、Put 或 Set 指令。两轮用同一指令，原任务名仍用于分层。指令不读取答案。
 - 上下轮进度相同时，约一半样本将上轮进度替换为更早的子任务或回位文字。上轮只作上下文，保留原动作和状态。这项增强训练模型纠正文字误判，不提供物理执行失败后的恢复轨迹。
 
-`audit/train.jsonl` 逐行记录子任务内帧偏移 `subtask_offset`，改写时另存 `instruction` 或 `original_progress`。训练沿用有序预取，无需加载审计索引。每版数据目录的 `实验记录.md` 可与[版本表](../../docs/assets/experiments/qwen3_5_9b_versions.md)对照。
+`audit/train.jsonl` 逐行记录子任务内帧偏移 `subtask_offset`，改写时另存 `instruction` 或 `original_progress`。训练沿用有序预取，无需加载审计索引。每版数据目录的 `实验记录.md` 可与[版本表](../../docs/assets/experiments/fast_action.md)对照。
 
 ### V6 单臂朝前的坐标增强
 

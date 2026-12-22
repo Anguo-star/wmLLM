@@ -47,7 +47,7 @@ Megatron 测速关闭 MTP。两组各自前后两个五步窗口平均耗时为 
 | LoRA | 1.3654 | 1.7995 | 16/24 | 31.63 mm | 4/10 | 2/10 |
 | FSDP2 全量 | 1.3041 | 1.6698 | 16/24 | 13.20 mm | 5/10 | 3/10 |
 
-这 12 条若双手完全不动，平均误差为 13.32 mm。全量的低误差可能来自小动作。四步结果不用于预测最终成功率。[正式对照设置](qwen3_5_9b_versions.md#v7-数据筛选对照)以 1,000 步为准。短测记录位于 `$WM_RUNTIME/eval/runs/qwen3_5_9b_v7_lora_full_4_20261215/` 的 `comparison.json` 和两份 `*-actions.jsonl`。
+这 12 条若双手完全不动，平均误差为 13.32 mm。全量的低误差可能来自小动作。四步结果不用于预测最终成功率。[正式对照设置](fast_action.md#v7-数据筛选对照)以 1,000 步为准。短测记录位于 `$WM_RUNTIME/eval/runs/qwen3_5_9b_v7_lora_full_4_20261215/` 的 `comparison.json` 和两份 `*-actions.jsonl`。
 
 ## 云侧训练速度
 
