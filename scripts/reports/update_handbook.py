@@ -4,10 +4,10 @@ Run python3 scripts/reports/update_handbook.py [--page experiments] [--check] wi
 and beautifulsoup4. No simulator, model or network access is required.
 """
 import argparse
-from html import escape
 import os
-from pathlib import Path
 import re
+from html import escape
+from pathlib import Path
 
 from bs4 import BeautifulSoup
 from markdown_it import MarkdownIt
@@ -71,27 +71,44 @@ def split_block(page, start, end):
     if page.count(start) != 1:
         raise ValueError(f"Expected one block starting at {start}")
     before, rest = page.split(start)
-    # Page-specific styles can follow the shared theme.
-    content, after = rest.split(end, 1)
+    content, found, after = rest.partition(end)
+    if not found or (end.startswith("<!--") and end in after):
+        raise ValueError(f"Missing or duplicate block end {end}")
+    if end == "</header>" and ("<main" in content or "<header" in content):
+        raise ValueError("Unclosed shared header")
+    if end == "</style>" and re.search(r"<style\b|</head>", content):
+        raise ValueError("Unclosed shared theme")
     return before + start, content, end + after
 
 
 def main():
-    pages = ("simulation", "cot", "rl", "experiments")
+    pages = ("simulation", "cot", "sft", "rl", "benchmark", "experiments")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--page", choices=pages, help="Sync or check only this page")
     parser.add_argument("--check", action="store_true", help="Fail on stale pages without writing")
     args = parser.parse_args()
     # The overview owns the common theme and navigation. The other pages work offline.
     home = (DOCS / "index.html").read_text(encoding="utf-8")
-    common = [('<style id="theme">', '</style>'), ('<header class="top">', '</header>')]
+    header = ('<header class="top">', '</header>')
+    theme = ('<style id="theme">', '</style>')
+    active = ' class="active" aria-current="page"'
+    navigation = split_block(home, *header)[1]
+    if navigation.count('aria-current=') != 1 or f'<a href="index.html"{active}>' not in navigation:
+        raise ValueError("Only the overview link should be marked current in index.html")
+    navigation = navigation.replace(active, "")
+    pending = {}
     for name in (args.page,) if args.page else pages:
         path = DOCS / f"{name}.html"
         current = path.read_text(encoding="utf-8")
-        page = current
-        for start, end in common:
-            before, _, after = split_block(page, start, end)
-            page = before + split_block(home, start, end)[1] + after
+        before, _, after = split_block(current, *header)
+        link = f'<a href="{path.name}">'
+        if navigation.count(link) != 1:
+            raise ValueError(f"Expected one navigation link to {path.name}")
+        page = before + navigation.replace(link, f'<a href="{path.name}"{active}>') + after
+        # The sample viewer owns its styles and embedded training data.
+        if name != "sft":
+            before, _, after = split_block(page, *theme)
+            page = before + split_block(home, *theme)[1] + after
         if name in ("simulation", "experiments"):
             source, prefix = (GUIDE, "guide") if name == "simulation" else (RESULTS, "results")
             before, _, after = split_block(page, f"<!-- begin {prefix} -->", f"<!-- end {prefix} -->")
@@ -99,7 +116,10 @@ def main():
         if page != current:
             if args.check:
                 raise SystemExit(f"{path.name} is stale. Run python3 scripts/reports/update_handbook.py")
-            path.write_text(page, encoding="utf-8")
+            pending[path] = page
+    # Validate all source blocks before replacing any page.
+    for path, page in pending.items():
+        path.write_text(page, encoding="utf-8")
 
 
 if __name__ == "__main__":

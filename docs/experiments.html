@@ -249,7 +249,12 @@ a:hover{color:white}.reference pre{white-space:pre-wrap;overflow-wrap:anywhere}
 @media(max-width:600px){.top #chapters a{font-size:13px;padding:5px 7px}.home-cover h1{font-size:clamp(22px,6.25vw,30px)}.subtoc,.toolbar-nav{font-size:13px}.chapter-bar{font-size:12px}#overview .metrics p{font-size:13px}.reference table td:first-child{white-space:normal}}
 @media(max-width:420px){.top #chapters a{font-size:12px;padding:6px 3px}}
 @media(max-width:365px){.top #chapters a{font-size:11.5px;padding:6px 2px}.home-cover h1{font-size:21px}}
-
+@media(max-width:1080px){.top #chapters a{padding-inline:8px}}
+@media(max-width:560px){
+ .top #chapters{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:2px}
+ .top #chapters a{padding:4px 1px;text-align:center;font-size:13px}
+ .top{position:static}
+}
 </style>
 <style>
 /* Reuse each synchronized four-view frame for the camera selector. */
@@ -314,24 +319,28 @@ a:hover{color:white}.reference pre{white-space:pre-wrap;overflow-wrap:anywhere}
   #results .tablebox td{text-align:left!important}
 }
 </style>
+<noscript><style>button.copy{display:none}</style></noscript>
 </head>
 <body id="top">
 <header class="top"><div class="wrap">
-    <a href="index.html" class="brand" aria-label="wmLLM 总规划">
+    <a href="index.html" class="brand" aria-label="wmLLM 项目总览">
       <svg width="32" height="32" viewBox="0 0 32 32" fill="none" aria-hidden="true"><rect x=".5" y=".5" width="31" height="31" rx="9" fill="#102944" stroke="#365e84"/><path d="M6 10l5 13 5-11 5 11 5-13" stroke="#53caff" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/><circle cx="16" cy="11.5" r="3" fill="#4de0b9"/></svg>
       wmLLM <small>技术报告</small>
     </a>
 <nav id="chapters" aria-label="技术报告">
-  <a href="index.html">总规划</a>
-  <a href="simulation.html">仿真设计</a>
-  <a href="cot.html">CoT 数据<span>构造</span></a>
-  <a href="rl.html">RL 设计</a>
-  <a href="experiments.html">实验记录</a>
+  <a href="index.html">总览</a>
+  <a href="simulation.html">仿真环境</a>
+  <a href="cot.html">CoT 数据</a>
+  <a href="sft.html">SFT 训练</a>
+  <a href="rl.html">RL 训练</a>
+  <a href="benchmark.html">评测基准</a>
+  <a href="experiments.html" class="active" aria-current="page">实验记录</a>
 </nav></div></header>
 <main>
 <article class="block reference" id="results">
 <div class="report-head">
   <h1 class="chapter-title">Fast Action 实验记录</h1>
+  <p><a href="sft.html#speed">八卡测速大表 · 9B / 27B / 35B-A3B →</a>　<a href="sft.html#examples">审核 SPAR 四类真实样本 →</a></p>
   <div class="subtoc"><a href="#results-实验总对比表">结果对比</a><a href="#results-各版改动">版本迭代</a><a href="#results-数据目录与训练配置">复现清单</a><a href="#results-全部断点的闭环结果">全部断点</a><a href="assets/experiments/fast_action.md" type="text/markdown">Markdown 源文件</a></div>
 </div>
 <!-- begin results -->
@@ -2828,14 +2837,11 @@ bash "$audit/reproduce.sh" /scratch/v9-rebuild
 </details>
 </details>
 <div class="shortcuts"><a href="rl.html#sec-rlvr">了解训练与判分 →</a><a href="simulation.html#sec-accuracy">查仿真精度 →</a></div>
-</article><div class="pane-end"><a href="index.html">← 返回总规划</a><a href="index.html">总规划 →</a></div>
+</article><div class="pane-end"><a href="index.html">← 返回项目总览</a><a href="index.html">项目总览 →</a></div>
 </main>
 <footer class="spread"><span>wmLLM　/　实验迭代记录</span><a href="#top">回到顶部 ↑</a></footer>
 <script>
 'use strict';
-const active=document.querySelector('#chapters a[href="experiments.html"]');
-active.classList.add('active');
-active.setAttribute('aria-current','page');
 document.querySelectorAll('button.copy').forEach(b=>b.addEventListener('click',async()=>{
   const source=document.getElementById(b.dataset.target); let ok=false;
   try{await navigator.clipboard.writeText(source.textContent);ok=true}catch{

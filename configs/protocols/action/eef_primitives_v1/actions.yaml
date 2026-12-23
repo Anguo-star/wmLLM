@@ -1,0 +1,15 @@
+primitives:
+  move: 'move <x|y|z> <signed cm>: translate from the measured position along a fixed frame axis.'
+  rotate: 'rotate <roll|pitch|yaw> <signed degrees>: apply roll about fixed x, pitch about y and yaw about z in written order around the end-effector point. Do not add to measured Euler angles.'
+  gripper: 'gripper <close|open|0..1>: set absolute opening. Omit to issue no new gripper target.'
+  wait: 'wait: use alone for an idle arm.'
+execution: |-
+  Both arms act in parallel. Combine each arm's motion into one target per step.
+  A gripper command in the same step acts during motion. To close after arrival, use a separate step.
+  Steps run sequentially from the latest measurements. On failure skip remaining steps and reobserve.
+responses:
+  action: |-
+    Return only JSON with "progress" (brief motion description) and "steps" (an array of length {steps}).
+    Each step has "left" and "right" command arrays. Use ["wait"] for an idle arm. Do not report success or emit done.
+  state: >-
+    Return only JSON with "left" and "right", each containing position_cm, rpy_deg and measured_opening.

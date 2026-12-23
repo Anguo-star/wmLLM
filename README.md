@@ -2,9 +2,9 @@
 
 用同一个视觉语言模型观察现场、推演后果、输出动作，再根据执行反馈调整计划。
 
-**[总规划](docs/index.html)**　·　[仿真设计](docs/simulation.html)　·　[CoT 数据构造](docs/cot.html)　·　[RL 设计](docs/rl.html)　·　[实验迭代记录](docs/experiments.html)
+**[项目总览](docs/index.html)**　·　[仿真环境](docs/simulation.html)　·　[CoT 数据](docs/cot.html)　·　[SFT 训练](docs/sft.html)　·　[RL 训练](docs/rl.html)　·　[评测基准](docs/benchmark.html)　·　[实验记录](docs/experiments.html)
 
-用浏览器打开 `docs/index.html`。各页共用导航，仿真回放、CoT 标注、训练示例和实验表都能离线查看。
+用浏览器打开 `docs/index.html`，七页手册都能离线浏览。以下命令在仓库根目录运行。
 
 ## PiPER 仿真操作台
 
@@ -36,7 +36,7 @@ uv run scripts/env/setup.py
 - [核心模块](wmllm/README.md) · [运行环境](environments/README.md) · [配置](configs/README.md) · [命令](scripts/README.md) · [数据工具](tools/data/README.md)
 - [场景实操原文](examples/real2sim/README.md) · [Fast Action 实验总表、SwanLab 日志与 RoboTwin 对照](docs/assets/experiments/fast_action.md)
 
-实操步骤和实验记录各自只改对应的 Markdown 原文。公共样式与导航只改 `docs/index.html`。改完运行下列命令，同步并核对各页。需要 Python 3.10+、`markdown-it-py` 和 `beautifulsoup4`，与训练环境无关。
+实操步骤和实验记录各自只改对应的 Markdown 原文。七页导航和公共样式统一维护在 `docs/index.html`。专页样式放在公共样式块外。`docs/sft.html` 仅同步导航，正文与样式在该页维护，样本按[复现命令](docs/sft.html#reproduce)更新。改完运行下列命令，同步并核对各页。需要 Python 3.10+、`markdown-it-py` 和 `beautifulsoup4`，与训练环境无关。
 
 ```bash
 python3 scripts/reports/update_handbook.py

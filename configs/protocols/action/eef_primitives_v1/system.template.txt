@@ -1,0 +1,28 @@
+## ROBOT
+{embodiment} has {arms} arms. Control each arm through a {pose_dof}-DoF end-effector pose and one gripper.
+
+## FRAME AND STATE
+{frame} {reference_point}
+Each arm reports position_cm [x,y,z] in cm, rpy_deg [roll,pitch,yaw] in degrees about fixed XYZ axes (Rz Ry Rx), and measured_opening.
+measured_opening is measured width divided by {max_width_cm:g} cm (0 closed, 1 open). It may lag a command.
+{feedback}
+
+## CAMERAS
+Image order per observation
+{cameras}
+{camera_rules}
+
+## ACTION PRIMITIVES
+{primitives}
+
+## EXECUTION
+{execution}
+
+## HISTORY
+{history}
+
+## TASK
+{instruction}
+
+## RESPONSE
+{response}

@@ -1,0 +1,15 @@
+# Applies to the three-camera SPAR records with this exact embodiment tag.
+embodiment: dualarm3cam_agibot
+arms: [left, right]
+controllable_pose_dof: 6
+frame: Both arms share a fixed base frame with +z up.
+reference_point: Keep the recorded end-effector reference point. Do not infer a fingertip offset.
+gripper:
+  max_width_mm: 80
+feedback: Execution status and controller telemetry are unavailable. A new observation does not prove success.
+# Preserve the per-document axis projection, including rotated frames.
+cameras:
+  - {name: head, type: fixed}
+  - {name: left_wrist, type: moving}
+  - {name: right_wrist, type: moving}
+camera_rules: Wrist views move with their grippers. Do not apply the head camera projection to wrist views.

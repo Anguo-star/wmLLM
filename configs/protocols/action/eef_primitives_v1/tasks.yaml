@@ -1,0 +1,23 @@
+control:
+  include_task: true
+  output: action
+  steps: 1
+  history: Use earlier observations and actions when present. Check their effects against the latest measurements.
+  instruction: Choose the next step for the task. Reobserve before deciding again.
+future_action:
+  include_task: true
+  output: action
+  steps: horizon
+  history: Only the starting observation is given. There are no intervening images.
+  instruction: Forecast the next {steps} expert steps from this observation. Reobserve before execution.
+next_state:
+  include_task: true
+  output: state
+  history: Use the current observation and the supplied COMMAND.
+  instruction: Predict the next recorded measurements. The gripper may still be moving toward its target.
+idm:
+  include_task: false
+  output: action
+  steps: 1
+  history: The first image set is BEFORE, the second AFTER. CURRENT STATE describes BEFORE only.
+  instruction: Infer the command between these observations from the image change and initial measurements.

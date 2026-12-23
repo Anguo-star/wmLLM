@@ -1,0 +1,1324 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>wmLLM · 评测基准（Benchmark）设计</title>
+<style id="theme">
+:root{color-scheme:dark;--bg:#0b1120;--panel:#121d32;--deep:#0b1426;--line:#2b3c58;--text:#edf5ff;--muted:#b1c1d7;--soft:#8fa6c1;--a:#55caff;--b:#c7a2ff;--c:#49e0b5;--gold:#ffce73;--red:#ff9999;--w:1256px;--mono:ui-monospace,"SFMono-Regular",Consolas,monospace}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:88px;scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.72 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif;-webkit-font-smoothing:antialiased}
+h1,h2,h3,p,ul,ol,figure,pre{margin:0}
+h1,h2,h3{line-height:1.36;text-wrap:balance}h1{font-size:clamp(30px,3.22vw,43px);letter-spacing:-.04em}h2{font-size:25px;letter-spacing:-.02em}h3{font-size:17px}
+a{color:var(--a);text-underline-offset:4px;text-decoration-thickness:1px}a:hover{color:white}
+button,select{font:inherit;color:inherit;cursor:pointer}button{padding:0;background:transparent;border:0}button:disabled,select:disabled{cursor:default;opacity:.53}
+:focus-visible{outline:3px solid var(--a);outline-offset:4px}
+code,pre{font-family:var(--mono);font-size:.91em}code{overflow-wrap:anywhere;color:#c7e9ff}
+.wrap,main,footer{width:min(var(--w),calc(100% - 64px));margin:auto}
+.top{position:sticky;top:0;z-index:9;background:#0b1120f5;border-bottom:1px solid var(--line);backdrop-filter:blur(16px)}
+.top .wrap,.brand,nav,.row,.spread,.badge,.steps,.kicker,.section-title,.opts,.tabs,.inline,.chip{display:flex;align-items:center}
+.top .wrap,.spread{justify-content:space-between;gap:16px}
+.top .wrap{min-height:66px}.brand{font-size:19px;font-weight:750;gap:11px;text-decoration:none;white-space:nowrap;color:white}.brand small{font-size:13px;border-left:1px solid #40506b;color:var(--muted);font-weight:500;padding-left:14px;margin-left:3px}
+nav{gap:4px;overflow:auto;scrollbar-width:none}nav::-webkit-scrollbar{display:none}
+nav a{white-space:nowrap;text-decoration:none;font-size:14px;color:var(--muted);padding:6px 12px;border-radius:8px}nav a:hover,nav a.active{color:var(--a);background:#18304a}
+main{padding:26px 0 0}
+.hero,.block{border:1px solid var(--line);border-radius:19px;background:var(--panel);margin-bottom:22px;padding:29px 32px}
+.hero{position:relative;background:radial-gradient(ellipse at 90% 6%,#17374764,transparent 52%),linear-gradient(114deg,#142642,#101b30 60%);padding:30px}
+.intro{display:grid;grid-template-columns:1.16fr 1fr;gap:36px;align-items:center}
+.kicker{font-weight:650;letter-spacing:.07em;font-size:12px;gap:10px;color:var(--a);margin-bottom:14px;flex-wrap:wrap}
+.kicker i,.dot{display:inline-block;width:7px;height:7px;background:currentColor;border-radius:50%;box-shadow:0 0 0 4px #42d6b11c}.kicker i{color:var(--c)}
+.kicker time{font-weight:500;font-family:var(--mono);color:var(--soft);letter-spacing:0;border-left:1px solid var(--line);padding-left:12px}
+.intro p{font-size:16px;color:#c1d0e3;max-width:35em;margin:14px 0 22px}.a{--ink:var(--a)}.b{--ink:var(--b)}.c{--ink:var(--c)}.gold{--ink:var(--gold)}
+.intro p,.feedback p,.card p,.lead,summary{text-wrap:balance}
+.ink,.pill,.num{color:var(--ink,var(--a))}
+.steps{gap:12px;flex-wrap:wrap;color:#718ba9}.steps a{font-size:14px;font-weight:600;color:#e0edff;text-decoration:none}.steps a b{color:var(--a);margin-right:6px;font:600 12px var(--mono)}.steps a:hover{color:var(--a)}
+.backref{color:var(--a);font-size:13px;text-decoration:underline;text-underline-offset:4px}
+.backref:hover{color:white}.hero .backref{color:#a3c7e8}
+.handoff{display:flex;align-items:center;gap:10px 15px;flex-wrap:wrap;margin-top:16px;color:#c1d0e3;font-size:14px}
+.handoff .backref{margin-left:auto}.handoff strong{color:var(--c)}
+.switches{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+.switches>div{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.switches .tabs button[aria-pressed=true]{border-color:var(--ink);color:var(--ink);background:color-mix(in srgb,var(--ink) 10%,#0d172a)}
+.feedback{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin-top:16px}
+.feedback>div{position:relative;padding:16px;border-radius:12px;background:#0d192e;border:1px solid var(--line)}
+.feedback b{display:block;color:var(--ink);font-size:14px;margin-bottom:4px}.feedback p{font-size:14px;color:#d1deef}
+#cases .card{border-top:3px solid var(--ink)}
+#cases .card.c,.feedback>div.c{border-color:#336c68;border-top:3px solid var(--c);background:linear-gradient(160deg,#102039,#103036)}
+.feedback>div:not(:last-child)::after{content:"→";position:absolute;left:calc(100% + 9px);top:50%;transform:translate(-50%,-50%);width:20px;height:20px;display:grid;place-items:center;border-radius:50%;background:var(--panel);border:1px solid var(--c);color:var(--c);font:14px/1 var(--mono);z-index:1}
+.facts{display:flex;flex-wrap:wrap;gap:8px 22px;margin:12px 0 0;align-items:center;color:var(--muted);font-size:13px}
+.facts a{font-size:13px}.facts .backref{font-size:13px}
+.view-deck{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:15px 0}
+.view-deck button{background:var(--deep);border-radius:10px;border:1px solid var(--line);overflow:hidden;color:var(--soft)}
+.view-deck button[aria-pressed=true]{border-color:#346a87;color:var(--a);background:#11273d}
+.view-deck button:hover{border-color:var(--a)}
+.view-frame{position:relative;display:block;aspect-ratio:16/9;background:#080f1e}
+.view-frame img{display:block;width:100%;height:100%;object-fit:contain}
+.view-name{display:flex;gap:8px;justify-content:center;align-items:center;font-size:13px;padding:7px;font-weight:600}
+.view-name::before{content:"";width:12px;height:12px;border:1px solid currentColor;border-radius:4px}
+.view-deck [aria-pressed=true] .view-name::before{content:"✓";background:var(--a);color:#071928;border-color:var(--a);font-size:11px;line-height:12px}
+.view-deck [aria-pressed=false] img{visibility:hidden}
+.view-deck [aria-pressed=false] .view-frame::after{content:"未提供";position:absolute;inset:0;display:grid;place-items:center;font-size:13px;color:var(--soft)}
+.view-result{display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px;font-size:14px;color:#d0def0}
+#camera-views .sub{display:block;margin-top:8px}
+#scene-transfer{margin-top:20px}
+#scene-transfer li{padding-right:6px}
+@media(max-width:700px){.view-deck{grid-template-columns:repeat(2,1fr);gap:9px}.view-result{font-size:13px}.view-name{padding:6px}}
+.scores td:nth-child(2),.scores td:nth-child(3),.scores td:nth-child(4){font-variant-numeric:tabular-nums;white-space:nowrap}
+.config-table{margin:14px 0}.config-table td{font-size:13px}.config-table td:first-child{white-space:nowrap}
+.viewer{background:#091220;border:1px solid #39516e;border-radius:14px;overflow:hidden;box-shadow:0 15px 38px #040c1933}
+.shot{display:block;width:100%;aspect-ratio:2.34;position:relative;overflow:hidden;cursor:zoom-in}
+.shot img{display:block;width:100%;height:100%;object-fit:cover;position:absolute;inset:0}
+.shot svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.shot .camera{position:absolute;top:11px;left:12px;background:#050c18c9;border:1px solid #ffffff24;border-radius:6px;color:white;padding:3px 8px;font-size:11px}
+.plus{position:absolute;right:10px;top:9px;padding:0 7px;line-height:26px;border-radius:6px;background:#081321bd;font-size:18px}
+.viewer .tabs{margin:0;gap:0;display:grid;grid-template-columns:repeat(3,1fr)}
+.viewer .tabs button{border-radius:0;border:0;border-top:2px solid transparent;padding:10px 1px;background:transparent;font-size:13px;white-space:nowrap}
+.viewer button[aria-pressed=true]{border-color:var(--a);background:#14304c;color:var(--a)}
+.hero .spread{margin:25px 0 14px;align-items:baseline;flex-wrap:wrap;gap:5px}.hero h2{font-size:18px}
+.sub{font-size:13px;color:var(--soft)}.muted,.lead,.card p,.item p,details p,td{color:var(--muted)}
+.grid3,.grid2,.metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}.grid2{grid-template-columns:repeat(2,minmax(0,1fr))}
+.card,.item,.layer{border-radius:13px;background:#0c1629;border:1px solid var(--line);padding:20px}
+.card{display:flex;flex-direction:column;gap:10px;position:relative;background:linear-gradient(150deg,color-mix(in srgb,var(--ink) 7%,#0d172a),#0d172a 85%);border-color:color-mix(in srgb,var(--ink) 31%,#20314b)}
+.card .row{justify-content:space-between;gap:6px;flex-wrap:wrap}
+.badge{color:var(--ink);font-size:13px;font-weight:650;gap:9px}.badge b,.num{display:grid;place-items:center;font:700 16px var(--mono);background:color-mix(in srgb,currentColor 12%,transparent);height:30px;width:30px;border-radius:8px;flex:none}
+.pill,.chip{font-size:12px;line-height:1.45;border-radius:6px;padding:4px 9px;font-weight:550;display:inline-flex;background:color-mix(in srgb,currentColor 9%,transparent);align-items:center;gap:7px}
+.card h3{font-size:19px;margin-top:4px}.card p{font-size:14px;margin-bottom:5px}.card .tail{font-size:13px;color:#c5d5e9;margin-top:auto;padding-top:11px;border-top:1px solid #ffffff14}.card .tail b{color:var(--ink);margin-right:7px}
+.section-title{gap:12px;margin-bottom:9px}.section-title .pill{margin-left:auto}.lead{margin-bottom:19px;font-size:15px}
+.item h3,.layer h3{margin-bottom:7px}.item p,.note,.layer p{font-size:14px}.item a{color:var(--ink,var(--a));font-size:14px}.links{display:flex;flex-wrap:wrap;gap:5px 16px;margin-top:12px}
+.panel{border:1px solid var(--line);border-radius:13px;padding:19px 20px;margin-top:16px;background:#101a2e}
+.tabs{gap:6px;flex-wrap:wrap}
+.tabs button,.copy,.mini{color:var(--muted);padding:7px 13px;border-radius:8px;font-size:13px;font-weight:600;border:1px solid var(--line);background:#18253f;transition:background .15s}
+.tabs button:hover,.copy:hover,.mini:hover{color:white;border-color:#6284a6}
+.tabs button[aria-pressed=true],.copy{color:var(--a);border-color:#38678b;background:#143149}
+.bar{display:flex;gap:4px;height:10px;border-radius:5px;overflow:hidden;margin:16px 0 12px}.bar span{background:var(--ink);flex:2}.bar .c{flex:1}
+.legend{display:flex;gap:10px 24px;font-size:13px;color:var(--muted);flex-wrap:wrap}.legend span{display:flex;align-items:center;gap:7px}.legend .dot{color:var(--ink);box-shadow:none}.legend b{font-size:15px;color:#f4f7ff}
+.note{border-radius:0 9px 9px 0;border-left:3px solid var(--ink,var(--a));background:#1a2a43;padding:11px 16px;margin-top:16px;color:#d0def0}.note b{color:var(--ink,var(--a))}
+details{border-top:1px solid var(--line);margin-top:19px;padding-top:14px}summary{cursor:pointer;font-weight:600;font-size:14px;list-style:none;display:flex;align-items:center;gap:10px}summary::-webkit-details-marker{display:none}summary:before{content:'＋';font:18px var(--mono);color:var(--a)}details[open]>summary:before{content:'−'}details[open]>summary{margin-bottom:12px}
+details p{font-size:14px;margin:6px 0 10px}
+.codebox,pre{background:#080f1e;border:1px solid var(--line);border-radius:10px;color:#c1f3df;margin-top:12px}
+pre{padding:15px;max-height:355px;line-height:1.65;overflow:auto;font-size:12.5px;white-space:pre-wrap;overflow-wrap:anywhere;tab-size:2}
+.codebox .spread{padding:10px 13px;border-bottom:1px solid var(--line);color:#bfd0e9;font-size:13px}
+.codebox pre{margin:0;border:0}.copy{flex:none;padding:5px 11px}.cmd{white-space:pre;overflow-wrap:normal}
+.flow{display:grid;grid-template-columns:repeat(5,1fr);gap:22px;margin-top:15px}.flow li{list-style:none;position:relative;color:var(--muted);padding:13px;border:1px solid #2d515b;background:#0d242e;border-radius:10px;font-size:13px}.flow b{color:var(--c);font-size:15px;display:block;margin-bottom:5px}.flow li:not(:last-child):after{content:'→';position:absolute;left:calc(100% + 4px);top:calc(50% - 14px);font-size:17px;color:#69aaad}.flow{padding:0}
+.tablebox{border-radius:11px;border:1px solid var(--line);overflow:auto}
+table{width:100%;border-collapse:collapse;font-size:14px;line-height:1.6}
+th,td{padding:12px 15px;text-align:left;vertical-align:top}th{color:var(--gold);background:#0d182b;font-size:13px}td{border-top:1px solid var(--line)}
+td:first-child{color:white;font-weight:600}tr:nth-child(even){background:#17233b}
+table .label{color:var(--ink);font:700 14px var(--mono);display:inline-block;min-width:31px}td b{color:#eaf2ff}
+.timeline{margin:0 0 18px;padding:0;display:grid;grid-template-columns:repeat(3,1fr);gap:16px}.timeline li{list-style:none;font-size:14px;padding:12px 4px 2px;border-top:2px solid var(--ink);color:var(--muted)}.timeline li b{color:var(--ink);display:block;margin-bottom:4px;font-size:16px}
+.metrics{grid-template-columns:repeat(4,1fr);gap:12px}.metrics .item{padding:16px}.val{display:block;margin:4px 0 6px;color:var(--ink);font-size:23px;line-height:1.4;font-weight:700;font-variant-numeric:tabular-nums}.metrics p{font-size:13px}
+.gallery{margin-top:18px;display:grid;grid-template-columns:228px 1fr;gap:18px}.gallery .tabs{display:flex;flex-direction:column;align-items:stretch;flex-wrap:nowrap}.gallery .tabs button{text-align:left;padding:10px 14px}
+.gallery figure{text-align:center;background:#0a1222;border:1px solid var(--line);border-radius:10px;padding:11px}
+.gallery img{max-width:100%;display:block;margin:auto;max-height:445px;object-fit:contain;border-radius:6px}.gallery figure button{width:100%;cursor:zoom-in}.gallery figcaption{font-size:13px;color:var(--muted);padding:7px 6px 0;text-align:left}
+.opts{gap:10px;flex-wrap:wrap;margin-bottom:12px}.opts label{font-size:13px;color:var(--soft);display:flex;align-items:center;gap:8px}
+select{max-width:100%;font-size:14px;border:1px solid #39516e;background:#0c172b;border-radius:8px;padding:9px 26px 9px 10px}
+footer{padding:5px 0 30px;color:var(--soft);font-size:13px}.resource{display:grid;grid-template-columns:repeat(2,1fr);gap:12px}.resource div{background:var(--deep);border-radius:9px;padding:14px;color:var(--muted);font-size:13px}.resource a{display:block;font-size:14px;margin-bottom:5px}
+dialog{padding:0;border:0;color:white;max-width:none;max-height:none;width:100%;height:100%;background:#050b16f7;overflow:auto}
+dialog::backdrop{background:#050b16}body:has(dialog[open]){overflow:hidden}.modalbar{position:sticky;top:0;z-index:1;padding:10px 17px;background:#101c31;width:100%;min-height:64px}.modalbar .row{gap:8px;flex:none}
+#canvas{display:grid;place-items:center;min-height:calc(100% - 72px);overflow:auto;padding:10px}#big{max-width:100%;max-height:calc(100dvh - 90px);cursor:zoom-in}#big.full{max-width:none;max-height:none;cursor:zoom-out}#canvas:has(.full){display:block}#canvas .full{display:block;margin:auto}
+[hidden]{display:none!important}
+@media(max-width:1060px){.top .wrap{gap:9px}.brand small{display:none}.intro{gap:23px}nav a{padding:6px 9px}.hero,.block{padding:24px}.intro p{font-size:15px}.card,.item{padding:16px}.grid3{gap:12px}.card h3{font-size:17px}.steps{gap:8px}.steps a{font-size:13px}.flow{gap:19px}.flow li{padding:9px}.flow li:not(:last-child):after{left:calc(100% + 2px)}}
+@media(max-width:880px){.wrap,main,footer{width:calc(100% - 32px)}.top .wrap{flex-direction:column;align-items:stretch;gap:4px;padding:9px 0 6px}.brand small{display:inline}.brand{font-size:16px}nav a{font-size:13px;padding:5px 10px}.intro{grid-template-columns:1fr;gap:18px}.intro p{max-width:none;margin:9px 0 12px}.hero .spread{margin-top:18px}.hero h1{font-size:32px}.shot{aspect-ratio:2.6}.grid3,.timeline{grid-template-columns:1fr;gap:10px}.card{gap:6px}.card h3{margin-top:0}.card .tail{padding-top:8px}.metrics{grid-template-columns:1fr 1fr}.gallery{grid-template-columns:1fr;gap:10px}.gallery .tabs{flex-direction:row;overflow:auto;white-space:nowrap}.gallery .tabs button{flex:none}.flow{grid-template-columns:1fr;gap:8px}.flow li{display:flex;gap:14px;padding:10px 14px;align-items:center}.flow b{margin:0;flex:none}.flow li:not(:last-child):after{display:none}.branch{grid-template-columns:1fr;gap:12px}.timeline{gap:14px}.timeline li{padding:8px 0 0}.tablebox table{min-width:680px}html{scroll-padding-top:105px}.kicker{margin-bottom:9px}}
+@media(max-width:600px){.wrap,main,footer{width:calc(100% - 24px)}main{padding-top:13px}.hero,.block{padding:16px;border-radius:14px;margin-bottom:13px}.hero h1{font-size:clamp(23px,6.6vw,30px)}.hero h2{font-size:16px}h2{font-size:20px}.steps{gap:7px}.steps a b{display:none}.steps a{font-size:12px}.viewer .tabs button{font-size:12px;padding:8px 0}.hero .spread,.spread:not(.modalbar){flex-wrap:wrap;gap:8px}.sub{font-size:12px}.shot{aspect-ratio:2.05}.shot .camera{font-size:10px;top:5px;left:5px}.plus{top:4px;right:4px}.intro p,.lead{font-size:14px}.grid2,.resource{grid-template-columns:1fr}.section-title{gap:8px;flex-wrap:wrap}.section-title .pill{margin-left:0}.panel,.card,.item{padding:13px}.note{font-size:13px;padding:10px 12px}.legend{gap:5px 10px}.legend span{font-size:12px}.legend b{font-size:13px}.tabs button,.gallery .tabs button{font-size:12px;padding:7px 9px}pre{font-size:12px}.metrics{gap:8px}.metrics .item{padding:10px}.val{font-size:19px}.opts label{justify-content:space-between;width:100%}.opts select{width:70%}.modalbar{font-size:13px;gap:6px}.modalbar .row{gap:4px}.mini{padding:5px 8px}.tablebox table,.tablebox tbody,.tablebox tr,.tablebox td{display:block;min-width:0}.tablebox thead{display:none}.tablebox tr{padding:11px 12px}.tablebox tr+tr{border-top:1px solid var(--line)}.tablebox td{border:0;padding:3px 0;font-size:13px}.tablebox td:first-child{font-size:15px}.tablebox td:not(:first-child):before{content:attr(data-col) ' · ';color:var(--soft);font-size:12px}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}*{transition:none!important}}
+@media print{.top,.copy,.plus,.modalbar{display:none}body{print-color-adjust:exact;-webkit-print-color-adjust:exact}main,footer{width:100%}.card,.item,figure,table,.note{break-inside:avoid}.block,.hero{padding:15px}.tablebox{overflow:visible}.tablebox table{min-width:0}}
+nav a{flex:none}
+@media(max-width:600px){nav{justify-content:space-between;gap:0}nav a{padding:5px clamp(4px,2vw,10px)}nav a span{display:none}.gallery .tabs{display:grid;grid-template-columns:repeat(2,1fr);white-space:normal}.gallery .tabs button{text-align:center}.gallery .tabs button:last-child{grid-column:1/-1}.branch .tabs button{flex:1}.flow b{font-size:14px}.note{overflow-wrap:anywhere}footer.spread{display:flex;flex-wrap:nowrap}.modalbar>b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}}
+@media(max-width:370px){.kicker{font-size:11px;letter-spacing:0;gap:6px}.kicker time{padding-left:6px}.num{display:none}.metrics .item{padding:8px}.val{font-size:17px}.hero h1{font-size:22px}}
+@media(min-width:601px) and (max-width:880px){.gallery .tabs{flex-wrap:wrap;overflow:visible}.gallery .tabs button{flex:1 0 auto;text-align:center}}
+@media(max-width:1060px){nav a{padding-inline:7px}}
+@media(max-width:880px){.feedback{grid-template-columns:1fr;gap:10px}.feedback>div{padding:12px 14px}.feedback>div:not(:last-child)::after{content:"↓";left:50%;top:calc(100% + 6px)}.handoff .backref{margin-left:0}.switches>div{gap:6px}.switches .tabs{gap:4px}.switches button{padding:6px 9px}}
+@media(max-width:770px){nav a span{display:none}nav{justify-content:space-between;gap:0}.tablebox table{min-width:0}.tablebox td{overflow-wrap:anywhere}.tablebox .scores td:nth-child(n){white-space:normal}}
+@media(min-width:601px) and (max-width:770px){td,th{font-size:13px;padding:10px}}
+@media(max-width:480px){nav a{padding:5px 4px;font-size:12px}.switches .sub{width:100%}.switches .tabs{display:flex;width:100%}.switches .tabs button{flex:1}.switches>div{width:100%}.handoff{font-size:13px}.config-table td:first-child{white-space:normal}}
+.trial{display:grid;grid-template-columns:minmax(245px,34%) 1fr;align-items:center;gap:24px;background:linear-gradient(115deg,#0d1e33,#121c31);margin-bottom:12px}
+.trial svg{width:100%;max-width:400px;justify-self:center}.trial .tabs{margin:13px 0}.trial p{font-size:14px;color:var(--muted)}
+.trial .spread{flex-wrap:wrap;gap:6px}.trial output{display:flex;align-items:baseline;gap:10px;font-size:14px}.trial output b{flex:none;font-size:16px}
+.trial .sub{display:block;margin-top:6px}.trial[data-score="1"]{--result:var(--c)}.trial[data-score="0"]{--result:var(--red)}
+.trial output b,#trial-route{color:var(--result)}
+#inspatio-plan td:first-child{white-space:nowrap}
+@media(max-width:880px){.trial{grid-template-columns:1fr;gap:12px}.trial svg{max-width:310px}}
+@media(max-width:520px){.trial .tabs{display:grid;grid-template-columns:1fr 1fr}.trial output{display:block}.trial output b{display:block}}
+
+/* Shared navigation and typography. */
+#chapters a{font-weight:600;padding:8px 18px}
+
+
+
+.chapter-title{font-size:clamp(25px,3vw,34px);margin:5px 0 9px}
+.shortcuts{display:flex;gap:8px 18px;flex-wrap:wrap;margin:14px 0 19px}
+.shortcuts a,.credits{font-size:13px}.shortcuts a{text-decoration:none;font-weight:600}.shortcuts a:hover{text-decoration:underline}
+#overview .metrics>div,#overview .box:not(.film){padding:14px 17px;background:#0e192d;border-radius:11px;border:1px solid var(--line)}
+#overview .metrics b{font:700 24px/1.35 var(--mono)}#overview .metrics p{font-size:14px;font-weight:600}
+#overview small{color:var(--soft);font-size:13px;display:block}#overview .sky{color:var(--a)}#overview .mint{color:var(--c)}#overview .amber{color:var(--gold)}#overview .red{color:var(--red)}
+.replay h2{font-size:19px}.replay .between,.player,.replay figcaption{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.replay .between,.replay figcaption{justify-content:space-between;margin-top:9px;font-size:14px}.replay .between b{color:var(--muted);font-weight:500}
+.frames,#overview .cards,#overview .filter,#overview .todo li{display:grid;gap:12px;grid-template-columns:repeat(3,1fr)}
+.replay figcaption{font-size:13px;margin-bottom:5px;color:var(--muted)}.replay figcaption b{color:var(--text)}
+.replay .photo{aspect-ratio:16/9;background-size:500% 2000%;background-color:#070d18;border-radius:8px;box-shadow:inset 0 0 0 1px #ffffff15}
+.player{margin:12px 0;font:13px var(--mono);color:var(--muted)}
+.player input{flex:1;accent-color:var(--a);cursor:pointer}.player button{padding:6px 12px;border:1px solid #385476;border-radius:7px;background:#13273d;color:var(--a);font-family:inherit}
+.player button:hover{border-color:var(--a)}.player output{min-width:145px;text-align:center}
+.verdict{font-size:14px;margin-bottom:6px}.verdict b{color:var(--gold)}.verdict p{display:inline;color:var(--muted);margin-left:12px}
+#overview .flow{grid-template-columns:repeat(4,1fr);gap:12px}#overview .cards,#overview .filter{margin-top:12px}
+#overview .filter{grid-template-columns:1fr 1fr}#overview h3{margin:6px 0 8px;font-size:16px}
+#overview .bar{display:grid;align-items:center;grid-template-columns:150px 1fr 24px;gap:11px;margin:9px 0;font-size:14px}
+#overview .track{height:7px;background:var(--line);border-radius:6px;overflow:hidden}#overview .track i{display:block;height:100%;background:var(--a)}
+#overview .todo{padding:0;margin:0}#overview .todo li{grid-template-columns:.65fr 1fr 1fr;list-style:none;color:var(--muted);font-size:14px;padding:13px 0;border-bottom:1px solid var(--line)}
+.credits{margin-top:16px;color:var(--soft)}.credits a{color:inherit}
+.reference{overflow-wrap:anywhere}.reference :is(p,li){font-size:14px;color:var(--muted)}
+.reference .tablebox,.reference .codebox,.reference ul,.reference ol{margin:12px 0 15px}
+.reference ul,.reference ol{padding-left:23px}.reference li+li{margin-top:6px}
+.reference strong{color:var(--text)}.reference summary{font-size:16px}
+.reference details[open]>summary{color:var(--a)}.reference pre code{font-size:inherit;color:inherit}
+#benchmarks{font-variant-numeric:tabular-nums;font-size:13px}#benchmarks :is(td,th){padding:10px}
+#benchmarks td:nth-last-child(2){color:var(--a);font-weight:700}
+#benchmarks td[data-empty]{color:var(--soft)}#benchmarks td[data-success]{color:var(--c)}
+#result-filter{margin:7px 0 14px}#result-count{font-variant-numeric:tabular-nums}
+@media(max-width:880px){
+ #chapters{justify-content:space-between}#chapters a{padding:6px 10px}
+
+
+ #overview .flow{grid-template-columns:repeat(2,1fr)}#overview .cards,#overview .filter,#overview .todo li{grid-template-columns:1fr}
+ .replay figcaption{gap:2px;flex-direction:column;align-items:flex-start}.replay .jump{display:none}
+ #benchmarks :is(td,th){font-size:12px;padding:8px}
+}
+@media(max-width:600px){
+ #chapters a{padding:6px;font-size:13px}
+ .shortcuts{gap:6px 12px}.replay h2{font-size:17px}#overview .metrics>div{padding:10px}#overview .metrics b{font-size:19px}#overview .metrics p{font-size:13px}
+ #overview .flow{grid-template-columns:1fr}#overview small{font-size:12px}
+ .frames{gap:7px;grid-template-columns:1fr 1fr}.frames figure:first-child{grid-column:1/-1}.frames figure:first-child .photo{aspect-ratio:16/9}
+ .replay figcaption{flex-direction:row;font-size:12px;min-height:21px}.replay .choice{gap:4px}.replay .choice button{padding:6px;font-size:12px}
+ .player{gap:6px}.player button{padding:6px}.player output{min-width:auto;font-size:11px}
+ .verdict p{display:block;margin-left:0}.reference summary{font-size:14px}#benchmarks td{padding:3px 0;font-size:13px}
+ #benchmarks tr[hidden]{display:none!important}#overview .bar{font-size:12px;grid-template-columns:122px 1fr 18px}
+}
+@media(max-width:360px){#chapters a{font-size:12px;padding:6px 3px}.replay figcaption{flex-direction:column;align-items:start}.player output{width:100%}}
+.brand small{display:inline}.chapter-bar,.pane-end{display:flex;justify-content:space-between;flex-wrap:wrap;gap:7px 14px;align-items:center}
+.chapter-bar{font-size:13px;color:var(--soft);margin:0 2px 14px}.chapter-bar a,.pane-end a,#chapters a{text-decoration:none}
+.pane-end{padding:13px 1px 0;border-top:1px solid var(--line);font-size:14px;margin:24px 0 0}
+.subtoc{gap:5px 14px;display:flex;flex-wrap:wrap;margin:4px 2px 15px;font-size:14px}.subtoc a{text-decoration:none}
+#chapters a{padding-inline:12px}.logjump{color:var(--c);border:1px solid #245853;border-radius:9px;padding:6px 12px;font-size:14px;text-decoration:none}
+#chapters a:not(.active){color:#c1cee4}
+a:hover{color:white}.reference pre{white-space:pre-wrap;overflow-wrap:anywhere}
+.reference .tablebox{scrollbar-color:#395270 #0d1728}
+#results table{line-height:1.6}
+#results .tablebox td:first-child,#results .tablebox td:nth-child(6){min-width:0}
+@media(min-width:970px){#benchmarks td:nth-child(6){white-space:nowrap}}
+@media(max-width:880px){.top>.wrap{position:relative}.top .logjump{position:absolute;right:0;top:8px;font-size:12px;padding:4px 9px}.chapter-bar{font-size:12px}.top #chapters{width:100%}.top #chapters a{padding-inline:7px}}
+@media(max-width:490px){.top #chapters a{padding:6px 4px;font-size:12px}.brand small{padding-left:9px;margin-left:0}.top .logjump{font-size:11.5px}.chapter-title{font-size:22px}.pane-end{font-size:13px}#overview .metrics>div{padding:10px 8px}.replay .photo{min-height:2px}}
+@media print{main>[hidden]{display:block!important}.top,button.copy,.logjump,.chapter-bar,.pane-end{display:none}}
+.home-cover .intro{grid-template-columns:1.12fr 1fr;gap:38px}
+.home-cover .intro p{margin:12px 0 17px;max-width:34em}.home-cover h1{font-size:clamp(26px,3.1vw,40px)}
+.home-cover .facts{gap:8px;margin:0;flex-wrap:wrap;display:flex}.home-cover .pill{white-space:normal}
+.cover-shot{display:block;text-decoration:none;background:#0a1426;border:1px solid #355171;border-radius:13px;overflow:hidden;padding:10px}
+.coverpair{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.coverpair>div{position:relative}.poster{border-radius:7px;aspect-ratio:16/9;background-size:500% 2000%;background-color:#11283e}
+.coverpair span{position:absolute;bottom:6px;left:6px;color:#fff;background:#061020cd;padding:2px 7px;font-size:12px;border-radius:4px}
+.cover-shot .spread{margin:10px 4px 0;font-size:13px;gap:3px}.cover-shot b{color:#e3f1ff;font-weight:550}.cover-shot:hover,.tile:hover{border-color:var(--ink,var(--a))}
+.directions h2{font-size:20px}.directions .spread{margin:0 0 17px}
+.tiles{display:grid;grid-template-columns:1fr 1fr;gap:14px}.tile{display:flex;gap:15px;align-items:flex-start;padding:19px 20px;border:1px solid #2a405f;background:linear-gradient(125deg,#14233b,#0e192c);border-radius:13px;text-decoration:none;color:var(--text)}
+.tile h3{font-size:18px;margin:1px 0 7px}.tile p{font-size:14px;color:#becfe5;margin-bottom:7px}.tile i{margin-left:auto;font-style:normal;color:var(--ink)}
+.tile div>span{color:var(--ink);font-size:12px}.num{color:var(--ink)}.tile:target{border-color:var(--ink)}
+.toolbar-nav{display:flex;align-items:center;flex-wrap:wrap;gap:8px 20px;margin-bottom:14px;font-size:14px}.toolbar-nav a{text-decoration:none}
+#overview .links{display:none}.credits{font-size:12px}.reference details{scroll-margin-top:10px}
+#chapters{flex:1;justify-content:center;gap:6px}.top #chapters a{padding:7px 14px}
+#chapters .active{background:#15334a}.logjump{flex:none}
+.top>.wrap{gap:13px}.reference .codebox{overflow:hidden}
+#overview .flow{gap:8px}.replay .photo{width:100%}
+@media(max-width:970px){.top #chapters a{padding:6px 7px}.home-cover .intro{gap:22px}.top .brand small{display:none}}
+@media(max-width:880px){.home-cover .intro{grid-template-columns:1fr;gap:17px}.tiles{grid-template-columns:1fr}.home-cover .intro p{max-width:none}.top .brand small{display:inline}.top #chapters{justify-content:space-between;gap:0}.top>.wrap{gap:5px}.top .logjump{top:9px}.cover-shot{max-width:590px}.tile{padding:15px}.tile p{margin-bottom:5px}}
+@media(max-width:600px){.top #chapters a{padding:5px 6px;font-size:13px}.cover-shot{padding:7px}.cover-shot .spread{font-size:12px;margin:6px 1px 0}.coverpair span{font-size:10px}.tile{padding:13px 11px;gap:9px}.tile h3{font-size:16px}.tile p{font-size:13px}.tile i{font-size:13px}.tile div>span{font-size:11.5px}.toolbar-nav{font-size:13px;gap:6px 13px}.chapter-bar{margin-bottom:10px}.home-cover .kicker{letter-spacing:0}.directions h2{font-size:18px}.tiles{gap:9px}.home-cover .facts{gap:5px}.home-cover .pill{font-size:11px;padding:4px 6px}}
+@media(max-width:380px){.top #chapters a{font-size:12px;padding:5px 3px}.cover-shot .spread span{display:none}.home-cover .pill{font-size:10px}.directions .sub{display:none}}
+.tiles{grid-template-columns:repeat(2,minmax(0,1fr))}
+.top #chapters{justify-content:flex-end}
+.top #chapters a{font-size:14px;padding:7px 17px}
+.top #chapters a.active{color:var(--a)}
+#overview .links{display:flex}
+#overview .links a{font-size:13px}
+.chapter-bar{font-size:14px}
+.section-title .num{width:30px}
+#overview .metrics b{font-family:inherit}
+#overview .credits{color:var(--muted)}
+.reference p+p{margin-top:8px}.reference pre{max-height:420px;white-space:pre-wrap}
+#results td{font-variant-numeric:tabular-nums}
+#benchmarks td:target,#benchmarks tr:target{background:#18394c}
+@media(max-width:880px){.top #chapters{justify-content:space-between}.top #chapters a{padding:5px 9px}.tiles{grid-template-columns:1fr}.home-cover .intro{grid-template-columns:1fr}.home-cover .cover-shot{max-width:none}}
+@media(max-width:600px){.top #chapters a{font-size:13px;padding:5px 7px}.home-cover h1{font-size:clamp(22px,6.25vw,30px)}.subtoc,.toolbar-nav{font-size:13px}.chapter-bar{font-size:12px}#overview .metrics p{font-size:13px}.reference table td:first-child{white-space:normal}}
+@media(max-width:420px){.top #chapters a{font-size:12px;padding:6px 3px}}
+@media(max-width:365px){.top #chapters a{font-size:11.5px;padding:6px 2px}.home-cover h1{font-size:21px}}
+@media(max-width:1080px){.top #chapters a{padding-inline:8px}}
+@media(max-width:560px){
+ .top #chapters{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:2px}
+ .top #chapters a{padding:4px 1px;text-align:center;font-size:13px}
+ .top{position:static}
+}
+</style>
+<style>
+.bm-red{--ink:var(--red)}
+.bm-hero h1{font-size:clamp(26px,3vw,39px);margin:4px 0 12px;max-width:28em}
+.bm-hero h1 .ink{white-space:nowrap}
+.bm-hero .lead{max-width:64em;margin-bottom:16px}
+.bm-quote{margin:14px 0 18px;padding:14px 18px;border-radius:12px;border:1px solid #2b625f;background:linear-gradient(120deg,#0f2a30,#0d1b2e);color:#dcf7ef;font-size:15px}
+.bm-quote b{color:var(--c)}
+.bm-nav{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px;padding-top:16px;border-top:1px solid var(--line)}
+.bm-nav :is(a,label){text-decoration:none;font-size:13px;font-weight:600;color:#d6e5f8;padding:6px 11px;border-radius:8px;border:1px solid var(--line);background:#0d192e;cursor:pointer;display:inline-flex;align-items:center}
+.bm-nav :is(a,label):hover{border-color:var(--a);color:var(--a);background:#122742}
+.bm-nav b{font-family:var(--mono);color:var(--a);margin-right:6px;font-size:12px}
+.filter-radio{position:absolute;opacity:0;pointer-events:none;width:1px;height:1px}
+.filter-bar .tabs label{color:var(--muted);padding:7px 13px;border-radius:8px;font-size:13px;font-weight:600;border:1px solid var(--line);background:#18253f;cursor:pointer;transition:background .15s;user-select:none}
+.filter-bar .tabs label:hover{color:white;border-color:#6284a6}
+#f-all:checked ~ .filter-bar label[for="f-all"],
+#f-core-manip:checked ~ .filter-bar label[for="f-core-manip"],
+#f-core-vqa:checked ~ .filter-bar label[for="f-core-vqa"],
+#f-local:checked ~ .filter-bar label[for="f-local"],
+#f-extension:checked ~ .filter-bar label[for="f-extension"]{color:var(--a);border-color:#38678b;background:#143149}
+#f-core-manip:checked ~ .tablebox #os-table tbody tr:not([data-cat="core-manip"]),
+#f-core-vqa:checked ~ .tablebox #os-table tbody tr:not([data-cat="core-vqa"]),
+#f-local:checked ~ .tablebox #os-table tbody tr:not([data-cat="local"]),
+#f-extension:checked ~ .tablebox #os-table tbody tr:not([data-cat="extension"]){display:none}
+#os-count::after{content:"当前显示 10 / 10 项"}
+#f-core-manip:checked ~ .filter-bar #os-count::after{content:"当前显示 3 / 10 项"}
+#f-core-vqa:checked ~ .filter-bar #os-count::after{content:"当前显示 3 / 10 项"}
+#f-local:checked ~ .filter-bar #os-count::after{content:"当前显示 1 / 10 项"}
+#f-extension:checked ~ .filter-bar #os-count::after{content:"当前显示 3 / 10 项"}
+.block{position:relative}
+
+.principle-grid{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin:16px 0}
+.p-box{border-radius:14px;padding:18px 20px;border:1px solid color-mix(in srgb,var(--ink) 38%,var(--line));background:linear-gradient(155deg,color-mix(in srgb,var(--ink) 8%,#0d172a),#0c1526 85%)}
+.p-box h3{color:var(--ink);margin-bottom:9px;font-size:16px}
+.p-box ul,.clean-list{margin:0;padding-left:18px;display:grid;gap:7px;font-size:14px;color:var(--muted)}
+.p-box li b,.clean-list li b{color:var(--text)}
+
+.diagram-frame{margin:16px 0;padding:16px;border-radius:14px;border:1px solid var(--line);background:#091222;overflow:hidden}
+.diagram-frame .spread{margin-bottom:10px;flex-wrap:wrap;gap:6px}
+.diagram-frame figcaption{font-size:13px;color:var(--soft);margin-top:10px}
+.diagram-svg{display:block;width:100%;height:auto}
+.diagram-steps{display:none}
+@media screen and (max-width:1060px){
+  .diagram-svg{display:none}
+  .diagram-steps{display:grid;gap:8px}
+  .diagram-steps p{padding:10px 12px;border-left:2px solid var(--ink);border-radius:6px;background:#101e32;color:var(--muted);font-size:14px;text-wrap:balance}
+  .diagram-steps b{display:block;flex:none;color:var(--ink)}
+  .diagram-steps .interaction{display:flex;align-items:center;justify-content:space-evenly;gap:6px;text-align:center}
+}
+
+.tag{display:inline-block;padding:2px 8px;border-radius:6px;font:600 12px/1.45 var(--mono);border:1px solid transparent;white-space:nowrap}
+.own-os{color:var(--a);background:#112940;border-color:#2b5d85}
+.own-probe{color:var(--c);background:#103133;border-color:#266362}
+.own-local{color:var(--gold);background:#2e2618;border-color:#6d5730}
+.own-cut{color:var(--red);background:#331822;border-color:#743343}
+.tag-pass{color:var(--c);background:#103133;border-color:#266362}
+.tag-fail{color:var(--red);background:#331822;border-color:#743343}
+
+.spec-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin:16px 0}
+.spec-card{border-radius:14px;background:#0c1629;border:1px solid color-mix(in srgb,var(--ink) 38%,var(--line));border-top:3px solid var(--ink);padding:18px;display:flex;flex-direction:column;gap:10px}
+.spec-card h3{font-size:17px;color:var(--text)}
+.spec-card h4{margin:4px 0 0;font-size:15px;line-height:1.5;color:var(--ink)}
+.spec-card p{font-size:14px;color:var(--muted)}
+.spec-card p b{color:var(--text)}
+.spec-card .q{font-size:14px;color:#dbeafe;background:#101e36;border-radius:8px;padding:9px 11px;border-left:2px solid var(--ink)}
+.spec-card .spec-foot{margin-top:auto;padding-top:10px;border-top:1px solid var(--line);font-size:12.5px;color:var(--soft)}
+.spec-card .spec-foot b{color:var(--ink)}
+.spec-card .q b{display:block;color:var(--ink);font-variant-numeric:tabular-nums}
+#tables .subhead .tag{white-space:normal}
+@media(min-width:800px){
+  #tables td[data-col="评测项"]{width:19%}
+}
+
+.filter-bar{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin:12px 0}
+.filter-bar .tabs button[aria-pressed=true]{color:var(--a);border-color:#38678b;background:#143149}
+.count-badge{font:600 13px var(--mono);color:var(--soft)}
+
+.evidence-board{border-radius:14px;border:1px solid #304968;background:linear-gradient(145deg,#0d1b31,#0a1324);padding:20px;margin:16px 0}
+.evidence-grid{display:grid;grid-template-columns:1.15fr .85fr;gap:18px;margin-top:14px;align-items:stretch}
+.meter-card{border-radius:12px;background:#0a1324;border:1px solid var(--line);padding:16px;display:grid;gap:16px}
+.meter-row{display:grid;gap:7px}
+.meter-head{display:flex;justify-content:space-between;align-items:baseline;gap:8px;font-size:13.5px}
+.meter-head b{color:var(--text)}
+.meter-head .reading{font:700 16px var(--mono)}
+.meter-track{position:relative;height:20px;border-radius:8px;background:#132138;border:1px solid #2b3f5e;overflow:hidden}
+.meter-fill{position:absolute;left:0;top:0;bottom:0;border-radius:7px;transition:width .25s ease,background-color .2s ease}
+.meter-thresh{position:absolute;top:-2px;bottom:-2px;width:2px;background:var(--gold);z-index:2;box-shadow:0 0 8px #ffce73aa}
+.meter-scale{display:flex;justify-content:space-between;font:11.5px var(--mono);color:var(--soft)}
+.verdict-panel{border-radius:12px;background:#0a1324;border:1px solid var(--line);padding:16px;display:flex;flex-direction:column;justify-content:space-between;gap:12px}
+.kv-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.kv-box{background:#101c31;border:1px solid var(--line);border-radius:9px;padding:10px 12px}
+.kv-box small{display:block;font-size:11.5px;color:var(--soft)}
+.kv-box b{font:700 15px var(--mono);color:var(--text)}
+
+.subhead{font-size:17px;color:var(--text);margin:20px 0 10px;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.split-2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-top:14px}
+.mini-card{border-radius:12px;background:#0c1629;border:1px solid var(--line);padding:16px}
+.mini-card h3{font-size:15.5px;margin-bottom:8px;color:var(--ink,var(--a))}
+.mini-card p{font-size:13.5px;color:var(--muted)}
+
+
+@media(max-width:960px){
+  .principle-grid,.spec-grid,.evidence-grid,.split-2{grid-template-columns:1fr}
+}
+@media(max-width:600px){
+  .kv-grid{grid-template-columns:1fr}
+  .bm-hero .val{font-size:clamp(16px,4.2vw,19px)}
+  .spec-card,.diagram-frame{padding:14px}
+}
+@media(max-width:375px){
+  .bm-hero .metrics{grid-template-columns:1fr}
+}
+@media(max-width:330px){
+  .top #chapters a{padding-inline:1px}
+}
+@media print{
+  .filter-bar .tabs,.bm-nav{display:none}
+  #os-table tbody tr{display:table-row!important}
+}
+</style>
+<noscript><style>
+.bm-nav noscript,footer noscript{display:contents}
+/* Keep in-document jumps working inside sandboxed / no-script HTML previews. */
+a[href^="#"]{display:none!important}
+.locator{position:absolute;top:0;left:0;width:1px;height:1px;margin:0;opacity:0;pointer-events:none;scroll-margin-bottom:max(0px,100vh - 128px)}
+noscript label{cursor:pointer}
+footer noscript label{color:var(--a)}
+</style></noscript>
+</head>
+<body id="top">
+<header class="top"><div class="wrap">
+    <a href="index.html" class="brand" aria-label="wmLLM 项目总览">
+      <svg width="32" height="32" viewBox="0 0 32 32" fill="none" aria-hidden="true"><rect x=".5" y=".5" width="31" height="31" rx="9" fill="#102944" stroke="#365e84"/><path d="M6 10l5 13 5-11 5 11 5-13" stroke="#53caff" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/><circle cx="16" cy="11.5" r="3" fill="#4de0b9"/></svg>
+      wmLLM <small>技术报告</small>
+    </a>
+<nav id="chapters" aria-label="技术报告">
+  <a href="index.html">总览</a>
+  <a href="simulation.html">仿真环境</a>
+  <a href="cot.html">CoT 数据</a>
+  <a href="sft.html">SFT 训练</a>
+  <a href="rl.html">RL 训练</a>
+  <a href="benchmark.html" class="active" aria-current="page">评测基准</a>
+  <a href="experiments.html">实验记录</a>
+</nav></div></header>
+
+<main><noscript><input class="locator" type="radio" name="location" id="loc-top" tabindex="-1" aria-hidden="true"></noscript>
+<div class="chapter-bar">
+  <span><a href="index.html">wmLLM 技术报告</a>　/　评测基准（Benchmark）设计</span>
+  <span>轨道 A · 公开基准　/　轨道 B · 统一语言空间　/　自有工位独立验收</span>
+</div>
+
+<!-- HERO -->
+<section class="hero bm-hero">
+  <div class="kicker"><i></i>wmLLM　/　BENCHMARK　·　评测体系与规格设计 <time>2026-12-23</time></div>
+  <h1>wmLLM 评测基准 · <span class="ink">共享环境</span>与<span class="ink c">多机并行</span></h1>
+  <p class="lead">轨道 A 的 10 项公开基准（22 个协议）与轨道 B（4 个协议）合计 <strong>11 项注册基准、26 个协议</strong>，复用 13 套共享环境资产。操作台（UI）与命令行（CLI）共用<strong>三大收录组</strong>，并与训练脚本保持一致的多节点 DP 调度逻辑。</p>
+
+  <div class="metrics">
+    <div class="item a">
+      <small>轨道 A · 公开基准</small>
+      <span class="val">10 项已注册</span>
+      <p>22 个公开协议分报（开源两档含 9 主力 + 11 扩展，2 项 InSpatio 归入自有组）。</p>
+    </div>
+    <div class="item gold">
+      <small>轨道 B · 自有专项</small>
+      <span class="val">4 个协议已注册</span>
+      <p><b>代码与 DP 已接入 · v1 包待生成</b><br>v1 规模：100 轨 / 400 对 / 100 组 / 88 局。</p>
+    </div>
+    <div class="item b">
+      <small>执行与扩展能力</small>
+      <span class="val">两档 + 多节点 DP</span>
+      <p>支持多卡本地服务、跨节点负载均衡与分片断点续跑。</p>
+    </div>
+    <div class="item c">
+      <small>UI 与 CLI 共享目录</small>
+      <span class="val">三大收录组</span>
+      <p>开源评测集（简化版）、开源评测集（完整版）、自有评测集。</p>
+    </div>
+  </div>
+
+  <nav class="bm-nav" aria-label="页面导航">
+    <a href="#architecture"><b>01</b>双轨架构与共享配置</a><noscript><label for="loc-architecture"><b>01</b>双轨架构与共享配置</label></noscript>
+    <a href="#track-a"><b>02</b>轨道 A · 两档与 DP</a><noscript><label for="loc-track-a"><b>02</b>轨道 A · 两档与 DP</label></noscript>
+    <a href="#rua-protocol"><b>03</b>Native 与 RUA 分轨</a><noscript><label for="loc-rua-protocol"><b>03</b>Native 与 RUA 分轨</label></noscript>
+    <a href="#track-b"><b>04</b>轨道 B · 预测与纠错</a><noscript><label for="loc-track-b"><b>04</b>轨道 B · 预测与纠错</label></noscript>
+    <a href="#tables"><b>05</b>资产、题库与打分</a><noscript><label for="loc-tables"><b>05</b>资产、题库与打分</label></noscript>
+  </nav>
+</section>
+
+<!-- 01 ARCHITECTURE -->
+<section class="block" id="architecture"><noscript><input class="locator" type="radio" name="location" id="loc-architecture" tabindex="-1" aria-hidden="true"></noscript>
+  <div class="section-title">
+    <span class="num c">01</span>
+    <h2>双轨总体架构与三层共享配置</h2>
+    <span class="pill a">环境与协议各维护一份</span>
+  </div>
+  <p class="lead">轨道 A 在公开任务上分测原生策略（Native）与工具代理（RUA）。轨道 B 已接入 B1 状态与动作双向预测、B2 抓后接管的协议代码，首份 v1 冻结包待生成。自有工位用真机结果核对仿真。各项<strong>分别报分</strong>。</p>
+
+  <!-- SVG 1: Two-Track Architecture -->
+  <figure class="diagram-frame">
+    <div class="spread">
+      <strong>图 1 · 双轨评测与工位验收</strong>
+      <span class="sub">轨道 A 比策略，轨道 B 测能力，自有工位验环境</span>
+    </div>
+    <svg class="diagram-svg" viewBox="0 0 1120 436" role="img" aria-label="轨道 A 按公开协议分测 Native 与 RUA。轨道 B 的 B1 双向预测与 B2 抓后接管代码已接入，首份 v1 冻结包待生成。B2 自发纠错、Fast 与 Think 对照及 B3 Duplex 接续仍在规划中。工位独立验收。各项分别报分。">
+      <defs>
+        <marker id="arr-a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1.5L9 5L1 8.5Z" fill="#55caff"/></marker>
+        <marker id="arr-c" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1.5L9 5L1 8.5Z" fill="#49e0b5"/></marker>
+        <marker id="arr-g" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1.5L9 5L1 8.5Z" fill="#ffce73"/></marker>
+        <marker id="arr-b" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1.5L9 5L1 8.5Z" fill="#c7a2ff"/></marker>
+      </defs>
+
+      <rect x="204" y="12" width="712" height="54" rx="11" fill="#132542" stroke="#436f99"/>
+      <g text-anchor="middle">
+        <text x="560" y="34" fill="#edf5ff" font-size="16" font-weight="700">评测对象与条件</text>
+        <text x="560" y="54" fill="#b1cde6" font-size="13">模型与权重版本　·　执行模式　·　工具与步数预算　·　推理耗时　·　环境版本</text>
+      </g>
+      <path d="M360 66 V82 H173 V98" fill="none" stroke="#55caff" stroke-width="1.7" marker-end="url(#arr-a)"/>
+      <path d="M560 66 V98" stroke="#49e0b5" stroke-width="2" marker-end="url(#arr-c)"/>
+      <path d="M760 66 V82 H947 V98" fill="none" stroke="#ffce73" stroke-width="1.7" marker-end="url(#arr-g)"/>
+
+      <!-- Track A -->
+      <rect x="16" y="104" width="314" height="232" rx="14" fill="#0d1b30" stroke="#36628a" stroke-width="1.5"/>
+      <text x="36" y="133" fill="#55caff" font-size="17" font-weight="700">轨道 A · 公开基准</text>
+      <g font-size="14" fill="#d7e7f8">
+        <text x="36" y="166">双臂操作　RoboTwin 2.0</text>
+        <text x="36" y="196">单臂操作　LIBERO / Plus</text>
+        <text x="36" y="226">真仿专题　SIMPLER（环境受限）</text>
+        <text x="36" y="256">视觉推理　ERQA · CV-Bench · MMMU</text>
+      </g>
+      <rect x="32" y="276" width="282" height="44" rx="8" fill="#102940"/>
+      <text x="173" y="303" text-anchor="middle" fill="#55caff" font-size="14" font-weight="700">Native / RUA Clean / RUA Sim 分轨</text>
+
+      <!-- Track B -->
+      <rect x="350" y="104" width="420" height="232" rx="14" fill="#0c202c" stroke="#49e0b5" stroke-width="2"/>
+      <text x="370" y="133" fill="#49e0b5" font-size="17" font-weight="700">轨道 B · 统一语言空间</text>
+      <text x="750" y="133" text-anchor="end" fill="#ffce73" font-size="14">首份 v1 冻结包待生成</text>
+      <rect x="366" y="146" width="388" height="54" rx="8" fill="#091722" stroke="#2a6864"/>
+      <text x="382" y="168" fill="#edf5ff" font-size="15" font-weight="700">B1 · 状态与动作双向预测</text>
+      <text x="738" y="168" text-anchor="end" fill="#49e0b5" font-size="14">3 个协议 · 代码已接入</text>
+      <text x="382" y="188" fill="#acd2cf" font-size="13">预测下一观测和物理后果，反推动作并回放验证</text>
+      <rect x="366" y="206" width="388" height="54" rx="8" fill="#091722" stroke="#2a6864"/>
+      <text x="382" y="228" fill="#edf5ff" font-size="15" font-weight="700">B2 · 抓后接管</text>
+      <text x="738" y="228" text-anchor="end" fill="#49e0b5" font-size="14">1 个协议 · 代码已接入</text>
+      <text x="382" y="248" fill="#acd2cf" font-size="13">单步离线、三步离线、闭环接管分别计分</text>
+      <rect x="366" y="266" width="388" height="54" rx="8" fill="#091722" stroke="#2a6864"/>
+      <text x="382" y="288" fill="#edf5ff" font-size="15" font-weight="700">B2 · 自发纠错与 Fast / Think 对照</text>
+      <text x="738" y="288" text-anchor="end" fill="#ffce73" font-size="14">规划中</text>
+      <text x="382" y="309" fill="#edf5ff" font-size="15" font-weight="700">B3 · Duplex 动作接续</text>
+      <text x="738" y="309" text-anchor="end" fill="#ffce73" font-size="14">规划中</text>
+
+      <!-- Workcell validation -->
+      <rect x="790" y="104" width="314" height="232" rx="14" fill="#1a1822" stroke="#7a6236" stroke-width="1.5"/>
+      <text x="810" y="133" fill="#ffce73" font-size="17" font-weight="700">独立项 · 自有工位 Real2Sim</text>
+      <g font-size="14" fill="#e1d5bb">
+        <text x="810" y="166">清查真机记录，排除训练与标定数据</text>
+        <text x="810" y="196">同一动作，真机与仿真配对回放</text>
+        <text x="810" y="226">计划配对 20 组，成功与失败各半</text>
+        <text x="810" y="256">核对成败、假成功与位姿误差</text>
+      </g>
+      <rect x="806" y="276" width="282" height="44" rx="8" fill="#2f2517"/>
+      <text x="947" y="303" text-anchor="middle" fill="#ffce73" font-size="14" font-weight="700">只验收环境可信度</text>
+
+      <g stroke="#c7a2ff" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#arr-b)">
+        <path d="M173 363 V341"/>
+        <path d="M560 363 V341"/>
+        <path d="M947 363 V341"/>
+      </g>
+      <rect x="16" y="364" width="1088" height="60" rx="11" fill="#181730" stroke="#7d60b0" stroke-width="1.5"/>
+      <text x="560" y="388" text-anchor="middle" fill="#c7a2ff" font-size="15" font-weight="700">数据隔离与配对统计</text>
+      <text x="560" y="410" text-anchor="middle" fill="#d3d0ea" font-size="13">同源样本整组留出　·　评测轨迹禁止回流训练　·　隔离隐藏真值与试算副本　·　按独立来源计算 95% 配对置信区间</text>
+    </svg>
+    <div class="diagram-steps">
+      <p class="a"><b>轨道 A · 公开基准</b>RoboTwin 双臂、LIBERO 单臂与视觉推理。SIMPLER 真仿专题环境受限。操作任务按协议分测 Native 与 RUA。</p>
+      <p class="c"><b>轨道 B · 统一语言空间</b>B1 双向预测（3 个协议）与 B2 抓后接管（1 个协议）代码已接入。首份 v1 冻结包待生成。</p>
+      <p class="gold"><b>规划中</b>B2 自发纠错、Fast / Think 对照与 B3 Duplex 接续。</p>
+      <p class="gold"><b>自有工位 · 独立验收</b>计划配对 20 组真实接触，成功与失败各半。同一动作在真机与仿真中回放。</p>
+      <p class="b"><b>统一防泄漏与配对统计</b>同源样本整组留出，禁止回流训练。按独立来源报告 95% 配对置信区间。</p>
+    </div>
+    <figcaption>轨道 B 复用 InSpatio PiPER 与 RoboTwin 两套现有环境。模型能力、系统接续效率和工位验收结果分别报告。</figcaption>
+  </figure>
+
+  <!-- SVG 2: One interaction, four capabilities -->
+  <figure class="diagram-frame">
+    <div class="spread">
+      <strong>图 2 · 一段真实交互，怎样验证四种能力</strong>
+      <span class="sub">B1 双向预测与 B2 抓后接管已接入，纠错和推理模式对照仍在规划中</span>
+    </div>
+    <svg class="diagram-svg" viewBox="0 0 1120 356" role="img" aria-label="从当前画面与状态出发，执行动作，得到后续画面与状态。B1 正向预测下一状态，逆向反推动作并回放。B2 预测抓后动作。新旧画面纠错与 Fast / Think 对照仍在规划中。">
+      <rect x="16" y="12" width="1088" height="68" rx="12" fill="#101f36" stroke="#345274"/>
+      <g text-anchor="middle" font-weight="700">
+        <text x="231" y="52" font-size="18" fill="#edf5ff">当前画面与状态</text>
+        <path d="M330 46 H493" stroke="#55caff" stroke-width="2"/>
+        <text x="560" y="52" font-size="17" fill="#ffce73">执行动作</text>
+        <path d="M627 46 H790" stroke="#49e0b5" stroke-width="2" marker-end="url(#arr-c)"/>
+        <text x="889" y="52" font-size="18" fill="#edf5ff">后续画面与状态</text>
+      </g>
+      <path d="M282 80 V104" stroke="#55caff" stroke-width="2" marker-end="url(#arr-a)"/>
+      <path d="M838 80 V104" stroke="#49e0b5" stroke-width="2" marker-end="url(#arr-c)"/>
+
+      <rect x="16" y="110" width="532" height="158" rx="13" fill="#0d1b30" stroke="#397eac" stroke-width="1.5"/>
+      <text x="282" y="140" text-anchor="middle" fill="#55caff" font-size="17" font-weight="700">B1 · 世界状态与动作双向预测</text>
+      <path d="M36 156 H528 M36 209 H528" stroke="#294968"/>
+      <g font-size="15">
+        <text x="44" y="188" fill="#55caff" font-weight="700">正向预测</text>
+        <text x="168" y="188" fill="#edf5ff">动作 → 下一状态</text>
+        <text x="360" y="188" fill="#b5cde5">换动作看后果</text>
+        <text x="44" y="242" fill="#55caff" font-weight="700">逆向预测</text>
+        <text x="168" y="242" fill="#edf5ff">前后图 → 动作</text>
+        <text x="360" y="242" fill="#b5cde5">回放验证能否到达</text>
+      </g>
+
+      <rect x="572" y="110" width="532" height="158" rx="13" fill="#0c202c" stroke="#32877e" stroke-width="1.5"/>
+      <text x="838" y="140" text-anchor="middle" fill="#49e0b5" font-size="17" font-weight="700">B2 · 闭环动作预测与视觉自发纠错</text>
+      <path d="M592 156 H1084 M592 209 H1084" stroke="#24504f"/>
+      <g font-size="15">
+        <text x="600" y="188" fill="#49e0b5" font-weight="700">动作预测</text>
+        <text x="724" y="188" fill="#edf5ff">当前画面 → 后续动作</text>
+        <text x="916" y="188" fill="#abd5cf">抓住后如何搬放</text>
+        <text x="600" y="242" fill="#ffce73" font-weight="700">纠错（规划中）</text>
+        <text x="724" y="242" fill="#edf5ff">新图 → 调整动作</text>
+        <text x="916" y="242" fill="#abd5cf">对比错前旧图</text>
+      </g>
+
+      <rect x="16" y="288" width="1088" height="54" rx="11" fill="#181730" stroke="#7d60b0"/>
+      <text x="560" y="321" text-anchor="middle" font-size="17" font-weight="700" fill="#d8c5fa">规划中　·　同一权重下对比 Fast（关闭 Think）与开启 Think</text>
+    </svg>
+    <div class="diagram-steps">
+      <p class="gold interaction"><span>当前画面与状态</span><b>执行动作 →</b><span>后续画面与状态</span></p>
+      <p class="a"><b>B1 · 正向预测</b>预测下一状态，换个动作再看后果。</p>
+      <p class="a"><b>B1 · 逆向预测</b>看前后图反推动作，回放验证能否到达。</p>
+      <p class="c"><b>B2 · 动作预测</b>看当前画面，预测抓住后如何搬放。</p>
+      <p class="gold"><b>B2 · 自发纠错（规划中）</b>看新图调整动作，对比错前旧图。</p>
+      <p class="b"><b>推理模式对照（规划中）</b>同一权重分别关闭和开启 Think。</p>
+    </div>
+    <figcaption>同一段交互中，正向题隐藏下一观测，逆向题隐藏动作。真正执行时，每一步都依据当时可见的画面决策，最终按任务是否完成计分。</figcaption>
+  </figure>
+
+  <figure class="diagram-frame">
+    <div class="spread">
+      <strong>图 3 · 三层目录与共享环境</strong>
+      <span class="sub">从三大收录组定位题目，按协议选清单，再调用唯一共享环境配置</span>
+    </div>
+    <svg class="diagram-svg" viewBox="0 0 1120 468" role="img" aria-label="操作台和命令行共享三大收录组（开源评测集简化版、开源评测集完整版、自有评测集）、26 个协议和 13 套环境资产。公开基准有 22 个协议。自有评测集下的轨道 B 有 4 个协议，B1 复用 robotwin-2 和 inspatio-mujoco，B2 抓后接管复用 robotwin-2。首份 v1 冻结包待生成，B3 规划中。">
+      <text x="16" y="30" font-size="19" font-weight="700" fill="#55caff">三大收录组</text>
+      <text x="148" y="30" font-size="15" fill="#bcd0e8">操作台与命令行共用同一目录</text>
+      <text x="617" y="30" font-size="14" fill="#bcd0e8">操作台</text>
+      <rect x="690" y="6" width="96" height="36" rx="8" fill="#101e32" stroke="#2b3c58"/>
+      <text x="738" y="29" text-anchor="middle" font-size="15" font-weight="700" fill="#bcd0e8">按平台</text>
+      <rect x="794" y="6" width="140" height="36" rx="8" fill="#101e32" stroke="#2b3c58"/>
+      <text x="864" y="29" text-anchor="middle" font-size="15" font-weight="700" fill="#bcd0e8">按数据分布</text>
+      <rect x="942" y="6" width="162" height="36" rx="8" fill="#143149" stroke="#397eac"/>
+      <text x="1023" y="29" text-anchor="middle" font-size="15" font-weight="700" fill="#55caff">评测基准</text>
+
+      <rect x="16" y="56" width="348" height="62" rx="10" fill="#0f243b" stroke="#36628a"/>
+      <text x="190" y="81" text-anchor="middle" font-size="16" font-weight="700" fill="#edf5ff">开源评测集（简化版）</text>
+      <text x="190" y="104" text-anchor="middle" font-size="13" fill="#b6d2eb">RoboTwin 100 · LIBERO 40+56 · VQA 3,938</text>
+      <path d="M190 118 V134" fill="none" stroke="#41789d" stroke-width="1.6"/>
+
+      <rect x="386" y="56" width="348" height="62" rx="10" fill="#0f243b" stroke="#36628a"/>
+      <text x="560" y="81" text-anchor="middle" font-size="16" font-weight="700" fill="#edf5ff">开源评测集（完整版）</text>
+      <text x="560" y="104" text-anchor="middle" font-size="13" fill="#b6d2eb">RoboTwin 500 · LIBERO 全量 · 含其他开源扩展</text>
+      <path d="M560 118 V134" fill="none" stroke="#41789d" stroke-width="1.6"/>
+
+      <rect x="756" y="56" width="348" height="62" rx="10" fill="#103133" stroke="#49e0b5"/>
+      <text x="930" y="81" text-anchor="middle" font-size="16" font-weight="700" fill="#49e0b5">自有评测集</text>
+      <text x="930" y="104" text-anchor="middle" font-size="13" fill="#bfe8dc">本地题库 · InSpatio · 轨道 B 统一语言空间</text>
+      <path d="M930 118 V134" fill="none" stroke="#49e0b5" stroke-width="1.6"/>
+
+      <path d="M190 134 H930 M560 134 V154" fill="none" stroke="#55caff" stroke-width="1.6" marker-end="url(#arr-a)"/>
+
+      <text x="16" y="181" font-size="19" font-weight="700" fill="#c7a2ff">评测协议与固定清单</text>
+      <text x="225" y="181" font-size="15" fill="#bcd0e8">26 个协议（公开基准 22 个，轨道 B 4 个）　·　固定任务、种子、预算与判分规则</text>
+      <rect x="16" y="198" width="277" height="96" rx="10" fill="#181b35" stroke="#6d569e"/>
+      <rect x="305" y="198" width="295" height="96" rx="10" fill="#181b35" stroke="#49e0b5"/>
+      <rect x="612" y="198" width="296" height="96" rx="10" fill="#181b35" stroke="#6d569e"/>
+      <rect x="920" y="198" width="184" height="96" rx="10" fill="#181b35" stroke="#6d569e"/>
+      <text x="32" y="224" font-size="16" font-weight="700" fill="#edf5ff">RoboTwin · 两个公开协议</text>
+      <text x="32" y="252" font-size="15" fill="#bcd0e8">XPolicyLab / nanoAstra</text>
+      <text x="32" y="276" font-size="15" fill="#bcd0e8">nanoAstra · 100 / 500 局</text>
+      <text x="321" y="224" font-size="16" font-weight="700" fill="#49e0b5">轨道 B · 统一语言空间（4 协议）</text>
+      <text x="321" y="252" font-size="15" fill="#edf5ff">B1 400 对 · 100 组 / B2 88 局</text>
+      <text x="321" y="276" font-size="15" fill="#ffce73">首份 v1 冻结包待生成 · 支持多机 DP</text>
+      <text x="628" y="224" font-size="16" font-weight="700" fill="#edf5ff">LIBERO · 原版四套件 / Plus 扰动</text>
+      <text x="628" y="252" font-size="15" fill="#bcd0e8">原版 40 局（简化）/ 2,000 局（完整）</text>
+      <text x="628" y="276" font-size="15" fill="#ffce73">Plus 56 局抽样（待验证）/ 全量 10,030</text>
+      <text x="936" y="224" font-size="16" font-weight="700" fill="#edf5ff">ERQA · 400 题</text>
+      <text x="936" y="252" font-size="15" fill="#bcd0e8">官方图文交错</text>
+      <text x="936" y="276" font-size="15" fill="#bcd0e8">历史基线 lmms-eval</text>
+      <path d="M117 294 V323" fill="none" stroke="#49e0b5" stroke-width="1.6" marker-end="url(#arr-c)"/>
+      <path d="M359 294 V309 H234 V323" fill="none" stroke="#49e0b5" stroke-width="1.6" marker-end="url(#arr-c)"/>
+      <path d="M480 294 V323" fill="none" stroke="#49e0b5" stroke-width="1.6" marker-end="url(#arr-c)"/>
+      <path d="M685 294 V323" fill="none" stroke="#49e0b5" stroke-width="1.6" marker-end="url(#arr-c)"/>
+      <path d="M839 294 V323" fill="none" stroke="#49e0b5" stroke-width="1.6" marker-end="url(#arr-c)"/>
+      <path d="M1012 294 V323" fill="none" stroke="#49e0b5" stroke-width="1.6" marker-end="url(#arr-c)"/>
+      <rect x="16" y="330" width="277" height="72" rx="10" fill="#0c252e" stroke="#30726f"/>
+      <rect x="305" y="330" width="295" height="72" rx="10" fill="#0c252e" stroke="#30726f"/>
+      <rect x="612" y="330" width="146" height="72" rx="10" fill="#0c252e" stroke="#30726f"/>
+      <rect x="770" y="330" width="138" height="72" rx="10" fill="#0c252e" stroke="#30726f"/>
+      <rect x="920" y="330" width="184" height="72" rx="10" fill="#0c252e" stroke="#30726f"/>
+      <text x="154.5" y="359" text-anchor="middle" font-size="17" font-weight="700" fill="#49e0b5">robotwin-2</text>
+      <text x="154.5" y="385" text-anchor="middle" font-size="15" fill="#edf5ff">公开协议与 B1、B2 共用</text>
+      <text x="452.5" y="359" text-anchor="middle" font-size="17" font-weight="700" fill="#49e0b5">inspatio-mujoco</text>
+      <text x="452.5" y="385" text-anchor="middle" font-size="15" fill="#edf5ff">InSpatio 公开协议与 B1 共用</text>
+      <text x="685" y="359" text-anchor="middle" font-size="16" font-weight="700" fill="#49e0b5">libero-original</text>
+      <text x="685" y="385" text-anchor="middle" font-size="15" fill="#edf5ff">四套件共用</text>
+      <text x="839" y="359" text-anchor="middle" font-size="16" font-weight="700" fill="#49e0b5">libero-plus</text>
+      <text x="839" y="385" text-anchor="middle" font-size="15" fill="#edf5ff">与原版隔离</text>
+      <text x="1012" y="359" text-anchor="middle" font-size="17" font-weight="700" fill="#49e0b5">erqa</text>
+      <text x="1012" y="385" text-anchor="middle" font-size="15" fill="#edf5ff">同一题库，分别计分</text>
+      <text x="16" y="443" font-size="19" font-weight="700" fill="#49e0b5">共享环境资产</text>
+      <text x="163" y="443" font-size="15" fill="#bcd0e8">共 13 套　·　每套只配置一次，图中列出 5 套</text>
+      <text x="817" y="443" font-size="16" font-weight="700" fill="#49e0b5">同一评测的状态与结果自动同步</text>
+    </svg>
+    <div class="diagram-steps">
+      <p class="a"><b>三大收录组 · UI 与 CLI 共用</b>操作台有「按平台」「按数据分布」「评测基准」三个页签。评测基准下收敛为「开源评测集（简化版）」「开源评测集（完整版）」「自有评测集」三组，默认展开简化版与自有评测集。</p>
+      <p class="b"><b>26 个协议 · 公开基准 22 个，轨道 B 4 个</b>按协议固定种子、预算、动作格式与判分规则。nanoAstra 简化版取 <code>sampled100</code>（50 任务 × 2 轮，100 局）、完整版取 <code>full500</code>（500 局）；LIBERO 原版分别为 40 / 2,000 局；Plus 分别为 <code>sampled56</code>（56 局抽样 · 待验证）/ 全量 10,030。</p>
+      <p class="c"><b>自有评测集 → 本地题库 · InSpatio · 轨道 B</b>轨道 B 的 B1（400 对 / 100 组）与 B2 抓后接管（88 局）代码与多机 DP 已接入，首份 v1 冻结包待生成；B2 纠错、Fast / Think 对照与 B3 规划中。</p>
+      <p class="c"><b>13 套共享环境资产</b>B1 复用 <code>inspatio-mujoco</code> 与 <code>robotwin-2</code>，B2 抓后接管复用 <code>robotwin-2</code>。原版四套件共用 <code>libero-original</code>，与 <code>libero-plus</code> 隔离。ERQA 两个协议共用 <code>erqa</code> 题库，分别计分。</p>
+    </div>
+    <figcaption>在「自有评测集 → 轨道 B · 统一语言空间」选择协议。B1 复用两套环境，B2 抓后接管只用 <code>robotwin-2</code>。同一环境资产后端仅维护一份配置，清单、种子或判分规则不同的成绩分开记录。</figcaption>
+  </figure>
+</section>
+
+<!-- 02 TRACK A -->
+<section class="block" id="track-a"><noscript><input class="locator" type="radio" name="location" id="loc-track-a" tabindex="-1" aria-hidden="true"></noscript>
+  <div class="section-title">
+    <span class="num a">02</span>
+    <h2>轨道 A · 两档开源评测与多节点 DP</h2>
+    <span class="pill a">按清单评测 · 与训练集群拓扑对齐</span>
+  </div>
+  <p class="lead">只测单一基准容易高估模型在跨本体场景下的泛化能力。公开评测收敛为<strong>简化版</strong>与<strong>完整版</strong>两档：简化版在可控时间内覆盖双臂操作、单臂原版与扰动、全量视觉问答，完整版不设上限用于全量横向对标。<b>下图列出目标覆盖范围</b>，每次报告须列明实际完成和缺测的项目。</p>
+
+  <figure class="diagram-frame">
+    <div class="spread">
+      <strong>图 4 · 开源评测集两档规模与多节点 DP 并行</strong>
+      <span class="sub">日常迭代用简化版，全量对标用完整版；其他开源扩展默认折叠按需启用</span>
+    </div>
+    <svg class="diagram-svg" viewBox="0 0 1120 426" role="img" aria-label="开源评测集简化版覆盖 RoboTwin 100 局、LIBERO 原版 40 局与 Plus 56 局、视觉问答 3,938 题，以及待接入的 2D Pointing 438 题与 Ora ABC 29 局。完整版扩大至 RoboTwin 500 局、LIBERO 原版 2,000 局与 Plus 全量 10,030 变体、全量 VQA，并折叠收录 11 项其他开源扩展。支持多节点 DP 调度与分片续跑。">
+      <rect x="16" y="10" width="1088" height="178" rx="13" fill="#0d1d33" stroke="#36628a"/>
+      <path d="M210 26 V146 M424 26 V146 M664 26 V146 M876 26 V146" fill="none" stroke="#2b4765" stroke-width="1.6"/>
+      <text x="34" y="54" font-size="25" font-weight="700" fill="#55caff">简化版</text>
+      <text x="34" y="82" font-size="14" font-family="ui-monospace,Consolas,monospace" fill="#9cc6e8">open-lite</text>
+      <text x="34" y="110" font-size="14" fill="#edf5ff">9 项已注册 + 2 待接入</text>
+      <text x="34" y="135" font-size="13" fill="#c3d4e9">单机 2–4h · 六机 1–2h 目标</text>
+
+      <text x="228" y="42" font-size="16" font-weight="700" fill="#edf5ff">RoboTwin · 100 局</text>
+      <text x="228" y="67" font-size="14" fill="#c3d4e9">sampled100 · 50 任务×2</text>
+      <text x="228" y="92" font-size="14" fill="#c3d4e9">双臂 ALOHA / SAPIEN 3</text>
+      <text x="228" y="117" font-size="14" fill="#c3d4e9">覆盖全部 50 任务</text>
+      <text x="228" y="142" font-size="14" fill="#49e0b5">已接入可执行</text>
+
+      <text x="442" y="42" font-size="16" font-weight="700" fill="#edf5ff">LIBERO · 40 + 56 局</text>
+      <text x="442" y="67" font-size="14" fill="#49e0b5">原版四套件 40×1 · 已接入</text>
+      <text x="442" y="92" font-size="14" fill="#c3d4e9">Plus sampled56 · 4×7×2</text>
+      <text x="442" y="117" font-size="14" fill="#c3d4e9">覆盖全部 40 个源任务</text>
+      <text x="442" y="142" font-size="14" fill="#ffce73">Plus 清单已固定 · 待验证</text>
+
+      <text x="682" y="42" font-size="16" font-weight="700" fill="#edf5ff">VQA · 全量 3,938 题</text>
+      <text x="682" y="67" font-size="14" fill="#c3d4e9">ERQA · 官方 400 题</text>
+      <text x="682" y="92" font-size="14" fill="#c3d4e9">CV-Bench · 2,638 题</text>
+      <text x="682" y="117" font-size="14" fill="#c3d4e9">MMMU · 900 题</text>
+      <text x="682" y="142" font-size="14" fill="#49e0b5">已接入可执行</text>
+
+      <text x="894" y="42" font-size="16" font-weight="700" fill="#edf5ff">规划待接入</text>
+      <text x="894" y="67" font-size="14" fill="#c3d4e9">2D Pointing · 438 题</text>
+      <text x="894" y="92" font-size="14" fill="#c3d4e9">Where2Place + RoboAfford</text>
+      <text x="894" y="117" font-size="14" fill="#c3d4e9">Ora ABC · 29 任务 × 1</text>
+      <text x="894" y="142" font-size="14" fill="#ff9999">待接入</text>
+
+      <path d="M34 156 H1086" fill="none" stroke="#2b4765" stroke-width="1.2"/>
+      <text x="34" y="177" font-size="14" font-weight="700" fill="#55caff">分别计分</text>
+      <text x="228" y="177" font-size="14" fill="#55caff">操作报成功率，VQA 报各题库得分；与轨道 B 联动时可用 suite lite 顺序调度 15 项。</text>
+
+      <rect x="16" y="200" width="1088" height="150" rx="13" fill="#0c222c" stroke="#30726f"/>
+      <path d="M210 216 V336 M424 216 V336 M664 216 V336 M876 216 V336" fill="none" stroke="#24504f" stroke-width="1.6"/>
+      <text x="34" y="246" font-size="25" font-weight="700" fill="#49e0b5">完整版</text>
+      <text x="34" y="274" font-size="14" font-family="ui-monospace,Consolas,monospace" fill="#9fd9ca">open-full</text>
+      <text x="34" y="302" font-size="14" fill="#edf5ff">9 项全量 + 11 项扩展</text>
+      <text x="34" y="327" font-size="13" fill="#c3d4e9">全量横向对标不设上限</text>
+
+      <text x="228" y="236" font-size="16" font-weight="700" fill="#edf5ff">RoboTwin · 500 局</text>
+      <text x="228" y="262" font-size="14" fill="#c3d4e9">full500 · 50 任务 × 10</text>
+      <text x="228" y="288" font-size="14" fill="#c3d4e9">双臂 ALOHA / SAPIEN 3</text>
+      <text x="228" y="314" font-size="14" fill="#49e0b5">已接入可执行</text>
+
+      <text x="442" y="236" font-size="16" font-weight="700" fill="#edf5ff">LIBERO · 全量</text>
+      <text x="442" y="262" font-size="14" fill="#49e0b5">原版四套件 · 2,000 局</text>
+      <text x="442" y="288" font-size="14" fill="#ffce73">Plus 全量 · 10,030 变体</text>
+      <text x="442" y="314" font-size="14" fill="#c3d4e9">按套件与扰动独立报分</text>
+
+      <text x="682" y="236" font-size="16" font-weight="700" fill="#edf5ff">VQA · 全量 3,938 题</text>
+      <text x="682" y="262" font-size="14" fill="#c3d4e9">ERQA · CV-Bench · MMMU</text>
+      <text x="682" y="288" font-size="14" fill="#c3d4e9">沿用官方协议与判分器</text>
+      <text x="682" y="314" font-size="14" fill="#49e0b5">已接入可执行</text>
+
+      <text x="894" y="236" font-size="16" font-weight="700" fill="#edf5ff">待接入与扩展子组</text>
+      <text x="894" y="262" font-size="14" fill="#c3d4e9">2D Pointing · Ora 580 局</text>
+      <text x="894" y="288" font-size="14" fill="#c7a2ff">折叠：其他开源扩展</text>
+      <text x="894" y="314" font-size="14" fill="#c7a2ff">11 项按需单独调用</text>
+
+      <rect x="16" y="364" width="1088" height="48" rx="11" fill="#181730" stroke="#7d60b0"/>
+      <text x="560" y="393" text-anchor="middle" font-size="14" font-weight="700" fill="#d8c5fa">多节点 DP 引擎：跨节点 LPT 静态分配 · 节点内动态队列 · 分片 SHA256 断点续跑 · rank 0 字节级一致归并</text>
+    </svg>
+    <div class="diagram-steps">
+      <p class="a"><b>开源评测集（简化版 · open-lite）</b>RoboTwin <code>sampled100</code> 100 局（50 任务 × 2 轮）、LIBERO 原版四套件 40 局（每任务 1 初态）、LIBERO-Plus <code>sampled56</code> 56 局（清单已固定 · 待验证）、VQA 全量 3,938 题；另列待接入的 2D Pointing（438 题）与 Ora ABC（29 局）。</p>
+      <p class="c"><b>开源评测集（完整版 · open-full）</b>RoboTwin <code>full500</code> 500 局、LIBERO 原版 2,000 局、LIBERO-Plus 全量 10,030 变体、VQA 全量 3,938 题，以及待接入的 2D Pointing 与 Ora ABC 580 局；其余 11 项专题/历史协议收纳在折叠子组「其他开源扩展」按需调用。</p>
+      <p class="b"><b>多节点 DP 与声明式 YAML</b>与训练脚本对齐 CCE / Volcano 环境变量，支持 <code>--EVAL_CONFIG=configs/eval/&lt;name&gt;.yaml</code> 一键组合多评测集、本地多实例 <code>tp_pool</code>（交错槽位均衡）或原生 <code>single</code> DP，分片写入共享存储并由 rank 0 原子归并。</p>
+    </div>
+    <figcaption>RoboTwin <code>sampled50</code>（50 局）与 LIBERO-Plus <code>sampled140</code>（140 局）抽样清单保留在后端按需调用。抽样成绩只代表该清单，各基准独立报分。</figcaption>
+  </figure>
+
+  <div class="split-2">
+    <div class="mini-card b">
+      <h3>声明式评测 YAML 与统一资产下载</h3>
+      <p><b>YAML 与云端启动</b>　<code>scripts/eval/run_benchmark.sh --EVAL_CONFIG=configs/eval/base/qwen3_8_27b.yaml</code> 对齐训练集群参数，单份 YAML 声明模型、推理部署（<code>tp_pool</code> / <code>single</code> / 外部 <code>base_url</code>）、<code>enable_thinking</code> 开关与多评测集组合；共享 <code>output_dir</code> 下按 <code>run_key</code> 校验并断点续跑。</p>
+      <p><b>统一资产根目录</b>　通过 <code>benchmark paths</code> 或操作台「下载设置」（支持 Linux / Windows 路径校验及受信任目录内逐级浏览文件夹）配置下载根目录，<code>benchmark setup --group open-lite</code> 依据 <code>configs/eval/assets.json</code> 校验并安装公开数据与隔离环境。</p>
+    </div>
+    <div class="mini-card gold">
+      <h3>历史实测耗时与目标预算</h3>
+      <p><b>8 卡并发实测（历史基准）</b>　RoboTwin 100 局（<code>sampled100</code>）4 组实测耗时 81.5–98.0 分钟（中位约 86 分钟）；单进程逐局累计约 26.3 小时。</p>
+      <p><b>两档预算目标</b>　简化版（含轨道 B v1）以单节点 8 卡 2–4 小时、6 节点 1–2 小时为规模约束；完整版不设上限。新集群整套端到端墙钟仍需硬件实测验证。</p>
+    </div>
+  </div>
+
+  <h3 class="subhead">三大收录组与接入状态 <span class="pill a">评测基准 · UI 与 CLI 共用</span></h3>
+  <div class="tablebox">
+    <table>
+      <thead><tr><th>收录组（CLI ID）</th><th>适用场景与内容</th><th>接入状态</th></tr></thead>
+      <tbody>
+        <tr>
+          <td data-col="收录组（CLI ID）">开源评测集（简化版）<br><code>open-lite</code></td>
+          <td data-col="适用场景与内容">日常与里程碑快速多本体体检（9 项已注册 + 2 项待接入）：RoboTwin <code>sampled100</code>（100 局）、LIBERO 原版四套件（40 局）、LIBERO-Plus <code>sampled56</code>（56 局）、ERQA / CV-Bench / MMMU（3,938 题），及待接入的 2D Pointing（438）与 Ora ABC（29）。</td>
+          <td data-col="接入状态">RoboTwin <code>sampled100</code>、LIBERO 原版与三项 VQA <b>已接入可执行</b>。Plus <code>sampled56</code> <b>清单已固定 · 待环境验证</b>。指点与 Ora ABC 待接入。</td>
+        </tr>
+        <tr>
+          <td data-col="收录组（CLI ID）">开源评测集（完整版）<br><code>open-full</code><br>含 <code>open-extensions</code></td>
+          <td data-col="适用场景与内容">不设上限的完整公开对标（9 项主力全量 + 2 项待接入）：RoboTwin <code>full500</code>（500 局）、LIBERO 原版（2,000 局）、LIBERO-Plus 全量（10,030）、全量 VQA（3,938）。另设默认折叠子组<b>其他开源扩展</b>（<code>open-extensions</code>，11 项：SIMPLER、LIBERO-MAX、MAIL-Bench、RoboQuiz、RoboTwin XPolicyLab、ERQA 历史基线）。</td>
+          <td data-col="接入状态">RoboTwin、LIBERO 原版与 VQA 已接入。Plus 已注册全量 10,030 目录，待补全运行时资产。<code>suite open-full</code> 默认只展开 9 项主力；<code>suite</code> 遇首个未就绪项即停止，扩展项建议按需用 <code>run</code> 单项调用。</td>
+        </tr>
+        <tr>
+          <td data-col="收录组（CLI ID）">自有评测集<br><code>own-suite</code><br>含 <code>track-b</code></td>
+          <td data-col="适用场景与内容">收纳本地题库（正式评测 / 待验题 / 已停用，仅正式评测计分）、InSpatio 工位（2 项）与「轨道 B · 统一语言空间」（6 项已接入协议配置 + 3 项规划中）。<code>suite own-suite</code> 展开为 <b>8 项</b>（2 项 InSpatio + 6 项轨道 B，跳过本地题库与规划项）。</td>
+          <td data-col="接入状态"><b>轨道 B 的 4 协议 6 配置与多机 DP 已接入目录</b>，首份 v1 真实物理冻结包待生成，当前不可运行。InSpatio Public MuJoCo 已接入，Official Isaac 需 RTX 环境。</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="note a"><b>CLI 快捷组合</b>　命令行另提供组合别名 <code>suite lite</code>（<code>open-lite + track-b</code>，共 15 项）与 <code>suite full</code>（<code>open-full + track-b</code>，共 15 项）。批量 <code>suite</code> 遇到首个环境或资产未就绪的协议即停止，单项评测请用 <code>run</code>；待验证和缺测项不记为成功或失败。</p>
+
+  <h3 class="subhead">训练数据是否见过这些任务？</h3>
+  <p class="lead">训练数据可能覆盖 RoboTwin 的 50 个任务和 LIBERO 的 40 个源任务。操作台与报告都要标明训练暴露状态，分别核对数据来源、任务、初态和轨迹。来源不明时标为「未核验」，不能认定为独立盲测。</p>
+  <div class="principle-grid">
+    <div class="p-box a">
+      <h3>跨域迁移</h3>
+      <p>训练未用目标域数据。列出训练域和目标域，说明更换了哪种机器人、环境或数据来源。</p>
+    </div>
+    <div class="p-box b">
+      <h3>同域适配</h3>
+      <p>训练用过目标域数据。注明用过的套件、任务及适配范围，评测轨迹另行留出。</p>
+    </div>
+    <div class="p-box gold">
+      <h3>同任务分布泛化</h3>
+      <p>训练见过同一任务，评测更换种子、初态或扰动。分别报告任务重合与样本留出情况。</p>
+    </div>
+    <div class="p-box c">
+      <h3>独立盲测</h3>
+      <p>同源样本整组封存，排除训练、调参和选型使用。反复用于日常选型的清单不能再作独立盲测。</p>
+    </div>
+  </div>
+
+  <h3 class="subhead">轨道 A 已注册 10 项公开基准与 22 协议总表</h3>
+  <p class="sub">筛选仅统计轨道 A。一个基准可有多个协议，跨组引用不重复计数。轨道 B 的 4 个协议另见第 04 节。二维指点与 Ora ABC 尚未计入注册数。</p>
+
+  <input class="filter-radio" type="radio" name="os-cat" id="f-all" checked>
+  <input class="filter-radio" type="radio" name="os-cat" id="f-core-manip">
+  <input class="filter-radio" type="radio" name="os-cat" id="f-core-vqa">
+  <input class="filter-radio" type="radio" name="os-cat" id="f-local">
+  <input class="filter-radio" type="radio" name="os-cat" id="f-extension">
+
+  <div class="filter-bar">
+    <div class="tabs" id="os-filters" role="group" aria-label="按类别筛选轨道 A 公开基准">
+      <label for="f-all">全部已注册 (10)</label>
+      <label for="f-core-manip">操作与真仿 (3)</label>
+      <label for="f-core-vqa">视觉推理 VQA (3)</label>
+      <label for="f-local">本地工位补充 (1)</label>
+      <label for="f-extension">可选扩展 (3)</label>
+    </div>
+    <span class="count-badge" id="os-count" aria-live="polite"></span>
+  </div>
+
+  <div class="tablebox">
+    <table id="os-table">
+      <thead>
+        <tr>
+          <th>公开基准（ID）</th>
+          <th>类别</th>
+          <th>覆盖能力与协议</th>
+          <th>环境资产与判分依据</th>
+          <th>执行模式与报分规则</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr data-cat="core-manip">
+          <td data-col="公开基准（ID）"><a href="https://github.com/RoboTwin-Platform/RoboTwin" target="_blank" rel="noopener">RoboTwin 2.0</a><br><code>robotwin</code></td>
+          <td data-col="类别"><span class="tag own-os">双臂操作</span></td>
+          <td data-col="覆盖能力与协议">双臂操作共 50 个任务。XPolicyLab（<code>official</code>）支持 Clean 和 Randomized。<br><code>nanoastra</code> 只测 Randomized，按固定种子顺序运行。<code>paused</code> 下有 <code>sampled50</code>、<code>sampled100</code>、<code>full500</code> 三份清单。</td>
+          <td data-col="环境资产与判分依据">共用 <code>robotwin-2</code>（SAPIEN 3.0.0b1 GPU），沿用 <code>check_success()</code> 判分。nanoAstra 使用校准脚本，<code>paused</code> 默认 10 局，<code>blocking</code> 和 <code>streaming</code> 默认各 5 局。</td>
+          <td data-col="执行模式与报分规则">XPolicyLab 支持 <code>native</code> 和 <code>rua-clean</code>，按实际录取种子配对。nanoAstra 仅支持 <code>native</code>。两种协议、各配置与历史 1,200 局分别报分。</td>
+        </tr>
+        <tr data-cat="core-manip">
+          <td data-col="公开基准（ID）"><a href="https://github.com/Lifelong-Robot-Learning/LIBERO" target="_blank" rel="noopener">LIBERO &amp; LIBERO-Plus</a><br><code>libero</code></td>
+          <td data-col="类别"><span class="tag own-os">单臂操作</span></td>
+          <td data-col="覆盖能力与协议">原版四套件（Spatial / Object / Goal / 10，40×50=2,000 局）+ Plus 7 维扰动（10,030 变体）</td>
+          <td data-col="环境资产与判分依据">原版与 Plus 隔离使用 MuJoCo OSMesa 环境（<code>libero-py310</code> 与 <code>libero-plus-py310</code>），各自独立 <code>LIBERO_CONFIG_PATH</code> 与持久化资产</td>
+          <td data-col="执行模式与报分规则">支持 <code>native</code>、<code>rua-clean</code> 和 <code>rua-sim</code>。默认采用 OpenVLA-OFT 步数预算（220/280/300/520 + 10 步预热），与 FastWAM 长预算分别报分。</td>
+        </tr>
+        <tr data-cat="core-manip">
+          <td data-col="公开基准（ID）"><a href="https://github.com/simpler-env/SimplerEnv" target="_blank" rel="noopener">SIMPLER (SimplerEnv)</a><br><code>simpler</code></td>
+          <td data-col="类别"><span class="tag own-os">真仿专题</span></td>
+          <td data-col="覆盖能力与协议">Google Robot / WidowX 真仿对齐，分为 <code>visual_matching</code> / <code>variant_aggregation</code></td>
+          <td data-col="环境资产与判分依据">独立 <code>simpler-py310</code>（SAPIEN 2.2.2 + ManiSkill2_real2sim），与 RoboTwin SAPIEN 3 隔离，遵循上游 <code>maniskill2_evaluator</code> 终止规则</td>
+          <td data-col="执行模式与报分规则">仅支持 <code>native</code>。<b>当前驱动下 Vulkan 渲染受限</b>，列入专题扩展。须读回有效 RGB 帧并完成单步，两个协议分别报分。</td>
+        </tr>
+        <tr data-cat="core-vqa">
+          <td data-col="公开基准（ID）"><a href="https://github.com/embodiedreasoning/ERQA" target="_blank" rel="noopener">ERQA</a><br><code>erqa</code></td>
+          <td data-col="类别"><span class="tag own-os">视觉问答</span></td>
+          <td data-col="覆盖能力与协议">具身空间推理（400 题、630 图、8 题型），含官方图文交错与历史 <code>lmms-eval</code> 双协议</td>
+          <td data-col="环境资产与判分依据"><code>vqa-eval-py312</code>，本地 SHA256 锁定 Parquet，预览不展示答案</td>
+          <td data-col="执行模式与报分规则">仅支持 <code>native</code>。官方图文交错与历史 <code>lmms-eval</code>（48.50%）严格分轨，不与其余 VQA 合算总分</td>
+        </tr>
+        <tr data-cat="core-vqa">
+          <td data-col="公开基准（ID）"><a href="https://huggingface.co/datasets/nyu-visionx/CV-Bench" target="_blank" rel="noopener">CV-Bench</a><br><code>cv-bench</code></td>
+          <td data-col="类别"><span class="tag own-os">视觉问答</span></td>
+          <td data-col="覆盖能力与协议">2D / 3D 空间理解诊断（2,638 题，来自 ADE20K / COCO / Omni3D）</td>
+          <td data-col="环境资产与判分依据"><code>vqa-eval-py312</code>，本地两分片 SHA256 校验，复用官方加权计分逻辑</td>
+          <td data-col="执行模式与报分规则">仅支持 <code>native</code>。2D 按 ADE20K 与 COCO 等权，3D 用 Omni3D，综合按 2D/3D 等权（历史 2D 82.41% / 3D 93.67%）</td>
+        </tr>
+        <tr data-cat="core-vqa">
+          <td data-col="公开基准（ID）"><a href="https://mmmu-benchmark.github.io/" target="_blank" rel="noopener">MMMU</a><br><code>mmmu</code></td>
+          <td data-col="类别"><span class="tag own-os">视觉问答</span></td>
+          <td data-col="覆盖能力与协议">通用多学科多模态能力与遗忘监测（Validation 900 题，含选择与开放题）</td>
+          <td data-col="环境资产与判分依据"><code>vqa-eval-py312</code>，本地 SHA256 锁定 Parquet，区分选择题与开放题解析器</td>
+          <td data-col="执行模式与报分规则">仅支持 <code>native</code>。单报 Validation 准确率（历史 62.11%），独立于具身推理与操作榜单</td>
+        </tr>
+        <tr data-cat="local">
+          <td data-col="公开基准（ID）"><a href="https://github.com/inspatio/InSpatio-R2S2R/blob/main/src/r2s2r/eval/README.md" target="_blank" rel="noopener">InSpatio-R2S2R</a><br><code>inspatio</code></td>
+          <td data-col="类别"><span class="tag own-local">本地工位补充</span></td>
+          <td data-col="覆盖能力与协议">PiPER 公开双臂 Real2Sim 包含 <code>public-mujoco</code>（4 布局）与 <code>official-isaac</code></td>
+          <td data-col="环境资产与判分依据"><code>inspatio-py312</code>（MuJoCo 4.1.0 OSMesa）与官方 <code>grade()</code> / <code>eval_success()</code>。Isaac 协议需 RTX 节点</td>
+          <td data-col="执行模式与报分规则">公开 MuJoCo 支持 <code>native</code> / <code>rua-clean</code>。官方 Isaac 待接入。与自有工位验收分开报分</td>
+        </tr>
+        <tr data-cat="extension">
+          <td data-col="公开基准（ID）"><a href="https://github.com/liberomax/LIBERO-MAX" target="_blank" rel="noopener">LIBERO-MAX</a><br><code>libero-max</code></td>
+          <td data-col="类别"><span class="tag own-probe">可选扩展</span></td>
+          <td data-col="覆盖能力与协议">8 类中途扰动事件。Lite 800 对，Max 8,000 对</td>
+          <td data-col="环境资产与判分依据">复用持久化 Plus 资产目录与独立隔离环境，保留官方成功谓词</td>
+          <td data-col="执行模式与报分规则">配对执行待接入，与 LIBERO 原版 / Plus 分开报分</td>
+        </tr>
+        <tr data-cat="extension">
+          <td data-col="公开基准（ID）"><a href="https://minglejiang.github.io/Mail-Bench/" target="_blank" rel="noopener">MAIL-Bench</a><br><code>mail-bench</code></td>
+          <td data-col="类别"><span class="tag own-probe">可选扩展</span></td>
+          <td data-col="覆盖能力与协议">相机断流与视角缺失（固定 900 个场景，涵盖腕视角 / 外视角 / 全视觉）</td>
+          <td data-col="环境资产与判分依据"><code>protocol-core</code> 保存断流规则，<code>robocasa-full</code> 需要 RoboCasa365 完整资产</td>
+          <td data-col="执行模式与报分规则">执行待接入，独立报告断流恢复与中断评分</td>
+        </tr>
+        <tr data-cat="extension">
+          <td data-col="公开基准（ID）"><a href="https://github.com/roboquiz/roboquiz/blob/main/evaluation/track1_vlm/docs/BENCHMARK.md" target="_blank" rel="noopener">RoboQuiz 1.0 / e²RUA</a><br><code>roboquiz</code></td>
+          <td data-col="类别"><span class="tag own-probe">可选扩展</span></td>
+          <td data-col="覆盖能力与协议">过程理解问答（<code>vqa3</code>）与仿真失败接管（<code>t1/t3</code>，600 公开案例含 120 REC）</td>
+          <td data-col="环境资产与判分依据">离线 VQA 协议与 Isaac Sim 5.1 RTX 仿真协议分列探测</td>
+          <td data-col="执行模式与报分规则">执行待接入，与论文 391 案例口径分版本标注</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <p class="note a"><b>对标 SPAR</b>　LIBERO-Plus 的 1,400 局有专用选题范围。即使同用 Plus 环境，也不能用 <code>sampled56</code>、<code>sampled140</code> 或全量成绩代替。</p>
+  <details>
+    <summary>展开远期扩展与方法参考清单</summary>
+    <div class="tablebox" style="margin-top:10px">
+      <table>
+        <thead><tr><th>外部项目</th><th>核心能力</th><th>何时按需启用</th></tr></thead>
+        <tbody>
+          <tr><td data-col="外部项目"><a href="https://github.com/mees/calvin" target="_blank" rel="noopener">CALVIN</a> / <a href="https://github.com/mani-skill/ManiSkill" target="_blank" rel="noopener">ManiSkill3</a></td><td data-col="核心能力">长程语言条件链式操作与大规模 GPU 并行单/双臂任务</td><td data-col="何时按需启用">公开操作评测稳定后，需要补长程链式或大规模并发任务对标时启用</td></tr>
+          <tr><td data-col="外部项目"><a href="https://github.com/amazon-far/Ora/blob/main/docs/workflows/evaluations.md" target="_blank" rel="noopener">Ora ABC</a></td><td data-col="核心能力">YAM 双臂 29×20=580 局连续控制与推理</td><td data-col="何时按需启用">全量对标待接入。简化版计划每任务取 1 局，共 29 局</td></tr>
+          <tr><td data-col="外部项目"><a href="https://github.com/RUCKBReasoning/RoboRecover" target="_blank" rel="noopener">RoboRecover</a></td><td data-col="核心能力">200 个 RoboTwin + 200 个 LIBERO 失败快照（<code>replay</code> 恢复）</td><td data-col="何时按需启用">需要专门比较低层策略失败接管能力时启用</td></tr>
+          <tr><td data-col="外部项目"><a href="https://github.com/pcseanlo/RobotArena360" target="_blank" rel="noopener">RobotArena∞ 360</a></td><td data-col="核心能力">DROID 20 场景开放交互评测</td><td data-col="何时按需启用">SIMPLER 与 InSpatio 之外需要额外外部 Real2Sim 交叉验证时启用</td></tr>
+          <tr><td data-col="外部项目"><a href="https://arxiv.org/abs/2610.18826" target="_blank" rel="noopener">WorldOracle</a> / <a href="https://arxiv.org/abs/2611.28350" target="_blank" rel="noopener">Fork-JEPA</a> / <a href="https://arxiv.org/abs/2611.03103" target="_blank" rel="noopener">VLALagBench</a></td><td data-col="核心能力">真机动作预测、同状态双动作对照、同步/异步延迟评测</td><td data-col="何时按需启用">用于设计 B1 与 B3 的对照实验</td></tr>
+          <tr><td data-col="外部项目"><a href="https://huggingface.co/datasets/sii-rhos-ai/vifailback-dataset-lerobot" target="_blank" rel="noopener">ViFailback</a> / <a href="https://nanayawoa.github.io/REBOOT/" target="_blank" rel="noopener">REBOOT</a></td><td data-col="核心能力">真实双臂失败关键帧（5,202 轨迹）与精密装配恢复（2,160 示范）</td><td data-col="何时按需启用">后期补强真实失败诊断与精密接触离线证据时按需引入</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </details>
+</section>
+
+<!-- 03 NATIVE VS RUA PROTOCOL SPECIFICATION -->
+<section class="block" id="rua-protocol"><noscript><input class="locator" type="radio" name="location" id="loc-rua-protocol" tabindex="-1" aria-hidden="true"></noscript>
+  <div class="section-title">
+    <span class="num b">03</span>
+    <h2>Native 与 RUA 分轨评测规格</h2>
+    <span class="pill b">同题配对 · 按执行模式分别报分</span>
+  </div>
+  <p class="lead"><strong>Native（原生策略）</strong>直接根据可见信息输出动作。<strong>RUA（Robot-Use Agent，机器人工具代理）</strong>可以调用受限工具，观察场景、试算动作或根据反馈调整计划。两者使用同一评测后端，按协议支持的模式分别归档。</p>
+  <p class="note b"><b>配对规则</b>　RUA 与 Native 必须锁定同一固定清单（<code>manifest</code>）、校准版本和预算配置（<code>budget_profile</code>）。禁止跨清单、跨标定或跨预算混算成功率差 <code>ΔSR</code>。</p>
+  <h3 class="subhead">三种执行模式与工具权限</h3>
+  <div class="tablebox">
+    <table>
+      <thead>
+        <tr>
+          <th>执行模式（<code>execution_mode</code>）</th>
+          <th>协议族与工具契约</th>
+          <th>公开观测与副本权限</th>
+          <th>核心对照问题</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td data-col="执行模式（execution_mode）"><code>native</code></td>
+          <td data-col="协议族与工具契约">根据公开观测和历史直接输出动作或动作段，不调用外部工具</td>
+          <td data-col="公开观测与副本权限">固定相机 RGB 和实测本体状态，禁用试算副本</td>
+          <td data-col="核心对照问题">无工具基线（<i>S</i><sub>0</sub>）与去工具蒸馏评估（<i>S</i><sub>D</sub>）</td>
+        </tr>
+        <tr>
+          <td data-col="执行模式（execution_mode）"><code>rua-clean</code></td>
+          <td data-col="协议族与工具契约">按 Open-RUA Clean 约定使用四种工具<br><code>capture_scene</code> / <code>move</code> / <code>hold</code> / <code>finish</code></td>
+          <td data-col="公开观测与副本权限">提供相同的 RGB、本体状态和可用标定，关闭深度。<code>capture_scene</code> 不推进控制步，<code>finish</code> 不覆盖官方判分</td>
+          <td data-col="核心对照问题"><code>ΔSR_clean = SR_clean − SR_native</code>（标准四工具交互整体增益）</td>
+        </tr>
+        <tr>
+          <td data-col="执行模式（execution_mode）"><code>rua-sim</code></td>
+          <td data-col="协议族与工具契约">wmLLM 提供五种工具<br><code>observe()</code> / <code>estimate_scene(obs)</code> / <code>simulate(plan)</code> / <code>execute_chunk(actions)</code> / <code>compare(pred, obs)</code>，另可提交结束。用 <code>tool_profile</code> 切换是否试算。</td>
+          <td data-col="公开观测与副本权限">LIBERO 开启 <code>simulate</code> 时，以主环境的真实物理状态初始化独立副本。该结果衡量真值初态下的能力上限，须与纯视觉估计初态的成绩分开报告。</td>
+          <td data-col="核心对照问题"><code>ΔSR_sim = SR_sim − SR_native</code>（完整体系收益）与 <code>ΔSR_simulate = SR_sim,on − SR_sim,off</code>（<code>simulate</code> 独立边际收益）</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="split-2">
+    <div class="mini-card b">
+      <h3>四项 RUA 核心评估指标</h3>
+      <ul class="clean-list">
+        <li><b>1. 工具净增益（<code>ΔSR</code>）</b>　固定权重、任务、实际采用的初态与预算。以百分点报告 <code>ΔSR_clean</code>、<code>ΔSR_sim</code>、<code>ΔSR_simulate</code>，列出由败转胜和由胜转败的局数。按来源组（<code>source_group</code>）重采样，给出 95% 配对置信区间。另报词元数、调用次数、控制步、试算步与实际耗时。</li>
+        <li><b>2. 工具合法率与风险规避率</b>　<code>ValidRate</code> 区分参数格式错误、未知工具、越界、未授权观测、超预算与控制器拒绝。<code>AvoidanceRate</code> 统计经独立验证确有风险的原方案中，替换方案消除风险的比例。缺少独立反事实验证时记为 <code>null</code>，另报试算次数与改动率。</li>
+        <li><b>3. 反馈纠偏轮数</b>　记录可恢复偏差的恢复率、未恢复率、纠偏轮数中位数和第 90 百分位数、连续重复无效动作率及正常状态误纠偏率。轨道 A 描述纠偏过程，B2 计划用新旧画面对照测量视觉反馈的净收益。</li>
+        <li><b>4. 去工具蒸馏保留度</b>　<code>Retention = (S_D − S_0) / (S_T − S_0)</code>（<i>S</i><sub>0</sub> 原生策略、<i>S</i><sub>T</sub> 教师、<i>S</i><sub>D</sub> 蒸馏无工具），同时报告绝对成功率与增益。教师增益为 0 时记为不可计算（<code>null</code>）。评测集轨迹禁止用于蒸馏训练。</li>
+      </ul>
+    </div>
+
+    <div class="mini-card gold">
+      <h3>工具限制与结果归档</h3>
+      <ul class="clean-list">
+        <li><b>统一计算预算</b>　所有模型调用、工具调用（含非法调用）、执行步、试算步与墙钟耗时均计入 <code>budget_profile</code>，耗尽即终止判负，杜绝无限试错或穷举。</li>
+        <li><b>限制可见信息</b>　后端只返回允许公开的观测，禁止返回 <code>reward</code>、<code>success</code>、<code>grade</code>、<code>"Task succeeded."</code>、隐藏物体真值位姿、参考轨迹或未授权相机。</li>
+        <li><b>记录副本初态</b>　LIBERO 只在隔离副本中试算，模型只收到公开观测。启用试算时，<code>environment.json</code> 和逐局 <code>upstream/rua/audit.jsonl</code> 均记录 <code>shadow_init=privileged_sim_state</code>。选择 <code>no-simulate</code> 时不创建副本。</li>
+        <li><b>分轨归档</b>　环境不支持 <code>rua-sim</code> 时拒绝运行并说明原因。RUA 轨迹归档于 <code>upstream/rua/{tools,decisions,audit}.jsonl</code>，跨运行配对比较独立写入 <code>eval/benchmarks/_comparisons/&lt;id&gt;/</code>，不回写原始 <code>summary.json</code>。</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<!-- 04 TRACK B -->
+<section class="block" id="track-b"><noscript><input class="locator" type="radio" name="location" id="loc-track-b" tabindex="-1" aria-hidden="true"></noscript>
+  <div class="section-title">
+    <span class="num c">04</span>
+    <h2>轨道 B · 统一语言空间</h2>
+    <span class="pill c">代码与多机 DP 已接入 · 首份 v1 冻结包待生成</span>
+  </div>
+  <p class="lead"><code>track-b</code> 已注册为第 11 项基准。打开「自有评测集 → 轨道 B · 统一语言空间」，可选择 B1 的 3 个协议和 B2 抓后接管的 1 个协议（3 种配置）。为保证数据分布完整、全面、客观无偏，首份 v1 冻结包定容为 <strong>100 条轨迹、400 对前后观测、100 组反事实和 88 局抓后快照</strong>，尚未在真实物理仿真环境中生成和标定。</p>
+  <div class="split-2">
+    <div class="mini-card c">
+      <h3>已接入的评测与多机 DP 能力</h3>
+      <p>模型提示词与训练格式严格对齐，输入不含答案标签。动作适配、快照恢复核验（含 PiPER 注册批次 SHA256 回放与 RoboTwin <code>demo_randomized</code> 锁定）、B1/B2 单元化评测与 rank 0 统一归并均已接入，串行与多节点 DP 输出字节级一致。</p>
+    </div>
+    <div class="mini-card a">
+      <h3>怎样读结果</h3>
+      <p>支持连续误差统计、按轨迹或任务聚类的配对比较，以及 B2 的 <code>anchored40</code> 历史对比切片。主指标在操作台按 <code>mm</code> 或 <code>%</code> 显示，旋转（°）与夹爪开度等分项误差随明细 JSON 完整归档。判分和比较条件见表 4。</p>
+    </div>
+  </div>
+  <div class="bm-quote">
+    <p><b>冻结包干跑检查</b>　<code>python -m tools.sim.prepare_track_b --version v1 --stage freeze --dry-run</code>（<code>b1</code> 核对 <code>100/400/100</code>，<code>freeze</code> 核对全部 <code>100/400/100/88</code>）</p>
+    <p><b>多节点 DP 调度预览</b>　<code>bash scripts/eval/run_benchmark.sh --dry-run --MODEL_DIR=/path/to/ckpt --GPU=0,1 --TP=2 --RUN_KEY=trial01 --COLLECTION=lite</code></p>
+    <p><b>运行限制</b>　缺少冻结包时，操作台与 CLI 均提示不可用并阻止启动。轨道 B 的正式评分资格默认关闭。</p>
+  </div>
+
+  <h3 class="subhead">首版评测（v1） <span class="pill c">4 协议 6 配置已接入 · 仿真数据待采集</span></h3>
+  <div class="split-2">
+    <article class="spec-card a">
+      <h3>B1 · 世界状态与动作双向预测</h3>
+      <p>v1 留出 <b>50 条 PiPER（5 商品 × 左右双臂 × 5 独立空间格）+ 50 条 RoboTwin（50/50 全任务，<code>(任务, 种子)</code> 与轨道 A <code>full500</code> 零重合）</b>，每条取 4 段。下一状态预测与逆向预测共用 <b>400 对</b>前后观测。</p>
+
+      <h4>下一状态预测 · <code>next_state</code></h4>
+      <p>给出当前画面、实测状态和指定动作，预测下一轮的末端位姿与夹爪开度。主指标是位置误差（毫米），越小越好。</p>
+      <div class="q"><b>7.9 cm → 合爪 → 6.8 cm → 0.1 cm</b>夹爪合拢有滞后。下一轮实测开度是 6.8 cm，再下一轮才到 0.1 cm。</div>
+      <h4>反事实物理后果 · <code>counterfactual</code></h4>
+      <p>对比 <b>100 组</b>动作，按 <b>PiPER / RoboTwin × 抓持时机 / 释放位置</b> 严格均衡为 <b>4 格各 25 组</b>。判断物体是否被抓住、滑落、释放、得到支撑或落入目标框；保留两路同成或同败样本，去图复测是否靠题面或顺序猜对。</p>
+
+      <h4>从前后画面反推动作 · <code>language_idm</code></h4>
+      <p>在<b>叠加坐标之前</b>采集原始画面，防止模型从标记直接读出答案。只给前后多视角原图、起点实测状态和动作语法，隐藏任务提示、终点数值、动作摘要、执行回执与判分真值。模型输出与 Fast 控制一致的语言动作。</p>
+      <p>先验证参考动作能复现后图对应的状态，再从同一起点物理回放预测动作。以<b>目标状态到达率</b>为主指标，单独报告命令还原误差。多机 DP 默认分片：<code>next_state</code> 每片 16（25 片）、<code>counterfactual</code> 每片 8（13 片）、<code>language_idm</code> 每片 4（100 片，连续 4 项复用热仿真进程），均可用 <code>WM_BENCHMARK_TRACK_B_SHARD_SIZE</code> 覆写。</p>
+      <div class="spec-foot"><b>三组视觉反例</b>　① 遮后图。② 同起点换错后图，改用另一动作的结果。③ 只给起点盲猜。逐组与原图对比，检查预测是否依赖实际变化。</div>
+    </article>
+
+    <article class="spec-card c">
+      <h3>B2 · 抓后接管 · <code>postgrasp</code></h3>
+      <h4>抓住以后，能把物体搬到目标处放稳吗？</h4>
+      <p><b>88 局无偏名单已锁定，抓后快照待采集。</b>从 RoboTwin <code>sampled100</code> 全部 50 任务中剔除 6 项纯点击/按压/开合关节任务，完整覆盖全部 <b>44 个适用自由物体抓持任务 × 2 轮 = 88 局</b>，同时自动报告 20 任务 40 局锚定对比切片。</p>
+      <div class="q"><b>同一个协议，三种配置分别报分</b>离线预测检查模型是否选对机械臂、动作目标误差是否达标。闭环接管默认 <code>standard45</code>（单局最多 45 轮决策，另支持 <code>full_budget</code> 完整剩余预算）；过程指标按终止方式区分 <b>12 项持物任务</b>与释放任务，按抓持手数另区分 <b>7 项双臂双物</b>与 <b>2 项双臂共抓单物</b>（<code>grab_roller</code>、<code>lift_pot</code>，其中 6 项双臂任务同属持物型）。</div>
+      <h4>单步离线 · <code>offline1</code></h4>
+      <p>从抓住物体后的决策点出发，预测下一个动作（DP 默认每片 8 局，共 11 片）。</p>
+      <h4>三步离线 · <code>offline3</code></h4>
+      <p>从相同决策点预测接下来的三个动作，三步都符合要求才计为正确（DP 默认每片 8 局，共 11 片），自动与 <code>offline1</code> 配对比较共享切点。</p>
+      <h4>闭环接管 · <code>closed_loop</code></h4>
+      <p>从核验通过的快照恢复仿真，模型依据当时可见的历史与新画面执行动作。多节点 DP 默认按单局 1 分片（88 片）并发执行，检查搬运进度、到位释放与放稳情况，统计剩余任务完成率。</p>
+      <div class="spec-foot"><b>快照核验</b>　用同一参考策略采集快照，核对恢复后的画面与读数。单列 88 局中可复现的比例与缺失原因，接管成绩与全程独立成功率分开报告。</div>
+    </article>
+  </div>
+
+  <h3 class="subhead">后续专项 <span class="pill gold">规划中 · 待后续接入</span></h3>
+  <div class="spec-grid">
+    <article class="spec-card c">
+      <h3>B2 · 自发纠错</h3>
+      <p><b>64 个留出起点</b>　首次自然发生可恢复的错误时，固定现场、历史和预算，一路给真实新图，一路给出错前的旧图。两路都不给纠错提示。</p>
+      <p>用<b>新图恢复率 − 旧图恢复率</b>衡量视觉反馈的净收益。另报有效组数、恢复步数与正常状态下的误纠错率。</p>
+      <div class="spec-foot"><b>辅助对照</b>　A 正常执行，B 出错后直接继续，C 从同一错误状态先修复再继续。C 与 B 的完成率差单独报告。</div>
+    </article>
+    <article class="spec-card c">
+      <h3>B2 · Fast / Think 对照</h3>
+      <p><b>固定 100 局配对</b>　同一权重、同一任务和种子，从开局跑到结束。先测 Fast（关 Think），再开 Think，配对比较成功率、时延与推理成本。</p>
+      <div class="spec-foot"><b>全程评测</b>　两种模式采用相同动作预算，逐局比较哪些任务由败转胜、哪些由胜转败。</div>
+    </article>
+    <article class="spec-card b">
+      <h3>B3 · Duplex 动作接续系统专项</h3>
+      <p><b>32 起点 × 2 模式</b>　固定模型与任务，只切换串行停等和 Duplex 异步接续。记录采帧、推理、下发、执行与撤销时间。</p>
+      <p>比较累计等待时间和 P95 接续空档，同时核对成功率、过期动作执行率与安全违规。</p>
+      <div class="spec-foot"><b>独立计分</b>　仿真时钟连续运行，与 B2 纠错评测分开。</div>
+    </article>
+  </div>
+
+  <h3 class="subhead">辅助诊断与工位验收</h3>
+  <div class="split-2">
+    <article class="spec-card a">
+      <h3>专项诊断 · 受控终止与缺失视角</h3>
+      <p><b>受控终止 12 组</b>　任务已完成应停止、尚未完成应继续、不可逆失败应停止，各 4 组。核对停手后的状态，统计早停与漏停。</p>
+      <p><b>缺失视角</b>　测试相机断流或视角缺失时，计划接入轨道 A 的 MAIL-Bench。</p>
+      <div class="spec-foot"><b>按需诊断</b>　复用现有场景与公开题库。</div>
+    </article>
+    <article class="spec-card gold">
+      <h3>独立项 · 自有工位 Real2Sim 环境可信度验收</h3>
+      <p><b>20 组真实接触配对</b>　真机成功与失败各半。在仿真中回放相同动作，核对成败一致率、假成功率与位姿误差。</p>
+      <p>剔除用于训练、标定和调试的记录，排查碰撞与量测缺口。验收时禁用辅助抓持。</p>
+      <div class="spec-foot"><b>独立验收</b>　只评环境可信度，结果不计入模型榜。</div>
+    </article>
+  </div>
+
+  <!-- SVG 5: Real2Sim Credibility & Source Isolation -->
+  <figure class="diagram-frame">
+    <div class="spread">
+      <strong>图 5 · Real2Sim 验收与数据隔离</strong>
+      <span class="sub">明确仿真能验证的范围，同源样本整组留出</span>
+    </div>
+    <svg class="diagram-svg" viewBox="0 0 1120 265" role="img" aria-label="Real2Sim 可信度与防泄漏边界图。上半部展示从存量清查到真实接触配对验收的四个阶段，下半部展示同一时间窗的正逆向样本与同一起点的动作分支、新旧画面、调度和视角变化绑定留出，评测轨迹禁止回流训练">
+      <!-- Top lane: Real2Sim -->
+      <rect x="16" y="14" width="1088" height="122" rx="12" fill="#171622" stroke="#6e5a36"/>
+      <text x="32" y="37" fill="#ffce73" font-size="15" font-weight="700">自有工位 Real2Sim 可信度验收（环境评估 · 独立于模型榜单）</text>
+
+      <rect x="32" y="50" width="224" height="72" rx="9" fill="#101522" stroke="#475c7a"/>
+      <text x="44" y="71" fill="#edf5ff" font-size="13" font-weight="700">1. 存量轨迹清查</text>
+      <text x="44" y="89" fill="#b4c4da" font-size="12">筛选历史真机采集数据</text>
+      <text x="44" y="105" fill="#ff9999" font-size="12">排除训练、标定与历史污染</text>
+
+      <path d="M256 86 H286" stroke="#ffce73" stroke-width="1.6" marker-end="url(#arr-g)"/>
+
+      <rect x="290" y="50" width="236" height="72" rx="9" fill="#1e1b18" stroke="#7d6437"/>
+      <text x="302" y="71" fill="#ffce73" font-size="13" font-weight="700">2. 辅助抓持诊断</text>
+      <text x="302" y="89" fill="#d7c7a5" font-size="12">用于排查几何、视野与时序问题</text>
+      <text x="302" y="105" fill="#ff9999" font-size="12">只作诊断，不用于真仿验收</text>
+
+      <path d="M526 86 H556" stroke="#ffce73" stroke-width="1.6" marker-end="url(#arr-g)"/>
+
+      <rect x="560" y="50" width="246" height="72" rx="9" fill="#10252a" stroke="#368077"/>
+      <text x="572" y="71" fill="#49e0b5" font-size="13" font-weight="700">3. 真实接触配对（首批 20 组）</text>
+      <text x="572" y="89" fill="#bfe8dc" font-size="12">无辅助接触 · 同动作真仿回放</text>
+      <text x="572" y="105" fill="#bfe8dc" font-size="12">成功与失败样例各半，独立实测</text>
+
+      <path d="M806 86 H836" stroke="#49e0b5" stroke-width="1.8" marker-end="url(#arr-c)"/>
+
+      <rect x="840" y="50" width="248" height="72" rx="9" fill="#103335" stroke="#49e0b5" stroke-width="1.6"/>
+      <text x="852" y="71" fill="#49e0b5" font-size="13" font-weight="700">4. 环境验收报告（独立发布）</text>
+      <text x="852" y="89" fill="#edf5ff" font-size="12">成败一致率 · 假成功率 · 位姿误差</text>
+      <text x="852" y="105" fill="#9fd9ca" font-size="12">达标后才讨论是否扩建新资产</text>
+
+      <!-- Bottom lane: Anti-Leakage -->
+      <rect x="16" y="150" width="1088" height="100" rx="12" fill="#13162b" stroke="#6d569e"/>
+      <text x="32" y="174" fill="#c7a2ff" font-size="15" font-weight="700">两条轨道都按来源整组留出，防止数据泄漏</text>
+
+      <rect x="32" y="188" width="236" height="46" rx="8" fill="#1a1d38" stroke="#7f65b8"/>
+      <text x="150" y="208" text-anchor="middle" fill="#edf5ff" font-size="13" font-weight="700">同一原始起点</text>
+      <text x="150" y="224" text-anchor="middle" fill="#c7b9e8" font-size="12">同一物理布局或真实采集场次</text>
+
+      <path d="M268 211 H298" stroke="#c7a2ff" stroke-width="1.6" marker-end="url(#arr-b)"/>
+
+      <rect x="302" y="188" width="388" height="46" rx="8" fill="#0f1b30" stroke="#395c85"/>
+      <text x="496" y="208" text-anchor="middle" fill="#edf5ff" font-size="13">正逆向样本 · 动作分支 · 新旧图 · 调度与视角变化</text>
+      <text x="496" y="224" text-anchor="middle" fill="#9ab5d4" font-size="12">以上样本绑定同组，开发调试与正式评测严格隔离</text>
+
+      <path d="M690 211 H720" stroke="#49e0b5" stroke-width="1.6" marker-end="url(#arr-c)"/>
+
+      <rect x="724" y="188" width="364" height="46" rx="8" fill="#2c1721" stroke="#ff9999"/>
+      <text x="906" y="208" text-anchor="middle" fill="#ff9999" font-size="13" font-weight="700">整组留出 · 95% 配对置信区间</text>
+      <text x="906" y="224" text-anchor="middle" fill="#f3cfd6" font-size="12">评测轨迹严禁回流 CoT / RL / 蒸馏训练</text>
+    </svg>
+    <div class="diagram-steps">
+      <p class="gold"><b>自有工位 · 可信度验收</b>清查真机轨迹 → 辅助抓持排查工程问题 → 20 组真实接触配对 → 独立报告成败一致率、假成功率与位姿误差。</p>
+      <p class="b"><b>整组留出 · 防止泄漏</b>同一时间窗的正逆向样本、动作分支、新旧画面、调度与视角变化随起点绑定。评测轨迹禁止回流训练。</p>
+    </div>
+    <figcaption>同一时间窗的正逆向样本随原始轨迹整组留出。v1 将 B1 的 400 对观测按 100 条轨迹分组，将 B2 的 88 局抓后接管按 44 个适用任务分组。工位验收按真实采集场次分组。</figcaption>
+  </figure>
+</section>
+
+<!-- 05 FOUR SUMMARY TABLES -->
+<section class="block" id="tables"><noscript><input class="locator" type="radio" name="location" id="loc-tables" tabindex="-1" aria-hidden="true"></noscript>
+  <div class="section-title">
+    <span class="num gold">05</span>
+    <h2>资产、题库与打分总表</h2>
+    <span class="pill gold">公开基准、轨道 B 与工位验收分别列示</span>
+  </div>
+  <p class="lead">表 1、表 2 说明资产复用关系与环境验证范围。表 3、表 4 列出采样分布、指标与校验规则。轨道 B 的 v1 数量是待采集目标，工位验收数量是首批设计规模。</p>
+
+  <h3 class="subhead">表 1 · 共享环境资产与协议复用 <span class="tag own-probe">共 13 套 · 轨道 B 复用其中 2 套</span></h3>
+  <div class="tablebox">
+    <table>
+      <thead><tr><th>资产与环境</th><th>协议与复用关系</th><th>验证范围与限制</th><th>建设归属</th></tr></thead>
+      <tbody>
+        <tr><td data-col="资产与环境"><code>robotwin-2</code></td><td data-col="协议与复用关系">双臂 ALOHA，50 个任务。XPolicyLab 与 nanoAstra 共用场景、机器人和物体资产。</td><td data-col="验证范围与限制">SAPIEN 3 与官方成功判定。按协议分别锁定种子、配置与校准版本。</td><td data-col="建设归属"><span class="tag own-os">公开资产</span></td></tr>
+        <tr><td data-col="资产与环境"><code>libero-original</code></td><td data-col="协议与复用关系">单臂 Franka。Spatial、Object、Goal、10 四套件共用原版环境。</td><td data-col="验证范围与限制">各套件按各自初态与步数预算执行，原版和 Plus 分开加载资产。</td><td data-col="建设归属"><span class="tag own-os">公开资产</span></td></tr>
+        <tr><td data-col="资产与环境"><code>libero-plus</code></td><td data-col="协议与复用关系">LIBERO-Plus 的全量变体与两份候选采样清单共享环境。</td><td data-col="验证范围与限制">独立于原版。固定清单仍需验证任务、初态和扰动是否与环境逐项匹配。</td><td data-col="建设归属"><span class="tag own-os">公开资产</span></td></tr>
+        <tr><td data-col="资产与环境"><code>erqa</code>、<code>cv-bench</code>、<code>mmmu</code></td><td data-col="协议与复用关系">ERQA 官方与历史基线共用同一题库。CV-Bench 与 MMMU 各用独立题库。</td><td data-col="验证范围与限制">分别按协议处理输入、解析答案与计分。静态问答不衡量操作成功率。</td><td data-col="建设归属"><span class="tag own-os">公开资产</span></td></tr>
+        <tr><td data-col="资产与环境"><code>simpler</code>、<code>inspatio-mujoco</code>、<code>inspatio-isaac62</code></td><td data-col="协议与复用关系">SIMPLER 两协议共用一套环境。InSpatio 的 MuJoCo 和 Isaac 分别配置。</td><td data-col="验证范围与限制">三套公开真仿环境的执行限制见表 2。</td><td data-col="建设归属"><span class="tag own-os">公开资产</span></td></tr>
+        <tr><td data-col="资产与环境"><code>libero-max</code>、<code>mail-bench</code></td><td data-col="协议与复用关系">MAX 的 Lite 与 Max 共用配对资产。MAIL-Bench 的断流协议与完整场景共用一套配置。</td><td data-col="验证范围与限制">中途扰动和相机断流各自计分。完整执行待接入。</td><td data-col="建设归属"><span class="tag own-os">公开资产</span></td></tr>
+        <tr><td data-col="资产与环境"><code>roboquiz-vqa</code>、<code>roboquiz-isaac51</code></td><td data-col="协议与复用关系">离线问答 v3 使用独立题库。接管协议 t1 和 t3 共用 Isaac 场景。</td><td data-col="验证范围与限制">问答与仿真接管分别计分。执行待接入。</td><td data-col="建设归属"><span class="tag own-os">公开资产</span></td></tr>
+        <tr><td data-col="资产与环境"><code>inspatio-mujoco</code>、<code>robotwin-2</code></td><td data-col="协议与复用关系"><code>track-b</code> 复用这两套资产。B1 在两套环境中评测状态预测、反事实与动作回放。B2 抓后接管仅用 <code>robotwin-2</code>。</td><td data-col="验证范围与限制">首份 v1 冻结包待生成与标定。物理回放需核验快照恢复与参考动作，接触结论须有真实接触证据。</td><td data-col="建设归属"><span class="tag own-probe">现有环境复用</span></td></tr>
+        <tr><td data-col="资产与环境">Trossen 现有五场景</td><td data-col="协议与复用关系">计划用于 B2 辅助对照、B3 Duplex 接续与受控终止。双箱分拣另做 A / B / C 三路续跑。</td><td data-col="验证范围与限制">未纳入首版 v1。辅助抓持只支持决策和时序结论，不用于验证真实接触。</td><td data-col="建设归属"><span class="tag own-local">规划中</span></td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3 class="subhead">表 2 · 真机输入 Real2Sim 对齐 <span class="tag own-local">公开对照与自有工位验收分离</span></h3>
+  <div class="tablebox">
+    <table>
+      <thead><tr><th>真实数据源</th><th>规模与用途</th><th>可信度验收边界</th><th>建设归属</th></tr></thead>
+      <tbody>
+        <tr><td data-col="真实数据源">SIMPLER（专题扩展）</td><td data-col="规模与用途">Google Robot / WidowX 公开 Real2Sim（Visual Matching / Variant Aggregation）</td><td data-col="可信度验收边界">SAPIEN 2 独立渲染，沿用上游终止规则。当前驱动下 Vulkan 渲染受限，未通过有效帧和单步检查前不报成绩。</td><td data-col="建设归属"><span class="tag own-os">开源直接复用</span></td></tr>
+        <tr><td data-col="真实数据源">InSpatio PiPER（工位补充）</td><td data-col="规模与用途">公开复刻 PiPER 工位、接触物理商品与新布局</td><td data-col="可信度验收边界">Public MuJoCo（4 布局）与 Official Isaac 分别报分。后者需 RTX 节点，执行待接入。</td><td data-col="建设归属"><span class="tag own-os">开源直接复用</span></td></tr>
+        <tr><td data-col="真实数据源">存量真机轨迹清查</td><td data-col="规模与用途">筛选历史真机记录，剔除已用于训练与标定的片段</td><td data-col="可信度验收边界">按采集场次核对训练、标定与调试记录，来源不明的样本不入盲测</td><td data-col="建设归属"><span class="tag own-local">自有工位建设</span></td></tr>
+        <tr><td data-col="真实数据源">目标本体独立配对实测</td><td data-col="规模与用途">首批 <b>20 组</b>真机与仿真同动作配对（成功与失败各半）</td><td data-col="可信度验收边界">20 组用于初验，必须发生真实接触，禁用辅助抓持</td><td data-col="建设归属"><span class="tag own-local">自有工位建设</span></td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3 class="subhead">表 3 · 采样清单与题库分布 <span class="tag own-probe">开源简化版 / 完整版与自有评测集</span></h3>
+  <div class="tablebox">
+    <table>
+      <thead><tr><th>评测项</th><th>规模与协议</th><th>分布构成与留出规则</th><th>建设归属</th></tr></thead>
+      <tbody>
+        <tr><td data-col="评测项">开源两档 · RoboTwin</td><td data-col="规模与协议">简化版 <code>sampled100</code> 100 局；完整版 <code>full500</code> 500 局。</td><td data-col="分布构成与留出规则">nanoAstra 的 <code>paused</code> 配置。每轮覆盖全部 50 个任务，依次取前 2 轮或前 10 轮（另提供 <code>sampled50</code> 50 局抽样）。</td><td data-col="建设归属"><span class="tag own-os">公开资产</span></td></tr>
+        <tr><td data-col="评测项">开源两档 · LIBERO 原版</td><td data-col="规模与协议">简化版 40 局；完整版 2,000 局。</td><td data-col="分布构成与留出规则">四套件共 40 个源任务，每任务分别取 1 或 50 个初态，按套件分别报分。</td><td data-col="建设归属"><span class="tag own-os">公开资产</span></td></tr>
+        <tr><td data-col="评测项">开源两档 · LIBERO-Plus</td><td data-col="规模与协议">简化版 <code>sampled56</code> 56 局；完整版全量 10,030 变体。</td><td data-col="分布构成与留出规则"><code>sampled56</code> 按 4 套件 × 7 扰动 × 2 抽样，覆盖 40 源任务（清单已固定 · 待验证；另提供 <code>sampled140</code> 140 局抽样）。</td><td data-col="建设归属"><span class="tag own-os">公开资产</span></td></tr>
+        <tr><td data-col="评测项">开源两档 · 视觉问答</td><td data-col="规模与协议">VQA 全量 3,938 题：ERQA 400、CV-Bench 2,638、MMMU 900。</td><td data-col="分布构成与留出规则">ERQA 使用官方协议。三项分别计分，题数只表示覆盖范围。</td><td data-col="建设归属"><span class="tag own-os">公开资产</span></td></tr>
+        <tr><td data-col="评测项">开源两档 · 二维指点与 Ora ABC</td><td data-col="规模与协议">2D Pointing 438 题；Ora ABC 简化版 29 局 / 完整版 580 局。</td><td data-col="分布构成与留出规则">Where2Place + RoboAfford 坐标判分与 YAM 双臂 29 任务均待接入。</td><td data-col="建设归属"><span class="tag own-local">待接入</span></td></tr>
+        <tr><td data-col="评测项">其他开源扩展与自有工位</td><td data-col="规模与协议">折叠子组 11 项扩展协议；自有评测集含本地题库与 InSpatio 4 布局。</td><td data-col="分布构成与留出规则">扩展项须显式调度，注明环境是否可用，结果独立于主力两档。</td><td data-col="建设归属"><span class="tag own-os">公开资产</span></td></tr>
+        <tr><td data-col="评测项"><b>B1</b> · 正向与逆向预测</td><td data-col="规模与协议"><code>next_state</code> 与 <code>language_idm</code> 共用 <b>400 对</b>前后观测</td><td data-col="分布构成与留出规则">50 条 PiPER（5 商品 × 双臂 × 5 独立空间格）+ 50 条 RoboTwin（50/50 全任务，<code>(任务, 种子)</code> 与 <code>full500</code> 零重合），每条取 4 个转移，按原轨迹整组留出</td><td data-col="建设归属"><span class="tag own-probe">v1 待生成</span></td></tr>
+        <tr><td data-col="评测项"><b>B1</b> · 反事实物理后果</td><td data-col="规模与协议"><code>counterfactual</code> 共 <b>100 组 × 2 分支</b></td><td data-col="分布构成与留出规则">PiPER / RoboTwin × 抓持时机 / 释放位置，4 格各 25 组严格均衡；同一起点仅改动作，保留两路同成、同败样本</td><td data-col="建设归属"><span class="tag own-probe">v1 待生成</span></td></tr>
+        <tr><td data-col="评测项"><b>B2</b> · 抓后接管</td><td data-col="规模与协议"><code>postgrasp</code> 沿用 <code>sampled100</code> 的 <b>88 局</b>适用抓持名单</td><td data-col="分布构成与留出规则">覆盖全部 44 个适用自由物体抓持任务 × 2 轮（剔除 6 项非抓持/关节任务），另输出 20 任务 40 局锚定对比切片；默认 <code>standard45</code> 45 轮上限</td><td data-col="建设归属"><span class="tag own-probe">v1 待生成</span></td></tr>
+        <tr><td data-col="评测项"><b>B2</b> · 无提示自发纠错</td><td data-col="规模与协议"><b>64 个留出起点</b>，新图与旧图配对</td><td data-col="分布构成与留出规则">包括正常对照。自然首错可恢复时才分叉，按错误类型列出有效组数</td><td data-col="建设归属"><span class="tag own-local">规划中</span></td></tr>
+        <tr><td data-col="评测项"><b>B2</b> · 推理模式对照</td><td data-col="规模与协议"><b>固定 100 局配对</b>，Fast（关 Think）与开 Think</td><td data-col="分布构成与留出规则">同一权重、任务、种子和动作预算，从开局独立执行到结束</td><td data-col="建设归属"><span class="tag own-local">规划中</span></td></tr>
+        <tr><td data-col="评测项"><b>B3</b> · Duplex 接续</td><td data-col="规模与协议"><b>32 起点 × 2 模式</b></td><td data-col="分布构成与留出规则">复用留出布局，串行停等与 Duplex 异步接续逐局配对，独立于 B2</td><td data-col="建设归属"><span class="tag own-local">规划中</span></td></tr>
+        <tr><td data-col="评测项">受控终止诊断</td><td data-col="规模与协议"><b>12 组</b></td><td data-col="分布构成与留出规则">已完成、未完成、不可逆失败各 4 组。缺失视角按需另用 MAIL-Bench</td><td data-col="建设归属"><span class="tag own-probe">现有环境复用</span></td></tr>
+        <tr><td data-col="评测项">自有工位 Real2Sim</td><td data-col="规模与协议"><b>20 对</b>真实接触记录，真机与仿真执行相同动作</td><td data-col="分布构成与留出规则">真机成功、失败各 10 组，按原始采集场次整组留出</td><td data-col="建设归属"><span class="tag own-local">自有工位建设</span></td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3 class="subhead">表 4 · 打分逻辑与质量校验规则 <span class="tag own-probe">多机字节一致 · 95% 配对置信区间</span></h3>
+  <div class="tablebox">
+    <table>
+      <thead><tr><th>评测项</th><th>核心指标</th><th>质量校验规则</th><th>建设归属</th></tr></thead>
+      <tbody>
+        <tr><td data-col="评测项">两轨通用 · 多节点 DP 一致性</td><td data-col="核心指标">校验 <code>execution_digest</code>、分片 SHA256 与全局顺序，rank 0 原子归并输出规范 <code>summary.json</code> 与 <code>samples.jsonl</code>。</td><td data-col="质量校验规则">跨节点协议、数据指纹、服务参数或权重标识（默认取 <code>--MODEL_DIR</code> 路径，跨机建议使用不可变路径或显式 <code>--checkpoint-identity</code>）不一致时立即失败；串行与多节点得分须字节级一致。</td><td data-col="建设归属"><span class="tag own-probe">多机 DP 校验</span></td></tr>
+        <tr><td data-col="评测项">轨道 A · 清单完整性</td><td data-col="核心指标">核对清单版本、SHA256、任务与样本数量、顺序、重复项和缺失项。</td><td data-col="质量校验规则">逐局匹配种子与局号。Plus 另查套件、扰动分布、源任务覆盖和子集关系。未通过校验或缺局时不得报完整清单成绩。</td><td data-col="建设归属"><span class="tag own-os">协议校验</span></td></tr>
+        <tr><td data-col="评测项">两轨通用 · 训练重合标注</td><td data-col="核心指标">列出训练暴露状态、重合任务、留出初态与同源轨迹。</td><td data-col="质量校验规则">区分跨域迁移、同域适配、同任务分布泛化与独立盲测。来源未知须明示，评测轨迹禁止回流训练。</td><td data-col="建设归属"><span class="tag own-probe">数据隔离</span></td></tr>
+        <tr><td data-col="评测项">轨道 A · 公开基准（Native）</td><td data-col="核心指标">各基准官方指标（含 CV-Bench 2D/3D 加权、MMMU 开放题解析）</td><td data-col="质量校验规则">禁止私改官方阈值或步数上限、只挑成功任务、用调试子集冒充完整官方分</td><td data-col="建设归属"><span class="tag own-os">开源直接复用</span></td></tr>
+        <tr><td data-col="评测项">轨道 A · RUA 工具代理分轨</td><td data-col="核心指标">工具净增益（含 <code>simulate</code> 消融）· 合法率 · 风险规避率 · 纠偏轮数 · 蒸馏保留度</td><td data-col="质量校验规则">锁定相同清单、校准版本和预算再配对。禁止透露真值或成功信号、污染主环境、漏计试算预算、自动切回 Native 或混榜</td><td data-col="建设归属"><span class="tag own-probe">工具权限校验</span></td></tr>
+        <tr><td data-col="评测项">轨道 B · 分布与配对门禁</td><td data-col="核心指标">同一批样本逐一配对，B1 按 100 条轨迹聚类，B2 按 44 个任务聚类，报告 95% 配对置信区间。</td><td data-col="质量校验规则">冻结包硬校验：RoboTwin 50/50 全任务且 <code>(任务, 种子)</code> 与 <code>full500</code> 零重合、PiPER 50 独立空间格且 5×2×5 均衡、反事实 4 格各 25 组；比较连续误差时任一合格样本缺失均拒绝对照。</td><td data-col="建设归属"><span class="tag own-probe">分布与配对校验</span></td></tr>
+        <tr><td data-col="评测项"><b>B1</b> · 下一状态预测<br><code>next_state</code></td><td data-col="核心指标">主指标为平均位置误差 <b><code>pos_l2_mm</code></b>（毫米，越小越好）。UI 与 CLI 均按原单位 <code>mm</code> 显示。旋转和夹爪开度误差单列。</td><td data-col="质量校验规则">对比“保持当前状态”和“直接到达命令目标”两条简单基线。禁止偷看后图或用最终稳态代替下一观测。</td><td data-col="建设归属"><span class="tag own-probe">现有环境复用</span></td></tr>
+        <tr><td data-col="评测项"><b>B1</b> · Language-IDM</td><td data-col="核心指标"><b>物理回放的目标状态到达率</b>。命令还原误差单列，分看平移、旋转、夹爪开合、手别与方向</td><td data-col="质量校验规则">只取坐标叠加前的原图。先用参考动作复现目标，单报快照可恢复率。<b>视觉反例门禁</b>逐组比较遮后图、同起点换错后图、起点盲猜。无法证明利用后图时，不据此认定具备逆向预测能力。</td><td data-col="建设归属"><span class="tag own-probe">现有环境复用</span></td></tr>
+        <tr><td data-col="评测项"><b>B1</b> · 反事实物理后果</td><td data-col="核心指标">双分支同时正确率、抓持与滑落等细粒度物理事实准确率、分支优劣判断。有概率输出时附 Brier 分数</td><td data-col="质量校验规则">混入同成同败，打乱分支顺序。去图后仅凭题面、动作或顺序盲猜，若得分超出门禁阈值，隔离复核。禁止向控制器回传答案</td><td data-col="建设归属"><span class="tag own-probe">现有环境复用</span></td></tr>
+        <tr><td data-col="评测项"><b>B2</b> · 抓后接管</td><td data-col="核心指标"><b>快照覆盖率＝可复现局数 ÷ 88</b>（同步报 <code>anchored40</code> 切片）。单步与三步离线分别报告；闭环默认 <code>standard45</code>（45 轮上限，另支持 <code>full_budget</code>）报剩余完成率与过程指标</td><td data-col="质量校验规则">核验复位画面与读数，列出缺失原因。无法复现时只做离线预测。接管和离线成绩不计入全程独立成功率</td><td data-col="建设归属"><span class="tag own-probe">现有环境复用</span></td></tr>
+        <tr><td data-col="评测项"><b>B2</b> · 无提示自发纠错</td><td data-col="核心指标"><b>新图恢复率 − 旧图恢复率</b>，另报有效错误组数、恢复步数和正常态误纠错率</td><td data-col="质量校验规则">同一自然首错、同一历史和预算，只换画面。禁止教师暗示和无限重试，保留未恢复的失败局</td><td data-col="建设归属"><span class="tag own-local">规划中</span></td></tr>
+        <tr><td data-col="评测项"><b>B2</b> · A / B / C 辅助续跑</td><td data-col="核心指标"><b>C − B</b> 为修复后续跑与直接续跑的任务完成率之差。A 正常执行，B 偏差后直接续跑，C 修复后续跑</td><td data-col="质量校验规则">B、C 共用偏差快照和剩余计划，限制修复预算，保留修复失败样本。与新旧图收益分报</td><td data-col="建设归属"><span class="tag own-local">规划中</span></td></tr>
+        <tr><td data-col="评测项"><b>B2</b> · Fast / Think</td><td data-col="核心指标">Fast 闭环成功率、开 Think 后的成功率差、时延和推理成本</td><td data-col="质量校验规则">固定 100 局逐一配对，报告新增与失去的成功局。禁止换权重、挑任务或混入接管成绩</td><td data-col="建设归属"><span class="tag own-local">规划中</span></td></tr>
+        <tr><td data-col="评测项"><b>B3</b> · Duplex 接续</td><td data-col="核心指标">累计等待下降、P95 接续空档、成功率、过期动作执行率与安全违规</td><td data-col="质量校验规则">禁止暂停仿真时钟。核对过期计划撤销记录，成功率不得下降</td><td data-col="建设归属"><span class="tag own-local">规划中</span></td></tr>
+        <tr><td data-col="评测项">受控终止诊断</td><td data-col="核心指标">正确终止率、早停率、漏停率</td><td data-col="质量校验规则">停手后复核稳态，空动作拖延到超时不算正确终止</td><td data-col="建设归属"><span class="tag own-probe">现有环境复用</span></td></tr>
+        <tr><td data-col="评测项">自有工位验收</td><td data-col="核心指标">成败一致率、假成功率、位姿误差</td><td data-col="质量校验规则">禁用辅助抓持，剔除训练与标定记录，成功和失败样本都要核验</td><td data-col="建设归属"><span class="tag own-local">自有工位建设</span></td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="block" aria-label="相关专题">
+  <h3 class="subhead">相关专题</h3>
+  <div class="tablebox">
+    <table>
+      <thead><tr><th>页面</th><th>主要内容</th></tr></thead>
+      <tbody>
+        <tr><td data-col="页面"><a href="index.html"><code>index.html</code></a></td><td data-col="主要内容">项目总路线、核心技术命题与六个专题入口</td></tr>
+        <tr><td data-col="页面"><a href="simulation.html"><code>simulation.html</code></a></td><td data-col="主要内容">仿真环境怎么建、物理机制与控制器、Real2Sim 工程误差核验</td></tr>
+        <tr><td data-col="页面"><a href="cot.html"><code>cot.html</code></a></td><td data-col="主要内容">CoT 数据分布、采集对照、事后标注与训练覆盖</td></tr>
+        <tr><td data-col="页面"><a href="sft.html"><code>sft.html</code></a></td><td data-col="主要内容">SPAR 真实样本与训练配比、<a href="sft.html#speed">三模型八卡测速</a></td></tr>
+        <tr><td data-col="页面"><a href="rl.html"><code>rl.html</code></a></td><td data-col="主要内容">奖励计算、RUA 工具交互探索与优化（引用本页评测口径）</td></tr>
+        <tr><td data-col="页面"><b><code>benchmark.html</code>（本页）</b></td><td data-col="主要内容"><b>三大收录组、共享环境、两档规模、多节点 DP、Native / RUA 分轨、轨道 B 接入进度与工位验收</b></td></tr>
+        <tr><td data-col="页面"><a href="experiments.html"><code>experiments.html</code></a></td><td data-col="主要内容">具体模型版本、实验对比记录与复盘</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="pane-end">
+    <a href="rl.html">← RL 训练</a>
+    <a href="index.html">回到项目总览</a>
+    <a href="experiments.html">实验记录 →</a>
+  </div>
+</section>
+</main>
+
+<footer class="spread"><span>wmLLM　/　评测基准（Benchmark）设计</span><a href="#top">回到顶部 ↑</a><noscript><label for="loc-top">回到顶部 ↑</label></noscript></footer>
+
+<script>
+'use strict';
+(function(){
+
+  document.querySelectorAll('.tablebox table').forEach(table => {
+    const headers = [...table.querySelectorAll('thead th')].map(th => th.textContent.trim());
+    if (!headers.length) return;
+    table.querySelectorAll('tbody tr').forEach(tr => {
+      [...tr.children].forEach((td, i) => {
+        if (i > 0 && headers[i] && !td.hasAttribute('data-col')) {
+          td.setAttribute('data-col', headers[i]);
+        }
+      });
+    });
+  });
+
+  // Keep in-document anchor jumps inside embedded/sandboxed previews when scripts run.
+  document.addEventListener('click', e => {
+    const link = e.target.closest('a[href^="#"]');
+    if (!link) return;
+    const id = link.getAttribute('href').slice(1);
+    const target = id ? document.getElementById(id) : null;
+    if (!target) return;
+    e.preventDefault();
+    target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    try { history.replaceState(null, '', '#' + id); } catch (_) {}
+  });
+})();
+</script>
+</body>
+</html>
