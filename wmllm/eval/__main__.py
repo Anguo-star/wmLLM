@@ -6,6 +6,9 @@ import sys
 from importlib import import_module
 
 _SUITES = {
+    "blind-shortcut": "Audit prediction data for image-free shortcuts",
+    "benchmark": "Browse, check and run open-source benchmarks",
+    "catalog": "Manage simulation evaluation items and release eligibility",
     "fineart-offline": "FineART offline quantitative action evaluation & badcase HTML",
     "sim-closed-loop": "Closed-loop task execution & evaluation across RoboTwin 2.0 / BimanualCode / Remote envs",
     "state-predict": "World-state DESCRIBE/COMPARE/PREDICT & 4-scenario bimanual causal evaluation",

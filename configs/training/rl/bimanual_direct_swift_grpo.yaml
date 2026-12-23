@@ -10,8 +10,8 @@ save_dir: ${RUNTIME_DIR}/outputs/rl/bimanual_direct_swift_grpo
 env:
   backend: bimanual_code
   verifier: bimanual_causal_trace
-  task_manifest: ${DATA_DIR}/processed/llm_wm/bimanual_causal_v2/train/rlvr_manifest.jsonl
-  valid_task_manifest: ${DATA_DIR}/processed/llm_wm/bimanual_causal_v2/val/rlvr_manifest.jsonl
+  task_manifest: ${WM_TASK_MANIFEST}
+  valid_task_manifest: ${WM_VALID_TASK_MANIFEST}
 
 protocol:
   id: ee_delta_mm_deg_v3

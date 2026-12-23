@@ -60,7 +60,7 @@ def check_bounds(manifest, contract):
             raise ValueError("Product starts on the wrong side")
 
 
-def prepare(cfg, out, workers):
+def prepare(cfg, out, workers, plan=None):
     from wmllm.env.inspatio.physics import STEP_MS, package
 
     if cfg["task"]["judge_ref"] != PLACE:
@@ -71,7 +71,9 @@ def prepare(cfg, out, workers):
     policy = root / "policies/qwen_pickbin.py"
     if sha256(policy.read_bytes()).hexdigest() != cfg["policy_sha256"]:
         raise ValueError("Unverified reference controller")
-    catalog = layouts(public, cfg["batch"])
+    catalog = layouts(public, {**cfg["batch"], **(plan or {})})
+    if plan:
+        catalog["plan"] = plan
     catalog.update(scene=digest(cfg), step_ms=STEP_MS)
     check_bounds(catalog, contract)
     cases = catalog["cases"]
@@ -111,6 +113,27 @@ def failures(record):
     return reasons
 
 
+def balanced(cases, accepted):
+    """Keep object, side and displacement marginals comparable after physical QA."""
+
+    def block(c):
+        x, y = c["offset_mm"]
+        return (c["partition"], abs(x) if c["partition"] == "shift" else x, y)
+
+    expected = Counter(map(block, cases))
+    actual = Counter(map(block, accepted))
+    kept = [c for c in accepted if actual[block(c)] == expected[block(c)]]
+    for axis in (0, 1):
+
+        def histogram(split, axis=axis):
+            return Counter(c["offset_mm"][axis] for c in kept if c["partition"] == split)
+
+        val = histogram("validation")
+        if not val or val != histogram("test") or val + val != histogram("train"):
+            raise ValueError("Unbalanced in-distribution positions after QA. Revise the grid.")
+    return kept
+
+
 def publish(cfg, catalog, out):
     accepted = []
     counts = Counter()
@@ -124,6 +147,9 @@ def publish(cfg, catalog, out):
             if not errors:
                 accepted.append(case)
             print(json.dumps({**record, "rejected_by": errors}), file=log)
+    passed = len(accepted)
+    if "plan" in catalog:
+        accepted = balanced(catalog["cases"], accepted)
     partitions = Counter(c["partition"] for c in accepted)
     coverage = Counter((c["partition"], c["product"], c["side"]) for c in accepted)
     groups = sorted({(c["partition"], c["product"], c["side"]) for c in catalog["cases"]})
@@ -131,6 +157,8 @@ def publish(cfg, catalog, out):
         "coverage": {"/".join(k): coverage[k] for k in groups},
         "candidates": len(catalog["cases"]),
         "accepted": len(accepted),
+        "passed_physics": passed,
+        "withheld_for_balance": passed - len(accepted),
         "by_split": dict(partitions),
         "failures": dict(counts),
     }
@@ -163,12 +191,28 @@ def main():
     parser.add_argument("--scene", type=Path, default=DEFAULT_SCENE)
     parser.add_argument("--out-dir", type=Path, required=True, help="New directory for this run")
     parser.add_argument("--workers", type=int, default=1)
+    parser.add_argument(
+        "--plan", type=Path, help="Optional balanced grid with held-out test and shift sets"
+    )
     args = parser.parse_args()
     if args.workers < 1:
         parser.error("Need at least one worker")
     cfg = scene_config(args.scene)
     out = args.out_dir.resolve()
-    catalog = prepare(cfg, out, args.workers)
+    plan = None
+    if args.plan:
+        import yaml
+
+        plan = yaml.safe_load(args.plan.read_text())
+        if not isinstance(plan, dict) or set(plan) != {
+            "seed",
+            "first_seed",
+            "x_mm",
+            "y_mm",
+            "shift_x_mm",
+        }:
+            parser.error("Expected seed, first_seed, x_mm, y_mm and shift_x_mm")
+    catalog = prepare(cfg, out, args.workers, plan)
     publish(cfg, catalog, out)
 
 

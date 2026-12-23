@@ -1,9 +1,9 @@
 """Schedule evaluation at Swift SFT boundaries and suspend Megatron training state."""
 
-from contextlib import ExitStack, contextmanager
-from functools import wraps
 import json
 import os
+from contextlib import ExitStack, contextmanager
+from functools import wraps
 from pathlib import Path
 from time import perf_counter
 
@@ -11,19 +11,27 @@ import torch
 from swift.megatron.callbacks.base import MegatronCallback
 from swift.megatron.pipelines.train.sft import MegatronSft
 from swift.megatron.trainers.utils import (
-    load_megatron_model_to_gpu, load_megatron_optimizer,
-    offload_megatron_model_to_cpu, offload_megatron_optimizer,
+    load_megatron_model_to_gpu,
+    load_megatron_optimizer,
+    offload_megatron_model_to_cpu,
+    offload_megatron_optimizer,
 )
 
 from wmllm.eval.resident_inference import training_inference_service
-from wmllm.trainer.train_eval_switch import create_eval_group, evaluate_training_checkpoint
+from wmllm.trainer import eval_benchmarks as bench
+from wmllm.trainer.checkpoints import has_model_weights
+from wmllm.trainer.train_eval_switch import (
+    create_eval_group,
+    evaluate_training_checkpoint,
+    on_rank_zero,
+)
 
 
 def _timed_transfer(label, fn, value):
     started = perf_counter()
     fn(value)
     torch.cuda.synchronize()
-    if int(os.environ.get("RANK", 0)) == 0:
+    if int(os.environ.get("RANK", "0")) == 0:
         print(f"[wm-eval] {label}: {perf_counter() - started:.3f}s", flush=True)
 
 
@@ -42,39 +50,90 @@ def offloaded_training_state(trainer):
         yield
 
 
-def evaluate_checkpoint(model_dir, output_dir, tasks, group, trainer=None, *, max_length=None, service=None):
+def evaluate_checkpoint(model_dir, version_dir, tasks, group, trainer=None, *, max_length=None, service=None, plan=None):
+    step = trainer.state.iteration if trainer is not None else 0
+    if plan is not None:
+        return bench.evaluate(
+            plan, tasks, step=step, model_dir=Path(model_dir), version_dir=Path(version_dir),
+            source_checkpoint=Path(model_dir), group=group, service=service,
+            training_pause=offloaded_training_state(trainer),
+            max_length=trainer.args.max_length if trainer is not None else max_length,
+        )
     return evaluate_training_checkpoint(
-        model_dir, output_dir, tasks, group, service=service, training_pause=offloaded_training_state(trainer),
+        model_dir, Path(version_dir) / "benchmarks" / f"step-{step}", tasks, group, service=service,
+        training_pause=offloaded_training_state(trainer),
         max_length=trainer.args.max_length if trainer is not None else max_length,
     )
 
 
 class BenchmarkCallback(MegatronCallback):
-    def __init__(self, trainer, tasks, interval, group, initial_scores, service=None):
+    def __init__(self, trainer, tasks, interval, group, initial_scores, service=None, plan=None):
         super().__init__(trainer)
         self.service = service
         self.tasks = tasks
         self.interval = interval
         self.group = group
         self.initial_scores = initial_scores
+        self.plan = plan
+        self.after_train = plan is not None and plan["after_train"] is not None
+        self.handoff_step = None
+        self.keep_last = False
 
     def on_train_begin(self):
-        if self.initial_scores is not None:
+        if self.initial_scores or (self.plan is None and self.initial_scores is not None):
             self.trainer.call_event("on_log", logs=self.initial_scores)
 
     def on_step_end(self):
-        if self.due():
+        if self._due_tasks() is not None or (self.after_train and self.state.iteration == self.args.train_iters):
+            self._reserve_checkpoint()
             self.state.should_save = True
 
-    def due(self):
+    def _reserve_checkpoint(self):
+        # Megatron rotates before on_save. Keep room for both best and current weights.
+        if (self.plan is not None and getattr(self.args, "save_total_limit", None) == 1
+                and getattr(self.state, "best_model_checkpoint", None)):
+            self.args.save_total_limit = 2
+            self.keep_last = True
+
+    def _restore_limit(self):
+        if self.keep_last:
+            self.args.save_total_limit = 1
+            self.keep_last = False
+
+    def _due_tasks(self):
         step = self.state.iteration
-        return self.interval > 0 and (step % self.interval == 0 or step == self.args.train_iters)
+        if self.plan is not None:
+            return bench.due_tasks(self.plan, step, self.args.train_iters) or None
+        if self.interval > 0 and (step % self.interval == 0 or step == self.args.train_iters):
+            return self.tasks
+        return None
+
+    def _handoff(self, checkpoint):
+        bench.write_handoff(self.plan, Path(self.args.output_dir), self.state.iteration,
+                            Path(checkpoint), Path(checkpoint), self.group)
+        self.handoff_step = self.state.iteration
 
     def on_save(self, output_dir):
-        if self.due():
-            result_dir = Path(self.args.output_dir) / "benchmarks" / f"step-{self.state.iteration}"
-            metrics = evaluate_checkpoint(output_dir, result_dir, self.tasks, self.group, self.trainer, service=self.service)
-            self.trainer.call_event("on_log", logs=metrics)
+        self._restore_limit()
+        tasks = self._due_tasks()
+        if tasks is not None:
+            metrics = evaluate_checkpoint(output_dir, self.args.output_dir, tasks, self.group, self.trainer,
+                                          service=self.service, plan=self.plan)
+            if metrics or self.plan is None:
+                self.trainer.call_event("on_log", logs=metrics)
+        if self.after_train and self.state.iteration == self.args.train_iters:
+            self._handoff(output_dir)
+
+    def on_train_end(self):
+        if self.after_train and self.handoff_step != self.state.iteration:
+            checkpoint = Path(self.args.output_dir) / f"checkpoint-{self.state.iteration}"
+            if not on_rank_zero(lambda: has_model_weights(checkpoint), self.group, "check final weights"):
+                self._reserve_checkpoint()
+                try:
+                    self.trainer.save_checkpoint()
+                finally:
+                    self._restore_limit()
+            self._handoff(checkpoint)
 
 
 def install():
@@ -86,33 +145,43 @@ def install():
 
     @wraps(original_run)
     def run(pipeline):
-        with training_inference_service() as pipeline.eval_service:
+        plan = bench.current_plan()
+        reuse = any(t["interval"] for t in plan["periodic"]) if plan is not None else None
+        with training_inference_service(active=reuse) as pipeline.eval_service:
             return original_run(pipeline)
 
     @wraps(original)
     def prepare_trainer(pipeline):
         args = pipeline.args
-        tasks = json.loads(os.environ["WM_VQA_TASKS"])
-        interval = int(os.environ.get("BENCHMARK_INTERVAL", args.save_steps or 0))
-        before = os.environ.get("VAL_BEFORE_TRAIN", "true").lower() == "true"
-        if not before and not interval:
-            return original(pipeline)
+        plan = bench.current_plan()
+        if plan is None:
+            tasks = json.loads(os.environ["WM_VQA_TASKS"])
+            interval = int(os.environ.get("BENCHMARK_INTERVAL", args.save_steps or 0))
+            before = os.environ.get("VAL_BEFORE_TRAIN", "true").lower() == "true"
+            if not before and not interval:
+                return original(pipeline)
+            needs_save = bool(interval)
+        else:
+            tasks = bench.due_tasks(plan, 0, args.train_iters, baseline=True)
+            before = bool(tasks)
+            interval = 0
+            needs_save = plan["after_train"] is not None or any(t["interval"] for t in plan["periodic"])
         if args.tuner_type != "full" or args.mcore_adapter:
             raise ValueError("Same-GPU benchmarks currently support full SFT weights")
-        if interval and (args.async_save or not args.save_safetensors):
+        if needs_save and (args.async_save or not args.save_safetensors):
             raise ValueError("Checkpoint benchmarks require synchronous safetensors exports")
         group = create_eval_group()
-        results_dir = Path(args.output_dir) / "benchmarks"
         initial = None
         fresh_start = args.finetune and not args.mcore_model
         if before and fresh_start:
             # Distributed groups exist, but Megatron has not allocated training weights.
-            initial = evaluate_checkpoint(args.model_dir, results_dir / "step-0", tasks, group, max_length=args.max_length, service=pipeline.eval_service)
+            initial = evaluate_checkpoint(args.model_dir, args.output_dir, tasks, group,
+                                          max_length=args.max_length, service=pipeline.eval_service, plan=plan)
         trainer = original(pipeline)
         if before and not fresh_start:
-            result_dir = results_dir / f"step-{trainer.state.iteration}"
-            initial = evaluate_checkpoint(args.mcore_model or args.model_dir, result_dir, tasks, group, trainer, service=pipeline.eval_service)
-        trainer.callbacks.append(BenchmarkCallback(trainer, tasks, interval, group, initial, pipeline.eval_service))
+            initial = evaluate_checkpoint(args.mcore_model or args.model_dir, args.output_dir, tasks, group,
+                                          trainer, service=pipeline.eval_service, plan=plan)
+        trainer.callbacks.append(BenchmarkCallback(trainer, tasks, interval, group, initial, pipeline.eval_service, plan))
         return trainer
 
     prepare_trainer._wm_benchmarks = True
@@ -120,5 +189,5 @@ def install():
     MegatronSft.prepare_trainer = prepare_trainer
 
 
-if os.environ.get("WM_VQA_TASKS"):
+if os.environ.get("WM_VQA_TASKS") or os.environ.get("WM_TRAIN_BENCHMARKS"):
     install()

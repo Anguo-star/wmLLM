@@ -3,8 +3,8 @@ from hashlib import sha256
 
 import pytest
 
-from examples.real2sim.console import retail
 from scripts.env import setup_inspatio_env as setup
+from wmllm.env.inspatio import retail
 
 
 def test_optional_layouts_are_verified_and_dev_only(tmp_path, monkeypatch):

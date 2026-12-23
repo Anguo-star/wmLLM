@@ -1,0 +1,493 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>wmLLM · Real2Sim 建模与数据分布规划</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1120;--panel:#111c31;--deep:#0c162a;--line:#293e59;--fg:#eff6ff;--muted:#adc0d8;--blue:#5cd1ff;--green:#50dfb6;--gold:#ffd37c;--rose:#ffad9d;--purple:#c3b1ff}
+*{box-sizing:border-box;min-width:0}html{scroll-padding-top:14px}body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.7 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif;font-variant-numeric:tabular-nums}
+main,header,footer{width:min(1150px,93%);margin:auto}header,nav,.row,.spread,.filters{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header,.spread{justify-content:space-between}
+header{padding:18px 0;border-bottom:1px solid var(--line)}header strong{font-size:19px}header i{color:var(--blue);margin-right:8px;font-style:normal}nav{gap:21px}a,summary{color:var(--blue);text-underline-offset:4px}nav a{color:var(--muted);text-decoration:none}nav a:hover{color:var(--blue)}
+h1,h2,h3,p{margin:0}h1{font-size:clamp(27px,3.15vw,43px);line-height:1.26;letter-spacing:-.04em;margin:7px 0 14px}h2{font-size:clamp(21px,2.2vw,28px);line-height:1.4;letter-spacing:-.03em;margin-bottom:6px}h2 span{font-size:16px;letter-spacing:.04em;vertical-align:3px;margin-right:12px;color:var(--blue)}h3{font-size:17px;line-height:1.45;margin-bottom:6px}
+.hero{padding-top:34px}.kicker{letter-spacing:.09em;color:var(--blue);font-weight:650;font-size:13px}
+p,li{color:var(--muted)}p+p{margin-top:7px}b,strong{color:var(--fg)}.small,small,figcaption,footer{color:var(--muted);font-size:13px}
+.blue{color:var(--blue)}.green{color:var(--green)}.gold{color:var(--gold)}.rose{color:var(--rose)}.muted{color:var(--muted)}
+section{margin:36px 0}.grid{display:grid;gap:14px;grid-template-columns:repeat(2,minmax(0,1fr));margin:15px 0}.three{grid-template-columns:repeat(3,minmax(0,1fr))}.split{grid-template-columns:1.1fr 1fr}
+.card,details{border:1px solid var(--line);border-radius:14px;background:var(--panel);padding:19px 21px}.card h3+div,.card h3+p,.mt{margin-top:9px}.card>p:last-child{margin-bottom:0}.stripe{border-top:3px solid var(--green)}.stripe:nth-child(2){border-color:var(--blue)}.stripe:nth-child(3){border-color:var(--gold)}
+.tag{font-size:12px;color:var(--muted);display:inline-block;border-radius:7px;padding:2px 8px;border:1px solid var(--line);background:var(--deep);white-space:nowrap}
+.num{font-size:30px;font-weight:700;line-height:1.3;display:inline-block;margin-right:5px}.numbers{background:var(--deep);border-radius:10px;display:flex;align-items:center;gap:20px;flex-wrap:wrap;padding:14px 16px;margin:12px 0}
+.note{border-left:3px solid var(--gold);padding:10px 15px;background:#282431;border-radius:0 9px 9px 0;margin:12px 0;color:#e6d9bf}
+.ops{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}input,select,button{color:var(--fg);font:inherit;background:var(--deep);border-radius:8px;border:1px solid #375071;padding:7px 10px;max-width:100%}input[type=number]{width:100%;margin-top:5px}input[type=search]{flex:1;min-width:140px}label{font-size:13px;color:var(--muted)}button,select,summary{cursor:pointer}button{font-size:13px}button:hover,button.on{background:#123552;color:var(--blue);border-color:var(--blue)}button:focus-visible,select:focus-visible,summary:focus-visible,a:focus-visible{outline:2px solid var(--blue)}
+code{font-size:13px;overflow-wrap:anywhere;color:#cbeaff}summary{font-weight:600}details{margin:13px 0;padding:14px 19px}summary+*{margin-top:13px}
+.scroll{overflow:auto;margin-top:13px;border:1px solid var(--line);border-radius:11px}.tall{max-height:410px}table{width:100%;border-collapse:collapse;background:var(--panel);font-size:14px;text-align:left}td,th{padding:10px 13px;border-bottom:1px solid var(--line);vertical-align:top}th{font-size:13px;color:var(--muted);font-weight:600;background:var(--deep);position:sticky;top:0;z-index:1;white-space:nowrap}tr:last-child td{border-bottom:0}tbody tr:hover{background:#18263e}td{color:#d8e6fa}td:first-child{color:var(--fg);font-weight:600}td.numcol,th.numcol{text-align:right;white-space:nowrap}.wide{min-width:730px}.wide td:nth-child(2){min-width:120px}.table-note{margin-top:7px;font-size:13px}
+.bar{display:grid;grid-template-columns:152px 1fr 85px;align-items:center;gap:9px;font-size:13px;padding:5px 0}.bar>span:last-child{text-align:right}.track{height:9px;background:#23334b;border-radius:5px;overflow:hidden}.fill{height:100%;background:var(--blue);border-radius:5px}.key{color:var(--green);font-weight:650}
+.figure{border-radius:9px;overflow:hidden;background:var(--deep);aspect-ratio:400/224}.figure img{width:100%;display:block}
+figure{margin:0}figcaption{margin:6px 0 12px}.preview{display:grid;grid-template-columns:1fr 1fr;gap:10px}.shot{aspect-ratio:400/224;border-radius:8px;background-size:300% 771.875%;background-repeat:no-repeat}.sheet{width:100%;border-radius:9px;display:block}.legend{margin-top:12px;display:flex;align-items:center;justify-content:space-between;gap:8px}.filters{gap:8px;margin:12px 0}.filters .total{margin-left:auto}
+ul,ol{padding-left:19px;margin:8px 0 0}li+li{margin-top:6px}.rule{height:1px;background:var(--line);margin:14px 0}footer{padding:17px 0 27px;border-top:1px solid var(--line)}footer a{margin-right:16px}.compact p{font-size:14px}.lead{font-size:16px}
+@media(max-width:880px){.grid{grid-template-columns:1fr}.three{gap:9px}.stripe{border-top:1px solid var(--line);border-left:3px solid var(--green)}.stripe:nth-child(2){border-top-color:var(--line);border-left-color:var(--blue)}.stripe:nth-child(3){border-top-color:var(--line);border-left-color:var(--gold)}nav{font-size:13px;gap:12px}header{gap:7px}.hero{padding-top:23px}section{margin:29px 0}}
+@media(max-width:560px){body{font-size:14px}main,header,footer{width:94%}.card,details{padding:14px 12px}.bar{grid-template-columns:127px 1fr 73px;gap:5px;font-size:12px}.numbers{gap:12px;padding:12px}.num{font-size:24px}.filters{gap:6px}.ops{gap:6px}label{font-size:12px}td,th{padding:9px 11px}input,select{font-size:13px}.tag{font-size:11px}.preview{gap:6px}.lead{font-size:14px}.kicker{font-size:12px}}
+@media print{nav,button,.filters{display:none}.tall{max-height:none}.card,figure{break-inside:avoid}}
+</style>
+</head>
+<body>
+<header><strong><i>◫</i> wmLLM　<span class="muted">Real2Sim</span></strong>
+<nav><a href="#plan">建模顺序</a><a href="#balance">分布</a><a href="#audit">实拍初筛</a><a href="#sources">数据集</a><a href="#check">验收</a><a class="blue" href="real2sim_batch_01.html">第一批复验 ↗</a></nav></header>
+<main>
+<div class="hero">
+<div class="kicker">双臂优先　 /　 离线建模与反事实采样　 /　 2026.12.14</div>
+<h1>先做准一个工位，再覆盖八类操作</h1>
+<p class="lead">一套环境可以重置很多次。每次换真实初态，再从同一个决策点试不同动作。扩充环境时，优先补缺少的接触方式、工位和失败类型。</p>
+<div class="grid three compact">
+<div class="card stripe"><h3><span class="num green">1</span> 套真机抓放样例</h3><p>FineART 双臂黄块入箱。已能重放和分支，使用辅助搬运。独立真机接触验收尚未完成。</p></div>
+<div class="card stripe"><h3><span class="num blue">20</span> 条候选真机轨迹</h3><p>排除已建模的第 8691 段后，剩 80 个同类标注窗口。每条先看一处，逐条确认是否能复用几何。</p></div>
+<div class="card stripe"><h3><span class="num gold">8</span> 类目标操作</h3><p>先做入箱、桌面放置、多物分拣。再补避障、堆叠、协作、开合与插接。每类先找两个不同布局做对照。</p></div>
+</div>
+</div>
+<section id="plan">
+<h2><span>01</span>什么时候需要再建一套环境</h2>
+<div class="grid split">
+<div class="card">
+<h3>把可复用的部分留在工位里</h3>
+<p><b>同一套模型</b>　机器人、标定、固定布局与规则不变。换关节、可动物体位姿或可用视角时，只换观测。</p>
+<p><b>派生配置</b>　尺寸、材料、桌高、箱位或固定相机变化时另存版本。受影响的接触、视角和标定要重新检查。</p>
+<p><b>扩展代码</b>　从单物入箱扩到逐件分拣、堆叠或抽屉，需要新的碰撞体、状态和独立判分。</p>
+<div class="rule"></div>
+<p class="small">建议首轮核对 1 套现有样例和 20 条候选，再覆盖 3 类基础操作。中期按 8 类 × 2 个布局检查 16 个组合。多个组合可以共用一个工位。两个布局只用于发现依赖，无法证明跨工位泛化。</p>
+</div>
+<div class="card">
+<h3>一组初态最多能产出多少对照</h3>
+<p class="small">可修改下列数字。默认假设 20 条候选各有一个初态通过筛查。</p>
+<div class="ops mt">
+<label>合格初态数<input id="states" type="number" value="20" min="0" max="100000" step="1"></label>
+<label>每条的决策点<input id="points" type="number" value="2" min="1" max="100" step="1"></label>
+<label>每点替代动作<input id="branches" type="number" value="3" min="1" max="100" step="1"></label>
+</div>
+<div class="numbers" id="estimate" aria-live="polite"></div>
+<p class="small" id="math"></p>
+<p class="small">同一快照跑一次基准，再试每个替代动作。通过质检后才计入数据。训练时按原轨迹和决策点分组，避免分支多的轨迹占更大权重。</p>
+</div></div>
+<div class="spread"><h3>八类训练初态的建议配额</h3><button id="saveBudget">导出建模计划 CSV</button></div>
+<p>全部任务通过各自验收后，每 100 个初态按下表起步。当前先给三类基础操作等量试验预算，未通过的类别保留缺口。只做黄块时按单任务诊断报告。</p>
+<div class="scroll"><table class="wide"><thead><tr><th>阶段</th><th>主要操作</th><th class="numcol">每百个</th><th>优先找哪些记录</th><th>还要补什么</th></tr></thead><tbody id="budget"></tbody></table></div>
+<p class="table-note"># 后是 FineART 任务编号。同一片段只按决定成败的主要操作计一次，双臂分工另打标签。软物、线缆、形变包装先保留真机示范和专门评测，刚体仿真暂不给这些任务接触奖励。</p>
+</section>
+<section id="balance">
+<h2><span>02</span>哪些偏差最容易被放大</h2>
+<p>先看真实来源，再制定试验配额。原始任务按名称人工归入八个主题，规划按需要建模的物理操作拆分。两者可以交叉，不能逐行直接换算。</p>
+<div class="grid split">
+<div class="card">
+<div class="spread"><h3>FineART 实际构成</h3><select id="dist" aria-label="统计口径"><option value="3">原始轨迹</option><option value="4">训练池轨迹</option><option value="9">训练窗口</option><option value="10">验证窗口</option></select></div>
+<p class="small" id="distTitle"></p><div id="bars" class="mt"></div>
+<p class="small">原始轨迹中，桌面抓放与按属性分拣合计 51.1%。插接、悬挂与旋拧合计只有 655 条。若按帧抽取，长轨迹还会获得更多机会。</p>
+</div>
+<div class="card compact"><h3>三处需要主动补齐</h3>
+<p><b class="gold">缺腕视角</b>　Recovery 的 60 万个训练窗口中，双腕、双腕加一路外视角、四视角分别有 149,894、299,470、150,636 个。均保留双腕。1,920 个验证窗口全部四视角。</p>
+<p><b class="gold">双箱任务太少</b>　现有程序化清单里，交接、扶柜拉屉、移障、共抬各 200 条，双箱分拣 8 条。直接拼接只占 0.99%。先按任务抽，再按布局和初态抽。补新布局与种子，避免重复八条凑量。</p>
+<p><b class="gold">同一个成功示范反复派生</b>　一条轨迹派生的所有动作、相机遮挡和恢复分支共享父轨迹。训练先抽父轨迹，评测按父轨迹合并。单个任务名出现多次不等于有多个工位。</p>
+</div></div>
+<h3>每个维度分别统计，避免把所有组合硬凑齐</h3>
+<div class="scroll"><table class="wide"><thead><tr><th>维度</th><th>建议起步分布</th><th>检查办法</th></tr></thead><tbody>
+<tr><td>双臂角色</td><td>左主 30% · 右主 30% · 两臂分工 20% · 紧密协作 20%</td><td>按实际抓持与交接复核。两侧都动不等于共同持物。对称任务左右互换复测。</td></tr>
+<tr><td>物体与布局</td><td>同一任务内覆盖左右、远近和不同朝向。可行时，一半保持常见布局，另一半均分给位置交换和加入干扰物。</td><td>方块、长条件、圆柱和中空件分开统计。灰箱左右换位，同色换形、同形换色。尺寸和质量按实测联合取值，避免生成不可能抓取的组合。</td></tr>
+<tr><td>可见视角</td><td>四视角 25% · 双腕加一路外视角 25% · 仅双腕 10% · 单腕加外视角 20% · 仅外视角 15% · 仅单腕 5%</td><td>适用于双臂视觉压力测试。左右腕各占一半单腕样本，外视角轮换。定位失败也计入分母。无图仅做状态测试。</td></tr>
+<tr><td>困难程度</td><td>宽裕 30% · 常规 50% · 边界 20%</td><td>按净空、遮挡、可达距离和夹爪余量事先分层。记录连续数值，避免用模型成败反过来定义难度。</td></tr>
+<tr><td>决策阶段</td><td>接近 20% · 抓取 25% · 搬运 20% · 释放 15% · 失败后恢复 20%</td><td>抓放类适用。恢复从真实失败或已执行的仿真失败末态继续，记录来源。验证修正后能否完成后续任务。</td></tr>
+<tr><td>反事实干预</td><td>动作 50% · 初态 25% · 物性 15% · 感知 10%</td><td>按配对实验计。先只改一项。物性有实测范围再采样。感知分支遮掉输入后重新运行策略，单纯换视图不增加物理样本。</td></tr>
+</tbody></table></div>
+<p class="table-note">以上为覆盖目标，适用于对应的合格池。原始真机分布另保留一套评测。重点交叉看「任务 × 左右手」「阶段 × 缺腕」「工位 × 成败」。缺样先标空，再定向补采。成败按执行结果记录，不强行改成五五开。</p>
+<details><summary>造反事实和做 RL，分别怎样抽样</summary>
+<p><b>先分配初态。</b> 依次抽操作、工位与布局、原始轨迹、决策点。同一类内先轮过不同工位和轨迹，再重复采样。不要按每条轨迹的帧数、分支数或能渲染的相机数加权。</p>
+<p><b>反事实数据。</b> 同一快照保留一个基准，另试小幅扰动、接近成败边界的动作和明显错误的动作。对照组一起保留，按组计权。失败后接着恢复，记录最终是否完成。改变初态或物性时另建配对，不能混作同状态换动作。</p>
+<p><b>闭环 RL。</b> 配额只控制起点。每轮由当前策略自行执行，过程和结果都照实记录。将从失败末态启动的恢复回合标出来，和从任务起点执行的成功率分开报。达到配额前先看独立父轨迹数，只有一条示范的格子只做诊断。</p>
+<p><b>两种评测都要留。</b> 一组保持未参与建模的现场频率，检查整体收益。另一组在同一批独立初态上轮换相机、手臂角色与布局，检查最差分组。新策略和旧策略使用配对的相同起点。现场频率未知时，明确标注使用数据集频率。</p>
+</details>
+<details><summary>展开 151 个任务，核对每类训练与留出数量</summary>
+<p>原始 40,543 段。Recovery 划分中训练池 35,020 段、验证预留 849 段、未分配 4,674 段。实际入选训练 35,015 段，固定验证 730 段。未入选的预留轨迹仍应隔离，未分配部分先核对来源。</p>
+<div class="filters"><input id="search" type="search" placeholder="查英文任务名或编号" aria-label="搜索任务"><select id="family" aria-label="原始任务类别"><option value="">全部主题</option></select><span id="tasksN" class="total small"></span><button id="saveTasks">导出筛选结果</button></div>
+<div class="scroll tall"><table class="wide"><thead><tr><th>ID</th><th>任务名</th><th>主题</th><th>原始</th><th>训练池</th><th>预留</th><th>未分配</th><th>训练窗口</th></tr></thead><tbody id="tasks"></tbody></table></div>
+</details></section>
+<section id="audit">
+<h2><span>03</span>同样是黄块入箱，能复用多少</h2>
+<p>按颜色分拣积木有 683 条记录。192 条提到黄块，21 条明确写了黄块进灰箱。排除已建模的 8691 号后，得到 20 条轨迹、80 个待查窗口，均位于现有训练侧。</p>
+<div class="grid split">
+<div class="card"><div class="spread"><h3>顶视实拍对照</h3><span class="tag">每条抽看一帧</span></div>
+<div class="preview mt">
+<figure><div class="shot" id="basePhoto" role="img" aria-label="第 8691 段基准工位"></div><figcaption>基准 · 8691 / 帧 443</figcaption></figure>
+<figure><div class="shot" id="altPhoto" role="img" aria-label="候选轨迹顶视帧"></div><figcaption id="photoCaption"></figcaption></figure>
+</div>
+<div class="spread"><select id="photo" aria-label="选择复核轨迹"></select><button id="nextPhoto">下一条 →</button></div>
+<p class="small mt">20 张候选帧中，木纹台面 13 张、灰色 3 张、绿色 4 张。台面外观只是初筛线索。灰箱有时在左边，画面里也有长条积木，沿用原来的右箱和 26 毫米方块会引入错误。</p>
+</div>
+<div class="card compact"><h3>先复核 20 个窗口，每条轨迹只取一个</h3>
+<p>用每只夹爪滑块在标注窗口内的最大值减最小值，暂以 10 毫米分组。用它挑差异较大的样本，正式左右手标签要复看视频。</p>
+<div class="scroll"><table><thead><tr><th>滑块行程</th><th>全部窗口</th><th>首批复核</th></tr></thead><tbody>
+<tr><td>仅左侧越线</td><td>14</td><td>6</td></tr><tr><td>仅右侧越线</td><td>30</td><td>6</td></tr><tr><td>双侧均越线</td><td>29</td><td>6</td></tr><tr><td>双侧均未越线</td><td>7</td><td>2</td></tr>
+</tbody></table></div>
+<p class="small mt">改用 5 或 15 毫米时，双侧都越线的窗口分别为 39、17 个。阈值敏感，不能据此判定抓住、协作或失败。</p>
+</div></div>
+<div class="note"><b>验收顺序</b>　核对相机、基座与桌高 → 量箱位、开口和物体尺寸 → 复核哪只手抓哪个目标 → 对照真机接触与最终落位。灰箱不必然是右箱。以上 20 条还不能当独立评测集。</div>
+<div class="spread"><h3>复核清单</h3><button id="saveSeeds">导出当前清单 CSV</button></div>
+<div class="filters">
+<select id="pick" aria-label="候选优先级"><option value="优先复核">优先复核</option><option value="">全部 80 个窗口</option><option value="备选">其余备选</option></select>
+<select id="hand" aria-label="按夹爪行程筛选"><option value="">全部行程组</option><option>仅左越线</option><option>仅右越线</option><option>双侧越线</option><option>均未越线</option></select>
+<span id="seedsN" class="total small"></span></div>
+<div class="scroll tall"><table class="wide"><thead><tr><th>轨迹</th><th>帧号 · 含首尾</th><th>行程组</th><th>左 / mm</th><th>右 / mm</th><th>台面初筛</th><th>分片</th></tr></thead><tbody id="seeds"></tbody></table></div>
+<p class="table-note">点击轨迹编号，对照该轨迹首选窗口的第一帧。备选窗口共用这张预览。帧号来自标注边界，实际抓取起止需要复查。CSV 已留出工位、几何、主手、结果及复核意见栏。</p>
+<details><summary>查看基准与全部 20 条候选实拍</summary><img id="sheet" class="sheet" src="../media/real2sim/scene_candidates.jpg" alt="第一张是基准工位，其余为按轨迹号排列的二十张首选顶视帧，每张标有轨迹号与帧号"></details>
+</section>
+<section id="sources">
+<h2><span>04</span>哪些数据可以用到哪一步</h2>
+<p>按本机文件和现有后端区分。轨迹条数、语言任务名、程序化种子各自计数。四个运动学预设只恢复机器人状态，不能直接产生物体接触奖励。</p>
+<div class="scroll"><table class="wide"><thead><tr><th>来源</th><th>本地规模</th><th>值得用的部分</th><th>限制与用途</th></tr></thead><tbody>
+<tr><td>FineART<br><small>双臂 · 30 Hz</small></td><td>40,543 段<br>151 个任务名</td><td>双臂关节、滑块、四路相机、子任务。首批用 #96，再看 #26、#67、#104。</td><td><b class="green">优先建模</b>　单例已完成抓放回放。新工位要核对标定和碰撞体，成功与失败分开验收。</td></tr>
+<tr><td>Cosmos3-DROID<br><small>Panda 单臂 · 15 Hz</small></td><td>成功分区 57,639 段<br>失败分区 14,268 段</td><td>关节、夹爪及末端对照。可做跨机型运动学复核和失败模式检索。</td><td>按任务字段是否含文字筛查，失败分区 14,217 段无可用文字，成功分区 3,105 段同样缺失。分区相同不代表目标相同，先补任务标注和阶段。</td></tr>
+<tr><td>BridgeData2<br><small>WidowX 单臂 · 5 Hz</small></td><td>50,415 段</td><td>桌面抓放、清扫和朝向变化，做单臂末端轨迹与布局迁移。</td><td>6,612 段任务字段无可用文字。当前通道为末端位姿和原始夹爪信号。不能据此验收关节碰撞或高频接触。</td></tr>
+<tr><td>Hy-Embodied<br><small>双手 UMI · 30 Hz</small></td><td>索引 69,307 段<br>分片覆盖 61,981 段</td><td>双手相对运动、分工和协作时序。先用前五张表，再按分片筛选第六张。</td><td>table_005 缺 133 / 213 个 Lance 文件，11,559 段中仅 4,233 段所需文件齐全。仍须逐段查零四元数、时间与夹爪单位。</td></tr>
+<tr><td>程序化双臂<br><small>MuJoCo</small></td><td>5 种任务<br>训练 808 · 验证 204</td><td>交接转向、扶柜拉屉、移障、共同抬升、双箱分拣。适合先验证分叉、快照和判分。</td><td>独立的模拟任务池，单报仿真结果。缺真实接触参照的机制不可替代工位校准。</td></tr>
+</tbody></table></div>
+<div class="grid compact">
+<div class="card"><h3>训练池分开管理</h3><p><b>真机建模池</b>　当前只以 FineART 双臂为主。只放入工位校准和用途验收通过的版本。</p><p><b>运动学辅助池</b>　若要跨机型预训练，先给四种来源各 25% 的独立轨迹抽样预算。分别报告误差与有效率，不能合成一个接触分数。</p></div>
+<div class="card"><h3>其他资源怎么用</h3><p>RoboTwin 可单独做闭环对照。LIBERO、MetaWorld 本机有数据目录，先核对任务重置和版本，再纳入跨基准评测。</p><p>RUA、CaPtain、Agent-as-Policy 可筛代码、工具交互和纠错示例。未核对同步状态、动作和标定前，不计入真机物理建模池。</p></div>
+</div>
+</section>
+<section id="check">
+<h2><span>05</span>什么时候可以放量</h2>
+<div class="grid three compact">
+<div class="card"><h3 class="blue">1　按来源隔离</h3><p>先锁定工位、采集批次、原始轨迹，再切窗口。从同一条轨迹生成的动作、视角和属性变体永远在同一侧。预留轨迹不参与标定、选参或生成训练反例。</p></div>
+<div class="card"><h3 class="green">2　逐个验收反事实</h3><p>保存快照、动作前缀和随机种子。先跑参考，再只改一个变量。记录成败不变、翻转、不可判三种结果。抓空、碰撞、错箱、松爪后滑落都要留证据。看不到目标要允许拒绝。</p></div>
+<div class="card"><h3 class="gold">3　单独验收真机一致性</h3><p>除末端位置、角度外，核对夹爪、物体轨迹和放置事件。按任务净空预先定容差。统计真机失败却判成功、真机成功却判失败，另报拒判和可判样本数。</p></div>
+</div>
+<div class="note"><b>现在仍会抓空。</b> 同一首帧初态，按实录时钟执行手选 19 步时抓空，闭合段补到 22 步后成功。右臂位置 P95 约 1.21 毫米时，滑块偏差仍有 9.18 毫米。把这一例保留为回归用例，不能用补帧后的成功推算真机成功率。</div>
+<div class="card">
+<h3>下一笔预算投到哪里</h3>
+<p>每轮固定总执行次数，比较「同一初态多试动作」「同一工位多换真实初态」「增加新工位或机制」。三组选用相同的留出集，按任务等权、真实频率和最差分组分别报告。用轨迹或工位为单位估计区间，不把同源分支当独立样本。</p>
+<p>如果新动作几乎不再带来新的失败或恢复类型，优先补初态。若同工位表现好、换工位下降，增加独立工位。若误判集中在滑落、碰撞或遮挡，先修对应模型，再扩数据。缺独立真机对照时只报告模拟结果。</p>
+</div>
+<details><summary>统计口径、复查路径与盲区</summary>
+<ul>
+<li>快照日期为 2026 年 12 月 14 日。按本机 <code>$DATA_DIR</code> 下的文件统计。任务定义来自 <code>lerobot/FineART/meta/tasks.parquet</code>，逐段计数使用 <code>meta/episodes</code>。8 个原始主题按主要任务名人工归类，每个 ID 只出现一次，边界项可在明细里复核。</li>
+<li>按 <code>processed/llm_wm/fineart_recovery/audit/plan.json</code> 的原始轨迹标记区分训练和预留。窗口、视角及实际覆盖从同目录 <code>train.jsonl</code> 与 <code>validation.jsonl</code> 统计。FineART FAST 中外视角丢弃逻辑见 <code>wmllm/dataset/fineart_fast.py</code>。这里统计索引，未测训练中其他在线增强。</li>
+<li>在 #96 每段首行读取 <code>language_persistent</code> 里完整的 subtask 列表。依序匹配英文 yellow block 和 gray bin 或 grey bin。按时间戳从本段开始取至下段开始之前，左闭右开。21 条共 83 个窗口，去掉 8691 号的 3 个。该筛法会漏同义词，灰箱位置没有从文本推定。</li>
+<li>行程是 <code>observation.state</code> 第 7 和 14 个数在窗口内的极差转毫米。每条只选一次，满足 6 / 6 / 6 / 2 的行程分组后优先选离阈值远的片段。首选窗口从 cam_high 解码一帧。20 条均位于 Semantic、Closed Loop 和 Recovery 训练侧，未命中 FAST 固定验证窗口，不能据此声称它们是独立测试数据。</li>
+<li>FineART、DROID 和 Bridge 对照了 Parquet 及视频索引引用的文件名，未逐帧解码。DROID 和 Bridge 的缺文标准为任务列表不含英文字母或汉字，仍可能存在无效占位文本。Hy 用各表 Lance 片段的累计行区间与每条轨迹的起止索引求交，排除依赖缺失片段的整条轨迹。</li>
+<li>程序化任务数来自 <code>processed/llm_wm/{bimanual_causal_v2,dual_bin_sort_v1}/{train,val}/rlvr_manifest.jsonl</code>。规划中的比例、两个布局和初态数均为试验设计，未修改任何训练或采样配置。</li>
+</ul></details>
+</section>
+</main>
+<footer><div class="spread"><span>wmLLM　/　Real2Sim　·　规划快照</span><span id="links"><a href="../../../examples/real2sim/README.md">使用说明</a><a href="real2sim_ep08691.html">黄块回放</a><a href="real2sim_ep08691_audit.md">误差记录</a></span></div></footer>
+
+<script>
+const inventory=[
+  [0,"Apply microfiber cloth","表面操作与复合包装",241,100,8,133,100,8,4793,14,1832719,1469],
+  [1,"Arrange a breakfast setting","桌面抓放与摆放",369,361,8,0,361,7,6319,14,1176074,2849],
+  [2,"Build produce basket","容器投放与收纳",476,452,8,16,452,7,6319,14,2061151,7179],
+  [3,"Clean tablet","表面操作与复合包装",1,0,0,1,0,0,0,0,13451,7],
+  [4,"Coil cords","软物、织物与线缆",190,73,8,109,73,6,3476,14,1747424,1809],
+  [5,"Coiling cords","软物、织物与线缆",5,0,0,5,0,0,0,0,178229,60],
+  [6,"Fold Laundry from Bin","软物、织物与线缆",68,1,1,66,1,1,41,14,1175987,1030],
+  [7,"Fold kitchen towel into neat rectangle","软物、织物与线缆",4,0,0,4,0,0,0,0,115269,81],
+  [8,"Fold laundry","软物、织物与线缆",59,18,1,40,18,1,683,14,818392,889],
+  [9,"Fold microfiber towels","软物、织物与线缆",461,152,8,301,152,8,6319,14,4286552,6224],
+  [10,"Fold towel","软物、织物与线缆",160,56,6,98,56,5,2362,14,1615014,1854],
+  [11,"Hang clothes","软物、织物与线缆",15,4,1,10,4,1,181,14,206829,290],
+  [12,"Hang tools onto peg board","插接、悬挂与旋拧",129,43,4,82,43,4,1963,13,1097684,3254],
+  [13,"Insert USB","插接、悬挂与旋拧",132,85,8,39,85,6,3844,14,878265,1332],
+  [14,"Insert battery","插接、悬挂与旋拧",28,3,1,24,3,1,153,14,593267,448],
+  [15,"Nest bowls inside each other","堆叠与套放",298,290,8,0,290,7,6319,14,729146,2267],
+  [16,"Nest bowls inside each other by size order","堆叠与套放",32,29,3,0,29,3,1123,13,56708,203],
+  [17,"Nest measuring cups in basket","堆叠与套放",406,388,8,10,388,5,6319,13,1566300,4287],
+  [18,"Organize cables in duct","软物、织物与线缆",1,1,0,0,1,0,48,0,4868,5],
+  [19,"Organize candy in baskets","容器投放与收纳",39,20,2,17,20,2,924,14,300387,1259],
+  [20,"Organize office supplies on shelf","货架与受限空间",2,1,1,0,1,1,48,14,15819,30],
+  [21,"Organize paper","表面操作与复合包装",67,11,1,55,11,1,534,14,1175909,1482],
+  [22,"Pack items into zip bag","表面操作与复合包装",2,1,1,0,1,1,39,14,16289,31],
+  [23,"Pack medical supplies into shirt","表面操作与复合包装",1,1,0,0,1,0,47,0,2918,9],
+  [24,"Pack school essentials","表面操作与复合包装",285,277,8,0,277,8,6319,14,993987,3264],
+  [25,"Pick & Place Cloths","软物、织物与线缆",143,135,8,0,135,6,6319,14,484199,1537],
+  [26,"Pick & Place Dice","桌面抓放与摆放",128,109,8,11,109,7,5003,13,709261,1886],
+  [27,"Pick & Place First Aid Supplies","桌面抓放与摆放",138,35,3,100,35,3,1639,14,1459560,6206],
+  [28,"Pick & Place Food Item","桌面抓放与摆放",286,162,8,116,162,5,6319,14,2120565,5066],
+  [29,"Pick & Place Fruit","桌面抓放与摆放",209,144,8,57,144,6,6319,14,1417922,3700],
+  [30,"Pick & Place Garden tools in Gardening bag","容器投放与收纳",294,210,8,76,210,7,6319,14,1176437,2514],
+  [31,"Pick & Place Kitchen Items","桌面抓放与摆放",426,362,8,56,362,6,6319,14,2464223,6895],
+  [32,"Pick & Place Kitchen Sink Supplies","桌面抓放与摆放",134,126,8,0,126,7,6133,13,693936,1989],
+  [33,"Pick & Place Makeup Brushes","桌面抓放与摆放",26,24,2,0,24,2,1111,14,84567,356],
+  [34,"Pick & Place Makeup Supplies","桌面抓放与摆放",25,22,2,1,22,2,1024,14,108230,374],
+  [35,"Pick & Place Markers","桌面抓放与摆放",226,190,8,28,190,5,6319,14,1385493,5333],
+  [36,"Pick & Place Medicine items","桌面抓放与摆放",64,58,6,0,58,6,2628,14,223797,593],
+  [37,"Pick & Place Mini bowls","桌面抓放与摆放",411,403,8,0,403,7,6319,14,1387571,3983],
+  [38,"Pick & Place Mini shaped plates","桌面抓放与摆放",278,236,8,34,236,8,6319,14,1537440,5031],
+  [39,"Pick & Place Nail Polish","桌面抓放与摆放",35,32,3,0,32,3,1465,14,136009,524],
+  [40,"Pick & Place Office Desk Supplies","桌面抓放与摆放",344,208,8,128,208,6,6319,14,2462769,8923],
+  [41,"Pick & Place Office items","桌面抓放与摆放",610,555,8,47,555,7,6318,14,2917204,8962],
+  [42,"Pick & Place Paint Supplies","桌面抓放与摆放",361,220,8,133,220,7,6319,14,2701412,7603],
+  [43,"Pick & Place School Supplies","桌面抓放与摆放",158,148,8,2,148,7,6319,14,674578,2023],
+  [44,"Pick & Place Sports Items","桌面抓放与摆放",11,6,1,4,6,1,296,14,75364,235],
+  [45,"Pick & Place Tea","桌面抓放与摆放",317,211,8,98,211,6,6318,14,2212268,6558],
+  [46,"Pick & Place Toothbrushes","桌面抓放与摆放",123,41,4,78,41,4,2023,14,1258396,3392],
+  [47,"Pick & Place Toys","桌面抓放与摆放",156,79,8,69,79,7,3600,14,1164105,3919],
+  [48,"Pick & Place Travel size toiletries","桌面抓放与摆放",608,550,8,50,550,8,6319,14,2520156,9726],
+  [49,"Pick & Place USB Port","桌面抓放与摆放",427,419,8,0,419,8,6318,14,1367343,4914],
+  [50,"Pick & Place Utensil","桌面抓放与摆放",293,285,8,0,285,7,6318,14,649620,1935],
+  [51,"Pick & Place candle stick holders","桌面抓放与摆放",897,700,8,189,700,6,6319,14,3128886,7887],
+  [52,"Pick & Place donuts","桌面抓放与摆放",402,393,8,1,393,7,6319,14,1012397,3822],
+  [53,"Pick & Place food coloring","桌面抓放与摆放",435,393,8,34,393,6,6319,14,2180026,7754],
+  [54,"Pick & Place hat","软物、织物与线缆",1112,1103,8,1,1102,7,6319,14,3058135,7514],
+  [55,"Pick & Place toothbrushing station","桌面抓放与摆放",461,431,8,22,431,8,6319,14,2441092,6913],
+  [56,"Pick & place jewel cases by type","按属性分拣",128,118,8,2,118,6,4839,14,516857,1185],
+  [57,"Pick & place medical supplies in basket/bin","容器投放与收纳",313,305,8,0,305,7,6319,14,904879,3196],
+  [58,"Pick & place school supplies into a supply box","容器投放与收纳",355,342,8,5,342,7,6319,14,1362990,5481],
+  [59,"Pick & place silicon tubes, Sealant and Lysol wipes","桌面抓放与摆放",49,45,4,0,45,4,2031,14,153557,384],
+  [60,"Pick and place Granola Bars by type","按属性分拣",556,537,8,11,537,6,6319,14,1958719,7009],
+  [61,"Pick and place Stapler, Stapler remover, tape","桌面抓放与摆放",415,407,8,0,407,7,6319,14,1669873,5869],
+  [62,"Pick and place Stevia / Truvia into bins","按属性分拣",343,335,8,0,335,6,6319,14,998250,6220],
+  [63,"Pick and place USB-C Cables","软物、织物与线缆",476,468,8,0,468,7,6319,14,1004410,3211],
+  [64,"Pick and place cans onto a shelf","货架与受限空间",481,470,8,3,470,7,6319,14,1665556,5272],
+  [65,"Pick and place caps into container","容器投放与收纳",23,21,2,0,21,2,843,14,46944,130],
+  [66,"Pick and place flowers into a vace then onto a shelf","货架与受限空间",186,154,8,24,154,7,6319,14,957343,1944],
+  [67,"Pick and place items into bin","容器投放与收纳",544,536,8,0,536,8,6319,14,1686464,6896],
+  [68,"Pick and place medicine bottles into bin by pill shape (circle, oval)","按属性分拣",335,327,8,0,327,7,6319,14,1084601,3557],
+  [69,"Pick and place medicine bottles onto shelf by color","按属性分拣",658,572,8,78,572,7,6318,14,3522535,9394],
+  [70,"Pick and place office supplies into organizer","容器投放与收纳",426,405,8,13,405,7,6319,14,2121196,6469],
+  [71,"Pick and place pill bottles into a basket","容器投放与收纳",433,424,8,1,424,5,6319,14,1146165,3253],
+  [72,"Pick and place plate/cup/fork/spoon on tray","桌面抓放与摆放",1114,1106,8,0,1106,5,6318,14,2370120,7131],
+  [73,"Pick and place rubber bands into bin","软物、织物与线缆",203,195,8,0,195,6,6319,14,956020,4859],
+  [74,"Pick and place slides into bin","容器投放与收纳",332,323,8,1,323,7,6318,14,1122795,2633],
+  [75,"Pick and place slides into the shelf","货架与受限空间",951,941,8,2,941,7,6319,14,3233218,6547],
+  [76,"Pick and place slippers onto the shelf","货架与受限空间",7,6,1,0,6,1,275,13,19079,30],
+  [77,"Pick and place trash into bin","容器投放与收纳",2,1,1,0,1,1,42,13,12687,59],
+  [78,"Pick and placing Produce into tupperware","容器投放与收纳",1020,1002,8,10,1002,7,6319,14,3921438,12829],
+  [79,"Place and stack bowls onto a shelf","堆叠与套放",1323,1308,8,7,1306,6,6319,14,2523795,10014],
+  [80,"Place and stack plates onto a shelf","堆叠与套放",719,711,8,0,711,6,6319,14,1857396,6702],
+  [81,"Place canned beverage on shelf","货架与受限空间",602,385,8,209,385,6,6319,14,3990587,7773],
+  [82,"Place coffee mugs","桌面抓放与摆放",390,382,8,0,382,8,6319,14,1319521,3704],
+  [83,"Plug in charger","插接、悬挂与旋拧",2,1,1,0,1,1,48,14,11085,29],
+  [84,"Plug in charger adapters","插接、悬挂与旋拧",1,0,0,1,0,0,0,0,7733,20],
+  [85,"Plug in charger cables","插接、悬挂与旋拧",14,8,1,5,8,1,363,14,100144,168],
+  [86,"Put items in baskets/containers","容器投放与收纳",171,162,8,1,162,7,6319,14,636811,2421],
+  [87,"Roll bandage","软物、织物与线缆",214,115,8,91,115,7,5270,13,1725166,2462],
+  [88,"Roll microfiber towels into tight, uniform cylinder then place into a basket","软物、织物与线缆",146,88,8,50,88,5,4146,14,1141497,1353],
+  [89,"Roll napkin","软物、织物与线缆",6,4,1,1,4,1,192,14,35714,25],
+  [90,"Roll towel","软物、织物与线缆",212,180,8,24,180,6,6319,13,1102265,903],
+  [91,"Roll towel into tight, uniform cylinder","软物、织物与线缆",57,46,5,6,46,5,2095,14,305071,242],
+  [92,"Screw lightbulb","插接、悬挂与旋拧",349,308,8,33,308,6,6319,14,1636348,1524],
+  [93,"Set table place","桌面抓放与摆放",394,216,8,170,216,8,6319,14,3143046,4245],
+  [94,"Set up tray","桌面抓放与摆放",411,398,8,5,398,7,6318,14,1491028,3907],
+  [95,"Shelf spices","货架与受限空间",250,212,8,30,212,7,6319,14,1332607,3816],
+  [96,"Sort & place blocks by color","按属性分拣",683,674,8,1,674,7,6318,14,2472851,9727],
+  [97,"Sort HDMI cables","软物、织物与线缆",41,37,4,0,37,4,1661,14,97702,386],
+  [98,"Sort Halloween decoration","按属性分拣",213,74,8,131,74,6,3411,14,1836881,8322],
+  [99,"Sort Items/Unsort Items","按属性分拣",3,0,0,3,0,0,0,0,86728,0],
+  [100,"Sort Maruchan noodles","按属性分拣",541,508,8,25,508,6,6319,14,2591585,8163],
+  [101,"Sort adapters and digital timers","按属性分拣",3,2,1,0,2,1,99,14,15506,41],
+  [102,"Sort batteries","按属性分拣",427,345,8,74,345,6,6319,14,2209279,10102],
+  [103,"Sort blocks","按属性分拣",260,197,8,55,197,8,6319,13,1633679,7134],
+  [104,"Sort blocks by size","按属性分拣",278,198,8,72,198,8,6319,14,1790181,9006],
+  [105,"Sort cables","软物、织物与线缆",4,3,1,0,3,1,137,14,21339,64],
+  [106,"Sort cables into bins","软物、织物与线缆",2,1,1,0,1,1,39,14,8343,30],
+  [107,"Sort candy","按属性分拣",269,198,8,63,198,7,6319,14,1947554,8621],
+  [108,"Sort candy by brand, put in halloween buckets","按属性分拣",119,95,8,16,95,7,3982,14,572374,3336],
+  [109,"Sort caps","按属性分拣",1,1,0,0,1,0,41,0,3909,9],
+  [110,"Sort charging adapters and watches","按属性分拣",1,1,0,0,1,0,47,0,4655,13],
+  [111,"Sort clothes","软物、织物与线缆",513,496,8,9,496,6,6319,14,1653583,6178],
+  [112,"Sort crayons","按属性分拣",227,107,8,112,107,7,5021,14,1783828,7494],
+  [113,"Sort crayons/erasers/pens/pencils in bins","按属性分拣",186,160,8,18,160,6,6319,14,1052540,4391],
+  [114,"Sort dishes","按属性分拣",272,245,8,19,245,5,6319,13,1219916,2492],
+  [115,"Sort flowers into vase by color","按属性分拣",1160,1134,8,18,1133,7,6319,14,4526236,12486],
+  [116,"Sort game pieces by color","按属性分拣",1,1,0,0,1,0,46,0,5883,38],
+  [117,"Sort items","按属性分拣",23,21,2,0,21,2,942,14,80094,312],
+  [118,"Sort microfiber towel by color & place in baskets","软物、织物与线缆",383,372,8,3,372,8,6319,14,1335558,4363],
+  [119,"Sort pens & pencils","按属性分拣",126,118,8,0,118,6,5451,14,521743,1353],
+  [120,"Sort popcorn bags into baskets","按属性分拣",342,333,8,1,333,7,6319,14,1021982,4083],
+  [121,"Sort produce into baskets","按属性分拣",631,621,8,2,621,7,6319,14,2436134,11884],
+  [122,"Sort rubber bands","软物、织物与线缆",75,27,3,45,27,3,1310,14,863588,2718],
+  [123,"Sort rubber bands into baskets","软物、织物与线缆",144,76,8,60,76,7,3552,14,1077889,5326],
+  [124,"Sort silicone sealant tubes","按属性分拣",3,2,1,0,2,1,94,13,9533,24],
+  [125,"Sort silverware","按属性分拣",219,145,8,66,145,7,6319,14,1638837,4620],
+  [126,"Sort silverware by color (type)","按属性分拣",632,528,8,96,528,8,6319,14,3352469,11013],
+  [127,"Sort soda cans","按属性分拣",296,271,8,17,271,7,6319,14,1509401,4975],
+  [128,"Sort spices by type","按属性分拣",464,444,8,12,444,8,6319,14,1998201,6095],
+  [129,"Sort spring keychains","按属性分拣",91,82,8,1,82,7,3883,14,307107,1069],
+  [130,"Sort spring keychains into baskets","按属性分拣",7,6,1,0,6,1,293,14,27877,106],
+  [131,"Sort towels by color in basket","软物、织物与线缆",121,112,8,1,112,7,4503,14,423828,1352],
+  [132,"Stack baskets on shelf by color","堆叠与套放",1208,1198,8,2,1197,5,6319,14,3441689,12054],
+  [133,"Stack canned seafood by type on shelf","堆叠与套放",272,166,8,98,166,8,6319,14,2006464,5264],
+  [134,"Stack caps by color","堆叠与套放",1,1,0,0,1,0,48,0,4462,7],
+  [135,"Stack caps on shelf","堆叠与套放",1,1,0,0,1,0,46,0,4879,8],
+  [136,"Stack cereal on shelf","堆叠与套放",363,346,8,9,346,7,6319,14,1590237,3880],
+  [137,"Stack plastic plates","堆叠与套放",357,349,8,0,349,7,6319,14,764476,3322],
+  [138,"Stack small to large cups/mugs on shelf","堆叠与套放",1121,1113,8,0,1113,7,6319,14,2849917,5777],
+  [139,"Stock candles and holders on shelf","货架与受限空间",7,6,1,0,6,1,267,14,27520,60],
+  [140,"Stock candles and vases on shelf","货架与受限空间",3,1,1,1,1,1,48,14,9231,27],
+  [141,"Stock candles on shelf","货架与受限空间",5,3,1,1,3,1,139,14,23556,58],
+  [142,"Stock shelves","货架与受限空间",46,13,1,32,13,1,645,14,817949,1416],
+  [143,"Unhang clothes","软物、织物与线缆",1,0,0,1,0,0,0,0,12229,10],
+  [144,"Unpack backpack","表面操作与复合包装",83,18,2,63,18,2,786,14,1271553,2563],
+  [145,"Unpack boxes","表面操作与复合包装",45,1,1,43,1,1,41,14,627292,776],
+  [146,"Ziptie cables","软物、织物与线缆",226,89,8,129,89,7,4245,14,2642316,2153],
+  [147,"place trash/remove bag and relplace","表面操作与复合包装",90,50,5,35,50,5,2171,14,694972,2305],
+  [148,"prefit tool cases","表面操作与复合包装",40,1,1,38,1,1,47,14,513815,1092],
+  [149,"sort vases onto shelf","按属性分拣",96,61,6,29,61,6,2864,14,636705,1540],
+  [150,"wrap mug","表面操作与复合包装",197,47,5,145,47,5,2262,14,2789336,1730]
+];
+const candidates=[
+  [8069,"file-041.parquet",1023,1187,9.58,12.64,"Put the yellow block into the gray bin","仅右越线","备选","木纹台面"],
+  [8069,"file-041.parquet",1188,1370,11.82,2.03,"Put the yellow block into the gray bin","仅左越线","备选","木纹台面"],
+  [8069,"file-041.parquet",1566,1754,13.52,0.66,"Put the yellow block into the gray bin","仅左越线","优先复核","木纹台面"],
+  [8069,"file-041.parquet",2259,2480,10.9,1.57,"Put the yellow block into the gray bin","仅左越线","备选","木纹台面"],
+  [8069,"file-041.parquet",3312,3437,3.92,14.56,"Put the yellow block into the gray bin","仅右越线","备选","木纹台面"],
+  [8130,"file-041.parquet",669,869,11.12,27.79,"Put the top right yellow block into the gray bin","双侧越线","备选","木纹台面"],
+  [8130,"file-041.parquet",1776,2090,21.31,22.23,"Put the top yellow block into the gray bin","双侧越线","备选","木纹台面"],
+  [8130,"file-041.parquet",2769,3041,23.17,26.79,"Put the yellow block into the gray bin","双侧越线","优先复核","木纹台面"],
+  [8148,"file-041.parquet",546,689,0.84,9.73,"Put the yellow block into the gray bin","均未越线","备选","灰色台面"],
+  [8148,"file-041.parquet",690,941,11.54,10.84,"Put the yellow block into the gray bin","双侧越线","备选","灰色台面"],
+  [8148,"file-041.parquet",1476,1724,20.13,18.55,"Put the yellow block into the gray bin","双侧越线","优先复核","灰色台面"],
+  [8148,"file-041.parquet",1950,2231,1.12,14.9,"Put the yellow block into the gray bin","仅右越线","备选","灰色台面"],
+  [8153,"file-041.parquet",327,479,18.52,2.18,"Put the top left light yellow block into the gray bin","仅左越线","优先复核","灰色台面"],
+  [8153,"file-041.parquet",480,833,25.06,20.36,"Put the top light yellow block into the gray bin","双侧越线","备选","灰色台面"],
+  [8153,"file-041.parquet",834,1013,15.98,15.07,"Put the light yellow block into the gray bin","双侧越线","备选","灰色台面"],
+  [8166,"file-041.parquet",315,491,0.34,16.77,"Put the yellow block into the gray bin","仅右越线","备选","木纹台面"],
+  [8166,"file-041.parquet",1044,1298,0.4,12.09,"Put the yellow block into the gray bin","仅右越线","备选","木纹台面"],
+  [8166,"file-041.parquet",1491,1712,2.68,12.7,"Put the yellow block into the gray bin","仅右越线","备选","木纹台面"],
+  [8166,"file-041.parquet",2109,2309,15.21,20.99,"Put the yellow block into the gray bin","双侧越线","备选","木纹台面"],
+  [8166,"file-041.parquet",2757,3005,10.89,9.18,"Put the yellow block into the gray bin","仅左越线","优先复核","木纹台面"],
+  [8180,"file-041.parquet",135,386,0,10.22,"Put the yellow block into the gray bin","仅右越线","备选","木纹台面"],
+  [8180,"file-041.parquet",888,1193,15.01,15.55,"Put the yellow block into the gray bin","双侧越线","备选","木纹台面"],
+  [8180,"file-041.parquet",1584,1697,0.45,9.81,"Put the yellow block into the gray bin","均未越线","备选","木纹台面"],
+  [8180,"file-041.parquet",2289,2414,2.73,13.03,"Put the yellow block into the grey bin","仅右越线","备选","木纹台面"],
+  [8180,"file-041.parquet",3333,3557,2.21,16.26,"Put the yellow block into the gray bin","仅右越线","优先复核","木纹台面"],
+  [8185,"file-042.parquet",690,842,9.3,0.12,"Put the yellow block into the gray bin","均未越线","优先复核","木纹台面"],
+  [8185,"file-042.parquet",1611,1829,10.87,10.7,"Put the yellow block into the gray bin","双侧越线","备选","木纹台面"],
+  [8185,"file-042.parquet",2217,2465,18.12,10.09,"Put the yellow block into the gray bin","双侧越线","备选","木纹台面"],
+  [8185,"file-042.parquet",2826,3158,16.22,10.04,"Put the yellow block into the gray bin","双侧越线","备选","木纹台面"],
+  [8185,"file-042.parquet",3408,3743,10.69,12.92,"Put the yellow block into the gray bin","双侧越线","备选","木纹台面"],
+  [8256,"file-042.parquet",1023,1202,1.74,20.51,"Put the top right yellow block into the gray bin","仅右越线","优先复核","木纹台面"],
+  [8256,"file-042.parquet",1203,1556,20.65,16.82,"Put the bottom yellow block into the gray bin","双侧越线","备选","木纹台面"],
+  [8256,"file-042.parquet",1557,1919,9.27,16.49,"Put the yellow block into the gray bin","仅右越线","备选","木纹台面"],
+  [8335,"file-042.parquet",1104,1343,11.56,3.49,"Put the bottom left yellow block into the gray bin","仅左越线","优先复核","绿色台面"],
+  [8335,"file-042.parquet",2337,2618,13.29,12.6,"Put the bottom middle yellow block into the gray bin","双侧越线","备选","绿色台面"],
+  [8335,"file-042.parquet",2619,2849,14.57,14.81,"Put the yellow block into the gray bin","双侧越线","备选","绿色台面"],
+  [8369,"file-042.parquet",429,608,12.7,4.98,"Put the yellow block into the gray bin","仅左越线","备选","木纹台面"],
+  [8369,"file-042.parquet",735,944,9.45,1.47,"Put the yellow block into the gray bin","均未越线","备选","木纹台面"],
+  [8369,"file-042.parquet",1533,1700,7.25,0.2,"Put the yellow block into the gray bin","均未越线","优先复核","木纹台面"],
+  [8369,"file-042.parquet",2136,2261,7.64,0.15,"Put the yellow block into the gray bin","均未越线","备选","木纹台面"],
+  [8369,"file-042.parquet",2928,3194,9.63,15.27,"Put the yellow block into the gray bin","仅右越线","备选","木纹台面"],
+  [8379,"file-042.parquet",36,311,0,24.25,"Put the yellow block into the gray bin","仅右越线","备选","绿色台面"],
+  [8379,"file-042.parquet",1491,1874,19.31,26.72,"Put the yellow block into the gray bin","双侧越线","优先复核","绿色台面"],
+  [8379,"file-042.parquet",2670,2825,0.02,18.92,"Put the yellow block into the gray bin","仅右越线","备选","绿色台面"],
+  [8379,"file-042.parquet",2826,3032,17.92,17.53,"Put the yellow block into the gray bin","双侧越线","备选","绿色台面"],
+  [8393,"file-042.parquet",636,827,7.48,16.64,"Put the top right yellow block into the gray bin","仅右越线","备选","木纹台面"],
+  [8393,"file-042.parquet",1407,1667,0.09,14.01,"Put the bottom yellow block into the gray bin","仅右越线","备选","木纹台面"],
+  [8393,"file-042.parquet",1950,2201,18.5,18.39,"Put the yellow block into the gray bin","双侧越线","优先复核","木纹台面"],
+  [8421,"file-042.parquet",1011,1154,21.42,2.58,"Put the top left yellow block into the gray bin","仅左越线","优先复核","灰色台面"],
+  [8421,"file-042.parquet",1155,1364,14.33,16.27,"Put the top yellow block into the gray bin","双侧越线","备选","灰色台面"],
+  [8421,"file-042.parquet",1365,1622,18.53,14.31,"Put the yellow block into the gray bin","双侧越线","备选","灰色台面"],
+  [8431,"file-042.parquet",327,617,24.09,7.46,"Put the left yellow block into the gray bin","仅左越线","备选","木纹台面"],
+  [8431,"file-042.parquet",1329,1652,13.84,0,"Put the bottom yellow block into the gray bin","仅左越线","备选","木纹台面"],
+  [8431,"file-042.parquet",1827,2189,25.58,20.94,"Put the yellow block into the gray bin","双侧越线","优先复核","木纹台面"],
+  [8442,"file-043.parquet",132,368,0.01,13.88,"Put the yellow block into the gray bin","仅右越线","备选","木纹台面"],
+  [8442,"file-043.parquet",1110,1313,1.51,23.38,"Put the yellow block into the gray bin","仅右越线","优先复核","木纹台面"],
+  [8442,"file-043.parquet",1785,1916,2.97,14.88,"Put the yellow block into the gray bin","仅右越线","备选","木纹台面"],
+  [8442,"file-043.parquet",2436,2687,1.97,10.01,"Put the yellow block into the gray bin","仅右越线","备选","木纹台面"],
+  [8442,"file-043.parquet",3672,3971,15.52,7.87,"Put the yellow block into the gray bin","仅左越线","备选","木纹台面"],
+  [8444,"file-043.parquet",75,284,0,18.39,"Put the yellow block into the gray bin","仅右越线","备选","绿色台面"],
+  [8444,"file-043.parquet",504,764,16.66,17.06,"Put the yellow block into the gray bin","双侧越线","备选","绿色台面"],
+  [8444,"file-043.parquet",1449,1553,0.07,23.4,"Put the yellow block into the gray bin","仅右越线","备选","绿色台面"],
+  [8444,"file-043.parquet",1554,1676,0,21.61,"Put the yellow block into the gray bin","仅右越线","优先复核","绿色台面"],
+  [8444,"file-043.parquet",2505,2816,28.13,18.03,"Put the yellow block into the gray bin","双侧越线","备选","绿色台面"],
+  [8445,"file-043.parquet",744,974,1.54,13.16,"Put the top right yellow block into the gray bin","仅右越线","备选","木纹台面"],
+  [8445,"file-043.parquet",975,1088,0,23.66,"Put the top right yellow block into the gray bin","仅右越线","优先复核","木纹台面"],
+  [8445,"file-043.parquet",1641,1808,8.3,13.68,"Put the right yellow block into the gray bin","仅右越线","备选","木纹台面"],
+  [8445,"file-043.parquet",2322,2624,24.69,17.49,"Put the yellow block into the gray bin","双侧越线","备选","木纹台面"],
+  [8460,"file-043.parquet",603,857,30.94,23.3,"Put the yellow block into the gray bin","双侧越线","优先复核","绿色台面"],
+  [8460,"file-043.parquet",984,1220,17,12.04,"Put the yellow block into the gray bin","双侧越线","备选","绿色台面"],
+  [8460,"file-043.parquet",1395,1664,29.34,21.81,"Put the yellow block into the gray bin","双侧越线","备选","绿色台面"],
+  [8460,"file-043.parquet",2040,2300,15.57,9.72,"Put the yellow block into the gray bin","仅左越线","备选","绿色台面"],
+  [8508,"file-043.parquet",1014,1214,3.19,28.65,"Put the top yellow block into the gray bin","仅右越线","备选","木纹台面"],
+  [8508,"file-043.parquet",1215,1457,0,19.47,"Put the right yellow block into the gray bin","仅右越线","优先复核","木纹台面"],
+  [8508,"file-043.parquet",1458,1904,15.44,13.21,"Put the yellow block into the gray bin","双侧越线","备选","木纹台面"],
+  [8648,"file-043.parquet",552,707,8.08,1.2,"Put the yellow block into the gray bin","均未越线","备选","木纹台面"],
+  [8648,"file-043.parquet",1122,1352,11.87,0.25,"Put the yellow block into the gray bin","仅左越线","优先复核","木纹台面"],
+  [8648,"file-043.parquet",1842,1967,10.79,1.26,"Put the yellow block into the gray bin","仅左越线","备选","木纹台面"],
+  [8648,"file-043.parquet",2493,2810,9.87,15.08,"Put the yellow block into the gray bin","仅右越线","备选","木纹台面"],
+  [8648,"file-043.parquet",3051,3239,4.11,12.03,"Put the yellow block into the gray bin","仅右越线","备选","木纹台面"]
+];
+const goals=[
+  ["基础","桌面抓放",15,"骰子 #26、桌面用品 #41","落点、朝向、松爪后稳定。增加目标区域判定。"],
+  ["基础","放入容器",15,"黄块 #96、物品入箱 #67","沿用入箱判定，逐个复核容器内壁、底面和支撑。"],
+  ["基础","多物分拣",15,"颜色 #96、大小 #104、普通积木 #103","同色换箱、同箱换色。逐件核对身份，错箱和漏件单独记。"],
+  ["扩展","受限取放与避障",10,"罐装饮料上架 #81、货架放罐 #64","补货架碰撞体，记录碰倒、越界和撤臂时带出。"],
+  ["扩展","堆叠与套放",15,"堆盘 #137、套碗 #15、碗架 #79","建中空几何，验证支撑关系、插入深度和松手后稳定性。"],
+  ["扩展","双臂搬运与交接",10,"程序化交接、共抬。补采真实协作","分别判双臂持有、受力交接和释放顺序。双腕运动不能证明协作。"],
+  ["进阶","铰接与滑动",10,"程序化扶柜拉屉。补采带行程的真机记录","标定关节轴、行程与阻尼，检查开度、柜体滑移和两臂分工。"],
+  ["进阶","精密插接",10,"USB #13、电池 #14，分开建模","校准间隙和轴线，比较深度、偏角与卡滞。缺接触证据时暂缓奖励。"]
+];
+const $=id=>document.getElementById(id);
+const fmt=x=>x.toLocaleString('en-US');
+const sum=(rows,col)=>rows.reduce((a,r)=>a+r[col],0);
+const esc=v=>String(v).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
+const row=cells=>'<tr>'+cells.map(v=>'<td'+(typeof v==='number'?' class="numcol"':'')+'>'+(typeof v==='number'?fmt(v):v)+'</td>').join('')+'</tr>';
+function csv(file,head,data){
+ const text=[head,...data].map(r=>r.map(v=>'"'+String(v).replaceAll('"','""')+'"').join(',')).join('\r\n');
+ const a=document.createElement('a');
+ a.href=URL.createObjectURL(new Blob(['\uFEFF',text],{type:'text/csv;charset=utf-8'}));
+ a.download=file+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000);
+}
+function estimate(){
+ const fields=['states','points','branches'].map($);
+ if(fields.some(f=>!f.value||!f.validity.valid)){
+   $('estimate').textContent='请输入范围内的整数'; $('math').textContent='初态 0–100000，决策点和替代动作 1–100。';return;
+ }
+ const [n,k,b]=fields.map(x=>x.valueAsNumber);
+ $('estimate').innerHTML=[[n*k,'个决策点'],[n*k*(1+b),'次执行'],[n*k*b,'对反事实']].map(([v,label])=>'<div><b class="num blue">'+fmt(v)+'</b><br><small>'+label+'</small></div>').join('');
+ $('math').textContent=fmt(n)+' 个初态各取 '+k+' 个决策点。每点 1 个基准和 '+b+' 个替代动作，最多形成 '+fmt(n*k*b)+' 对仿真对照。';
+}
+['states','points','branches'].forEach(k=>$(k).oninput=estimate);estimate();
+$('budget').innerHTML=goals.map(([stage,title,pct,source,rule])=>row(['<span class="tag">'+stage+'</span>',title,pct,source,rule])).join('');
+$('saveBudget').onclick=()=>csv('real2sim_budget',['阶段','主操作','每百个合格初态目标','优先来源','建模与校核'],goals);
+const categories=Array.from(new Set(inventory.map(r=>r[2])));
+categories.forEach(k=>$('family').add(new Option(k,k)));
+function distribution(){
+ const idx=Number($('dist').value),den=sum(inventory,idx);
+ const groups=categories.map(g=>[g,sum(inventory.filter(r=>r[2]===g),idx)]).sort((a,b)=>b[1]-a[1]);
+ $('distTitle').textContent=fmt(den)+' '+(idx<8?'条轨迹':'个窗口')+' · 条长按最大类别缩放';
+ $('bars').innerHTML=groups.map(([k,v])=>'<div class="bar"><span>'+k+'</span><div class="track" title="'+fmt(v)+'"><div class="fill" style="width:'+(100*v/groups[0][1])+'%;background:var(--'+(idx<8?'blue':'green')+')"></div></div><span>'+fmt(v)+'<br><small>'+(100*v/den).toFixed(1)+'%</small></span></div>').join('');
+}
+$('dist').onchange=distribution;distribution();
+function showTasks(){
+ const word=$('search').value.trim().replace(/^#/,'').toLowerCase(),f=$('family').value;
+ const found=inventory.filter(r=>(!f||r[2]===f)&&(!word||String(r[0])===word||r[1].toLowerCase().includes(word)));
+ $('tasksN').textContent=found.length+' 个任务 · '+fmt(sum(found,3))+' 段';
+ $('tasks').innerHTML=found.map(r=>row(['#'+r[0],esc(r[1]),r[2],...r.slice(3,7),r[9]])).join('');
+ $('saveTasks').onclick=()=>csv('fineart_tasks',['任务ID','任务名','主题','原始轨迹','训练池','预留','未分配','实际训练轨迹','实际验证轨迹','训练窗口','验证窗口','原始帧数','标注子任务数'],found);
+}
+$('search').oninput=showTasks;$('family').onchange=showTasks;showTasks();
+const primary=candidates.filter(r=>r[8]==='优先复核');
+function shot(id,index){
+ const box=$(id);
+ box.style.backgroundImage='url("'+$('sheet').src+'")';
+ box.style.backgroundPosition=(index%3*50)+'% '+(Math.floor(index/3)*247/(7*247-224)*100)+'%';
+}
+primary.forEach(r=>$('photo').add(new Option(r[0]+' · '+r[9],r[0])));
+function showPhoto(){
+ const i=$('photo').selectedIndex, r=primary[i];
+ shot('altPhoto',i+1);$('photoCaption').textContent='候选 · '+r[0]+' / 帧 '+r[2];
+}
+$('photo').value='8335';$('photo').onchange=showPhoto;
+$('nextPhoto').onclick=()=>{$('photo').selectedIndex=($('photo').selectedIndex+1)%primary.length;showPhoto()};
+shot('basePhoto',0);showPhoto();
+function showSeeds(){
+ const pick=$('pick').value,hand=$('hand').value;
+ const found=candidates.filter(r=>(!pick||r[8]===pick)&&(!hand||r[7]===hand));
+ $('seedsN').textContent=new Set(found.map(r=>r[0])).size+' 条轨迹 · '+found.length+' 个窗口';
+ $('seeds').innerHTML=found.map(r=>row(['<button data-ep="'+r[0]+'">'+r[0]+'</button>',r[2]+' – '+r[3],r[7],r[4].toFixed(2),r[5].toFixed(2),r[9],r[1]])).join('');
+ $('saveSeeds').onclick=()=>csv('fineart_review_'+found.length,['轨迹ID','Parquet分片','首帧','尾帧含','左滑块极差mm','右滑块极差mm','标注原文','10mm分组','优先级','首选帧台面','划分','工位组','标定版本','箱位与物体几何','主手或协作','实际结果','复核意见'],found.map(r=>[...r,'训练候选','','','','','','']));
+}
+$('seeds').onclick=e=>{
+ const id=e.target.dataset.ep;if(!id)return;
+ $('photo').value=id;showPhoto();$('altPhoto').scrollIntoView({block:'center'});
+};
+$('pick').onchange=showSeeds;$('hand').onchange=showSeeds;showSeeds();
+</script>
+</body></html>

@@ -2,7 +2,6 @@
 ENV:
   TRAIN_BACKEND: megatron
   TRAIN_PRECISION: fp8
-  MODEL_PARALLEL_ORDER: tp_cp_ep_pp_dp  # Keep each 2-stage pipeline within one node.
   TORCHDYNAMO_DISABLE: 1  # Work around the Qwen GDN + Transformer Engine trace error.
   prepared_data_dir: ${DATA_DIR}/processed/llm_wm/sft_arrow
   rebuild_dataset: false  # Reuse matching completed datasets; build missing ones.
@@ -57,9 +56,12 @@ attention_backend: flash
 bf16: true
 
 # Parallelism and activation recomputation
-tensor_model_parallel_size: 1
-pipeline_model_parallel_size: 2
-sequence_parallel: false
+parallel:
+  tp: 1
+  pp: 2
+  tp_sp: false
+  order: tp_cp_ep_pp_dp
+
 linear_decoupled_in_proj: true
 recompute_granularity: full
 recompute_method: uniform
@@ -96,7 +98,22 @@ evaluation:
   before_train: true
   reuse_service: true  # 评测后释放显存，下轮复用进程并加载当前 checkpoint。
   interval: ${eval_interval}  # 训练步数；设为 0 时只按 before_train 控制训练前评测
-  tasks: [mmmu, erqa, cv_bench]  # CV-Bench 分别报告 2D 和 3D
+  purpose: experiment
+  on_unavailable: fail
+  tasks:
+    - task: mmmu
+      protocol: validation
+      all: true  # 900 题
+    - task: erqa
+      protocol: official
+      all: true  # 400 题
+    - task: cv-bench
+      protocol: test
+      all: true  # 2,638 题（分别报告 2D / 3D / 综合）
+  recording:
+    save_trajectories: false
+    save_videos: false
+    save_logs: true
   data_dir: ${DATA_DIR}/vqa_benchmarks
   backend: sglang
   backend_args:
@@ -106,4 +123,8 @@ evaluation:
       gpu_memory_utilization: 0.75  # 为同卡训练状态和换权预留显存。
       max_model_len: ${max_length}
       additional_config: {gdn_prefill_backend: triton}  # 当前 H800 离线环境的 GDN 内核
-  concurrency: auto  # 按推理 DP 副本总数计算；可填整数覆盖
+  distributed:
+    stagger_seconds: 1
+    min_free_gpu_mb: 8192
+    node_timeout: 600
+    poll_interval: 1

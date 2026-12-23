@@ -1,0 +1,82 @@
+# CPT、SFT 和 RL 共用的 Qwen3.8-27B 原始模型，自动适配每节点可用显卡与平台节点数。
+# 两份对照配置使用相同任务、种子、题目和推理参数。
+ENV:
+  WM_SGLANG_START_TIMEOUT: 1200  # 等待模型服务就绪的最长秒数
+
+model: ${MODELS_DIR}/Qwen/Qwen3.8-27B
+model_name: Qwen3.8-27B-base
+run_key: qwen3.8-27b-base  # 所有节点共用，续跑时保持不变
+purpose: experiment
+output_dir: ${RUNTIME_DIR}/outputs/eval  # 每个节点都能读写的共享目录
+on_unavailable: fail  # 任一评测集缺少数据或环境时停止，保持对照范围一致
+
+recording:
+  save_trajectories: true   # 仿真动作、观测状态和模型回复
+  save_videos: false       # 每局单独保存 MP4
+  save_logs: true          # 节点、工作进程日志和问答原始响应
+
+serving:
+  backend: sglang
+  serve_mode: tp_pool  # 每 tp 张卡启动一个服务（8 卡起 2 个，4 卡起 1 个）
+  gpus: auto  # 自动识别每节点全部可用显卡
+  tp: 4  # 与微调对照配置保持一致（8 卡起 2 个服务）；80 GiB H800 上单测原始模型也可改 tp: 2 起 4 副本提速
+  mem_fraction: 0.60  # 为仿真和渲染留出显存
+  enable_thinking: false
+  backend_args:
+    sglang:
+      dtype: bfloat16
+      context_length: 16384
+      max_running_requests: 8
+
+distributed:
+  # workers_per_node 不填时默认等于每节点识别到的可用显卡数
+  stagger_seconds: 1  # 相邻进程错开 1 秒启动
+  min_free_gpu_mb: 8192  # 每次启动评测分片前检查空闲显存
+  resume: true  # 仅复用配置一致且校验通过的已完成分片
+  node_timeout: 600  # 等待其他节点的最长秒数
+  poll_interval: 1  # 检查节点状态的间隔秒数
+
+tasks:
+  - task: robotwin
+    protocol: nanoastra
+    config: paused
+    all: true
+    episodes: 10  # 50 任务 × 10 局 = 500 局（可调 1–20；与 nanoAstra 论文同批种子）
+    timeout: 86400
+  - task: libero
+    protocol: libero_spatial
+    all: true
+    episodes: 50  # 10 任务 × 50 初态 = 500 局
+    seed: 42
+    budget_profile: openvla-oft
+    timeout: 86400
+  - task: libero
+    protocol: libero_object
+    all: true
+    episodes: 50  # 10 任务 × 50 初态 = 500 局
+    seed: 42
+    budget_profile: openvla-oft
+    timeout: 86400
+  - task: libero
+    protocol: libero_goal
+    all: true
+    episodes: 50  # 10 任务 × 50 初态 = 500 局
+    seed: 42
+    budget_profile: openvla-oft
+    timeout: 86400
+  - task: libero
+    protocol: libero_10
+    all: true
+    episodes: 50  # 10 任务 × 50 初态 = 500 局
+    seed: 42
+    budget_profile: openvla-oft
+    timeout: 86400
+  - task: erqa
+    protocol: official
+    all: true  # 400 题
+  - task: cv-bench
+    protocol: test
+    all: true  # 2,638 题（分别报告 2D / 3D / 综合）
+  - task: mmmu
+    protocol: validation
+    all: true  # 900 题

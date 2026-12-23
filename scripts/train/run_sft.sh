@@ -60,8 +60,8 @@ main() {
         export CODE_DIR="$PWD"
     fi
     prepare_runtime "$mode" "$trainer" "${training_args[@]}"
-    configure_network
     configure_torchrun
+    configure_network
     printf '[wm-startup] cwd=%s\n' "$PWD"
     printf '[wm-startup] python=%s\n' "$WM_VENV/bin/python"
 
@@ -154,6 +154,10 @@ configure_network() {
         export NCCL_IB_HCA="${NCCL_IB_HCA:-^=mlx5_bond_0}"
         export NCCL_IB_DISABLE="${NCCL_IB_DISABLE:-0}"
         export NCCL_IBEXT_DISABLE="${NCCL_IBEXT_DISABLE:-1}"
+    fi
+    if (( NNODES > 1 )); then
+        export NCCL_DEBUG="${NCCL_DEBUG:-INFO}"
+        export NCCL_DEBUG_SUBSYS="${NCCL_DEBUG_SUBSYS:-INIT,NET}"
     fi
     export NCCL_DEBUG="${NCCL_DEBUG:-WARN}"
     printf '[wm-startup] network=%s NCCL_SOCKET_IFNAME=%s\n' "$profile" "${NCCL_SOCKET_IFNAME:-automatic}"

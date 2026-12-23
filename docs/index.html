@@ -149,23 +149,23 @@ nav a{flex:none}
 .chapter-title{font-size:clamp(25px,3vw,34px);margin:5px 0 9px}
 .shortcuts{display:flex;gap:8px 18px;flex-wrap:wrap;margin:14px 0 19px}
 .shortcuts a,.credits{font-size:13px}.shortcuts a{text-decoration:none;font-weight:600}.shortcuts a:hover{text-decoration:underline}
-#overview .metrics>div,#overview .box:not(.film){padding:14px 17px;background:#0e192d;border-radius:11px;border:1px solid var(--line)}
-#overview .metrics b{font:700 24px/1.35 var(--mono)}#overview .metrics p{font-size:14px;font-weight:600}
-#overview small{color:var(--soft);font-size:13px;display:block}#overview .sky{color:var(--a)}#overview .mint{color:var(--c)}#overview .amber{color:var(--gold)}#overview .red{color:var(--red)}
+#replay-log .metrics>div,#replay-log .box:not(.film){padding:14px 17px;background:#0e192d;border-radius:11px;border:1px solid var(--line)}
+#replay-log .metrics b{font:700 24px/1.35 var(--mono)}#replay-log .metrics p{font-size:14px;font-weight:600}
+#replay-log small{color:var(--soft);font-size:13px;display:block}#replay-log .sky{color:var(--a)}#replay-log .mint{color:var(--c)}#replay-log .amber{color:var(--gold)}#replay-log .red{color:var(--red)}
 .replay h2{font-size:19px}.replay .between,.player,.replay figcaption{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .replay .between,.replay figcaption{justify-content:space-between;margin-top:9px;font-size:14px}.replay .between b{color:var(--muted);font-weight:500}
-.frames,#overview .cards,#overview .filter,#overview .todo li{display:grid;gap:12px;grid-template-columns:repeat(3,1fr)}
+.frames,#replay-log .cards,#replay-log .filter,#replay-log .todo li{display:grid;gap:12px;grid-template-columns:repeat(3,1fr)}
 .replay figcaption{font-size:13px;margin-bottom:5px;color:var(--muted)}.replay figcaption b{color:var(--text)}
 .replay .photo{aspect-ratio:16/9;background-size:500% 2000%;background-color:#070d18;border-radius:8px;box-shadow:inset 0 0 0 1px #ffffff15}
 .player{margin:12px 0;font:13px var(--mono);color:var(--muted)}
 .player input{flex:1;accent-color:var(--a);cursor:pointer}.player button{padding:6px 12px;border:1px solid #385476;border-radius:7px;background:#13273d;color:var(--a);font-family:inherit}
 .player button:hover{border-color:var(--a)}.player output{min-width:145px;text-align:center}
 .verdict{font-size:14px;margin-bottom:6px}.verdict b{color:var(--gold)}.verdict p{display:inline;color:var(--muted);margin-left:12px}
-#overview .flow{grid-template-columns:repeat(4,1fr);gap:12px}#overview .cards,#overview .filter{margin-top:12px}
-#overview .filter{grid-template-columns:1fr 1fr}#overview h3{margin:6px 0 8px;font-size:16px}
-#overview .bar{display:grid;align-items:center;grid-template-columns:150px 1fr 24px;gap:11px;margin:9px 0;font-size:14px}
-#overview .track{height:7px;background:var(--line);border-radius:6px;overflow:hidden}#overview .track i{display:block;height:100%;background:var(--a)}
-#overview .todo{padding:0;margin:0}#overview .todo li{grid-template-columns:.65fr 1fr 1fr;list-style:none;color:var(--muted);font-size:14px;padding:13px 0;border-bottom:1px solid var(--line)}
+#replay-log .flow{grid-template-columns:repeat(4,1fr);gap:12px}#replay-log .cards,#replay-log .filter{margin-top:12px}
+#replay-log .filter{grid-template-columns:1fr 1fr}#replay-log h3{margin:6px 0 8px;font-size:16px}
+#replay-log .bar{display:grid;align-items:center;grid-template-columns:150px 1fr 24px;gap:11px;margin:9px 0;font-size:14px}
+#replay-log .track{height:7px;background:var(--line);border-radius:6px;overflow:hidden}#replay-log .track i{display:block;height:100%;background:var(--a)}
+#replay-log .todo{padding:0;margin:0}#replay-log .todo li{grid-template-columns:.65fr 1fr 1fr;list-style:none;color:var(--muted);font-size:14px;padding:13px 0;border-bottom:1px solid var(--line)}
 .credits{margin-top:16px;color:var(--soft)}.credits a{color:inherit}
 .reference{overflow-wrap:anywhere}.reference :is(p,li){font-size:14px;color:var(--muted)}
 .reference .tablebox,.reference .codebox,.reference ul,.reference ol{margin:12px 0 15px}
@@ -180,19 +180,19 @@ nav a{flex:none}
  #chapters{justify-content:space-between}#chapters a{padding:6px 10px}
 
 
- #overview .flow{grid-template-columns:repeat(2,1fr)}#overview .cards,#overview .filter,#overview .todo li{grid-template-columns:1fr}
+ #replay-log .flow{grid-template-columns:repeat(2,1fr)}#replay-log .cards,#replay-log .filter,#replay-log .todo li{grid-template-columns:1fr}
  .replay figcaption{gap:2px;flex-direction:column;align-items:flex-start}.replay .jump{display:none}
  #benchmarks :is(td,th){font-size:12px;padding:8px}
 }
 @media(max-width:600px){
  #chapters a{padding:6px;font-size:13px}
- .shortcuts{gap:6px 12px}.replay h2{font-size:17px}#overview .metrics>div{padding:10px}#overview .metrics b{font-size:19px}#overview .metrics p{font-size:13px}
- #overview .flow{grid-template-columns:1fr}#overview small{font-size:12px}
+ .shortcuts{gap:6px 12px}.replay h2{font-size:17px}#replay-log .metrics>div{padding:10px}#replay-log .metrics b{font-size:19px}#replay-log .metrics p{font-size:13px}
+ #replay-log .flow{grid-template-columns:1fr}#replay-log small{font-size:12px}
  .frames{gap:7px;grid-template-columns:1fr 1fr}.frames figure:first-child{grid-column:1/-1}.frames figure:first-child .photo{aspect-ratio:16/9}
  .replay figcaption{flex-direction:row;font-size:12px;min-height:21px}.replay .choice{gap:4px}.replay .choice button{padding:6px;font-size:12px}
  .player{gap:6px}.player button{padding:6px}.player output{min-width:auto;font-size:11px}
  .verdict p{display:block;margin-left:0}.reference summary{font-size:14px}#benchmarks td{padding:3px 0;font-size:13px}
- #benchmarks tr[hidden]{display:none!important}#overview .bar{font-size:12px;grid-template-columns:122px 1fr 18px}
+ #benchmarks tr[hidden]{display:none!important}#replay-log .bar{font-size:12px;grid-template-columns:122px 1fr 18px}
 }
 @media(max-width:360px){#chapters a{font-size:12px;padding:6px 3px}.replay figcaption{flex-direction:column;align-items:start}.player output{width:100%}}
 .brand small{display:inline}.chapter-bar,.pane-end{display:flex;justify-content:space-between;flex-wrap:wrap;gap:7px 14px;align-items:center}
@@ -207,7 +207,7 @@ a:hover{color:white}.reference pre{white-space:pre-wrap;overflow-wrap:anywhere}
 #results .tablebox td:first-child,#results .tablebox td:nth-child(6){min-width:0}
 @media(min-width:970px){#benchmarks td:nth-child(6){white-space:nowrap}}
 @media(max-width:880px){.top>.wrap{position:relative}.top .logjump{position:absolute;right:0;top:8px;font-size:12px;padding:4px 9px}.chapter-bar{font-size:12px}.top #chapters{width:100%}.top #chapters a{padding-inline:7px}}
-@media(max-width:490px){.top #chapters a{padding:6px 4px;font-size:12px}.brand small{padding-left:9px;margin-left:0}.top .logjump{font-size:11.5px}.chapter-title{font-size:22px}.pane-end{font-size:13px}#overview .metrics>div{padding:10px 8px}.replay .photo{min-height:2px}}
+@media(max-width:490px){.top #chapters a{padding:6px 4px;font-size:12px}.brand small{padding-left:9px;margin-left:0}.top .logjump{font-size:11.5px}.chapter-title{font-size:22px}.pane-end{font-size:13px}#replay-log .metrics>div{padding:10px 8px}.replay .photo{min-height:2px}}
 @media print{main>[hidden]{display:block!important}.top,button.copy,.logjump,.chapter-bar,.pane-end{display:none}}
 .home-cover .intro{grid-template-columns:1.12fr 1fr;gap:38px}
 .home-cover .intro p{margin:12px 0 17px;max-width:34em}.home-cover h1{font-size:clamp(26px,3.1vw,40px)}
@@ -222,11 +222,11 @@ a:hover{color:white}.reference pre{white-space:pre-wrap;overflow-wrap:anywhere}
 .tile h3{font-size:18px;margin:1px 0 7px}.tile p{font-size:14px;color:#becfe5;margin-bottom:7px}.tile i{margin-left:auto;font-style:normal;color:var(--ink)}
 .tile div>span{color:var(--ink);font-size:12px}.num{color:var(--ink)}.tile:target{border-color:var(--ink)}
 .toolbar-nav{display:flex;align-items:center;flex-wrap:wrap;gap:8px 20px;margin-bottom:14px;font-size:14px}.toolbar-nav a{text-decoration:none}
-#overview .links{display:none}.credits{font-size:12px}.reference details{scroll-margin-top:10px}
+#replay-log .links{display:none}.credits{font-size:12px}.reference details{scroll-margin-top:10px}
 #chapters{flex:1;justify-content:center;gap:6px}.top #chapters a{padding:7px 14px}
 #chapters .active{background:#15334a}.logjump{flex:none}
 .top>.wrap{gap:13px}.reference .codebox{overflow:hidden}
-#overview .flow{gap:8px}.replay .photo{width:100%}
+#replay-log .flow{gap:8px}.replay .photo{width:100%}
 @media(max-width:970px){.top #chapters a{padding:6px 7px}.home-cover .intro{gap:22px}.top .brand small{display:none}}
 @media(max-width:880px){.home-cover .intro{grid-template-columns:1fr;gap:17px}.tiles{grid-template-columns:1fr}.home-cover .intro p{max-width:none}.top .brand small{display:inline}.top #chapters{justify-content:space-between;gap:0}.top>.wrap{gap:5px}.top .logjump{top:9px}.cover-shot{max-width:590px}.tile{padding:15px}.tile p{margin-bottom:5px}}
 @media(max-width:600px){.top #chapters a{padding:5px 6px;font-size:13px}.cover-shot{padding:7px}.cover-shot .spread{font-size:12px;margin:6px 1px 0}.coverpair span{font-size:10px}.tile{padding:13px 11px;gap:9px}.tile h3{font-size:16px}.tile p{font-size:13px}.tile i{font-size:13px}.tile div>span{font-size:11.5px}.toolbar-nav{font-size:13px;gap:6px 13px}.chapter-bar{margin-bottom:10px}.home-cover .kicker{letter-spacing:0}.directions h2{font-size:18px}.tiles{gap:9px}.home-cover .facts{gap:5px}.home-cover .pill{font-size:11px;padding:4px 6px}}
@@ -235,17 +235,17 @@ a:hover{color:white}.reference pre{white-space:pre-wrap;overflow-wrap:anywhere}
 .top #chapters{justify-content:flex-end}
 .top #chapters a{font-size:14px;padding:7px 17px}
 .top #chapters a.active{color:var(--a)}
-#overview .links{display:flex}
-#overview .links a{font-size:13px}
+#replay-log .links{display:flex}
+#replay-log .links a{font-size:13px}
 .chapter-bar{font-size:14px}
 .section-title .num{width:30px}
-#overview .metrics b{font-family:inherit}
-#overview .credits{color:var(--muted)}
+#replay-log .metrics b{font-family:inherit}
+#replay-log .credits{color:var(--muted)}
 .reference p+p{margin-top:8px}.reference pre{max-height:420px;white-space:pre-wrap}
 #results td{font-variant-numeric:tabular-nums}
 #benchmarks td:target,#benchmarks tr:target{background:#18394c}
 @media(max-width:880px){.top #chapters{justify-content:space-between}.top #chapters a{padding:5px 9px}.tiles{grid-template-columns:1fr}.home-cover .intro{grid-template-columns:1fr}.home-cover .cover-shot{max-width:none}}
-@media(max-width:600px){.top #chapters a{font-size:13px;padding:5px 7px}.home-cover h1{font-size:clamp(22px,6.25vw,30px)}.subtoc,.toolbar-nav{font-size:13px}.chapter-bar{font-size:12px}#overview .metrics p{font-size:13px}.reference table td:first-child{white-space:normal}}
+@media(max-width:600px){.top #chapters a{font-size:13px;padding:5px 7px}.home-cover h1{font-size:clamp(22px,6.25vw,30px)}.subtoc,.toolbar-nav{font-size:13px}.chapter-bar{font-size:12px}#replay-log .metrics p{font-size:13px}.reference table td:first-child{white-space:normal}}
 @media(max-width:420px){.top #chapters a{font-size:12px;padding:6px 3px}}
 @media(max-width:365px){.top #chapters a{font-size:11.5px;padding:6px 2px}.home-cover h1{font-size:21px}}
 @media(max-width:1080px){.top #chapters a{padding-inline:8px}}
@@ -330,7 +330,7 @@ a:hover{color:white}.reference pre{white-space:pre-wrap;overflow-wrap:anywhere}
   <a class="b" href="rl.html#rl-data"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M39 19A16 16 0 0 0 9 17l-1 4m-3-9 3 9 9-3M9 29a16 16 0 0 0 30 2l1-4m3 9-3-9-9 3M21 18l9 6-9 6z"/></svg><span><b>按需做 RL</b>执行、判分、再试</span></a>
   <div class="map-env">训练和评测共享执行接口，起点和任务分开留出</div>
 </figure>
-<p class="sub"><a href="experiments.html#results-v9-闭环对照">Fast Action 进展</a>　同训 3,000 步，V8 到 V9 整轮动作通过率从 61.2% 升至 79.8%，完成任务从 5/50 变为 4/50。每题只有一个起点，差一题还分不出优劣。V10 重点验证夹爪开合时机。</p>
+<p class="sub"><a href="experiments.html#results-实验总对比表">Fast Action 进展</a>　相同的 50 项任务、每项 2 个种子，原始 Qwen4 成功 9/100。训练 3,000 步后，V8、V9、V10 分别成功 11、12、7 局，尚不能确认微调稳定提高了任务成功率。</p>
 <details><summary>推演、反馈和强化学习如何配合？</summary>
 <ol class="timeline">
 <li class="a"><b>01　用示范学推演</b>普通动作直接学。接触、换目标或出错时，A 说明依据和短计划，B 再预测物体位置和抓持状态。两版共用语言动作原语。</li>
@@ -339,7 +339,7 @@ a:hover{color:white}.reference pre{white-space:pre-wrap;overflow-wrap:anywhere}
 </ol>
 </details>
 <div class="note gold"><b>当前进展</b>　开发机有 24 个起点、43 道题。<a href="cot.html#post-label">事后 CoT</a> 已能逐步查看 FineART 的动作和结果。仿真可先筛选候选片段。下一步用留出的新布局，比较学生自己修正与教师介入的差别。
-<div class="links"><a href="experiments.html#native-gap">01　怎样和大模型比 →</a><a href="cot.html#production">02　如何采集和标注 →</a><a href="simulation.html#duplex">03　边动边想的时间线 →</a></div></div>
+<div class="links"><a href="experiments.html#native-gap">01　怎样和大模型比 →</a><a href="cot.html#native-data">02　看数据缺口和来源 →</a><a href="simulation.html#duplex">03　边动边想的时间线 →</a></div></div>
 </section>
 <section class="block directions">
 <div class="spread"><h2>六个专题</h2><span class="sub">从数据采集到训练与评测</span></div>
@@ -354,7 +354,7 @@ a:hover{color:white}.reference pre{white-space:pre-wrap;overflow-wrap:anywhere}
 </section>
 <section class="block"><div class="spread"><h2>下一步怎么判断能否推进</h2></div>
 <div class="tablebox" style="margin-top:15px"><table><thead><tr><th>阶段</th><th>检查什么</th><th>去哪里核对</th></tr></thead><tbody>
-<tr><td>验证打标</td><td>当时能看见什么？松手后是否留在目标区？两次判断分别核对。</td><td><a href="cot.html#cot-labeling">看教师和复核者的分工</a></td></tr>
+<tr><td>验证打标</td><td>当时能看见什么？松手后是否留在目标区？两次判断分别核对。</td><td><a href="cot.html#cot-labeling">看标注和复核怎样分工</a></td></tr>
 <tr><td>验证场景</td><td>同一初态可复位。等待、抓空、提前松手和正确放置能分开判定。</td><td><a href="simulation.html#sec-accuracy">核对误差与冲突</a></td></tr>
 <tr><td>验证奖励</td><td>固定动作，只改预测内容。检验错误预测、截断和无效回复能否被识别。</td><td><a href="rl.html#reward-check">比较评分方式</a></td></tr>
 <tr><td>验证泛化</td><td>留出新工位、任务与视角，分别比较纯仿真、真机示范和混合训练。</td><td><a href="experiments.html">在实验记录中追踪</a></td></tr>

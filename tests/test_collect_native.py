@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from tools.data import collect_native as collect
+from wmllm.dataset.cot import collect
 
 
 def frame(step):
@@ -56,7 +56,11 @@ def test_decision_uses_original_frame_and_preserves_rejection(tmp_path):
             }
         ]
         assert list(recorder.generate(request)) == ["done"]
-        emit("text", text="观察 初始\n预期 上移")
+        emit(
+            "text",
+            text=("复核 上次被拒\n" if step else "")
+            + "观察 初始\n依据 有空隙\n预期 上移",
+        )
         emit("action", name="[{...}]")
         if step:
             emit("frame", **frame(5))
@@ -76,6 +80,9 @@ def test_decision_uses_original_frame_and_preserves_rejection(tmp_path):
     a, b = collect.turns(data, tmp_path)
     assert not a["executed"] and a["mode"] == "autonomous" and not a["guidance"]
     assert b["executed"] and b["mode"] == "hinted"
+    assert a["decision"]["basis"] == "有空隙"
+    assert "previous_check" not in a["decision"]
+    assert b["decision"]["previous_check"] == "上次被拒"
     assert b["before"] == a["after"]
     assert b["model_input"]["images"] == list(b["before"]["images"].values())
     assert b["model_input"]["step"] == 0
@@ -83,16 +90,30 @@ def test_decision_uses_original_frame_and_preserves_rejection(tmp_path):
     assert b["opening_mm"] == 35 and b["expected_views"] == ["wrist"]
 
 
-def test_scheduled_handoff_retains_two_actual_requests(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    "schedule, error, ticks, action, switch",
+    [
+        (True, None, 1, "[]", True),
+        (False, "rejected", 0, "[]", True),
+        (False, "interrupted", 1, "[]", True),
+        (False, None, 1, "[]", False),
+        (False, "unreachable", 0, "check []", False),
+    ],
+)
+def test_handoff_retains_two_actual_requests(
+    tmp_path, monkeypatch, schedule, error, ticks, action, switch
+):
     import sys
 
-    from examples.real2sim.console import episode
+    from wmllm.workflow.native import episode
 
     task = SimpleNamespace(instruction="move", env_name="test", metadata=None)
     monkeypatch.setattr(episode, "scenes", lambda _: {"scene": task})
     seen = []
 
     def provider(args):
+        assert switch or args.model == "local:Qwen4"
+
         def generate(messages):
             seen.append((args.model, messages[0]["content"][0]["text"]))
             return iter(["ok"])
@@ -113,9 +134,16 @@ def test_scheduled_handoff_retains_two_actual_requests(tmp_path, monkeypatch):
             ]
             list(model.generate([{"role": "user", "content": blocks}]))
             emit("text", text="观察 当前\n预期 抬升")
-            emit("action", name="[]")
+            emit("action", name=action if turn == 1 else "[]")
             emit("frame", **frame(turn))
-            emit("feedback", ticks=1, step=turn, actual={}, error=None)
+            emit(
+                "feedback",
+                ticks=ticks if turn == 1 else 1,
+                step=turn,
+                actual={},
+                error=error if turn == 1 else "last turn",
+                warning="possible contact",
+            )
         emit("review")
         list(
             model.generate(
@@ -142,8 +170,7 @@ def test_scheduled_handoff_retains_two_actual_requests(tmp_path, monkeypatch):
             "codex:gpt",
             "--teacher-effort",
             "medium",
-            "--handoff-after",
-            "1",
+            *(["--handoff-after", "1"] if schedule else ["--handoff-on-error"]),
             "--rounds",
             "2",
             "--out",
@@ -152,6 +179,10 @@ def test_scheduled_handoff_retains_two_actual_requests(tmp_path, monkeypatch):
     )
     collect.main()
     a, b = map(json.loads, (out / "online.jsonl").read_text().splitlines())
+    if not switch:
+        assert all(name == "local:Qwen4" for name, _ in seen)
+        assert b["actor"] == "student" and b["mode"] == "autonomous"
+        return
     assert seen == [
         ("local:Qwen4", "请求 1"),
         ("codex:gpt", "请求 2"),
@@ -163,7 +194,9 @@ def test_scheduled_handoff_retains_two_actual_requests(tmp_path, monkeypatch):
         b["actor"] == "teacher" and b["mode"] == "takeover" and b["effort"] == "medium"
     )
     for r, (name, prompt) in zip([a, b], seen[:2]):
-        assert r["model"] == name and r["handoff_after"] == 1
+        assert r["model"] == name and r.get("handoff_after") == (
+            1 if schedule else None
+        )
         assert r["model_input"]["messages"][0]["content"] == prompt + "\n<image>"
         assert r["model_input"]["images"] == list(r["before"]["images"].values())
         assert r["result"] == {"source": "仿真检查", "label": "成功"}
@@ -172,8 +205,8 @@ def test_scheduled_handoff_retains_two_actual_requests(tmp_path, monkeypatch):
 
 def test_actor_defaults_and_private_text(tmp_path):
     assert collect.actor_for("local:Qwen4", "teacher") == "teacher"
-    for model in ("old:Qwen4", "local:custom", "api:custom"):
-        assert collect.actor_for(model) == "student"
+    for model in ("old:Qwen4", "local:custom", "api:custom", "codex:gpt", "agy:gemini"):
+        assert collect.actor_for(model) == "operator"
     data = session()
     data["events"] = [
         dict(kind="frame", **frame(0)),
@@ -210,7 +243,7 @@ def test_only_bound_questions_reach_model(tmp_path, monkeypatch):
 
     from PIL import Image
 
-    from tools.data.prepare_native_review import digest
+    from wmllm.dataset.cot.review import digest
 
     buffer = io.BytesIO()
     Image.new("RGB", (4, 4)).save(buffer, "JPEG")
@@ -242,3 +275,69 @@ def test_only_bound_questions_reach_model(tmp_path, monkeypatch):
     img.write_bytes(b"future")
     with pytest.raises(ValueError):
         collect.question_messages(q, tmp_path)
+
+
+@pytest.mark.parametrize("mismatch", ["before", "after", "receipt", None])
+def test_correcting_a_saved_failure_checks_evidence_before_new_requests(mismatch):
+    from wmllm.dataset.cot.correction import Continuation
+
+    calls = []
+
+    def generate(messages):
+        calls.append(messages)
+        yield "new decision"
+
+    model = collect.Recorder(SimpleNamespace(generate=generate))
+    original = {
+        "before": 0,
+        "after": 1,
+        "opening_mm": 44,
+        "gripper_measurement": "total_opening",
+        "decision": {"observation": "start", "expectation": "move", "action": "[]"},
+        "feedback": {"ticks": 1, "error": "blocked"},
+        "executed": True,
+    }
+
+    def capture(frame, actual):
+        return frame["state"]
+
+    replay = Continuation([original], "execution_error", model, capture)
+
+    def attempt():
+        replay.emit(
+            "frame",
+            actual={},
+            state=10 if mismatch == "before" else 0,
+            opening_mm=44,
+            gripper_measurement="total_opening",
+        )
+        replay.emit("turn", number=1)
+        assert "动作 []" in next(replay.generate([]))
+        replay.emit("action", name="[]")
+        replay.emit("frame", step=1, state=7 if mismatch == "after" else 1)
+        replay.emit(
+            "feedback",
+            actual={},
+            ticks=1,
+            error=None if mismatch == "receipt" else "blocked",
+        )
+
+    if mismatch:
+        with pytest.raises(RuntimeError, match="停止纠偏"):
+            attempt()
+        assert not calls and not replay.ready
+        return
+    original["before"] = {"images": {"front": "x"}}
+    replay.capture = lambda frame, actual: (
+        original["before"] if frame["state"] == 0 else 1
+    )
+    attempt()
+    assert not calls and not model.events
+    notes = replay.emit("turn", number=2)
+    assert replay.ready and notes[0]["kind"] == "correction"
+    assert list(
+        replay.generate(
+            [{"role": "user", "content": [{"type": "text", "text": "now"}]}]
+        )
+    ) == ["new decision"]
+    assert len(calls) == 1 and replay.prior == ["x"]

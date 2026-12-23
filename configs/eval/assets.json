@@ -1,0 +1,113 @@
+{
+  "version": 1,
+  "assets": {
+    "vqa": {
+      "kind": "hf",
+      "env_ids": ["erqa", "cv-bench", "mmmu"],
+      "files": [
+        {
+          "repo_id": "FlagEval/ERQA",
+          "revision": "6bf393250b0981c3f6dd77eb58b6d6879038633f",
+          "file": "data/test-00000-of-00001.parquet",
+          "dest": "vqa/erqa/test.parquet",
+          "bytes": 77790243,
+          "sha256": "bf322be4c62c4d1a7b01f89921407133d3392f3f087a87e3298739298261649d"
+        },
+        {
+          "repo_id": "nyu-visionx/CV-Bench",
+          "revision": "bc284db50d036958861cb60cdd7b77612052ce0d",
+          "file": "test_2d.parquet",
+          "dest": "vqa/cv_bench/test-00000-of-00002.parquet",
+          "bytes": 184906137,
+          "sha256": "33196034ef4bf3265cae4a7ff5c4071b2ff1cc21123e8e285c6a91393897ecbc"
+        },
+        {
+          "repo_id": "nyu-visionx/CV-Bench",
+          "revision": "bc284db50d036958861cb60cdd7b77612052ce0d",
+          "file": "test_3d.parquet",
+          "dest": "vqa/cv_bench/test-00001-of-00002.parquet",
+          "bytes": 219902227,
+          "sha256": "ef91fe8b5392eb2a16e318ca68fa02449d45ba1e152afece12a0a526e9fbbc25"
+        },
+        {
+          "repo_id": "lmms-lab-encoder/MMMU",
+          "revision": "364f2e2eb107b36e07ff4c5a15f5947a759cef47",
+          "file": "data/validation-00000-of-00001.parquet",
+          "dest": "vqa/mmmu/validation.parquet",
+          "bytes": 340853195,
+          "sha256": "18e0e97776217e7b5fc992dc9594014e7adc0cc0473f624ea957c18702e16681"
+        }
+      ]
+    },
+    "vqa-runtime": {
+      "kind": "installer",
+      "installer": "vqa",
+      "env_ids": ["erqa", "cv-bench", "mmmu"]
+    },
+    "inspatio": {
+      "kind": "installer",
+      "installer": "inspatio",
+      "env_id": "inspatio-mujoco"
+    },
+    "libero-original": {
+      "kind": "installer",
+      "installer": "libero",
+      "target": "original",
+      "env_id": "libero-original"
+    },
+    "libero-plus": {
+      "kind": "installer",
+      "installer": "libero",
+      "target": "plus",
+      "env_id": "libero-plus"
+    },
+    "simpler": {
+      "kind": "installer",
+      "installer": "simpler",
+      "env_id": "simpler"
+    },
+    "robotwin-assets": {
+      "kind": "hf",
+      "env_id": "robotwin-2",
+      "repo_id": "TianxingChen/RoboTwin2.0",
+      "revision": "3dc3b798668feb99ac61cc9086d84cbcc3d79186",
+      "files": [
+        {
+          "file": "background_texture.zip",
+          "bytes": 10970687027,
+          "sha256": "54ede0fb5b783e0faa2bc98720d3affd6ca3bb9280b225b48c1aafaf31473070",
+          "extract": "zip",
+          "strip_prefix": "background_texture",
+          "dest": "assets/robotwin/background_texture"
+        },
+        {
+          "file": "objects.zip",
+          "bytes": 3737778549,
+          "sha256": "6aa56b3cf1e1064f7c809308144da36b00815f8b137fef2d7e4de856f8becf27",
+          "extract": "zip",
+          "strip_prefix": "objects",
+          "dest": "assets/robotwin/objects"
+        },
+        {
+          "file": "embodiments.zip",
+          "bytes": 219847741,
+          "sha256": "85ffeff55a5066def5931224a85cfa3f8abaa1fbf779bd17789a7fb3f85bc789",
+          "extract": "zip",
+          "strip_prefix": "embodiments",
+          "dest": "assets/robotwin/embodiments"
+        }
+      ]
+    },
+    "robotwin-runtime": {
+      "kind": "installer",
+      "installer": "robotwin",
+      "env_id": "robotwin-2"
+    },
+    "track-b-v1": {
+      "kind": "hf",
+      "benchmark": "track-b",
+      "status": "pending_publish",
+      "dest": "eval/track_b/v1"
+    }
+  }
+}

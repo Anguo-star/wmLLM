@@ -1,0 +1,26 @@
+# 在仓库根目录运行，不调用外部模型。每次指定一个新目录。
+# python -m tools.data.native_pipeline --recipe configs/data/cot/recipes/example.yaml --out demo
+steps:
+  - {id: inventory, op: bank, action: stats}
+  - id: source
+    op: simulate
+    scenarios: [dual_bin_sort]
+    seed_offset: 101
+    episodes_per_scenario: 1
+    render_width: 480
+    render_height: 270
+    workers: 1
+  - id: questions
+    op: prepare
+    sim: ['@source/world_state_records.jsonl']
+
+  # 保存候选清单 preview/candidates.jsonl 和计数 summary.json，不调用模型、不提交标注。
+  - {id: preview, op: preview, questions: '@questions/posthoc.jsonl', selection: flagged}
+
+# 需要模型时，取消下方注释并在命令末加 --allow-models。
+# 下方只做事前盲预测，模型可换成自定义服务。事后 CoT 由独立的标注流程生成和复核。
+#  - {id: blind, op: annotate, questions: '@questions/predict.jsonl', model: 'codex:gpt-6.3-astra', effort: medium, limit: 1}
+#  - id: review
+#    op: prepare
+#    sim: ['@source/world_state_records.jsonl']
+#    answers: '@blind/answers.jsonl'

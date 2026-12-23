@@ -160,6 +160,47 @@ def apply_env_overrides_to_recipe(recipe: dict[str, Any], env: dict[str, str]) -
     return merged
 
 
+def check_task_splits(config: dict[str, Any], root: Path) -> None:
+    """Check split roles once at startup, without opening images or a simulator."""
+    backend = config.get("backend")
+    if backend not in {"bimanual_code", "inspatio_mujoco"}:
+        return
+    from wmllm.env.bimanual_code.env import layout_key
+
+    seeds, positions = set(), set()
+    for key, split in (("task_manifest", "train"), ("valid_task_manifest", "validation")):
+        if not config.get(key):
+            continue
+        if config[key] in ("${WM_TASK_MANIFEST}", "${WM_VALID_TASK_MANIFEST}"):
+            raise ValueError(f"请指定新批次 {config[key][2:-1]}，不能复用历史 RL 划分")
+        path = root / config[key]
+        with path.open(encoding="utf-8") as stream:
+            count = 0
+            for line in stream:
+                if not line.strip():
+                    continue
+                row = json.loads(line)
+                opts, seed = row.get("init_kwargs", {}), row.get("seed")
+                labels = opts.get("split"), row.get("metadata", {}).get("split")
+                if row.get("env_name", backend) != backend or any(s not in (None, split) for s in labels):
+                    raise ValueError(f"Expected {backend} {split} tasks in {path}")
+                if type(seed) is not int or opts.get("seed", seed) != seed:
+                    raise ValueError(f"Missing or inconsistent seed in {path}")
+                scene = opts.get("scenario_name", opts.get("scene_ref"))
+                if (scene, seed) in seeds:
+                    raise ValueError(f"Repeated RL starting state {scene}, seed {seed} in {path}")
+                seeds.add((scene, seed))
+                # Legacy manifests can assign different seeds to the same physical layout.
+                if backend == "bimanual_code" and "state_0" in opts:
+                    layout = layout_key(scene, opts["state_0"])
+                    if layout in positions:
+                        raise ValueError(f"Repeated RL geometry {scene}, seed {seed} in {path}")
+                    positions.add(layout)
+                count += 1
+            if not count:
+                raise ValueError(f"Empty {split} manifest: {path}")
+
+
 def build_job_spec(
     argv: list[str],
     base_env: dict[str, str],
@@ -180,6 +221,8 @@ def build_job_spec(
     backend_name, recipe_path = resolve_recipe_path(env, wm_root)
     raw_recipe, digest = load_yaml_recipe(recipe_path)
     recipe = apply_env_overrides_to_recipe(raw_recipe, env)
+    if recipe.get("production_strict"):
+        check_task_splits(recipe["env"], wm_root)
 
     model_str = _expand_env_vars(env.get("MODEL_DIR") or recipe.get("model_dir"), env)
     if not model_str:

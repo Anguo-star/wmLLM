@@ -13,7 +13,7 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-REPORTS = ROOT / 'reports/data-capacity'
+REPORTS = ROOT / 'docs/assets/data-capacity'
 TOOLKIT = ROOT / 'tools/data'
 
 
@@ -25,7 +25,7 @@ def replace_once(text, pattern, replacement):
 
 
 def main():
-    page = (ROOT / 'reports/world_model_predictor_survey.html').read_text()
+    page = (ROOT / 'docs/assets/archive/world_model_predictor_survey.html').read_text()
     report = json.loads((REPORTS / 'capacity_report.json').read_text())
     by_id = {x['id']: x for x in report['datasets']}
     catalog_match = re.search(r'<script id="catalog-json" type="application/json">(.*?)</script>', page, re.S)
@@ -123,15 +123,15 @@ def main():
         page = replace_once(page, r"<script>\(\(\)=>\{const \$=id=>document.getElementById\(id\);const ids=\['lc-hours'.*?</script>", baseline + ui)
 
     # The archive is deterministic and contains source, exact selection and report.
-    # Large all-repository inventories remain separate in reports/data-capacity.
+    # Large all-repository inventories remain separate in docs/assets/data-capacity.
     fields = list(dict.fromkeys(k for row in catalog for k in row))
     with (TOOLKIT / '数据容量核查表.csv').open('w',encoding='utf-8-sig',newline='') as f:
         writer = csv.DictWriter(f,fieldnames=fields,lineterminator='\n');writer.writeheader();writer.writerows(catalog)
     archive_files = [(p.name,p) for p in TOOLKIT.iterdir() if p.is_file()]
     archive_files += [('audit/'+name,REPORTS/name) for name in ['capacity_report.json','manifest.json','files.csv','access_checks.json']]
     archive_files += [('audit/evidence/'+p.name,p) for p in (REPORTS/'evidence').glob('*.json')]
-    if (ROOT/'reports/predictor-data-review.json').exists():
-        archive_files += [('audit/predictor-data-review.json',ROOT/'reports/predictor-data-review.json')]
+    if (ROOT/'docs/assets/archive/predictor-data-review.json').exists():
+        archive_files += [('audit/predictor-data-review.json',ROOT/'docs/assets/archive/predictor-data-review.json')]
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer,'w',compression=zipfile.ZIP_DEFLATED,compresslevel=9) as z:
         for name,path in sorted(archive_files):
@@ -146,7 +146,7 @@ def main():
     else:
         page = page.replace('id="download-cap-toolkit">下载数据获取与核验工具包（ZIP）</a>',
             'id="download-cap-toolkit">下载数据获取与核验工具包（ZIP）</a>' + report_link)
-    (ROOT/'reports/world_model_predictor_survey.html').write_text(page)
+    (ROOT/'docs/assets/archive/world_model_predictor_survey.html').write_text(page)
     print(f'Embedded {len(selected)} selected starter datasets / {files} files / {total} bytes; ZIP {len(buffer.getvalue())} bytes')
 
 

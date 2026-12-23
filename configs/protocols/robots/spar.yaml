@@ -1,0 +1,68 @@
+# Shared-base robots use the physical defaults in agibot.yaml.
+defaults:
+  single_base:
+    arms: [arm]
+    frame: The arm uses its own fixed base frame with +z up.
+    camera_rules: All views are fixed. Use each camera's own projection.
+  parallel_bases:
+    frame: The left and right arms each use their own fixed base frame with +z up. The axes have identical orientations. Do not assume the origins coincide.
+    camera_rules: All views are fixed. Use each camera's own projection.
+
+embodiments:
+  dualarm3cam_let: {}
+  robocoin_piper: {}
+  robocoin_realman: {}
+  dualarm3cam_robomind_agilex: {}
+  dualarm3cam_galaxea: {}
+  robomind_agilex: {}
+  oxe_droid:
+    frame_kind: single_base
+    cameras:
+      - {name: ext1, type: fixed}
+      - {name: ext2, type: fixed}
+      - {name: wrist, type: moving}
+    camera_rules: The wrist camera moves with the gripper. Use each exterior camera's own projection.
+  robomind_franka_3rgb:
+    frame_kind: single_base
+    cameras:
+      - &head {name: head, type: fixed}
+      - &left {name: ext_left, type: fixed}
+      - &right {name: ext_right, type: fixed}
+  robomind_franka_1rgb:
+    frame_kind: single_base
+    cameras: [*head]
+  robomind_franka_dual:
+    frame_kind: parallel_bases
+    cameras: [*head, {name: top, type: fixed}, *left, *right]
+
+sources:
+  agibotworld-beta:
+    dualarm3cam_agibot: &standard [subtask_multiturn, rot_multiturn, idm]
+  let-base:
+    dualarm3cam_let: *standard
+  robocoin:
+    robocoin_piper: *standard
+    robocoin_realman: *standard
+    dualarm3cam_robomind_agilex: *standard
+    dualarm3cam_galaxea: *standard
+    dualarm3cam_agibot: *standard
+  galaxea-open-world:
+    dualarm3cam_galaxea: *standard
+  droid:
+    oxe_droid: [subtask_multiturn, rot_multiturn, idm, grounding_2d3d]
+  robomind-v1.2:
+    robomind_franka_3rgb: *standard
+    robomind_agilex: *standard
+    robomind_franka_1rgb: *standard
+    robomind_franka_dual: *standard
+
+quality:
+  rotation:
+    robocoin:
+      dualarm3cam_agibot: {max_deg: 75, suspect_deg: 30, max_translation_cm: 2.0}
+  audited_rotation_artifact:
+    chunk_0028_agibotworld-beta__dualarm3cam_agibot: [[1061, 1]]
+    chunk_0155_droid__oxe_droid: [[1321, 0]]
+    chunk_0175_droid__oxe_droid: [[1609, 1]]
+    chunk_0177_droid__oxe_droid: [[751, 0]]
+    chunk_0185_droid__oxe_droid: [[877, 3]]

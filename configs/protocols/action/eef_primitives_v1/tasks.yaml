@@ -21,3 +21,9 @@ idm:
   steps: 1
   history: The first image set is BEFORE, the second AFTER. CURRENT STATE describes BEFORE only.
   instruction: Infer the command between these observations from the image change and initial measurements.
+grounding_2d3d:
+  include_task: true
+  output: grounding_2d3d
+  steps: 1
+  history: Only the current state and one exterior image are given.
+  instruction: Locate the current and target gripper points in the image and choose the next step for the task.

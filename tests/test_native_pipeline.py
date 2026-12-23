@@ -9,8 +9,8 @@ import pytest
 import yaml
 from PIL import Image
 
-from examples.real2sim.console import bank, episode
-from tools.data import native_pipeline as pipeline
+from wmllm.dataset.cot import pipeline
+from wmllm.workflow.native import bank, episode
 
 
 def replay(tmp_path):
@@ -136,7 +136,7 @@ def test_bank_selection_and_shared_layout_holdout(tmp_path, monkeypatch):
     rows = [json.loads(s) for s in (out / "sample/online.jsonl").read_text().splitlines()]
     assert [r["question_id"] for r in rows] == [r["id"] for r in sample]
     assert rows[0] == json.loads((out / "explicit/online.jsonl").read_text())
-    assert rows[0]["task"] == sample[0]["instruction"] and rows[0]["actor"] == "student"
+    assert rows[0]["task"] == sample[0]["instruction"] and rows[0]["actor"] == "operator"
     splits = tmp_path / "splits.json"
     splits.write_text(json.dumps({"holdout": ["layout:" + sample[0]["layout"]]}))
     checked = pipeline.run({"steps": [
@@ -188,7 +188,7 @@ def test_add_reload_and_sample_bank_before_collection(tmp_path, monkeypatch):
 
 
 def test_simulation_publishes_only_evidence(tmp_path, monkeypatch):
-    from tools.data import synthesize_bimanual_causal_traces as synth
+    from wmllm.dataset.cot import simulate as synth
 
     def fake_dataset(dest, **options):
         assert options["scenarios"] == ("dual_bin_sort",) and options["seed_offset"] == 42000
@@ -209,7 +209,7 @@ def test_simulation_publishes_only_evidence(tmp_path, monkeypatch):
     assert not (out / "sim/sft_chat.jsonl").exists()
 
 def test_preview_and_empty_selection_use_no_model(tmp_path, monkeypatch):
-    from tools.data import collect_native
+    from wmllm.dataset.cot import collect as collect_native
 
     monkeypatch.setattr(collect_native, "provider", lambda _: pytest.fail("model was resolved"))
     out = tmp_path / "new"
@@ -246,7 +246,7 @@ def test_invalid_selection_stops_before_first_step(tmp_path, options):
 
 
 def test_sampling_is_stable_stratified_and_retries_do_not_expand_it(tmp_path):
-    from tools.data.native_posthoc import choose
+    from wmllm.dataset.cot.posthoc import choose
 
     def save(name, rows):
         p = tmp_path / name
@@ -283,8 +283,8 @@ def test_sampling_is_stable_stratified_and_retries_do_not_expand_it(tmp_path):
 
 
 def test_only_selected_public_evidence_reaches_model(tmp_path, monkeypatch):
-    from tools.data import collect_native
-    from tools.data.prepare_native_review import digest
+    from wmllm.dataset.cot import collect as collect_native
+    from wmllm.dataset.cot.review import digest
 
     out = tmp_path / "run"
     pipeline.run({"steps": [
@@ -311,3 +311,14 @@ def test_only_selected_public_evidence_reaches_model(tmp_path, monkeypatch):
     assert len(seen) == 1 and "AUDIT_ONLY" not in seen[0] and "NOT_SELECTED" not in seen[0]
     row = json.loads((tmp_path / "draft/job/posthoc_drafts.jsonl").read_text())
     assert row["input_id"] == q["input_id"]
+
+
+def test_preview_validates_without_starting_or_writing(tmp_path, capsys):
+    from wmllm.dataset.cot import pipeline
+
+    recipe = tmp_path / "plan.yaml"
+    recipe.write_text("steps:\n  - {id: dry, op: automatic, question: foo, count: 1}\n  - {id: live, op: collect, question: bar, model: 'codex:test'}\n")
+    pipeline.main(["--recipe", str(recipe), "--preview"])
+    assert list(tmp_path.iterdir()) == [recipe]
+    output = capsys.readouterr().out
+    assert "dry automatic 本地" in output and "live collect 调用模型" in output

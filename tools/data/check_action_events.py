@@ -21,7 +21,7 @@ from hy_umi import trajectory
 from robot_profile import DEFAULT_PROFILE_PATH
 
 
-def check(poses, grip, start, row, expected):
+def check(poses, grip, start, row, expected, *, align):
     stop = start + row["end"] - row["start"]
     event = row["event"]
     if event:
@@ -34,13 +34,13 @@ def check(poses, grip, start, row, expected):
         path = {a: ARM_FRAMES[row["forward"]] @ p for a, p in path.items()}
     if event:
         event = [k - offset for k in event]
-    result = encode(path, opening, start - offset, stop - offset, event)
+    result = encode(path, opening, start - offset, stop - offset, event, align=align)
     actual = [result["steps"]]
     if first is not None:
         previous = row.get("history_event")
         if previous:
             previous = [k - first for k in previous]
-        history = encode(path, opening, 0, start - offset, previous)
+        history = encode(path, opening, 0, start - offset, previous, align=align)
         if "history_knots" in row and history["knots"] != row["history_knots"]:
             raise ValueError(
                 f"History knot mismatch in episode {row['episode']} at frame {first}"
@@ -52,7 +52,7 @@ def check(poses, grip, start, row, expected):
         )
 
 
-def fineart(job, *, source, assets):
+def fineart(job, *, source, assets, align):
     stem, episodes = job
     fk, mapping, _ = geometry(assets, DEFAULT_PROFILE_PATH)
     file = pq.ParquetFile(source / (stem + ".parquet"))
@@ -67,12 +67,12 @@ def fineart(job, *, source, assets):
         poses = fk_trajectory(state, fk, mapping)
         grip = joint_carriages(state, mapping)
         for row, expected in episodes.pop(ep):
-            check(poses, grip, row["start"], row, expected)
+            check(poses, grip, row["start"], row, expected, align=align)
     if episodes:
         raise ValueError(f"Missing episodes in {stem}")
 
 
-def umi(job, *, source, cache):
+def umi(job, *, source, cache, align):
     table, episodes = job
     if not (cache / (table + ".arrow")).exists():
         prepare(source, table, cache)
@@ -86,7 +86,7 @@ def umi(job, *, source, cache):
             ):
                 raise ValueError(f"Invalid HY-UMI row in {table}, episode {ep}")
             block = state[base : base + row["end"] + 1]
-            check(*trajectory(block), row["start"], row, expected)
+            check(*trajectory(block), row["start"], row, expected, align=align)
 
 
 def replay(dataset, source_for, worker, workers):
@@ -124,13 +124,17 @@ def main():
     )
     parser.add_argument("--workers", type=int, default=8)
     parser.add_argument(
-        "--variant", choices=("events", "transitions"), default="events"
+        "--variant", choices=("events", "transitions", "aligned"), default="events"
     )
     args = parser.parse_args()
     root = args.data_dir / "processed/llm_wm"
     args.cache.mkdir(exist_ok=True, parents=True)
+    align = args.variant == "aligned"
     check_hy = partial(
-        umi, source=args.data_dir / "tencent/Hy-Embodied-0.5-VLA-Data", cache=args.cache
+        umi,
+        source=args.data_dir / "tencent/Hy-Embodied-0.5-VLA-Data",
+        cache=args.cache,
+        align=align,
     )
     replay(
         root / f"hy_umi_{args.variant}",
@@ -143,6 +147,7 @@ def main():
         fineart,
         source=args.data_dir / "lerobot/FineART/data/chunk-000",
         assets=args.assets,
+        align=align,
     )
     replay(
         root / f"fineart_{args.variant}",

@@ -1,6 +1,6 @@
 # FineART 跨场景复验
 
-[桌面与抓取校核](../../../reports/real2sim_table.html) · [抓取精度复验](../../../reports/real2sim_precision.html) · [逐条查看真机与仿真](../../../reports/real2sim_transfer.html) · [轨迹清单](review.yaml) · [标定输入](calibration.yaml)
+[桌面与抓取校核](../../../docs/assets/archive/real2sim_table.html) · [抓取精度复验](../../../docs/assets/archive/real2sim_precision.html) · [逐条查看真机与仿真](../../../docs/assets/archive/real2sim_transfer.html) · [轨迹清单](review.yaml) · [标定输入](calibration.yaml)
 
 **当前只用于诊断。** 先看 36795。用抓前画面估高后，三种节拍都能把骰子放进箱子，但真机关节轨迹和模型桌面相冲突。它不能用于给真实动作打分。
 
@@ -30,7 +30,7 @@ python3 -m wmllm.real2sim review --review "$P/review.yaml" \
 
 ## 怎么复核动作对
 
-[精度和动作稳定性报告](../../../reports/real2sim_stability.html) 对比上一版抓前纹理模型和本次结果。沿用上面的 `P` 和 `OUT`，每轮请用新目录。
+[精度和动作稳定性报告](../../../docs/assets/archive/real2sim_stability.html) 对比上一版抓前纹理模型和本次结果。沿用上面的 `P` 和 `OUT`，每轮请用新目录。
 
 ```bash
 for mm in 2 10; do

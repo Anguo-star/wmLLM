@@ -1,6 +1,6 @@
 # WM / FineART 的持久化 Swift 环境
 
-本环境支持[Language-Native World Model 方案](../../reports/nanoastra_fineart_semantic_world_model_roadmap.html)的近期路线：
+本环境支持[Language-Native World Model 方案](../../docs/assets/archive/nanoastra_fineart_semantic_world_model_roadmap.html)的近期路线：
 先合成 FAST 数据，用 **Qwen3.5-9B + FineART** 建立快思考 SFT 基线，再逐项做动作表示对照与动作条件未来预测。
 模型规模可配置；CPT 保留为后续对照。先做 FAST 数据，快慢共用 manifest 并保留未来证据；
 FAST 样例审核后再少量试制慢数据，不同时批量合成两套标签，也不以收齐 nanoAstra 原始数据为前置。
@@ -160,7 +160,7 @@ Qwen3.5 的线性注意力先使用 Transformers 的 PyTorch fallback；正式�
 6. **保留慢数据证据，FAST 审核后少量试制**：共用 manifest，保留真实后续观测的索引，
    之后另行构造可核验的 D2 标签，不同时启动完整慢思考标签生产。FineART 的已发生轨迹不提供未执行动作的反事实真值，
    D3 需在支持同状态恢复与结果核验的目标仿真中执行分支，D4 需有执行后观测及纠错证据。
-   不用教师模型猜测填补这些真值，具体阶段见[数据合成顺序](../../reports/nanoastra_fineart_semantic_world_model_roadmap.html#data-plan)。
+   不用教师模型猜测填补这些真值，具体阶段见[数据合成顺序](../../docs/assets/archive/nanoastra_fineart_semantic_world_model_roadmap.html#data-plan)。
 
 转换后的训练文件使用 Swift `messages` + `images` 格式，image 路径建议写为挂载盘绝对路径：
 

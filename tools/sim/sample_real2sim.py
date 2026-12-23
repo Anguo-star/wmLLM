@@ -12,6 +12,7 @@ from wmllm.api.types import ActionChunk, ActionSpace
 from wmllm.env import create_env
 from wmllm.env.kinematics import PROFILES, bind, digest, make_model
 from wmllm.env.scene import write_scene
+from wmllm.real2sim import dataset_dir
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -184,11 +185,6 @@ def decode(row, source, robot):
     if values or arms.keys() != robot["arms"].keys():
         raise ValueError("Source dimensions or arms do not match robot")
     return arms
-
-
-def dataset_dir(source):
-    base = Path(os.environ.get("WM_AG_DATA", ROOT.parent.parent))
-    return Path(os.environ.get("DATA_DIR", base / "data")) / source["dataset"]
 
 
 def sample(source_id, profiles, path, episode, frame, count, out, *, trace=False):

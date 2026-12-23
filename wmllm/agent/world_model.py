@@ -125,7 +125,7 @@ class VlmFutureSimulator:
         )
         try:
             data = _parse_json_dict(resp.text)
-        except Exception:
+        except (ValueError, TypeError):
             return FuturePrediction(acceptable=True, metadata={"raw_response": resp.text})
 
         next_st = (
@@ -204,9 +204,13 @@ class WsWorldModelSimulator:
             conn.send(self._packer.pack(query))
             raw = conn.recv()
         if isinstance(raw, str):
-            raise RuntimeError(f"External visual world model error:\n{raw}")
+            raise RuntimeError(f"External visual world model error:\n{raw}")  # noqa: TRY004 - RPC error payload
         reply = msgpack_numpy.unpackb(raw)
-        body = reply["data"] if isinstance(reply, Mapping) and isinstance(reply.get("data"), Mapping) else reply
+        body = (
+            reply["data"]
+            if isinstance(reply, Mapping) and isinstance(reply.get("data"), Mapping)
+            else reply
+        )
 
         pred_frames: list[CameraFrame] = []
         if isinstance(body, Mapping):
@@ -221,7 +225,9 @@ class WsWorldModelSimulator:
                 pred_frames.append(_rgb_to_frame("future_subgoal", body["subgoal_image"]))
 
         acceptable = bool(body.get("acceptable", True)) if isinstance(body, Mapping) else True
-        score = float(body["score"]) if isinstance(body, Mapping) and body.get("score") is not None else None
+        score = (
+            float(body["score"]) if isinstance(body, Mapping) and body.get("score") is not None else None
+        )
         critique = str(body.get("critique", "")) if isinstance(body, Mapping) else ""
         next_state = (
             WorldState.from_dict(body["next_state"])
@@ -236,7 +242,8 @@ class WsWorldModelSimulator:
             user_prompt = "\n\n".join(
                 [
                     f"CURRENT VIEWS ({len(curr_subset)})\n" + "\n".join("<image>" for _ in curr_subset),
-                    f"PREDICTED FUTURE VIEWS ({len(pred_frames)})\n" + "\n".join("<image>" for _ in pred_frames),
+                    f"PREDICTED FUTURE VIEWS ({len(pred_frames)})\n"
+                    + "\n".join("<image>" for _ in pred_frames),
                     f"TASK\n{task.instruction}",
                     "Judge whether the predicted future advances the task safely.",
                 ]
@@ -256,8 +263,8 @@ class WsWorldModelSimulator:
                     score = float(c_data["score"])
                 if c_data.get("critique"):
                     critique = str(c_data["critique"])
-            except Exception:
-                pass
+            except (ValueError, TypeError):
+                critique = "Invalid critic response"
 
         return FuturePrediction(
             next_state=next_state,
@@ -282,7 +289,7 @@ class ShadowSimFutureSimulator:
 
     Executes `candidate` inside a synchronized shadow simulator (restoring snapshot
     afterward via `snapshot_fn`/`restore_fn`) and returns the rendered future frames
-    and physical execution feedback before committing on the real robot or primary env.
+    from authorized cameras without any judge or reward fields.
     """
 
     def __init__(
@@ -306,22 +313,30 @@ class ShadowSimFutureSimulator:
         observation: Observation,
         candidate: ActionChunk,
     ) -> FuturePrediction:
-        del task, observation
-        snap = self.snapshot_fn(self.shadow_env) if self.snapshot_fn is not None else None
+        del task
+        if self.snapshot_fn is None or self.restore_fn is None:
+            raise ValueError("shadow simulation requires snapshot and restore")
+        allowed = {frame.camera for frame in observation.frames}
+        snap = self.snapshot_fn(self.shadow_env)
+        if snap is None:
+            raise ValueError("missing shadow snapshot")
         try:
             outcome = self.shadow_env.step(candidate)
-            ok = outcome.execution_error is None
-            critique = outcome.execution_error or (outcome.feedback or "")
+            frames = tuple(
+                CameraFrame(
+                    camera=f.camera,
+                    image_base64=f.image_base64,
+                    mime_type=f.mime_type,
+                    width=f.width,
+                    height=f.height,
+                )
+                for f in outcome.observation.frames
+                if f.camera in allowed and f.image_base64 and f.mime_type in ("image/jpeg", "image/png")
+            )
             return FuturePrediction(
-                next_state=WorldState(
-                    predicted_outcome=outcome.feedback,
-                    failure_reason=outcome.execution_error,
-                ),
-                predicted_frames=outcome.observation.frames,
-                acceptable=ok,
-                score=1.0 if outcome.success else (0.5 if ok else 0.0),
-                critique="" if ok else critique,
-                metadata={"simulator": f"shadow_sim:{self.shadow_env.name}"},
+                predicted_frames=frames,
+                acceptable=outcome.execution_error is None,
+                metadata={"simulator": "shadow_sim"},
             )
         finally:
             if self.restore_fn is not None and snap is not None:

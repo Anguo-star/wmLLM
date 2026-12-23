@@ -2,7 +2,6 @@
 ENV:
   TRAIN_BACKEND: megatron
   TRAIN_PRECISION: fp8
-  MODEL_PARALLEL_ORDER: tp_cp_ep_pp_dp  # Keep one model replica on each 8-GPU node.
   TORCHDYNAMO_DISABLE: 1  # Work around the Qwen GDN + Transformer Engine trace error.
   HF_DATASETS_CACHE: ${RUNTIME_DIR}/cache/hf_datasets/qwen3_8_27b_fp8_fineart_honey_vqa_num_loss
   LOG_BACKEND: [swanlab]
@@ -53,9 +52,12 @@ attention_backend: flash
 bf16: true
 
 # Parallelism and activation recomputation
-tensor_model_parallel_size: 1
-pipeline_model_parallel_size: 8
-sequence_parallel: false
+parallel:
+  tp: 1
+  pp: 8
+  tp_sp: false
+  order: tp_cp_ep_pp_dp
+
 linear_decoupled_in_proj: true
 recompute_granularity: full
 recompute_method: uniform

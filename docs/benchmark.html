@@ -149,23 +149,23 @@ nav a{flex:none}
 .chapter-title{font-size:clamp(25px,3vw,34px);margin:5px 0 9px}
 .shortcuts{display:flex;gap:8px 18px;flex-wrap:wrap;margin:14px 0 19px}
 .shortcuts a,.credits{font-size:13px}.shortcuts a{text-decoration:none;font-weight:600}.shortcuts a:hover{text-decoration:underline}
-#overview .metrics>div,#overview .box:not(.film){padding:14px 17px;background:#0e192d;border-radius:11px;border:1px solid var(--line)}
-#overview .metrics b{font:700 24px/1.35 var(--mono)}#overview .metrics p{font-size:14px;font-weight:600}
-#overview small{color:var(--soft);font-size:13px;display:block}#overview .sky{color:var(--a)}#overview .mint{color:var(--c)}#overview .amber{color:var(--gold)}#overview .red{color:var(--red)}
+#replay-log .metrics>div,#replay-log .box:not(.film){padding:14px 17px;background:#0e192d;border-radius:11px;border:1px solid var(--line)}
+#replay-log .metrics b{font:700 24px/1.35 var(--mono)}#replay-log .metrics p{font-size:14px;font-weight:600}
+#replay-log small{color:var(--soft);font-size:13px;display:block}#replay-log .sky{color:var(--a)}#replay-log .mint{color:var(--c)}#replay-log .amber{color:var(--gold)}#replay-log .red{color:var(--red)}
 .replay h2{font-size:19px}.replay .between,.player,.replay figcaption{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .replay .between,.replay figcaption{justify-content:space-between;margin-top:9px;font-size:14px}.replay .between b{color:var(--muted);font-weight:500}
-.frames,#overview .cards,#overview .filter,#overview .todo li{display:grid;gap:12px;grid-template-columns:repeat(3,1fr)}
+.frames,#replay-log .cards,#replay-log .filter,#replay-log .todo li{display:grid;gap:12px;grid-template-columns:repeat(3,1fr)}
 .replay figcaption{font-size:13px;margin-bottom:5px;color:var(--muted)}.replay figcaption b{color:var(--text)}
 .replay .photo{aspect-ratio:16/9;background-size:500% 2000%;background-color:#070d18;border-radius:8px;box-shadow:inset 0 0 0 1px #ffffff15}
 .player{margin:12px 0;font:13px var(--mono);color:var(--muted)}
 .player input{flex:1;accent-color:var(--a);cursor:pointer}.player button{padding:6px 12px;border:1px solid #385476;border-radius:7px;background:#13273d;color:var(--a);font-family:inherit}
 .player button:hover{border-color:var(--a)}.player output{min-width:145px;text-align:center}
 .verdict{font-size:14px;margin-bottom:6px}.verdict b{color:var(--gold)}.verdict p{display:inline;color:var(--muted);margin-left:12px}
-#overview .flow{grid-template-columns:repeat(4,1fr);gap:12px}#overview .cards,#overview .filter{margin-top:12px}
-#overview .filter{grid-template-columns:1fr 1fr}#overview h3{margin:6px 0 8px;font-size:16px}
-#overview .bar{display:grid;align-items:center;grid-template-columns:150px 1fr 24px;gap:11px;margin:9px 0;font-size:14px}
-#overview .track{height:7px;background:var(--line);border-radius:6px;overflow:hidden}#overview .track i{display:block;height:100%;background:var(--a)}
-#overview .todo{padding:0;margin:0}#overview .todo li{grid-template-columns:.65fr 1fr 1fr;list-style:none;color:var(--muted);font-size:14px;padding:13px 0;border-bottom:1px solid var(--line)}
+#replay-log .flow{grid-template-columns:repeat(4,1fr);gap:12px}#replay-log .cards,#replay-log .filter{margin-top:12px}
+#replay-log .filter{grid-template-columns:1fr 1fr}#replay-log h3{margin:6px 0 8px;font-size:16px}
+#replay-log .bar{display:grid;align-items:center;grid-template-columns:150px 1fr 24px;gap:11px;margin:9px 0;font-size:14px}
+#replay-log .track{height:7px;background:var(--line);border-radius:6px;overflow:hidden}#replay-log .track i{display:block;height:100%;background:var(--a)}
+#replay-log .todo{padding:0;margin:0}#replay-log .todo li{grid-template-columns:.65fr 1fr 1fr;list-style:none;color:var(--muted);font-size:14px;padding:13px 0;border-bottom:1px solid var(--line)}
 .credits{margin-top:16px;color:var(--soft)}.credits a{color:inherit}
 .reference{overflow-wrap:anywhere}.reference :is(p,li){font-size:14px;color:var(--muted)}
 .reference .tablebox,.reference .codebox,.reference ul,.reference ol{margin:12px 0 15px}
@@ -180,19 +180,19 @@ nav a{flex:none}
  #chapters{justify-content:space-between}#chapters a{padding:6px 10px}
 
 
- #overview .flow{grid-template-columns:repeat(2,1fr)}#overview .cards,#overview .filter,#overview .todo li{grid-template-columns:1fr}
+ #replay-log .flow{grid-template-columns:repeat(2,1fr)}#replay-log .cards,#replay-log .filter,#replay-log .todo li{grid-template-columns:1fr}
  .replay figcaption{gap:2px;flex-direction:column;align-items:flex-start}.replay .jump{display:none}
  #benchmarks :is(td,th){font-size:12px;padding:8px}
 }
 @media(max-width:600px){
  #chapters a{padding:6px;font-size:13px}
- .shortcuts{gap:6px 12px}.replay h2{font-size:17px}#overview .metrics>div{padding:10px}#overview .metrics b{font-size:19px}#overview .metrics p{font-size:13px}
- #overview .flow{grid-template-columns:1fr}#overview small{font-size:12px}
+ .shortcuts{gap:6px 12px}.replay h2{font-size:17px}#replay-log .metrics>div{padding:10px}#replay-log .metrics b{font-size:19px}#replay-log .metrics p{font-size:13px}
+ #replay-log .flow{grid-template-columns:1fr}#replay-log small{font-size:12px}
  .frames{gap:7px;grid-template-columns:1fr 1fr}.frames figure:first-child{grid-column:1/-1}.frames figure:first-child .photo{aspect-ratio:16/9}
  .replay figcaption{flex-direction:row;font-size:12px;min-height:21px}.replay .choice{gap:4px}.replay .choice button{padding:6px;font-size:12px}
  .player{gap:6px}.player button{padding:6px}.player output{min-width:auto;font-size:11px}
  .verdict p{display:block;margin-left:0}.reference summary{font-size:14px}#benchmarks td{padding:3px 0;font-size:13px}
- #benchmarks tr[hidden]{display:none!important}#overview .bar{font-size:12px;grid-template-columns:122px 1fr 18px}
+ #benchmarks tr[hidden]{display:none!important}#replay-log .bar{font-size:12px;grid-template-columns:122px 1fr 18px}
 }
 @media(max-width:360px){#chapters a{font-size:12px;padding:6px 3px}.replay figcaption{flex-direction:column;align-items:start}.player output{width:100%}}
 .brand small{display:inline}.chapter-bar,.pane-end{display:flex;justify-content:space-between;flex-wrap:wrap;gap:7px 14px;align-items:center}
@@ -207,7 +207,7 @@ a:hover{color:white}.reference pre{white-space:pre-wrap;overflow-wrap:anywhere}
 #results .tablebox td:first-child,#results .tablebox td:nth-child(6){min-width:0}
 @media(min-width:970px){#benchmarks td:nth-child(6){white-space:nowrap}}
 @media(max-width:880px){.top>.wrap{position:relative}.top .logjump{position:absolute;right:0;top:8px;font-size:12px;padding:4px 9px}.chapter-bar{font-size:12px}.top #chapters{width:100%}.top #chapters a{padding-inline:7px}}
-@media(max-width:490px){.top #chapters a{padding:6px 4px;font-size:12px}.brand small{padding-left:9px;margin-left:0}.top .logjump{font-size:11.5px}.chapter-title{font-size:22px}.pane-end{font-size:13px}#overview .metrics>div{padding:10px 8px}.replay .photo{min-height:2px}}
+@media(max-width:490px){.top #chapters a{padding:6px 4px;font-size:12px}.brand small{padding-left:9px;margin-left:0}.top .logjump{font-size:11.5px}.chapter-title{font-size:22px}.pane-end{font-size:13px}#replay-log .metrics>div{padding:10px 8px}.replay .photo{min-height:2px}}
 @media print{main>[hidden]{display:block!important}.top,button.copy,.logjump,.chapter-bar,.pane-end{display:none}}
 .home-cover .intro{grid-template-columns:1.12fr 1fr;gap:38px}
 .home-cover .intro p{margin:12px 0 17px;max-width:34em}.home-cover h1{font-size:clamp(26px,3.1vw,40px)}
@@ -222,11 +222,11 @@ a:hover{color:white}.reference pre{white-space:pre-wrap;overflow-wrap:anywhere}
 .tile h3{font-size:18px;margin:1px 0 7px}.tile p{font-size:14px;color:#becfe5;margin-bottom:7px}.tile i{margin-left:auto;font-style:normal;color:var(--ink)}
 .tile div>span{color:var(--ink);font-size:12px}.num{color:var(--ink)}.tile:target{border-color:var(--ink)}
 .toolbar-nav{display:flex;align-items:center;flex-wrap:wrap;gap:8px 20px;margin-bottom:14px;font-size:14px}.toolbar-nav a{text-decoration:none}
-#overview .links{display:none}.credits{font-size:12px}.reference details{scroll-margin-top:10px}
+#replay-log .links{display:none}.credits{font-size:12px}.reference details{scroll-margin-top:10px}
 #chapters{flex:1;justify-content:center;gap:6px}.top #chapters a{padding:7px 14px}
 #chapters .active{background:#15334a}.logjump{flex:none}
 .top>.wrap{gap:13px}.reference .codebox{overflow:hidden}
-#overview .flow{gap:8px}.replay .photo{width:100%}
+#replay-log .flow{gap:8px}.replay .photo{width:100%}
 @media(max-width:970px){.top #chapters a{padding:6px 7px}.home-cover .intro{gap:22px}.top .brand small{display:none}}
 @media(max-width:880px){.home-cover .intro{grid-template-columns:1fr;gap:17px}.tiles{grid-template-columns:1fr}.home-cover .intro p{max-width:none}.top .brand small{display:inline}.top #chapters{justify-content:space-between;gap:0}.top>.wrap{gap:5px}.top .logjump{top:9px}.cover-shot{max-width:590px}.tile{padding:15px}.tile p{margin-bottom:5px}}
 @media(max-width:600px){.top #chapters a{padding:5px 6px;font-size:13px}.cover-shot{padding:7px}.cover-shot .spread{font-size:12px;margin:6px 1px 0}.coverpair span{font-size:10px}.tile{padding:13px 11px;gap:9px}.tile h3{font-size:16px}.tile p{font-size:13px}.tile i{font-size:13px}.tile div>span{font-size:11.5px}.toolbar-nav{font-size:13px;gap:6px 13px}.chapter-bar{margin-bottom:10px}.home-cover .kicker{letter-spacing:0}.directions h2{font-size:18px}.tiles{gap:9px}.home-cover .facts{gap:5px}.home-cover .pill{font-size:11px;padding:4px 6px}}
@@ -235,17 +235,17 @@ a:hover{color:white}.reference pre{white-space:pre-wrap;overflow-wrap:anywhere}
 .top #chapters{justify-content:flex-end}
 .top #chapters a{font-size:14px;padding:7px 17px}
 .top #chapters a.active{color:var(--a)}
-#overview .links{display:flex}
-#overview .links a{font-size:13px}
+#replay-log .links{display:flex}
+#replay-log .links a{font-size:13px}
 .chapter-bar{font-size:14px}
 .section-title .num{width:30px}
-#overview .metrics b{font-family:inherit}
-#overview .credits{color:var(--muted)}
+#replay-log .metrics b{font-family:inherit}
+#replay-log .credits{color:var(--muted)}
 .reference p+p{margin-top:8px}.reference pre{max-height:420px;white-space:pre-wrap}
 #results td{font-variant-numeric:tabular-nums}
 #benchmarks td:target,#benchmarks tr:target{background:#18394c}
 @media(max-width:880px){.top #chapters{justify-content:space-between}.top #chapters a{padding:5px 9px}.tiles{grid-template-columns:1fr}.home-cover .intro{grid-template-columns:1fr}.home-cover .cover-shot{max-width:none}}
-@media(max-width:600px){.top #chapters a{font-size:13px;padding:5px 7px}.home-cover h1{font-size:clamp(22px,6.25vw,30px)}.subtoc,.toolbar-nav{font-size:13px}.chapter-bar{font-size:12px}#overview .metrics p{font-size:13px}.reference table td:first-child{white-space:normal}}
+@media(max-width:600px){.top #chapters a{font-size:13px;padding:5px 7px}.home-cover h1{font-size:clamp(22px,6.25vw,30px)}.subtoc,.toolbar-nav{font-size:13px}.chapter-bar{font-size:12px}#replay-log .metrics p{font-size:13px}.reference table td:first-child{white-space:normal}}
 @media(max-width:420px){.top #chapters a{font-size:12px;padding:6px 3px}}
 @media(max-width:365px){.top #chapters a{font-size:11.5px;padding:6px 2px}.home-cover h1{font-size:21px}}
 @media(max-width:1080px){.top #chapters a{padding-inline:8px}}
@@ -610,7 +610,7 @@ footer noscript label{color:var(--a)}
 
       <rect x="16" y="56" width="348" height="62" rx="10" fill="#0f243b" stroke="#36628a"/>
       <text x="190" y="81" text-anchor="middle" font-size="16" font-weight="700" fill="#edf5ff">开源评测集（简化版）</text>
-      <text x="190" y="104" text-anchor="middle" font-size="13" fill="#b6d2eb">RoboTwin 100 · LIBERO 40+56 · VQA 3,938</text>
+      <text x="190" y="104" text-anchor="middle" font-size="13" fill="#b6d2eb">RoboTwin 500 · LIBERO 2,000+56 · VQA 3,938</text>
       <path d="M190 118 V134" fill="none" stroke="#41789d" stroke-width="1.6"/>
 
       <rect x="386" y="56" width="348" height="62" rx="10" fill="#0f243b" stroke="#36628a"/>
@@ -633,12 +633,12 @@ footer noscript label{color:var(--a)}
       <rect x="920" y="198" width="184" height="96" rx="10" fill="#181b35" stroke="#6d569e"/>
       <text x="32" y="224" font-size="16" font-weight="700" fill="#edf5ff">RoboTwin · 两个公开协议</text>
       <text x="32" y="252" font-size="15" fill="#bcd0e8">XPolicyLab / nanoAstra</text>
-      <text x="32" y="276" font-size="15" fill="#bcd0e8">nanoAstra · 100 / 500 局</text>
+      <text x="32" y="276" font-size="15" fill="#bcd0e8">nanoAstra · 500 局全量</text>
       <text x="321" y="224" font-size="16" font-weight="700" fill="#49e0b5">轨道 B · 统一语言空间（4 协议）</text>
       <text x="321" y="252" font-size="15" fill="#edf5ff">B1 400 对 · 100 组 / B2 88 局</text>
       <text x="321" y="276" font-size="15" fill="#ffce73">首份 v1 冻结包待生成 · 支持多机 DP</text>
       <text x="628" y="224" font-size="16" font-weight="700" fill="#edf5ff">LIBERO · 原版四套件 / Plus 扰动</text>
-      <text x="628" y="252" font-size="15" fill="#bcd0e8">原版 40 局（简化）/ 2,000 局（完整）</text>
+      <text x="628" y="252" font-size="15" fill="#bcd0e8">原版四套件 · 2,000 局全量</text>
       <text x="628" y="276" font-size="15" fill="#ffce73">Plus 56 局抽样（待验证）/ 全量 10,030</text>
       <text x="936" y="224" font-size="16" font-weight="700" fill="#edf5ff">ERQA · 400 题</text>
       <text x="936" y="252" font-size="15" fill="#bcd0e8">官方图文交错</text>
@@ -670,7 +670,7 @@ footer noscript label{color:var(--a)}
     </svg>
     <div class="diagram-steps">
       <p class="a"><b>三大收录组 · UI 与 CLI 共用</b>操作台有「按平台」「按数据分布」「评测基准」三个页签。评测基准下收敛为「开源评测集（简化版）」「开源评测集（完整版）」「自有评测集」三组，默认展开简化版与自有评测集。</p>
-      <p class="b"><b>26 个协议 · 公开基准 22 个，轨道 B 4 个</b>按协议固定种子、预算、动作格式与判分规则。nanoAstra 简化版取 <code>sampled100</code>（50 任务 × 2 轮，100 局）、完整版取 <code>full500</code>（500 局）；LIBERO 原版分别为 40 / 2,000 局；Plus 分别为 <code>sampled56</code>（56 局抽样 · 待验证）/ 全量 10,030。</p>
+      <p class="b"><b>26 个协议 · 公开基准 22 个，轨道 B 4 个</b>按协议固定种子、预算、动作格式与判分规则。nanoAstra 简化版与完整版统一取 <code>full500</code>（50 任务 × 10 轮，500 局，与 nanoAstra 对齐）；LIBERO 原版四套件统一全量 2,000 局（4 套件 × 10 任务 × 50 初态）；Plus 分别为 <code>sampled56</code>（56 局抽样 · 待验证）/ 全量 10,030。</p>
       <p class="c"><b>自有评测集 → 本地题库 · InSpatio · 轨道 B</b>轨道 B 的 B1（400 对 / 100 组）与 B2 抓后接管（88 局）代码与多机 DP 已接入，首份 v1 冻结包待生成；B2 纠错、Fast / Think 对照与 B3 规划中。</p>
       <p class="c"><b>13 套共享环境资产</b>B1 复用 <code>inspatio-mujoco</code> 与 <code>robotwin-2</code>，B2 抓后接管复用 <code>robotwin-2</code>。原版四套件共用 <code>libero-original</code>，与 <code>libero-plus</code> 隔离。ERQA 两个协议共用 <code>erqa</code> 题库，分别计分。</p>
     </div>
@@ -692,7 +692,7 @@ footer noscript label{color:var(--a)}
       <strong>图 4 · 开源评测集两档规模与多节点 DP 并行</strong>
       <span class="sub">日常迭代用简化版，全量对标用完整版；其他开源扩展默认折叠按需启用</span>
     </div>
-    <svg class="diagram-svg" viewBox="0 0 1120 426" role="img" aria-label="开源评测集简化版覆盖 RoboTwin 100 局、LIBERO 原版 40 局与 Plus 56 局、视觉问答 3,938 题，以及待接入的 2D Pointing 438 题与 Ora ABC 29 局。完整版扩大至 RoboTwin 500 局、LIBERO 原版 2,000 局与 Plus 全量 10,030 变体、全量 VQA，并折叠收录 11 项其他开源扩展。支持多节点 DP 调度与分片续跑。">
+    <svg class="diagram-svg" viewBox="0 0 1120 426" role="img" aria-label="开源评测集简化版覆盖 RoboTwin 500 局、LIBERO 原版四套件全量 2,000 局与 Plus 56 局、视觉问答 3,938 题，以及待接入的 2D Pointing 438 题与 Ora ABC 29 局。完整版扩大至 LIBERO-Plus 全量 10,030 变体与 Ora ABC 580 局，并折叠收录 11 项其他开源扩展。支持多节点 DP 调度与分片续跑。">
       <rect x="16" y="10" width="1088" height="178" rx="13" fill="#0d1d33" stroke="#36628a"/>
       <path d="M210 26 V146 M424 26 V146 M664 26 V146 M876 26 V146" fill="none" stroke="#2b4765" stroke-width="1.6"/>
       <text x="34" y="54" font-size="25" font-weight="700" fill="#55caff">简化版</text>
@@ -700,14 +700,14 @@ footer noscript label{color:var(--a)}
       <text x="34" y="110" font-size="14" fill="#edf5ff">9 项已注册 + 2 待接入</text>
       <text x="34" y="135" font-size="13" fill="#c3d4e9">单机 2–4h · 六机 1–2h 目标</text>
 
-      <text x="228" y="42" font-size="16" font-weight="700" fill="#edf5ff">RoboTwin · 100 局</text>
-      <text x="228" y="67" font-size="14" fill="#c3d4e9">sampled100 · 50 任务×2</text>
+      <text x="228" y="42" font-size="16" font-weight="700" fill="#edf5ff">RoboTwin · 500 局</text>
+      <text x="228" y="67" font-size="14" fill="#c3d4e9">full500 · 50 任务×10</text>
       <text x="228" y="92" font-size="14" fill="#c3d4e9">双臂 ALOHA / SAPIEN 3</text>
       <text x="228" y="117" font-size="14" fill="#c3d4e9">覆盖全部 50 任务</text>
       <text x="228" y="142" font-size="14" fill="#49e0b5">已接入可执行</text>
 
-      <text x="442" y="42" font-size="16" font-weight="700" fill="#edf5ff">LIBERO · 40 + 56 局</text>
-      <text x="442" y="67" font-size="14" fill="#49e0b5">原版四套件 40×1 · 已接入</text>
+      <text x="442" y="42" font-size="16" font-weight="700" fill="#edf5ff">LIBERO · 2,000 + 56 局</text>
+      <text x="442" y="67" font-size="14" fill="#49e0b5">原版四套件 40×50 · 已接入</text>
       <text x="442" y="92" font-size="14" fill="#c3d4e9">Plus sampled56 · 4×7×2</text>
       <text x="442" y="117" font-size="14" fill="#c3d4e9">覆盖全部 40 个源任务</text>
       <text x="442" y="142" font-size="14" fill="#ffce73">Plus 清单已固定 · 待验证</text>
@@ -759,9 +759,9 @@ footer noscript label{color:var(--a)}
       <text x="560" y="393" text-anchor="middle" font-size="14" font-weight="700" fill="#d8c5fa">多节点 DP 引擎：跨节点 LPT 静态分配 · 节点内动态队列 · 分片 SHA256 断点续跑 · rank 0 字节级一致归并</text>
     </svg>
     <div class="diagram-steps">
-      <p class="a"><b>开源评测集（简化版 · open-lite）</b>RoboTwin <code>sampled100</code> 100 局（50 任务 × 2 轮）、LIBERO 原版四套件 40 局（每任务 1 初态）、LIBERO-Plus <code>sampled56</code> 56 局（清单已固定 · 待验证）、VQA 全量 3,938 题；另列待接入的 2D Pointing（438 题）与 Ora ABC（29 局）。</p>
+      <p class="a"><b>开源评测集（简化版 · open-lite）</b>RoboTwin <code>full500</code> 500 局（50 任务 × 10 轮，与 nanoAstra 对齐）、LIBERO 原版四套件全量 2,000 局（每任务 50 初态）、LIBERO-Plus <code>sampled56</code> 56 局（清单已固定 · 待验证）、VQA 全量 3,938 题；另列待接入的 2D Pointing（438 题）与 Ora ABC（29 局）。</p>
       <p class="c"><b>开源评测集（完整版 · open-full）</b>RoboTwin <code>full500</code> 500 局、LIBERO 原版 2,000 局、LIBERO-Plus 全量 10,030 变体、VQA 全量 3,938 题，以及待接入的 2D Pointing 与 Ora ABC 580 局；其余 11 项专题/历史协议收纳在折叠子组「其他开源扩展」按需调用。</p>
-      <p class="b"><b>多节点 DP 与声明式 YAML</b>与训练脚本对齐 CCE / Volcano 环境变量，支持 <code>--EVAL_CONFIG=configs/eval/&lt;name&gt;.yaml</code> 一键组合多评测集、本地多实例 <code>tp_pool</code>（交错槽位均衡）或原生 <code>single</code> DP，分片写入共享存储并由 rank 0 原子归并。</p>
+      <p class="b"><b>多节点评测</b>　每个节点使用相同的 <code>--EVAL_CONFIG=configs/eval/base/qwen3_8_27b.yaml</code>。按显卡分组启动多个服务可用 <code>tp_pool</code>，共用一个服务可用 <code>single</code>。各节点把结果写入共享目录，由主节点校验并汇总。</p>
     </div>
     <figcaption>RoboTwin <code>sampled50</code>（50 局）与 LIBERO-Plus <code>sampled140</code>（140 局）抽样清单保留在后端按需调用。抽样成绩只代表该清单，各基准独立报分。</figcaption>
   </figure>
@@ -769,7 +769,9 @@ footer noscript label{color:var(--a)}
   <div class="split-2">
     <div class="mini-card b">
       <h3>声明式评测 YAML 与统一资产下载</h3>
-      <p><b>YAML 与云端启动</b>　<code>scripts/eval/run_benchmark.sh --EVAL_CONFIG=configs/eval/base/qwen3_8_27b.yaml</code> 对齐训练集群参数，单份 YAML 声明模型、推理部署（<code>tp_pool</code> / <code>single</code> / 外部 <code>base_url</code>）、<code>enable_thinking</code> 开关与多评测集组合；共享 <code>output_dir</code> 下按 <code>run_key</code> 校验并断点续跑。</p>
+      <p><b>选择评测配置</b>　原始模型使用 <code>configs/eval/base/qwen3_8_27b.yaml</code>，微调第 3000 步使用 <code>configs/eval/sft/fast_action/v9_qwen3_8_27b_sft3000.yaml</code>。训练后的模型按 <code>cpt/</code>、<code>sft/</code>、<code>rl/</code> 归档。用 <code>scripts/eval/run_eval.sh --EVAL_CONFIG=配置路径 --dry-run</code> 核对题量和部署参数。独立启服用 <code>python -m wmllm.serving --MODEL_DIR=/checkpoint</code>。</p>
+      <p><b>查看进度与成绩</b>　共享输出目录下的 <code>benchmarks/recipes/&lt;名称和短哈希&gt;/summary.md</code> 列出每项的完成数、成绩、分项、耗时和结果链接。<code>summary.json</code> 提供完整统计。中断后保留已完成的成绩和原因，可用相同的 <code>run_key</code> 续跑。</p>
+      <p><b>保存过程</b>　<a href="../configs/eval/README.md#查看统计表和过程记录">记录设置</a>中的 <code>save_trajectories</code> 和 <code>save_logs</code> 默认开启。需要回看仿真画面时，在 <code>recording</code> 下设置 <code>save_videos: true</code>。关闭日志仍保留失败分片的诊断信息。</p>
       <p><b>统一资产根目录</b>　通过 <code>benchmark paths</code> 或操作台「下载设置」（支持 Linux / Windows 路径校验及受信任目录内逐级浏览文件夹）配置下载根目录，<code>benchmark setup --group open-lite</code> 依据 <code>configs/eval/assets.json</code> 校验并安装公开数据与隔离环境。</p>
     </div>
     <div class="mini-card gold">
@@ -786,8 +788,8 @@ footer noscript label{color:var(--a)}
       <tbody>
         <tr>
           <td data-col="收录组（CLI ID）">开源评测集（简化版）<br><code>open-lite</code></td>
-          <td data-col="适用场景与内容">日常与里程碑快速多本体体检（9 项已注册 + 2 项待接入）：RoboTwin <code>sampled100</code>（100 局）、LIBERO 原版四套件（40 局）、LIBERO-Plus <code>sampled56</code>（56 局）、ERQA / CV-Bench / MMMU（3,938 题），及待接入的 2D Pointing（438）与 Ora ABC（29）。</td>
-          <td data-col="接入状态">RoboTwin <code>sampled100</code>、LIBERO 原版与三项 VQA <b>已接入可执行</b>。Plus <code>sampled56</code> <b>清单已固定 · 待环境验证</b>。指点与 Ora ABC 待接入。</td>
+          <td data-col="适用场景与内容">日常与里程碑多本体评测（9 项已注册 + 2 项待接入）：RoboTwin <code>full500</code>（500 局，与 nanoAstra 对齐）、LIBERO 原版四套件全量（2,000 局，每任务 50 初态）、LIBERO-Plus <code>sampled56</code>（56 局）、ERQA / CV-Bench / MMMU（3,938 题），及待接入的 2D Pointing（438）与 Ora ABC（29）。</td>
+          <td data-col="接入状态">RoboTwin <code>full500</code>、LIBERO 原版与三项 VQA <b>已接入可执行</b>。Plus <code>sampled56</code> <b>清单已固定 · 待环境验证</b>。指点与 Ora ABC 待接入。</td>
         </tr>
         <tr>
           <td data-col="收录组（CLI ID）">开源评测集（完整版）<br><code>open-full</code><br>含 <code>open-extensions</code></td>
@@ -861,7 +863,7 @@ footer noscript label{color:var(--a)}
           <td data-col="公开基准（ID）"><a href="https://github.com/RoboTwin-Platform/RoboTwin" target="_blank" rel="noopener">RoboTwin 2.0</a><br><code>robotwin</code></td>
           <td data-col="类别"><span class="tag own-os">双臂操作</span></td>
           <td data-col="覆盖能力与协议">双臂操作共 50 个任务。XPolicyLab（<code>official</code>）支持 Clean 和 Randomized。<br><code>nanoastra</code> 只测 Randomized，按固定种子顺序运行。<code>paused</code> 下有 <code>sampled50</code>、<code>sampled100</code>、<code>full500</code> 三份清单。</td>
-          <td data-col="环境资产与判分依据">共用 <code>robotwin-2</code>（SAPIEN 3.0.0b1 GPU），沿用 <code>check_success()</code> 判分。nanoAstra 使用校准脚本，<code>paused</code> 默认 10 局，<code>blocking</code> 和 <code>streaming</code> 默认各 5 局。</td>
+          <td data-col="环境资产与判分依据">共用 <code>robotwin-2</code>（SAPIEN 3.0.0b1 GPU），沿用 <code>check_success()</code> 判分。RoboTwin <code>official</code> 全量默认每环境 50 × 100 = 5,000 局。nanoAstra 默认冻结清单 <code>full500</code>。操作台可切换到自定义局数，每任务 1–20 局。<code>paused</code> 默认 10 局，<code>blocking</code> 和 <code>streaming</code> 默认各 5 局。</td>
           <td data-col="执行模式与报分规则">XPolicyLab 支持 <code>native</code> 和 <code>rua-clean</code>，按实际录取种子配对。nanoAstra 仅支持 <code>native</code>。两种协议、各配置与历史 1,200 局分别报分。</td>
         </tr>
         <tr data-cat="core-manip">
@@ -1036,7 +1038,7 @@ footer noscript label{color:var(--a)}
   </div>
   <div class="bm-quote">
     <p><b>冻结包干跑检查</b>　<code>python -m tools.sim.prepare_track_b --version v1 --stage freeze --dry-run</code>（<code>b1</code> 核对 <code>100/400/100</code>，<code>freeze</code> 核对全部 <code>100/400/100/88</code>）</p>
-    <p><b>多节点 DP 调度预览</b>　<code>bash scripts/eval/run_benchmark.sh --dry-run --MODEL_DIR=/path/to/ckpt --GPU=0,1 --TP=2 --RUN_KEY=trial01 --COLLECTION=lite</code></p>
+    <p><b>多节点 DP 调度预览</b>　<code>bash scripts/eval/run_eval.sh --dry-run --MODEL_DIR=/path/to/ckpt --GPU=0,1 --TP=2 --RUN_KEY=trial01 --COLLECTION=lite</code></p>
     <p><b>运行限制</b>　缺少冻结包时，操作台与 CLI 均提示不可用并阻止启动。轨道 B 的正式评分资格默认关闭。</p>
   </div>
 
@@ -1220,8 +1222,8 @@ footer noscript label{color:var(--a)}
     <table>
       <thead><tr><th>评测项</th><th>规模与协议</th><th>分布构成与留出规则</th><th>建设归属</th></tr></thead>
       <tbody>
-        <tr><td data-col="评测项">开源两档 · RoboTwin</td><td data-col="规模与协议">简化版 <code>sampled100</code> 100 局；完整版 <code>full500</code> 500 局。</td><td data-col="分布构成与留出规则">nanoAstra 的 <code>paused</code> 配置。每轮覆盖全部 50 个任务，依次取前 2 轮或前 10 轮（另提供 <code>sampled50</code> 50 局抽样）。</td><td data-col="建设归属"><span class="tag own-os">公开资产</span></td></tr>
-        <tr><td data-col="评测项">开源两档 · LIBERO 原版</td><td data-col="规模与协议">简化版 40 局；完整版 2,000 局。</td><td data-col="分布构成与留出规则">四套件共 40 个源任务，每任务分别取 1 或 50 个初态，按套件分别报分。</td><td data-col="建设归属"><span class="tag own-os">公开资产</span></td></tr>
+        <tr><td data-col="评测项">开源两档 · RoboTwin</td><td data-col="规模与协议">简化版与完整版统一 <code>full500</code> 500 局（与 nanoAstra 对齐）。</td><td data-col="分布构成与留出规则">nanoAstra 的 <code>paused</code> 配置。每轮覆盖全部 50 个任务，全量 10 轮共 500 局（另保留 <code>sampled50</code> / <code>sampled100</code> 抽样按需在 YAML 或 CLI 调用）。</td><td data-col="建设归属"><span class="tag own-os">公开资产</span></td></tr>
+        <tr><td data-col="评测项">开源两档 · LIBERO 原版</td><td data-col="规模与协议">简化版与完整版统一全量 2,000 局（四套件各 500 局）。</td><td data-col="分布构成与留出规则">四套件共 40 个源任务，每任务全量 50 个固定初态，按套件分别报分（训练期可按需传 <code>episodes</code> 缩小规模）。</td><td data-col="建设归属"><span class="tag own-os">公开资产</span></td></tr>
         <tr><td data-col="评测项">开源两档 · LIBERO-Plus</td><td data-col="规模与协议">简化版 <code>sampled56</code> 56 局；完整版全量 10,030 变体。</td><td data-col="分布构成与留出规则"><code>sampled56</code> 按 4 套件 × 7 扰动 × 2 抽样，覆盖 40 源任务（清单已固定 · 待验证；另提供 <code>sampled140</code> 140 局抽样）。</td><td data-col="建设归属"><span class="tag own-os">公开资产</span></td></tr>
         <tr><td data-col="评测项">开源两档 · 视觉问答</td><td data-col="规模与协议">VQA 全量 3,938 题：ERQA 400、CV-Bench 2,638、MMMU 900。</td><td data-col="分布构成与留出规则">ERQA 使用官方协议。三项分别计分，题数只表示覆盖范围。</td><td data-col="建设归属"><span class="tag own-os">公开资产</span></td></tr>
         <tr><td data-col="评测项">开源两档 · 二维指点与 Ora ABC</td><td data-col="规模与协议">2D Pointing 438 题；Ora ABC 简化版 29 局 / 完整版 580 局。</td><td data-col="分布构成与留出规则">Where2Place + RoboAfford 坐标判分与 YAM 双臂 29 任务均待接入。</td><td data-col="建设归属"><span class="tag own-local">待接入</span></td></tr>

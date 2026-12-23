@@ -97,8 +97,6 @@ from wmllm.api.causal import BimanualSkill
 from wmllm.api.protocol import compose_arm_step
 from wmllm.api.types import (
     ActionBatch,
-    ActionChunk,
-    ActionSpace,
     ArmState,
     CameraFrame,
     ObjectAnchor,
@@ -860,7 +858,7 @@ class HeadlessTrossenEngine:
         )
         try:
             self.model = copy.copy(_compile_cached_mjmodel(self.xml))
-        except Exception:
+        except Exception:  # noqa: BLE001 - retry without a cached native model
             self.model = mujoco.MjModel.from_xml_string(self.xml)
         if self.physics_profile in ("assisted_v2", "assisted_v3"):
             # The procedural handover marker is not present in the recorded workcell.
@@ -954,7 +952,7 @@ class HeadlessTrossenEngine:
         if self._renderer is not None:
             try:
                 self._renderer.close()
-            except Exception:
+            except Exception:  # noqa: BLE001, S110 - best-effort native renderer teardown
                 pass
             self._renderer = None
 
@@ -1163,6 +1161,75 @@ class HeadlessTrossenEngine:
             },
             "step_count": self.step_count,
         }
+
+    def canonical_snapshot(self) -> dict[str, Any]:
+        """Extend the ordinary restore point with live MuJoCo inputs for exact verification."""
+        snapshot = self.snapshot()
+        for name in (
+            "qfrc_applied",
+            "xfrc_applied",
+            "mocap_pos",
+            "mocap_quat",
+            "eq_active",
+            "userdata",
+            "plugin_state",
+        ):
+            array = getattr(self.data, name, None)
+            if array is not None and array.size:
+                snapshot[name] = array.copy()
+        snapshot["actuator_gainprm"] = self.model.actuator_gainprm.copy()
+        snapshot["actuator_biasprm"] = self.model.actuator_biasprm.copy()
+        return snapshot
+
+    def state_hash(self) -> str:
+        """Hash a fresh dynamics snapshot without advancing the simulator."""
+        from wmllm.dataset.cot.forks import trossen_snapshot_hash
+
+        return trossen_snapshot_hash(self.canonical_snapshot())
+
+    def physical_facts(self, targets: dict[str, str] | None = None, *, stage_goal_met: bool | None = None):
+        """Read live object poses and load-bearing contacts without a forward/settling step."""
+        from wmllm.api.physical_facts import ObjectFacts, PhysicalFacts
+
+        ws = self.build_world_state()
+        supports: dict[str, set[int]] = {}
+        for i in range(self.data.ncon):
+            contact = self.data.contact[i]
+            if contact.dist > 0.0015 or abs(contact.frame[2]) < 0.5:
+                continue
+            lower, upper = int(contact.geom1), int(contact.geom2)
+            if contact.frame[2] < 0:
+                lower, upper = upper, lower
+            name = self._obj_body_to_name.get(int(self.model.geom_bodyid[upper]))
+            if name and lower not in self._finger_geom_to_side_jaw:
+                supports.setdefault(name, set()).add(lower)
+
+        objects = {}
+        for obj in ws.objects:
+            name = obj.name
+            spec = self.object_specs.get(name)
+            if spec is None or spec.static:
+                continue
+            pos, rotation = self._body_pos_rot(f"obj_{name}")
+            target = (targets or {}).get(name)
+            extent = inside = floor = None
+            if target is not None:
+                center, axes = self._body_pos_rot(f"obj_{target}")
+                half_size = self.object_specs[target].size_m
+                radius = np.abs(axes.T @ rotation) @ np.asarray(spec.size_m)
+                extent = bool(np.all((np.abs(axes.T @ (pos - center)) + radius)[:2] <= half_size[:2]))
+                inside = (name, "inside", target) in ws.relations
+                floor_id = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_GEOM, f"geom_{target}_floor")
+                floor = floor_id in supports.get(name, ())
+            objects[name] = ObjectFacts(
+                held_by=obj.held_by,
+                pos_cm=tuple(float(x) * 100 for x in pos),
+                inside_bin_xy_extent=extent,
+                inside_target=inside,
+                supported_by_bin_floor=floor,
+                supported=bool(supports.get(name)),
+            )
+        return PhysicalFacts(stage_goal_met, objects)
 
     def restore(self, snap: dict[str, Any]) -> None:
         def _restore_held_entry(v: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -1474,6 +1541,39 @@ class HeadlessTrossenEngine:
             p_settled, _ = self._body_pos_rot(f"obj_{obj_name}")
             self._cabinet_anchor_xy_m[obj_name] = (float(p_settled[0]), float(p_settled[1]))
         self._capture_arm_reference()
+
+    def drawer_open_m(self) -> float:
+        return float(self.data.joint("hinge_drawer_slide").qpos[0])
+
+    def cabinet_xy_m(self, name="drawer_box") -> tuple[float, float]:
+        # The free joint is in world coordinates. Unlike xpos, qpos already
+        # reflects the integrated state immediately after mj_step.
+        x, y = self.data.joint(f"free_{name}").qpos[:2]
+        return float(x), float(y)
+
+    def advance_terminal_window(self, duration_s, sample) -> None:
+        """Hold ctrl untouched. No pose corrections, grip updates or assisted forces."""
+        dt = float(self.model.opt.timestep)
+        if not math.isfinite(duration_s) or duration_s <= 0 or not math.isfinite(dt) or dt <= 0:
+            raise ValueError("Invalid terminal timing")
+        steps = round(duration_s / dt)
+        if not steps or not math.isclose(steps * dt, duration_s, rel_tol=1e-12):
+            raise ValueError("Terminal duration must contain whole physics steps")
+        start = float(self.data.time)
+        self.data.xfrc_applied[:] = 0.0
+        self.data.qfrc_applied[:] = 0.0
+        for i in range(steps + 1):
+            if i:
+                mujoco.mj_step(self.model, self.data)
+            t = duration_s if i == steps else i * dt
+            opening, xy = self.drawer_open_m(), self.cabinet_xy_m()
+            if (not math.isclose(self.data.time - start, t, abs_tol=1e-10)
+                    or not all(map(math.isfinite, (opening, *xy)))
+                    or not np.isfinite(self.data.ctrl).all()
+                    or not np.isfinite(self.data.qpos).all()
+                    or not np.isfinite(self.data.qvel).all()):
+                raise RuntimeError("Invalid terminal physics state")
+            sample(t, opening, xy)
 
     def drawer_open_cm(self) -> float:
         jid = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_JOINT, "hinge_drawer_slide")
@@ -2002,7 +2102,7 @@ class HeadlessTrossenEngine:
     def _part_offset_m(self, obj_name: str, part: str | None) -> np.ndarray:
         spec = self.object_specs[obj_name]
         _, R = self._body_pos_rot(f"obj_{obj_name}")
-        hx, hy, hz = spec.size_m
+        _, hy, hz = spec.size_m
         local = np.zeros(3, dtype=np.float64)
         if part == "left_end":
             local[1] = hy * 0.72
@@ -2476,7 +2576,7 @@ class HeadlessTrossenEngine:
             # Check if an obstacle is currently occupying the target socket!
             sp_m, _ = self._body_pos_rot(f"obj_{near_obj}")
             sock_spec = self.object_specs[near_obj]
-            for other_name, other_spec in self.object_specs.items():
+            for other_name in self.object_specs:
                 if other_name in {near_obj, obj_name}:
                     continue
                 op_m, _ = self._body_pos_rot(f"obj_{other_name}")
@@ -3095,16 +3195,16 @@ class HeadlessTrossenEngine:
                     if err_cm > 1.5 or rot_err_deg > 10.0 or radial_xy_cm > max_rad_6d:
                         return (
                             executed,
-                            f"{side} 6-DoF target {pos_mm_clean} mm IK unreachable "
-                            f"(pos_err={err_cm:.2f} cm, rot_err={rot_err_deg:.1f} deg, radial={radial_xy_cm:.1f} cm)",
+                            (f"{side} 6-DoF target {pos_mm_clean} mm IK unreachable "
+                            f"(pos_err={err_cm:.2f} cm, rot_err={rot_err_deg:.1f} deg, radial={radial_xy_cm:.1f} cm)"),
                         )
                 else:
                     q_sol, err_cm = self.solve_arm_ik(side, target_m)
                     if err_cm > 4.0 or radial_xy_cm > 62.5:
                         return (
                             executed,
-                            f"{side} target {pos_mm_clean} mm IK unreachable "
-                            f"(pos_err={err_cm:.2f} cm, radial={radial_xy_cm:.1f} cm)",
+                            (f"{side} target {pos_mm_clean} mm IK unreachable "
+                            f"(pos_err={err_cm:.2f} cm, radial={radial_xy_cm:.1f} cm)"),
                         )
                 targets_q[side] = q_sol
                 carr_m[side] = next_arm.carriage_mm / 1000.0
@@ -3393,9 +3493,9 @@ class HeadlessTrossenEngine:
                         if math.hypot(dx_box, dy_box) <= 0.028 and dz_box <= 0.018:
                             part = self._infer_closest_grasp_part(o_name, jaw_mid_m)
                             other_h = self._held[other]
-                            if other_h is not None and other_h["obj"] == o_name:
-                                if other_h["part"] == "center" or other_h["part"] == part:
-                                    continue
+                            if (other_h is not None and other_h["obj"] == o_name
+                                    and other_h["part"] in ("center", part)):
+                                continue
                             self._invalid_socket_releases = {
                                 p for p in self._invalid_socket_releases if p[0] != o_name
                             }
@@ -3426,6 +3526,6 @@ class HeadlessTrossenEngine:
             self.last_exec_trace["interacted_objects"] = sorted(interacted_objs)
 
             prev_cmd_m = dict(next_targets_m)
-            self._last_batch_step_ticks.append(max(1, int(round((float(self.data.time) - t_wp0) / dt_opt))))
+            self._last_batch_step_ticks.append(max(1, round((float(self.data.time) - t_wp0) / dt_opt)))
 
         return executed, None

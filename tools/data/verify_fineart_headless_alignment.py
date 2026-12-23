@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Zero-rendering Headless Trossen <-> Real FineART Alignment & Calibration Verifier.
 
-Executes the 4 alignment audits required by `reports/parallel_ab_execution_guide.md` (Section 3.1, Step B1):
+Executes the 4 alignment audits required by `docs/assets/archive/parallel_ab_execution_guide.md` (Section 3.1, Step B1):
 1. Protocol, coordinate unit (`cm / deg / mm`), and command decimal formatting parity
    between `FineARTFastDataset(position_unit="cm")` and `bimanual_code` synthesis;
 2. Real FineART multi-step 6-DoF SE(3) `ee_delta` replay accuracy in `HeadlessTrossenEngine`

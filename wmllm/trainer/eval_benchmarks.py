@@ -1,0 +1,580 @@
+"""Schedule shared benchmark recipes around Swift saves. Only callbacks import torch."""
+
+import json
+import math
+import os
+import re
+import signal
+import subprocess
+import sys
+import threading
+import time
+import uuid
+from contextlib import ExitStack, contextmanager
+from pathlib import Path
+from string import Template
+from tempfile import TemporaryDirectory
+
+import yaml
+
+from wmllm.eval.benchmarks import metrics, recipe, registry, results
+from wmllm.eval.benchmarks.recording import safe_name
+from wmllm.eval.benchmarks.types import require
+from wmllm.eval.serving import (
+    Endpoint,
+    configure_eval_parallelism,
+    node_replica,
+    replica_count,
+)
+from wmllm.eval.vqa_benchmarks import TASKS
+from wmllm.trainer.checkpoints import has_model_weights
+
+MODEL = "wm-training"
+SHARED = {"purpose", "on_unavailable", "recording", "distributed", "download_dir"}
+AFTER = SHARED | {"config", "serving", "enable_thinking", "ENV"}
+TRAIN_DISTRIBUTED = recipe.DISTRIBUTED - {"resume", "attempt_id"}
+
+
+def current_plan():
+    value = os.getenv("WM_TRAIN_BENCHMARKS")
+    return json.loads(value) if value else None
+
+
+def _period(value, variables, *, global_interval=False):
+    if isinstance(value, str):
+        value = Template(value).safe_substitute(variables)
+        if global_interval and value == "after_train":
+            return value
+        if re.fullmatch("[0-9]+", value):
+            value = int(value)
+    require(
+        type(value) is int and (value > 0 or global_interval and value == 0),
+        "interval 必须为正整数，全局还支持 0 或 after_train",
+    )
+    return value
+
+
+def _schedule(entries, interval, variables):
+    require(isinstance(entries, list), "evaluation.tasks 必须为对象列表，如 - task: robotwin")
+    if entries and all(isinstance(x, str) and x in TASKS for x in entries):
+        entries = [{"task": x.replace("_", "-")} for x in entries]
+    tasks, schedules = [], []
+    for item in entries:
+        require(isinstance(item, dict), "evaluation.tasks 请统一使用对象列表，如 - task: robotwin")
+        task = item.copy()
+        when = interval
+        if "when" in task:
+            require("interval" not in task, "同一项 interval 与 when 互斥")
+            when = task.pop("when")
+            require(when == "after_train", "when 仅支持 after_train")
+        if "interval" in task:
+            when = _period(task.pop("interval"), variables)
+        tasks.append(task)
+        schedules.append(when)
+    return tasks, schedules
+
+
+def _metric_names(req, multiple_cv):
+    name, protocol = req["benchmark"], req["protocol"]
+    spec = registry.protocol(name, protocol)
+    scope = [
+        req[k]
+        for k in ("manifest", "config", "task", "case", "question_type", "question_id", "event")
+        if req.get(k)
+    ]
+    for key, default in (
+        ("execution_mode", "native"),
+        ("budget_profile", spec.budgets[0]),
+        ("tool_profile", "default"),
+    ):
+        if req.get(key, "default") not in ("default", default):
+            scope.append(req[key])
+
+    def label(*parts):
+        return "eval_bench_" + re.sub(r"[^a-z0-9]+", "_", "_".join(parts).lower()).strip("_")
+
+    if name == "cv-bench":
+        suffix = scope if multiple_cv else []
+        return {key: label("cv_bench", key, *suffix) for key in ("2d", "3d", "weighted", "subset_accuracy")}
+    metric = "accuracy" if spec.kind == "vqa" else "success_rate"
+    if name == "track-b":
+        metric = metrics.track_metric(protocol, req.get("config"))
+    return {metric: label(name, protocol, *scope, metric)}
+
+
+def _after_recipe(options, tasks, defaults, root, variables):
+    options = recipe._mapping(options, "after_train", AFTER).copy()
+    recipe._mapping(options.get("distributed", {}), "after_train.distributed", TRAIN_DISTRIBUTED)
+    if "config" in options:
+        require(not tasks, "after_train.config 与内联 after_train 任务互斥")
+        path = Template(recipe._text(options.pop("config"), "after_train.config")).safe_substitute(variables)
+        data = recipe._mapping(recipe.load_recipe_data(root / path), "after_train.config").copy()
+    else:
+        require(tasks, "after_train 需要 config 或 when: after_train 任务")
+        data = {**defaults, "tasks": tasks}
+    for key in ("ENV", "recording", "distributed", "serving"):
+        if key in options:
+            data[key] = {**recipe._mapping(data.get(key, {}), key), **recipe._mapping(options.pop(key), key)}
+    if "enable_thinking" in options:
+        serving = recipe._mapping(data.get("serving", {}), "serving")
+        data["serving"] = dict(serving, enable_thinking=options.pop("enable_thinking"))
+    data.update(options)
+    # The parent will bind the real weights, output and run key after Swift exits.
+    data.update(model="checkpoint", model_name=MODEL, run_key="preflight")
+    resolved = recipe.resolve_recipe_data(data, environ={})
+    require(
+        resolved.environment["SERVE_MODE"] != "none",
+        "after_train 必须启动本次最终权重，不能使用外部 base_url 或 serve_mode: none",
+    )
+    if "download_dir" in data:
+        data["download_dir"] = resolved.environment["WM_DOWNLOAD_DIR"]
+    data["tasks"] = [recipe.task_entry(*item) for item in resolved.items]
+    return data
+
+
+def build_plan(evaluation, env, variables, root, *, override_zero=False):
+    """Strip only training schedule keys, then let the standalone parser own the requests."""
+    if "data_dir" in evaluation:
+        recipe._text(evaluation["data_dir"], "evaluation.data_dir")
+    if "backend" in evaluation:
+        require(evaluation["backend"] in ("sglang", "vllm"), "evaluation.backend 无效")
+    timeout = evaluation.get("round_timeout", 7200)
+    require(type(timeout) is int and timeout > 0, "round_timeout 必须为正整数秒")
+    before = env.get("VAL_BEFORE_TRAIN", "false").lower() == "true"
+    interval = _period(env.get("BENCHMARK_INTERVAL", "0"), variables, global_interval=True)
+    tasks, schedules = _schedule(evaluation.get("tasks", []), interval, variables)
+    defaults = {key: evaluation[key] for key in SHARED if key in evaluation}
+    recipe._mapping(defaults.get("distributed", {}), "distributed", TRAIN_DISTRIBUTED)
+    defaults["serving"] = {
+        "backend": env.get("EVAL_BACKEND", "sglang"),
+        "enable_thinking": evaluation.get("enable_thinking"),
+    }
+    plan = {
+        "before_train": before,
+        "round_timeout": timeout,
+        "periodic": [],
+        "recipe": defaults,
+        "after_train": None,
+    }
+    after = [task for task, when in zip(tasks, schedules) if when == "after_train"]
+    if after or "after_train" in evaluation:
+        plan["after_train"] = _after_recipe(evaluation.get("after_train", {}), after, defaults, root, variables)
+    require(tasks or plan["after_train"], "请指定 evaluation.tasks 或 after_train.config")
+    indices = []
+    data = dict(defaults, model="checkpoint", model_name=MODEL, tasks=tasks or plan["after_train"]["tasks"])
+    resolved = recipe.resolve_recipe_data(data, environ={}, indices=indices)
+    if "download_dir" in defaults:
+        defaults["download_dir"] = resolved.environment["WM_DOWNLOAD_DIR"]
+    if not tasks:
+        return plan
+    for (request, policy), index in zip(resolved.items, indices):
+        when = schedules[index]
+        if when == "after_train":
+            continue
+        if when or before:
+            plan["periodic"].append({"request": request, "policy": policy, "interval": when})
+        elif not override_zero and not evaluation.get("before_train"):
+            raise ValueError(
+                f"{request['benchmark']} 没有触发时机，请指定 interval、before_train 或 when: after_train"
+            )
+    periodic = plan["periodic"]
+    multiple_cv = sum(x["request"]["benchmark"] == "cv-bench" for x in periodic) > 1
+    names = set()
+    for task in periodic:
+        task["metrics"] = _metric_names(task["request"], multiple_cv)
+        for name in task["metrics"].values():
+            require(name not in names, f"SwanLab 指标名重复：{name}")
+            names.add(name)
+    return plan
+
+
+def due_tasks(plan, step, last, *, baseline=False):
+    if baseline:
+        return plan["periodic"] if plan["before_train"] else []
+    return [
+        task
+        for task in plan["periodic"]
+        if step > 0 and task["interval"] and (step == last or step % task["interval"] == 0)
+    ]
+
+
+def check_server_flags(env):
+    # All backends are recorded by the launcher, including those not selected for this run.
+    managed = recipe.OWNED_FLAGS - {"--tp", "-tp", "--tp-size", "--tensor-parallel-size"}
+    for flags in json.loads(env.get("WM_EVAL_BACKEND_ARGS", "{}")).values():
+        for token in flags:
+            key = token.partition("=")[0].replace("_", "-")
+            require(key not in managed, f"评测服务管理的参数不能重复设置：{key}")
+
+
+def _configure_service(plan, env):
+    """Size the node-local service only if Swift itself has work to run."""
+    env.setdefault("WM_BENCHMARK_PYTHON", sys.executable)
+    backend = env.get("EVAL_BACKEND", "sglang")
+    flags = json.loads(env.get("WM_EVAL_BACKEND_ARGS", "{}")).get(backend, [])
+    simulation = any(
+        registry.protocol(t["request"]["benchmark"], t["request"]["protocol"]).kind == "simulation"
+        for t in plan["periodic"]
+    )
+    tokens = iter(flags)
+    for token in tokens:
+        key, eq, value = token.partition("=")
+        key = key.replace("_", "-")
+        if key in recipe.MEMORY_FLAGS.values():
+            value = value if eq else next(tokens, "")
+            require(key == recipe.MEMORY_FLAGS[backend] and 0 < float(value) <= 1, f"{key} 无效")
+            if simulation and float(value) > 0.65:
+                print(f"[wm-eval] 仿真需要显存，建议 {key} 调至 <= 0.60 或改用 when: after_train")
+    # The global interval can be zero while individual tasks still recur.
+    effective = dict(env, BENCHMARK_INTERVAL="1" if any(t["interval"] for t in plan["periodic"]) else "0")
+    configure_eval_parallelism(effective)
+    env["WM_EVAL_BACKEND_ARGS"] = effective["WM_EVAL_BACKEND_ARGS"]
+
+
+def configure(plan, env):
+    """Check the final allocation and print the schedule in both dry and live launches."""
+    if plan["periodic"]:
+        _configure_service(plan, env)
+    for task in plan["periodic"]:
+        when = "before_train " if plan["before_train"] else ""
+        if task["interval"]:
+            when += f"interval={task['interval']} + final"
+        print(f"[wm-eval] {recipe.task_summary(task['request'])} {when}".rstrip())
+    if data := plan["after_train"]:
+        post = recipe.resolve_recipe_data(data, environ={})
+        serving = post.environment
+        mask = serving["GPU"] if serving["GPU"] != "auto" else env.get("CUDA_VISIBLE_DEVICES")
+        count = len(mask.split(",")) if mask else int(env.get("NPROC_PER_NODE", "1"))
+        tp = int(serving["TP"])
+        require(tp <= count, "after_train.serving.tp 超过所选显卡数")
+        if serving["SERVE_MODE"] == "tp_pool":
+            require(count % tp == 0, "after_train 的 tp_pool 要求显卡数能被 tp 整除")
+        else:
+            flags = ["--tensor-parallel-size", serving["TP"], *post.server_args]
+            replica_count(serving["BACKEND"], flags, count)
+        for req, _ in post.items:
+            print(f"[wm-eval] {recipe.task_summary(req)} when=after_train")
+
+
+def _clean_env(env, data):
+    # A Swift RESUME path, model override or torchrun rendezvous must never reach the recipe.
+    drop = {
+        "RANK",
+        "WORLD_SIZE",
+        "LOCAL_RANK",
+        "LOCAL_WORLD_SIZE",
+        "GROUP_RANK",
+        "ROLE_RANK",
+        "ROLE_WORLD_SIZE",
+        "MASTER_ADDR",
+        "MASTER_PORT",
+        "WM_VENV",
+        "VIRTUAL_ENV",
+        "PYTHONPATH",
+        "SWIFT_DIR",
+        "SWIFT_CONFIG_FILE",
+        "TRAIN_CONFIG",
+        "TRAIN_BACKEND",
+        "TRAIN_PRECISION",
+        "WM_FSDP2_EP_SIZE",
+        "WM_TRAIN_BENCHMARKS",
+        "WM_AFTER_TRAIN_HANDOFF",
+        "WM_DATASET_SPECS",
+        "WM_VQA_TASKS",
+        "WM_VQA_CONCURRENCY",
+        "VAL_BEFORE_TRAIN",
+        "EVAL_BACKEND",
+        "BENCHMARK_INTERVAL",
+        "BENCHMARK_ENABLED",
+        "EVAL_CONFIG",
+        "MODEL_DIR",
+        "RUN_ID",
+        "COLLECTION",
+        "GPU",
+        "OPENAI_BASE_URL",
+        "OPENAI_API_KEY",
+        "SWANLAB_API_KEY",
+        "HF_DATASETS_CACHE",
+        "TORCHDYNAMO_DISABLE",
+        "work_dir",
+        "run_shell_script",
+        "WM_BENCHMARK_MODELS",
+        "WM_BENCHMARK_BASE_URL",
+        "WM_BENCHMARK_ENABLE_THINKING",
+        "WM_BENCHMARK_CHECKPOINT_IDENTITY",
+        "WM_BENCHMARK_SUPERVISOR_GROUP",
+        "WM_BENCHMARK_PYTHON",
+        "WM_VQA_API_KEY",
+    } | {k.upper() for k in recipe.TOP | recipe.SERVING | recipe.DISTRIBUTED}
+    if "download_dir" in data:
+        drop.update(
+            {
+                "WM_DOWNLOAD_DIR",
+                "WM_AG_DATA",
+                "DATA_DIR",
+                "WM_RUNTIME",
+                "RUNTIME_DIR",
+                "WM_TRACK_B_BUNDLE",
+                "WM_BENCHMARK_ERQA_DIR",
+            }
+        )
+    prefixes = ("TORCHELASTIC_", "WM_BENCHMARK_SAVE_", "WM_SWIFT_", "WM_EVAL_")
+    clean = {k: v for k, v in env.items() if k not in drop and not k.startswith(prefixes)}
+    clean.update(NNODES=env.get("NNODES", "1"), NODE_RANK=env.get("NODE_RANK", "0"))
+    bypass = clean.get("no_proxy") or clean.get("NO_PROXY") or ""
+    clean["no_proxy"] = clean["NO_PROXY"] = f"127.0.0.1,localhost,{bypass}".rstrip(",")
+    return clean
+
+
+@contextmanager
+def _startup_timeout(deadline):
+    # Bound cold start and resident reload independently of the backend's HTTP timeouts.
+    def expire(*_):
+        raise TimeoutError("inference startup")
+
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise TimeoutError("inference startup")
+    if threading.current_thread() is not threading.main_thread() or not hasattr(signal, "setitimer"):
+        yield
+        return
+    previous = signal.signal(signal.SIGALRM, expire)
+    timer = signal.setitimer(signal.ITIMER_REAL, remaining)
+    try:
+        yield
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, *timer)
+        signal.signal(signal.SIGALRM, previous)
+
+
+def _supervise(command, env, timeout):
+    from wmllm.eval.benchmarks.execution import stop
+
+    if timeout <= 0:
+        raise TimeoutError
+    process = subprocess.Popen(command, cwd=env["CODE_DIR"], env=env, start_new_session=True)
+    try:
+        status = process.wait(timeout=timeout)
+        if status:
+            raise subprocess.CalledProcessError(status, command)
+    except BaseException:
+        stop(process)
+        raise
+
+
+def _run_node(plan, tasks, endpoint, gpu, version, run_key, identity, deadline):
+    data = dict(plan["recipe"], tasks=[recipe.task_entry(t["request"], t["policy"]) for t in tasks])
+    env = _clean_env(os.environ, data)
+    python = os.getenv("WM_BENCHMARK_PYTHON") or sys.executable
+    env.update(
+        WM_EVAL_OUTPUT=str(version),
+        RUN_KEY=run_key,
+        SERVE_MODE="none",
+        BASE_URL=endpoint.url,
+        MODEL=MODEL,
+        OPENAI_API_KEY=endpoint.api_key,
+        WM_BENCHMARK_PYTHON=python,
+        WM_BENCHMARK_CHECKPOINT_IDENTITY=identity,
+        WM_BENCHMARK_SUPERVISOR_GROUP="1",
+        GPU=gpu,
+    )
+    with TemporaryDirectory(prefix="wm-eval-") as tmp:
+        path = Path(tmp) / "recipe.yaml"
+        path.write_text(yaml.safe_dump(data, allow_unicode=True), encoding="utf8")
+        _supervise(
+            [python, "-m", "wmllm.eval", "benchmark", "recipe", str(path)], env, deadline - time.monotonic()
+        )
+
+
+def _summary_path(version, key):
+    return Path(version) / "benchmarks" / "recipes" / safe_name(key) / "summary.json"
+
+
+def _publish(version, step, key, phase):
+    folder = Path(version) / "benchmarks" / f"step-{step}"
+    folder.mkdir(parents=True, exist_ok=True)
+    target = Path("..") / "recipes" / safe_name(key)
+    # Only rename a link, never a directory on the shared mount.
+    tmp = folder / f".{phase}-{uuid.uuid4().hex}"
+    try:
+        tmp.symlink_to(target, target_is_directory=True)
+        tmp.replace(folder / phase)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def _scores(tasks, version, step, key):
+    report = results.read(_summary_path(version, key))
+    require(report["run_key"] == key, "评测结果与本轮不匹配")
+    _publish(version, step, key, "periodic")
+    scores = {}
+    for task, row in zip(tasks, report["items"]):
+        summary = row.get("summary") or {}
+        if row["status"] != "completed" or summary.get("score") is None:
+            continue
+        values = {summary["metric"]: summary["score"]}
+        cv = task["request"]["benchmark"] == "cv-bench"
+        if cv:
+            values.update(summary.get("breakdown") or {})
+        for metric, value in values.items():
+            if cv:
+                metric = metric.removeprefix("cv_bench_")
+                if metric == "subset_accuracy" and task["request"].get("question_type") == "3D":
+                    metric = "3d"
+            if metric in task["metrics"] and type(value) in (int, float) and math.isfinite(value):
+                scores[task["metrics"][metric]] = value
+    return scores
+
+
+def _all(action, group, phase):
+    if group is None:
+        return [action()]
+    from wmllm.trainer.train_eval_switch import _on_all_ranks
+
+    return _on_all_ranks(action, group, phase)
+
+
+def _run_key(plan, step, phase, group):
+    from wmllm.trainer.train_eval_switch import on_rank_zero
+
+    if "launch_id" not in plan:
+        plan["launch_id"] = on_rank_zero(lambda: uuid.uuid4().hex, group, "launch id")
+    return f"{plan['launch_id']}-step-{step}-{phase}"
+
+
+def evaluate(
+    plan, tasks, *, step, model_dir, version_dir, source_checkpoint, group, training_pause, max_length, service
+):
+    """Keep endpoints and credentials local. Only operational failures are recoverable."""
+    from wmllm.trainer.train_eval_switch import _across_ranks, on_rank_zero
+
+    key = _run_key(plan, step, "periodic", group)
+    version = Path(version_dir).absolute()
+    leader = int(os.getenv("LOCAL_RANK", "0")) == 0
+    node = os.getenv("NODE_RANK", "0")
+    services = ExitStack()
+    endpoint = None
+    errors = []
+    deadline = time.monotonic() + plan["round_timeout"]
+
+    def start():
+        nonlocal endpoint
+        serve = service.active if service is not None else node_replica
+        out = version / "benchmarks" / f"step-{step}" / f"node-{node}"
+        with _startup_timeout(deadline):
+            replica = serve(model_dir, out, gpu, max_length=max_length, loopback=True, model_name=MODEL)
+            endpoint = Endpoint(*services.enter_context(replica))
+        require(endpoint.model == MODEL, "推理服务返回的模型名不匹配")
+
+    def run():
+        identity = f"{Path(source_checkpoint).resolve()}#step-{step}"
+        _run_node(plan, tasks, endpoint, gpu, version, key, identity, deadline)
+
+    def sync(action, phase):
+        def local():
+            if leader:
+                try:
+                    action()
+                except Exception as exc:  # noqa: BLE001 - isolate local services, never collectives
+                    # Do not serialize exception text, URLs, credentials or the endpoint.
+                    detail = type(exc).__name__
+                    if isinstance(exc, subprocess.CalledProcessError):
+                        detail += f" exit={exc.returncode}"
+                    return f"node={node} {phase}: {detail}"
+
+        errors.extend(error for error in _all(local, group, phase) if error)
+
+    def publish():
+        scores = {}
+        if ready:
+            try:
+                scores = _scores(tasks, version, step, key)
+            except (OSError, ValueError, KeyError, TypeError) as exc:
+                errors.append(f"summary: {type(exc).__name__}")
+        if errors:
+            print(f"[wm-eval] step={step} 评测异常，继续训练 ({', '.join(errors)})", flush=True)
+        return scores
+
+    local_size = int(os.getenv("LOCAL_WORLD_SIZE") or os.getenv("NPROC_PER_NODE", "1"))
+    devices = os.getenv("CUDA_VISIBLE_DEVICES")
+    gpu = ",".join(devices.split(",")[:local_size] if devices else map(str, range(local_size)))
+    pause = training_pause if group is None else _across_ranks(training_pause, group, "offload", "restore")
+    with pause:
+        try:
+            sync(start, "start inference")
+            ready = not errors
+            if ready:
+                sync(run, "benchmark")
+        finally:
+            sync(services.close, "stop inference")
+    return on_rank_zero(publish, group, "publish scores")
+
+
+def write_handoff(plan, version_dir, final_step, model_dir, source_checkpoint, group):
+    from wmllm.trainer.train_eval_switch import on_rank_zero
+
+    model_dir = Path(model_dir).absolute()
+    key = _run_key(plan, final_step, "after_train", group)
+
+    def check_weights():
+        require(
+            (model_dir / "config.json").is_file() and has_model_weights(model_dir),
+            f"最终 HF 权重不完整：{model_dir}",
+        )
+
+    def write():
+        if int(os.getenv("LOCAL_RANK", "0")) == 0:
+            path = Path(os.environ["WM_AFTER_TRAIN_HANDOFF"])
+            path.parent.mkdir(parents=True, exist_ok=True)
+            results.atomic(
+                path,
+                {
+                    "version_dir": str(Path(version_dir).absolute()),
+                    "final_step": final_step,
+                    "model_dir": str(model_dir),
+                    "source_checkpoint": str(Path(source_checkpoint).absolute()),
+                    "run_key": key,
+                },
+            )
+
+    on_rank_zero(check_weights, group, "check final weights")
+    _all(write, group, "write final weights handoff")
+
+
+def run_after_train(env, console):
+    """Called by the parent only after a successful Swift exit."""
+    root = Path(env["CODE_DIR"])
+    final = results.read(Path(env["WM_AFTER_TRAIN_HANDOFF"]))
+    version, step, key = Path(final["version_dir"]), final["final_step"], final["run_key"]
+    summary = _summary_path(version, key)
+    report = results.read(summary) if summary.is_file() else {}
+    if report.get("run_key") == key and report.get("status") == "completed":
+        print(f"[wm-eval] {key} 已完成，跳过重复评测")
+    else:
+        data = json.loads(env["WM_TRAIN_BENCHMARKS"])["after_train"]
+        data.update(
+            model=final["model_dir"], model_name=f"wm-final-{key}", run_key=key, output_dir=str(version)
+        )
+        clean = _clean_env(env, data)
+        clean["WM_BENCHMARK_PYTHON"] = sys.executable
+        if int(clean["NNODES"]) > 1 and not clean.get("VC_WORKER_HOSTS"):
+            # The standalone launcher also accepts a host list instead of MASTER_ADDR.
+            clean["MASTER_ADDR"] = env["MASTER_ADDR"]
+        path = summary.parent / f"after_train-node-{clean['NODE_RANK']}.yaml"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        results.atomic_text(path, yaml.safe_dump(data, allow_unicode=True, sort_keys=False))
+        command = ["bash", str(root / "scripts/eval/run_eval.sh"), f"--EVAL_CONFIG={path}"]
+        try:
+            status = console.run(command, root, clean)
+        except OSError as exc:
+            print(f"[wm-eval] 无法启动评测脚本：{exc}")
+            status = 1
+        if status:
+            print(
+                f"[wm-eval] 训练已成功，最终权重 {final['model_dir']}。训后评测失败 ({status})，"
+                f"可续跑 bash scripts/eval/run_eval.sh --EVAL_CONFIG={path}"
+            )
+            return status
+    if int(env.get("NODE_RANK", "0")) == 0:
+        _publish(version, step, key, "after_train")
+    return 0

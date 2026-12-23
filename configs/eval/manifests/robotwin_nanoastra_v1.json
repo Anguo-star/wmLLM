@@ -1,0 +1,3048 @@
+{
+  "version": 1,
+  "source": "fast_action_paired100_20261219",
+  "anchored40": [
+    "handover_block",
+    "move_pillbottle_pad",
+    "move_stapler_pad",
+    "pick_diverse_bottles",
+    "pick_dual_bottles",
+    "place_bread_basket",
+    "place_bread_skillet",
+    "place_burger_fries",
+    "place_cans_plasticbox",
+    "place_container_plate",
+    "place_dual_shoes",
+    "place_empty_cup",
+    "place_fan",
+    "place_mouse_pad",
+    "place_object_scale",
+    "place_object_stand",
+    "place_phone_stand",
+    "place_shoe",
+    "put_object_cabinet",
+    "stamp_seal"
+  ],
+  "rounds": {
+    "s1": [
+      {
+        "task": "stack_bowls_two",
+        "episode": 9,
+        "seed": 100019,
+        "seed_file_sha256": "ec4b650a7f3eb8579d9d842e22b4dabdf8d5b316e55395bf8e5bed900e388aa3"
+      },
+      {
+        "task": "put_bottles_dustbin",
+        "episode": 8,
+        "seed": 100021,
+        "seed_file_sha256": "d1cf318a061023a4a45d64d5eb77987d68c3318e75b03df908b0030c3b06ef7d"
+      },
+      {
+        "task": "move_pillbottle_pad",
+        "episode": 5,
+        "seed": 100007,
+        "seed_file_sha256": "8500100ce67cb4e71076e5e63636d16e2020c41cb2f5d08759cce96c426c649f"
+      },
+      {
+        "task": "place_phone_stand",
+        "episode": 9,
+        "seed": 100021,
+        "seed_file_sha256": "b00e47b49fa66cb97429a0b68c435fef98ca1583e9ea884c3595196c1cd4b2dc"
+      },
+      {
+        "task": "place_cans_plasticbox",
+        "episode": 6,
+        "seed": 100007,
+        "seed_file_sha256": "e7563e090ef96daee4626419984603225935a26a5ee4cf9ca059f31b9b77c8ff"
+      },
+      {
+        "task": "put_object_cabinet",
+        "episode": 8,
+        "seed": 100123,
+        "seed_file_sha256": "51e6a9f3a0bd6d8011c6f3486c5238ff17442685bf0c0fc09fa7b892f343f1af"
+      },
+      {
+        "task": "rotate_qrcode",
+        "episode": 0,
+        "seed": 100000,
+        "seed_file_sha256": "7e5768547d82a883e415f777a51a308ea84c187f1520a9eedf2287a14d1b5db4"
+      },
+      {
+        "task": "place_container_plate",
+        "episode": 6,
+        "seed": 100007,
+        "seed_file_sha256": "f900dacb0087320ca42e10290bc9c9f6d666adda383f9faa6ef9df98318f04e9"
+      },
+      {
+        "task": "handover_mic",
+        "episode": 6,
+        "seed": 100007,
+        "seed_file_sha256": "cb81e5cc7ee7761e1fb4d837f220efa2110c858511cb428394f4d0672523372f"
+      },
+      {
+        "task": "place_empty_cup",
+        "episode": 7,
+        "seed": 100007,
+        "seed_file_sha256": "66c8083dc80a039d49fc1f67dc80f8e591f43ba52c7c0fde67f97ea18b291cef"
+      },
+      {
+        "task": "place_object_scale",
+        "episode": 6,
+        "seed": 100009,
+        "seed_file_sha256": "eadc0daa491a64eeb7fd044e468890fabe2399143601b944bc5e34fc396e5e42"
+      },
+      {
+        "task": "hanging_mug",
+        "episode": 9,
+        "seed": 100018,
+        "seed_file_sha256": "29551d1ae47400b91673e6dbb45fb7ba3b338c5a43526c54a84e26e1f5ed3f31"
+      },
+      {
+        "task": "pick_dual_bottles",
+        "episode": 9,
+        "seed": 100009,
+        "seed_file_sha256": "1e8f6d58b7832d3809811c61021aa74213a1ff111737c5b16f13d2d5a9df49e6"
+      },
+      {
+        "task": "open_laptop",
+        "episode": 0,
+        "seed": 100000,
+        "seed_file_sha256": "ce8e0df66fc3ab19130ffbaa224f98663e61ca22f1b0440b01a58035c6c73832"
+      },
+      {
+        "task": "stamp_seal",
+        "episode": 7,
+        "seed": 100012,
+        "seed_file_sha256": "35afb42aaf6d8299b5a6d8e68f334618391358c49d90e43b26b325b84960eb64"
+      },
+      {
+        "task": "beat_block_hammer",
+        "episode": 3,
+        "seed": 100003,
+        "seed_file_sha256": "1c6176640bf424774380f5a03a08ebca13eed8185e4091bce775075db4b88019"
+      },
+      {
+        "task": "place_fan",
+        "episode": 6,
+        "seed": 100010,
+        "seed_file_sha256": "b7057740dc0763ce108958d6cae786d17e8409eda5494cff5cea9d98006f888b"
+      },
+      {
+        "task": "place_dual_shoes",
+        "episode": 5,
+        "seed": 100005,
+        "seed_file_sha256": "cd787ff2d2653866496ed56251cb636206ccbd6681a0f2df0c932a72508569a8"
+      },
+      {
+        "task": "stack_blocks_three",
+        "episode": 8,
+        "seed": 100008,
+        "seed_file_sha256": "82c67fb95336199622aab8edb72fe159627148b72b779ce51cd26b90aea0845c"
+      },
+      {
+        "task": "shake_bottle",
+        "episode": 4,
+        "seed": 100007,
+        "seed_file_sha256": "5678edc26c881affadea83b33c3c3baffdb7eead25e50ed7e19a702128113d2f"
+      },
+      {
+        "task": "turn_switch",
+        "episode": 8,
+        "seed": 100010,
+        "seed_file_sha256": "8286cb650bfdfa2cb74eea0f5b1b7ff56f0ba5f32d2c5e1e7d5d2bd4e339f1d1"
+      },
+      {
+        "task": "dump_bin_bigbin",
+        "episode": 4,
+        "seed": 100033,
+        "seed_file_sha256": "81d05376ea9e9a33599868f6ab507c377cba80f1f0a8208a4ead82359da551e0"
+      },
+      {
+        "task": "grab_roller",
+        "episode": 7,
+        "seed": 100009,
+        "seed_file_sha256": "a810321b025d12930cf4f01703c3586b70fbe9852cc0ad482d61b7ec61c5ccc8"
+      },
+      {
+        "task": "handover_block",
+        "episode": 5,
+        "seed": 100006,
+        "seed_file_sha256": "ba48d608388871eedfc694c5097a5862f256b2dc0644bd4019c0845666f65d80"
+      },
+      {
+        "task": "adjust_bottle",
+        "episode": 7,
+        "seed": 100008,
+        "seed_file_sha256": "0de2f70fa5b30d35ba5fec23efcd48c381b974ba4e4ab629c179438885a8697c"
+      },
+      {
+        "task": "move_playingcard_away",
+        "episode": 3,
+        "seed": 100003,
+        "seed_file_sha256": "34d2aa9b498d3a6536151f4d867348057f658dea457127e5f016c85ad6a942e5"
+      },
+      {
+        "task": "move_can_pot",
+        "episode": 8,
+        "seed": 100008,
+        "seed_file_sha256": "1f14261a7d844e7afa6f0de2f41a62b74bca8964e1d9c663293c79a23a2bb3aa"
+      },
+      {
+        "task": "stack_bowls_three",
+        "episode": 0,
+        "seed": 100000,
+        "seed_file_sha256": "09e94878de4c3570cb3ff5b63e63906be167f67b2d18c4350d1759b8852b6cdb"
+      },
+      {
+        "task": "stack_blocks_two",
+        "episode": 2,
+        "seed": 100002,
+        "seed_file_sha256": "e7e0533bdabff37e089689a21b7f3a4c0f98385f2ff11d6232557e4b73550150"
+      },
+      {
+        "task": "press_stapler",
+        "episode": 7,
+        "seed": 100009,
+        "seed_file_sha256": "dacd94511b3aa60baa37fad4488f30e70e9dc5427fad52312b50367bf6b2c4ab"
+      },
+      {
+        "task": "place_bread_basket",
+        "episode": 4,
+        "seed": 100005,
+        "seed_file_sha256": "90278ae7ee5a8d3b1c00b44d791ea40b337e03deef426c495d0e0170cd365e14"
+      },
+      {
+        "task": "move_stapler_pad",
+        "episode": 1,
+        "seed": 100001,
+        "seed_file_sha256": "b43fa7e45c7d5a06fb9c6c8b48fa852fd167904e1be9e37b09199b1dfb6b0ac1"
+      },
+      {
+        "task": "place_object_stand",
+        "episode": 1,
+        "seed": 100002,
+        "seed_file_sha256": "a07400e96e04b052023aca424f19c04411746f37cc85bf5832e9c160114bcd50"
+      },
+      {
+        "task": "open_microwave",
+        "episode": 8,
+        "seed": 100010,
+        "seed_file_sha256": "13beedad377e661432db75783d5dc96c24aedba9644399661958596e693cd6d2"
+      },
+      {
+        "task": "place_object_basket",
+        "episode": 7,
+        "seed": 100013,
+        "seed_file_sha256": "4660169d1c1a4bb68dc26b32cfc960a0da69a562b0d1d8db146951fe236a0819"
+      },
+      {
+        "task": "shake_bottle_horizontally",
+        "episode": 3,
+        "seed": 100004,
+        "seed_file_sha256": "5678edc26c881affadea83b33c3c3baffdb7eead25e50ed7e19a702128113d2f"
+      },
+      {
+        "task": "place_mouse_pad",
+        "episode": 1,
+        "seed": 100001,
+        "seed_file_sha256": "e6b3658a059a813f3382c1681288262d71bb707505cad039282e7dd6e8db2411"
+      },
+      {
+        "task": "place_bread_skillet",
+        "episode": 9,
+        "seed": 100035,
+        "seed_file_sha256": "eee837d4bbd0d22d1412a124c5ae2f220f6f2ab75ac7fb4c2e8dc4a97e8e558f"
+      },
+      {
+        "task": "click_alarmclock",
+        "episode": 0,
+        "seed": 100000,
+        "seed_file_sha256": "e3cf176dbb43006524f669a0c776e7696f49171dfc4f88a398cf7d716a95c5e0"
+      },
+      {
+        "task": "scan_object",
+        "episode": 0,
+        "seed": 100007,
+        "seed_file_sha256": "c12993b2217050b5f291dc921c7989ae99d6c4320b9b4a6f87fec1242a9ffb5e"
+      },
+      {
+        "task": "place_a2b_left",
+        "episode": 9,
+        "seed": 100011,
+        "seed_file_sha256": "b0376c0bc0a98ff5ff9881cfa016d26c8677d58c57e04ac47b6a378ec84c7e41"
+      },
+      {
+        "task": "blocks_ranking_rgb",
+        "episode": 2,
+        "seed": 100002,
+        "seed_file_sha256": "9a94e54296e1f3296d4c56a30587999da694e14f0bdd4027d08870efabd55bf2"
+      },
+      {
+        "task": "lift_pot",
+        "episode": 0,
+        "seed": 100001,
+        "seed_file_sha256": "77240ebe62775c69aa037738765bd673ba47dab2b3d899ae76125c36606f5389"
+      },
+      {
+        "task": "place_burger_fries",
+        "episode": 0,
+        "seed": 100000,
+        "seed_file_sha256": "766cbfd03609f1575e0fd4daa32f148dbc3a55a74af602838937fd205d43b22d"
+      },
+      {
+        "task": "pick_diverse_bottles",
+        "episode": 9,
+        "seed": 100029,
+        "seed_file_sha256": "06801646bcd1aed992ae9fb5bdbe81f512d41bc7b0ef7491232f10a1a68a8201"
+      },
+      {
+        "task": "blocks_ranking_size",
+        "episode": 9,
+        "seed": 100010,
+        "seed_file_sha256": "72a3702c79708593b39532f4bcd518cd8ba0d8c40ae476ae39b5b61fd1d72e1c"
+      },
+      {
+        "task": "place_can_basket",
+        "episode": 8,
+        "seed": 100011,
+        "seed_file_sha256": "100748b08e2da2dcc71a9d7e444b712c405df5cdbbb98ab1ed68c982e63b472a"
+      },
+      {
+        "task": "place_a2b_right",
+        "episode": 6,
+        "seed": 100007,
+        "seed_file_sha256": "6e80ca8b686114df2d25e1c879a55fc4f19454ee35a55867c82f02c156ef7e61"
+      },
+      {
+        "task": "place_shoe",
+        "episode": 6,
+        "seed": 100008,
+        "seed_file_sha256": "4323ef3fa559b0866045c10a1176efda3f4605b85a87a28b685c7bdf37212883"
+      },
+      {
+        "task": "click_bell",
+        "episode": 4,
+        "seed": 100004,
+        "seed_file_sha256": "a6914937dc974c7768ae5646fa0fe9429fe1b36635082beaf4eee9af18a55d71"
+      }
+    ],
+    "s2": [
+      {
+        "task": "stack_bowls_two",
+        "episode": 6,
+        "seed": 100013,
+        "seed_file_sha256": "ec4b650a7f3eb8579d9d842e22b4dabdf8d5b316e55395bf8e5bed900e388aa3"
+      },
+      {
+        "task": "put_bottles_dustbin",
+        "episode": 0,
+        "seed": 100000,
+        "seed_file_sha256": "d1cf318a061023a4a45d64d5eb77987d68c3318e75b03df908b0030c3b06ef7d"
+      },
+      {
+        "task": "move_pillbottle_pad",
+        "episode": 4,
+        "seed": 100006,
+        "seed_file_sha256": "8500100ce67cb4e71076e5e63636d16e2020c41cb2f5d08759cce96c426c649f"
+      },
+      {
+        "task": "place_phone_stand",
+        "episode": 4,
+        "seed": 100013,
+        "seed_file_sha256": "b00e47b49fa66cb97429a0b68c435fef98ca1583e9ea884c3595196c1cd4b2dc"
+      },
+      {
+        "task": "place_cans_plasticbox",
+        "episode": 0,
+        "seed": 100000,
+        "seed_file_sha256": "e7563e090ef96daee4626419984603225935a26a5ee4cf9ca059f31b9b77c8ff"
+      },
+      {
+        "task": "put_object_cabinet",
+        "episode": 4,
+        "seed": 100056,
+        "seed_file_sha256": "51e6a9f3a0bd6d8011c6f3486c5238ff17442685bf0c0fc09fa7b892f343f1af"
+      },
+      {
+        "task": "rotate_qrcode",
+        "episode": 8,
+        "seed": 100009,
+        "seed_file_sha256": "7e5768547d82a883e415f777a51a308ea84c187f1520a9eedf2287a14d1b5db4"
+      },
+      {
+        "task": "place_container_plate",
+        "episode": 8,
+        "seed": 100009,
+        "seed_file_sha256": "f900dacb0087320ca42e10290bc9c9f6d666adda383f9faa6ef9df98318f04e9"
+      },
+      {
+        "task": "handover_mic",
+        "episode": 2,
+        "seed": 100003,
+        "seed_file_sha256": "cb81e5cc7ee7761e1fb4d837f220efa2110c858511cb428394f4d0672523372f"
+      },
+      {
+        "task": "place_empty_cup",
+        "episode": 4,
+        "seed": 100004,
+        "seed_file_sha256": "66c8083dc80a039d49fc1f67dc80f8e591f43ba52c7c0fde67f97ea18b291cef"
+      },
+      {
+        "task": "place_object_scale",
+        "episode": 7,
+        "seed": 100010,
+        "seed_file_sha256": "eadc0daa491a64eeb7fd044e468890fabe2399143601b944bc5e34fc396e5e42"
+      },
+      {
+        "task": "hanging_mug",
+        "episode": 7,
+        "seed": 100009,
+        "seed_file_sha256": "29551d1ae47400b91673e6dbb45fb7ba3b338c5a43526c54a84e26e1f5ed3f31"
+      },
+      {
+        "task": "pick_dual_bottles",
+        "episode": 6,
+        "seed": 100006,
+        "seed_file_sha256": "1e8f6d58b7832d3809811c61021aa74213a1ff111737c5b16f13d2d5a9df49e6"
+      },
+      {
+        "task": "open_laptop",
+        "episode": 4,
+        "seed": 100006,
+        "seed_file_sha256": "ce8e0df66fc3ab19130ffbaa224f98663e61ca22f1b0440b01a58035c6c73832"
+      },
+      {
+        "task": "stamp_seal",
+        "episode": 9,
+        "seed": 100015,
+        "seed_file_sha256": "35afb42aaf6d8299b5a6d8e68f334618391358c49d90e43b26b325b84960eb64"
+      },
+      {
+        "task": "beat_block_hammer",
+        "episode": 0,
+        "seed": 100000,
+        "seed_file_sha256": "1c6176640bf424774380f5a03a08ebca13eed8185e4091bce775075db4b88019"
+      },
+      {
+        "task": "place_fan",
+        "episode": 2,
+        "seed": 100003,
+        "seed_file_sha256": "b7057740dc0763ce108958d6cae786d17e8409eda5494cff5cea9d98006f888b"
+      },
+      {
+        "task": "place_dual_shoes",
+        "episode": 4,
+        "seed": 100004,
+        "seed_file_sha256": "cd787ff2d2653866496ed56251cb636206ccbd6681a0f2df0c932a72508569a8"
+      },
+      {
+        "task": "stack_blocks_three",
+        "episode": 4,
+        "seed": 100004,
+        "seed_file_sha256": "82c67fb95336199622aab8edb72fe159627148b72b779ce51cd26b90aea0845c"
+      },
+      {
+        "task": "shake_bottle",
+        "episode": 2,
+        "seed": 100003,
+        "seed_file_sha256": "5678edc26c881affadea83b33c3c3baffdb7eead25e50ed7e19a702128113d2f"
+      },
+      {
+        "task": "turn_switch",
+        "episode": 4,
+        "seed": 100006,
+        "seed_file_sha256": "8286cb650bfdfa2cb74eea0f5b1b7ff56f0ba5f32d2c5e1e7d5d2bd4e339f1d1"
+      },
+      {
+        "task": "dump_bin_bigbin",
+        "episode": 7,
+        "seed": 100029,
+        "seed_file_sha256": "81d05376ea9e9a33599868f6ab507c377cba80f1f0a8208a4ead82359da551e0"
+      },
+      {
+        "task": "grab_roller",
+        "episode": 4,
+        "seed": 100006,
+        "seed_file_sha256": "a810321b025d12930cf4f01703c3586b70fbe9852cc0ad482d61b7ec61c5ccc8"
+      },
+      {
+        "task": "handover_block",
+        "episode": 8,
+        "seed": 100010,
+        "seed_file_sha256": "ba48d608388871eedfc694c5097a5862f256b2dc0644bd4019c0845666f65d80"
+      },
+      {
+        "task": "adjust_bottle",
+        "episode": 5,
+        "seed": 100006,
+        "seed_file_sha256": "0de2f70fa5b30d35ba5fec23efcd48c381b974ba4e4ab629c179438885a8697c"
+      },
+      {
+        "task": "move_playingcard_away",
+        "episode": 4,
+        "seed": 100004,
+        "seed_file_sha256": "34d2aa9b498d3a6536151f4d867348057f658dea457127e5f016c85ad6a942e5"
+      },
+      {
+        "task": "move_can_pot",
+        "episode": 2,
+        "seed": 100002,
+        "seed_file_sha256": "1f14261a7d844e7afa6f0de2f41a62b74bca8964e1d9c663293c79a23a2bb3aa"
+      },
+      {
+        "task": "stack_bowls_three",
+        "episode": 9,
+        "seed": 100023,
+        "seed_file_sha256": "09e94878de4c3570cb3ff5b63e63906be167f67b2d18c4350d1759b8852b6cdb"
+      },
+      {
+        "task": "stack_blocks_two",
+        "episode": 3,
+        "seed": 100003,
+        "seed_file_sha256": "e7e0533bdabff37e089689a21b7f3a4c0f98385f2ff11d6232557e4b73550150"
+      },
+      {
+        "task": "press_stapler",
+        "episode": 0,
+        "seed": 100000,
+        "seed_file_sha256": "dacd94511b3aa60baa37fad4488f30e70e9dc5427fad52312b50367bf6b2c4ab"
+      },
+      {
+        "task": "place_bread_basket",
+        "episode": 7,
+        "seed": 100008,
+        "seed_file_sha256": "90278ae7ee5a8d3b1c00b44d791ea40b337e03deef426c495d0e0170cd365e14"
+      },
+      {
+        "task": "move_stapler_pad",
+        "episode": 7,
+        "seed": 100007,
+        "seed_file_sha256": "b43fa7e45c7d5a06fb9c6c8b48fa852fd167904e1be9e37b09199b1dfb6b0ac1"
+      },
+      {
+        "task": "place_object_stand",
+        "episode": 6,
+        "seed": 100008,
+        "seed_file_sha256": "a07400e96e04b052023aca424f19c04411746f37cc85bf5832e9c160114bcd50"
+      },
+      {
+        "task": "open_microwave",
+        "episode": 5,
+        "seed": 100005,
+        "seed_file_sha256": "13beedad377e661432db75783d5dc96c24aedba9644399661958596e693cd6d2"
+      },
+      {
+        "task": "place_object_basket",
+        "episode": 3,
+        "seed": 100007,
+        "seed_file_sha256": "4660169d1c1a4bb68dc26b32cfc960a0da69a562b0d1d8db146951fe236a0819"
+      },
+      {
+        "task": "shake_bottle_horizontally",
+        "episode": 7,
+        "seed": 100011,
+        "seed_file_sha256": "5678edc26c881affadea83b33c3c3baffdb7eead25e50ed7e19a702128113d2f"
+      },
+      {
+        "task": "place_mouse_pad",
+        "episode": 0,
+        "seed": 100000,
+        "seed_file_sha256": "e6b3658a059a813f3382c1681288262d71bb707505cad039282e7dd6e8db2411"
+      },
+      {
+        "task": "place_bread_skillet",
+        "episode": 5,
+        "seed": 100022,
+        "seed_file_sha256": "eee837d4bbd0d22d1412a124c5ae2f220f6f2ab75ac7fb4c2e8dc4a97e8e558f"
+      },
+      {
+        "task": "click_alarmclock",
+        "episode": 3,
+        "seed": 100004,
+        "seed_file_sha256": "e3cf176dbb43006524f669a0c776e7696f49171dfc4f88a398cf7d716a95c5e0"
+      },
+      {
+        "task": "scan_object",
+        "episode": 9,
+        "seed": 100047,
+        "seed_file_sha256": "c12993b2217050b5f291dc921c7989ae99d6c4320b9b4a6f87fec1242a9ffb5e"
+      },
+      {
+        "task": "place_a2b_left",
+        "episode": 1,
+        "seed": 100002,
+        "seed_file_sha256": "b0376c0bc0a98ff5ff9881cfa016d26c8677d58c57e04ac47b6a378ec84c7e41"
+      },
+      {
+        "task": "blocks_ranking_rgb",
+        "episode": 0,
+        "seed": 100000,
+        "seed_file_sha256": "9a94e54296e1f3296d4c56a30587999da694e14f0bdd4027d08870efabd55bf2"
+      },
+      {
+        "task": "lift_pot",
+        "episode": 3,
+        "seed": 100009,
+        "seed_file_sha256": "77240ebe62775c69aa037738765bd673ba47dab2b3d899ae76125c36606f5389"
+      },
+      {
+        "task": "place_burger_fries",
+        "episode": 8,
+        "seed": 100008,
+        "seed_file_sha256": "766cbfd03609f1575e0fd4daa32f148dbc3a55a74af602838937fd205d43b22d"
+      },
+      {
+        "task": "pick_diverse_bottles",
+        "episode": 0,
+        "seed": 100005,
+        "seed_file_sha256": "06801646bcd1aed992ae9fb5bdbe81f512d41bc7b0ef7491232f10a1a68a8201"
+      },
+      {
+        "task": "blocks_ranking_size",
+        "episode": 4,
+        "seed": 100004,
+        "seed_file_sha256": "72a3702c79708593b39532f4bcd518cd8ba0d8c40ae476ae39b5b61fd1d72e1c"
+      },
+      {
+        "task": "place_can_basket",
+        "episode": 9,
+        "seed": 100012,
+        "seed_file_sha256": "100748b08e2da2dcc71a9d7e444b712c405df5cdbbb98ab1ed68c982e63b472a"
+      },
+      {
+        "task": "place_a2b_right",
+        "episode": 1,
+        "seed": 100001,
+        "seed_file_sha256": "6e80ca8b686114df2d25e1c879a55fc4f19454ee35a55867c82f02c156ef7e61"
+      },
+      {
+        "task": "place_shoe",
+        "episode": 2,
+        "seed": 100003,
+        "seed_file_sha256": "4323ef3fa559b0866045c10a1176efda3f4605b85a87a28b685c7bdf37212883"
+      },
+      {
+        "task": "click_bell",
+        "episode": 5,
+        "seed": 100005,
+        "seed_file_sha256": "a6914937dc974c7768ae5646fa0fe9429fe1b36635082beaf4eee9af18a55d71"
+      }
+    ],
+    "s3": [
+      {
+        "task": "stack_bowls_two",
+        "episode": 5,
+        "seed": 100010,
+        "seed_file_sha256": "ec4b650a7f3eb8579d9d842e22b4dabdf8d5b316e55395bf8e5bed900e388aa3"
+      },
+      {
+        "task": "put_bottles_dustbin",
+        "episode": 6,
+        "seed": 100013,
+        "seed_file_sha256": "d1cf318a061023a4a45d64d5eb77987d68c3318e75b03df908b0030c3b06ef7d"
+      },
+      {
+        "task": "move_pillbottle_pad",
+        "episode": 2,
+        "seed": 100003,
+        "seed_file_sha256": "8500100ce67cb4e71076e5e63636d16e2020c41cb2f5d08759cce96c426c649f"
+      },
+      {
+        "task": "place_phone_stand",
+        "episode": 2,
+        "seed": 100010,
+        "seed_file_sha256": "b00e47b49fa66cb97429a0b68c435fef98ca1583e9ea884c3595196c1cd4b2dc"
+      },
+      {
+        "task": "place_cans_plasticbox",
+        "episode": 4,
+        "seed": 100005,
+        "seed_file_sha256": "e7563e090ef96daee4626419984603225935a26a5ee4cf9ca059f31b9b77c8ff"
+      },
+      {
+        "task": "put_object_cabinet",
+        "episode": 6,
+        "seed": 100074,
+        "seed_file_sha256": "51e6a9f3a0bd6d8011c6f3486c5238ff17442685bf0c0fc09fa7b892f343f1af"
+      },
+      {
+        "task": "rotate_qrcode",
+        "episode": 9,
+        "seed": 100011,
+        "seed_file_sha256": "7e5768547d82a883e415f777a51a308ea84c187f1520a9eedf2287a14d1b5db4"
+      },
+      {
+        "task": "place_container_plate",
+        "episode": 2,
+        "seed": 100002,
+        "seed_file_sha256": "f900dacb0087320ca42e10290bc9c9f6d666adda383f9faa6ef9df98318f04e9"
+      },
+      {
+        "task": "handover_mic",
+        "episode": 9,
+        "seed": 100012,
+        "seed_file_sha256": "cb81e5cc7ee7761e1fb4d837f220efa2110c858511cb428394f4d0672523372f"
+      },
+      {
+        "task": "place_empty_cup",
+        "episode": 9,
+        "seed": 100009,
+        "seed_file_sha256": "66c8083dc80a039d49fc1f67dc80f8e591f43ba52c7c0fde67f97ea18b291cef"
+      },
+      {
+        "task": "place_object_scale",
+        "episode": 1,
+        "seed": 100001,
+        "seed_file_sha256": "eadc0daa491a64eeb7fd044e468890fabe2399143601b944bc5e34fc396e5e42"
+      },
+      {
+        "task": "hanging_mug",
+        "episode": 5,
+        "seed": 100006,
+        "seed_file_sha256": "29551d1ae47400b91673e6dbb45fb7ba3b338c5a43526c54a84e26e1f5ed3f31"
+      },
+      {
+        "task": "pick_dual_bottles",
+        "episode": 2,
+        "seed": 100002,
+        "seed_file_sha256": "1e8f6d58b7832d3809811c61021aa74213a1ff111737c5b16f13d2d5a9df49e6"
+      },
+      {
+        "task": "open_laptop",
+        "episode": 8,
+        "seed": 100011,
+        "seed_file_sha256": "ce8e0df66fc3ab19130ffbaa224f98663e61ca22f1b0440b01a58035c6c73832"
+      },
+      {
+        "task": "stamp_seal",
+        "episode": 4,
+        "seed": 100007,
+        "seed_file_sha256": "35afb42aaf6d8299b5a6d8e68f334618391358c49d90e43b26b325b84960eb64"
+      },
+      {
+        "task": "beat_block_hammer",
+        "episode": 5,
+        "seed": 100005,
+        "seed_file_sha256": "1c6176640bf424774380f5a03a08ebca13eed8185e4091bce775075db4b88019"
+      },
+      {
+        "task": "place_fan",
+        "episode": 9,
+        "seed": 100013,
+        "seed_file_sha256": "b7057740dc0763ce108958d6cae786d17e8409eda5494cff5cea9d98006f888b"
+      },
+      {
+        "task": "place_dual_shoes",
+        "episode": 6,
+        "seed": 100008,
+        "seed_file_sha256": "cd787ff2d2653866496ed56251cb636206ccbd6681a0f2df0c932a72508569a8"
+      },
+      {
+        "task": "stack_blocks_three",
+        "episode": 6,
+        "seed": 100006,
+        "seed_file_sha256": "82c67fb95336199622aab8edb72fe159627148b72b779ce51cd26b90aea0845c"
+      },
+      {
+        "task": "shake_bottle",
+        "episode": 1,
+        "seed": 100002,
+        "seed_file_sha256": "5678edc26c881affadea83b33c3c3baffdb7eead25e50ed7e19a702128113d2f"
+      },
+      {
+        "task": "turn_switch",
+        "episode": 3,
+        "seed": 100005,
+        "seed_file_sha256": "8286cb650bfdfa2cb74eea0f5b1b7ff56f0ba5f32d2c5e1e7d5d2bd4e339f1d1"
+      },
+      {
+        "task": "dump_bin_bigbin",
+        "episode": 9,
+        "seed": 100041,
+        "seed_file_sha256": "81d05376ea9e9a33599868f6ab507c377cba80f1f0a8208a4ead82359da551e0"
+      },
+      {
+        "task": "grab_roller",
+        "episode": 3,
+        "seed": 100004,
+        "seed_file_sha256": "a810321b025d12930cf4f01703c3586b70fbe9852cc0ad482d61b7ec61c5ccc8"
+      },
+      {
+        "task": "handover_block",
+        "episode": 9,
+        "seed": 100013,
+        "seed_file_sha256": "ba48d608388871eedfc694c5097a5862f256b2dc0644bd4019c0845666f65d80"
+      },
+      {
+        "task": "adjust_bottle",
+        "episode": 1,
+        "seed": 100002,
+        "seed_file_sha256": "0de2f70fa5b30d35ba5fec23efcd48c381b974ba4e4ab629c179438885a8697c"
+      },
+      {
+        "task": "move_playingcard_away",
+        "episode": 0,
+        "seed": 100000,
+        "seed_file_sha256": "34d2aa9b498d3a6536151f4d867348057f658dea457127e5f016c85ad6a942e5"
+      },
+      {
+        "task": "move_can_pot",
+        "episode": 0,
+        "seed": 100000,
+        "seed_file_sha256": "1f14261a7d844e7afa6f0de2f41a62b74bca8964e1d9c663293c79a23a2bb3aa"
+      },
+      {
+        "task": "stack_bowls_three",
+        "episode": 7,
+        "seed": 100016,
+        "seed_file_sha256": "09e94878de4c3570cb3ff5b63e63906be167f67b2d18c4350d1759b8852b6cdb"
+      },
+      {
+        "task": "stack_blocks_two",
+        "episode": 1,
+        "seed": 100001,
+        "seed_file_sha256": "e7e0533bdabff37e089689a21b7f3a4c0f98385f2ff11d6232557e4b73550150"
+      },
+      {
+        "task": "press_stapler",
+        "episode": 4,
+        "seed": 100004,
+        "seed_file_sha256": "dacd94511b3aa60baa37fad4488f30e70e9dc5427fad52312b50367bf6b2c4ab"
+      },
+      {
+        "task": "place_bread_basket",
+        "episode": 8,
+        "seed": 100009,
+        "seed_file_sha256": "90278ae7ee5a8d3b1c00b44d791ea40b337e03deef426c495d0e0170cd365e14"
+      },
+      {
+        "task": "move_stapler_pad",
+        "episode": 9,
+        "seed": 100011,
+        "seed_file_sha256": "b43fa7e45c7d5a06fb9c6c8b48fa852fd167904e1be9e37b09199b1dfb6b0ac1"
+      },
+      {
+        "task": "place_object_stand",
+        "episode": 7,
+        "seed": 100009,
+        "seed_file_sha256": "a07400e96e04b052023aca424f19c04411746f37cc85bf5832e9c160114bcd50"
+      },
+      {
+        "task": "open_microwave",
+        "episode": 1,
+        "seed": 100001,
+        "seed_file_sha256": "13beedad377e661432db75783d5dc96c24aedba9644399661958596e693cd6d2"
+      },
+      {
+        "task": "place_object_basket",
+        "episode": 9,
+        "seed": 100018,
+        "seed_file_sha256": "4660169d1c1a4bb68dc26b32cfc960a0da69a562b0d1d8db146951fe236a0819"
+      },
+      {
+        "task": "shake_bottle_horizontally",
+        "episode": 1,
+        "seed": 100002,
+        "seed_file_sha256": "5678edc26c881affadea83b33c3c3baffdb7eead25e50ed7e19a702128113d2f"
+      },
+      {
+        "task": "place_mouse_pad",
+        "episode": 6,
+        "seed": 100006,
+        "seed_file_sha256": "e6b3658a059a813f3382c1681288262d71bb707505cad039282e7dd6e8db2411"
+      },
+      {
+        "task": "place_bread_skillet",
+        "episode": 6,
+        "seed": 100024,
+        "seed_file_sha256": "eee837d4bbd0d22d1412a124c5ae2f220f6f2ab75ac7fb4c2e8dc4a97e8e558f"
+      },
+      {
+        "task": "click_alarmclock",
+        "episode": 7,
+        "seed": 100009,
+        "seed_file_sha256": "e3cf176dbb43006524f669a0c776e7696f49171dfc4f88a398cf7d716a95c5e0"
+      },
+      {
+        "task": "scan_object",
+        "episode": 8,
+        "seed": 100043,
+        "seed_file_sha256": "c12993b2217050b5f291dc921c7989ae99d6c4320b9b4a6f87fec1242a9ffb5e"
+      },
+      {
+        "task": "place_a2b_left",
+        "episode": 0,
+        "seed": 100000,
+        "seed_file_sha256": "b0376c0bc0a98ff5ff9881cfa016d26c8677d58c57e04ac47b6a378ec84c7e41"
+      },
+      {
+        "task": "blocks_ranking_rgb",
+        "episode": 4,
+        "seed": 100004,
+        "seed_file_sha256": "9a94e54296e1f3296d4c56a30587999da694e14f0bdd4027d08870efabd55bf2"
+      },
+      {
+        "task": "lift_pot",
+        "episode": 2,
+        "seed": 100007,
+        "seed_file_sha256": "77240ebe62775c69aa037738765bd673ba47dab2b3d899ae76125c36606f5389"
+      },
+      {
+        "task": "place_burger_fries",
+        "episode": 2,
+        "seed": 100002,
+        "seed_file_sha256": "766cbfd03609f1575e0fd4daa32f148dbc3a55a74af602838937fd205d43b22d"
+      },
+      {
+        "task": "pick_diverse_bottles",
+        "episode": 1,
+        "seed": 100007,
+        "seed_file_sha256": "06801646bcd1aed992ae9fb5bdbe81f512d41bc7b0ef7491232f10a1a68a8201"
+      },
+      {
+        "task": "blocks_ranking_size",
+        "episode": 0,
+        "seed": 100000,
+        "seed_file_sha256": "72a3702c79708593b39532f4bcd518cd8ba0d8c40ae476ae39b5b61fd1d72e1c"
+      },
+      {
+        "task": "place_can_basket",
+        "episode": 1,
+        "seed": 100003,
+        "seed_file_sha256": "100748b08e2da2dcc71a9d7e444b712c405df5cdbbb98ab1ed68c982e63b472a"
+      },
+      {
+        "task": "place_a2b_right",
+        "episode": 0,
+        "seed": 100000,
+        "seed_file_sha256": "6e80ca8b686114df2d25e1c879a55fc4f19454ee35a55867c82f02c156ef7e61"
+      },
+      {
+        "task": "place_shoe",
+        "episode": 8,
+        "seed": 100012,
+        "seed_file_sha256": "4323ef3fa559b0866045c10a1176efda3f4605b85a87a28b685c7bdf37212883"
+      },
+      {
+        "task": "click_bell",
+        "episode": 3,
+        "seed": 100003,
+        "seed_file_sha256": "a6914937dc974c7768ae5646fa0fe9429fe1b36635082beaf4eee9af18a55d71"
+      }
+    ],
+    "s4": [
+      {
+        "task": "stack_bowls_two",
+        "episode": 4,
+        "seed": 100006,
+        "seed_file_sha256": "ec4b650a7f3eb8579d9d842e22b4dabdf8d5b316e55395bf8e5bed900e388aa3"
+      },
+      {
+        "task": "put_bottles_dustbin",
+        "episode": 1,
+        "seed": 100002,
+        "seed_file_sha256": "d1cf318a061023a4a45d64d5eb77987d68c3318e75b03df908b0030c3b06ef7d"
+      },
+      {
+        "task": "move_pillbottle_pad",
+        "episode": 7,
+        "seed": 100011,
+        "seed_file_sha256": "8500100ce67cb4e71076e5e63636d16e2020c41cb2f5d08759cce96c426c649f"
+      },
+      {
+        "task": "place_phone_stand",
+        "episode": 0,
+        "seed": 100000,
+        "seed_file_sha256": "b00e47b49fa66cb97429a0b68c435fef98ca1583e9ea884c3595196c1cd4b2dc"
+      },
+      {
+        "task": "place_cans_plasticbox",
+        "episode": 3,
+        "seed": 100004,
+        "seed_file_sha256": "e7563e090ef96daee4626419984603225935a26a5ee4cf9ca059f31b9b77c8ff"
+      },
+      {
+        "task": "put_object_cabinet",
+        "episode": 3,
+        "seed": 100055,
+        "seed_file_sha256": "51e6a9f3a0bd6d8011c6f3486c5238ff17442685bf0c0fc09fa7b892f343f1af"
+      },
+      {
+        "task": "rotate_qrcode",
+        "episode": 5,
+        "seed": 100006,
+        "seed_file_sha256": "7e5768547d82a883e415f777a51a308ea84c187f1520a9eedf2287a14d1b5db4"
+      },
+      {
+        "task": "place_container_plate",
+        "episode": 3,
+        "seed": 100003,
+        "seed_file_sha256": "f900dacb0087320ca42e10290bc9c9f6d666adda383f9faa6ef9df98318f04e9"
+      },
+      {
+        "task": "handover_mic",
+        "episode": 1,
+        "seed": 100002,
+        "seed_file_sha256": "cb81e5cc7ee7761e1fb4d837f220efa2110c858511cb428394f4d0672523372f"
+      },
+      {
+        "task": "place_empty_cup",
+        "episode": 5,
+        "seed": 100005,
+        "seed_file_sha256": "66c8083dc80a039d49fc1f67dc80f8e591f43ba52c7c0fde67f97ea18b291cef"
+      },
+      {
+        "task": "place_object_scale",
+        "episode": 3,
+        "seed": 100004,
+        "seed_file_sha256": "eadc0daa491a64eeb7fd044e468890fabe2399143601b944bc5e34fc396e5e42"
+      },
+      {
+        "task": "hanging_mug",
+        "episode": 4,
+        "seed": 100005,
+        "seed_file_sha256": "29551d1ae47400b91673e6dbb45fb7ba3b338c5a43526c54a84e26e1f5ed3f31"
+      },
+      {
+        "task": "pick_dual_bottles",
+        "episode": 0,
+        "seed": 100000,
+        "seed_file_sha256": "1e8f6d58b7832d3809811c61021aa74213a1ff111737c5b16f13d2d5a9df49e6"
+      },
+      {
+        "task": "open_laptop",
+        "episode": 6,
+        "seed": 100008,
+        "seed_file_sha256": "ce8e0df66fc3ab19130ffbaa224f98663e61ca22f1b0440b01a58035c6c73832"
+      },
+      {
+        "task": "stamp_seal",
+        "episode": 1,
+        "seed": 100004,
+        "seed_file_sha256": "35afb42aaf6d8299b5a6d8e68f334618391358c49d90e43b26b325b84960eb64"
+      },
+      {
+        "task": "beat_block_hammer",
+        "episode": 7,
+        "seed": 100010,
+        "seed_file_sha256": "1c6176640bf424774380f5a03a08ebca13eed8185e4091bce775075db4b88019"
+      },
+      {
+        "task": "place_fan",
+        "episode": 0,
+        "seed": 100000,
+        "seed_file_sha256": "b7057740dc0763ce108958d6cae786d17e8409eda5494cff5cea9d98006f888b"
+      },
+      {
+        "task": "place_dual_shoes",
+        "episode": 8,
+        "seed": 100012,
+        "seed_file_sha256": "cd787ff2d2653866496ed56251cb636206ccbd6681a0f2df0c932a72508569a8"
+      },
+      {
+        "task": "stack_blocks_three",
+        "episode": 2,
+        "seed": 100002,
+        "seed_file_sha256": "82c67fb95336199622aab8edb72fe159627148b72b779ce51cd26b90aea0845c"
+      },
+      {
+        "task": "shake_bottle",
+        "episode": 3,
+        "seed": 100004,
+        "seed_file_sha256": "5678edc26c881affadea83b33c3c3baffdb7eead25e50ed7e19a702128113d2f"
+      },
+      {
+        "task": "turn_switch",
+        "episode": 1,
+        "seed": 100002,
+        "seed_file_sha256": "8286cb650bfdfa2cb74eea0f5b1b7ff56f0ba5f32d2c5e1e7d5d2bd4e339f1d1"
+      },
+      {
+        "task": "dump_bin_bigbin",
+        "episode": 6,
+        "seed": 100027,
+        "seed_file_sha256": "81d05376ea9e9a33599868f6ab507c377cba80f1f0a8208a4ead82359da551e0"
+      },
+      {
+        "task": "grab_roller",
+        "episode": 5,
+        "seed": 100007,
+        "seed_file_sha256": "a810321b025d12930cf4f01703c3586b70fbe9852cc0ad482d61b7ec61c5ccc8"
+      },
+      {
+        "task": "handover_block",
+        "episode": 4,
+        "seed": 100005,
+        "seed_file_sha256": "ba48d608388871eedfc694c5097a5862f256b2dc0644bd4019c0845666f65d80"
+      },
+      {
+        "task": "adjust_bottle",
+        "episode": 9,
+        "seed": 100012,
+        "seed_file_sha256": "0de2f70fa5b30d35ba5fec23efcd48c381b974ba4e4ab629c179438885a8697c"
+      },
+      {
+        "task": "move_playingcard_away",
+        "episode": 5,
+        "seed": 100005,
+        "seed_file_sha256": "34d2aa9b498d3a6536151f4d867348057f658dea457127e5f016c85ad6a942e5"
+      },
+      {
+        "task": "move_can_pot",
+        "episode": 3,
+        "seed": 100003,
+        "seed_file_sha256": "1f14261a7d844e7afa6f0de2f41a62b74bca8964e1d9c663293c79a23a2bb3aa"
+      },
+      {
+        "task": "stack_bowls_three",
+        "episode": 2,
+        "seed": 100002,
+        "seed_file_sha256": "09e94878de4c3570cb3ff5b63e63906be167f67b2d18c4350d1759b8852b6cdb"
+      },
+      {
+        "task": "stack_blocks_two",
+        "episode": 6,
+        "seed": 100006,
+        "seed_file_sha256": "e7e0533bdabff37e089689a21b7f3a4c0f98385f2ff11d6232557e4b73550150"
+      },
+      {
+        "task": "press_stapler",
+        "episode": 1,
+        "seed": 100001,
+        "seed_file_sha256": "dacd94511b3aa60baa37fad4488f30e70e9dc5427fad52312b50367bf6b2c4ab"
+      },
+      {
+        "task": "place_bread_basket",
+        "episode": 1,
+        "seed": 100001,
+        "seed_file_sha256": "90278ae7ee5a8d3b1c00b44d791ea40b337e03deef426c495d0e0170cd365e14"
+      },
+      {
+        "task": "move_stapler_pad",
+        "episode": 0,
+        "seed": 100000,
+        "seed_file_sha256": "b43fa7e45c7d5a06fb9c6c8b48fa852fd167904e1be9e37b09199b1dfb6b0ac1"
+      },
+      {
+        "task": "place_object_stand",
+        "episode": 8,
+        "seed": 100010,
+        "seed_file_sha256": "a07400e96e04b052023aca424f19c04411746f37cc85bf5832e9c160114bcd50"
+      },
+      {
+        "task": "open_microwave",
+        "episode": 6,
+        "seed": 100006,
+        "seed_file_sha256": "13beedad377e661432db75783d5dc96c24aedba9644399661958596e693cd6d2"
+      },
+      {
+        "task": "place_object_basket",
+        "episode": 1,
+        "seed": 100002,
+        "seed_file_sha256": "4660169d1c1a4bb68dc26b32cfc960a0da69a562b0d1d8db146951fe236a0819"
+      },
+      {
+        "task": "shake_bottle_horizontally",
+        "episode": 2,
+        "seed": 100003,
+        "seed_file_sha256": "5678edc26c881affadea83b33c3c3baffdb7eead25e50ed7e19a702128113d2f"
+      },
+      {
+        "task": "place_mouse_pad",
+        "episode": 9,
+        "seed": 100009,
+        "seed_file_sha256": "e6b3658a059a813f3382c1681288262d71bb707505cad039282e7dd6e8db2411"
+      },
+      {
+        "task": "place_bread_skillet",
+        "episode": 1,
+        "seed": 100003,
+        "seed_file_sha256": "eee837d4bbd0d22d1412a124c5ae2f220f6f2ab75ac7fb4c2e8dc4a97e8e558f"
+      },
+      {
+        "task": "click_alarmclock",
+        "episode": 1,
+        "seed": 100001,
+        "seed_file_sha256": "e3cf176dbb43006524f669a0c776e7696f49171dfc4f88a398cf7d716a95c5e0"
+      },
+      {
+        "task": "scan_object",
+        "episode": 1,
+        "seed": 100009,
+        "seed_file_sha256": "c12993b2217050b5f291dc921c7989ae99d6c4320b9b4a6f87fec1242a9ffb5e"
+      },
+      {
+        "task": "place_a2b_left",
+        "episode": 4,
+        "seed": 100006,
+        "seed_file_sha256": "b0376c0bc0a98ff5ff9881cfa016d26c8677d58c57e04ac47b6a378ec84c7e41"
+      },
+      {
+        "task": "blocks_ranking_rgb",
+        "episode": 6,
+        "seed": 100006,
+        "seed_file_sha256": "9a94e54296e1f3296d4c56a30587999da694e14f0bdd4027d08870efabd55bf2"
+      },
+      {
+        "task": "lift_pot",
+        "episode": 1,
+        "seed": 100002,
+        "seed_file_sha256": "77240ebe62775c69aa037738765bd673ba47dab2b3d899ae76125c36606f5389"
+      },
+      {
+        "task": "place_burger_fries",
+        "episode": 3,
+        "seed": 100003,
+        "seed_file_sha256": "766cbfd03609f1575e0fd4daa32f148dbc3a55a74af602838937fd205d43b22d"
+      },
+      {
+        "task": "pick_diverse_bottles",
+        "episode": 2,
+        "seed": 100008,
+        "seed_file_sha256": "06801646bcd1aed992ae9fb5bdbe81f512d41bc7b0ef7491232f10a1a68a8201"
+      },
+      {
+        "task": "blocks_ranking_size",
+        "episode": 7,
+        "seed": 100007,
+        "seed_file_sha256": "72a3702c79708593b39532f4bcd518cd8ba0d8c40ae476ae39b5b61fd1d72e1c"
+      },
+      {
+        "task": "place_can_basket",
+        "episode": 6,
+        "seed": 100008,
+        "seed_file_sha256": "100748b08e2da2dcc71a9d7e444b712c405df5cdbbb98ab1ed68c982e63b472a"
+      },
+      {
+        "task": "place_a2b_right",
+        "episode": 3,
+        "seed": 100004,
+        "seed_file_sha256": "6e80ca8b686114df2d25e1c879a55fc4f19454ee35a55867c82f02c156ef7e61"
+      },
+      {
+        "task": "place_shoe",
+        "episode": 3,
+        "seed": 100004,
+        "seed_file_sha256": "4323ef3fa559b0866045c10a1176efda3f4605b85a87a28b685c7bdf37212883"
+      },
+      {
+        "task": "click_bell",
+        "episode": 9,
+        "seed": 100009,
+        "seed_file_sha256": "a6914937dc974c7768ae5646fa0fe9429fe1b36635082beaf4eee9af18a55d71"
+      }
+    ],
+    "s5": [
+      {
+        "task": "stack_bowls_two",
+        "episode": 0,
+        "seed": 100000,
+        "seed_file_sha256": "ec4b650a7f3eb8579d9d842e22b4dabdf8d5b316e55395bf8e5bed900e388aa3"
+      },
+      {
+        "task": "put_bottles_dustbin",
+        "episode": 9,
+        "seed": 100022,
+        "seed_file_sha256": "d1cf318a061023a4a45d64d5eb77987d68c3318e75b03df908b0030c3b06ef7d"
+      },
+      {
+        "task": "move_pillbottle_pad",
+        "episode": 0,
+        "seed": 100001,
+        "seed_file_sha256": "8500100ce67cb4e71076e5e63636d16e2020c41cb2f5d08759cce96c426c649f"
+      },
+      {
+        "task": "place_phone_stand",
+        "episode": 8,
+        "seed": 100020,
+        "seed_file_sha256": "b00e47b49fa66cb97429a0b68c435fef98ca1583e9ea884c3595196c1cd4b2dc"
+      },
+      {
+        "task": "place_cans_plasticbox",
+        "episode": 7,
+        "seed": 100008,
+        "seed_file_sha256": "e7563e090ef96daee4626419984603225935a26a5ee4cf9ca059f31b9b77c8ff"
+      },
+      {
+        "task": "put_object_cabinet",
+        "episode": 7,
+        "seed": 100091,
+        "seed_file_sha256": "51e6a9f3a0bd6d8011c6f3486c5238ff17442685bf0c0fc09fa7b892f343f1af"
+      },
+      {
+        "task": "rotate_qrcode",
+        "episode": 1,
+        "seed": 100001,
+        "seed_file_sha256": "7e5768547d82a883e415f777a51a308ea84c187f1520a9eedf2287a14d1b5db4"
+      },
+      {
+        "task": "place_container_plate",
+        "episode": 1,
+        "seed": 100001,
+        "seed_file_sha256": "f900dacb0087320ca42e10290bc9c9f6d666adda383f9faa6ef9df98318f04e9"
+      },
+      {
+        "task": "handover_mic",
+        "episode": 3,
+        "seed": 100004,
+        "seed_file_sha256": "cb81e5cc7ee7761e1fb4d837f220efa2110c858511cb428394f4d0672523372f"
+      },
+      {
+        "task": "place_empty_cup",
+        "episode": 1,
+        "seed": 100001,
+        "seed_file_sha256": "66c8083dc80a039d49fc1f67dc80f8e591f43ba52c7c0fde67f97ea18b291cef"
+      },
+      {
+        "task": "place_object_scale",
+        "episode": 9,
+        "seed": 100012,
+        "seed_file_sha256": "eadc0daa491a64eeb7fd044e468890fabe2399143601b944bc5e34fc396e5e42"
+      },
+      {
+        "task": "hanging_mug",
+        "episode": 0,
+        "seed": 100000,
+        "seed_file_sha256": "29551d1ae47400b91673e6dbb45fb7ba3b338c5a43526c54a84e26e1f5ed3f31"
+      },
+      {
+        "task": "pick_dual_bottles",
+        "episode": 3,
+        "seed": 100003,
+        "seed_file_sha256": "1e8f6d58b7832d3809811c61021aa74213a1ff111737c5b16f13d2d5a9df49e6"
+      },
+      {
+        "task": "open_laptop",
+        "episode": 3,
+        "seed": 100004,
+        "seed_file_sha256": "ce8e0df66fc3ab19130ffbaa224f98663e61ca22f1b0440b01a58035c6c73832"
+      },
+      {
+        "task": "stamp_seal",
+        "episode": 8,
+        "seed": 100013,
+        "seed_file_sha256": "35afb42aaf6d8299b5a6d8e68f334618391358c49d90e43b26b325b84960eb64"
+      },
+      {
+        "task": "beat_block_hammer",
+        "episode": 9,
+        "seed": 100012,
+        "seed_file_sha256": "1c6176640bf424774380f5a03a08ebca13eed8185e4091bce775075db4b88019"
+      },
+      {
+        "task": "place_fan",
+        "episode": 7,
+        "seed": 100011,
+        "seed_file_sha256": "b7057740dc0763ce108958d6cae786d17e8409eda5494cff5cea9d98006f888b"
+      },
+      {
+        "task": "place_dual_shoes",
+        "episode": 7,
+        "seed": 100011,
+        "seed_file_sha256": "cd787ff2d2653866496ed56251cb636206ccbd6681a0f2df0c932a72508569a8"
+      },
+      {
+        "task": "stack_blocks_three",
+        "episode": 1,
+        "seed": 100001,
+        "seed_file_sha256": "82c67fb95336199622aab8edb72fe159627148b72b779ce51cd26b90aea0845c"
+      },
+      {
+        "task": "shake_bottle",
+        "episode": 8,
+        "seed": 100013,
+        "seed_file_sha256": "5678edc26c881affadea83b33c3c3baffdb7eead25e50ed7e19a702128113d2f"
+      },
+      {
+        "task": "turn_switch",
+        "episode": 0,
+        "seed": 100000,
+        "seed_file_sha256": "8286cb650bfdfa2cb74eea0f5b1b7ff56f0ba5f32d2c5e1e7d5d2bd4e339f1d1"
+      },
+      {
+        "task": "dump_bin_bigbin",
+        "episode": 1,
+        "seed": 100032,
+        "seed_file_sha256": "81d05376ea9e9a33599868f6ab507c377cba80f1f0a8208a4ead82359da551e0"
+      },
+      {
+        "task": "grab_roller",
+        "episode": 8,
+        "seed": 100011,
+        "seed_file_sha256": "a810321b025d12930cf4f01703c3586b70fbe9852cc0ad482d61b7ec61c5ccc8"
+      },
+      {
+        "task": "handover_block",
+        "episode": 3,
+        "seed": 100004,
+        "seed_file_sha256": "ba48d608388871eedfc694c5097a5862f256b2dc0644bd4019c0845666f65d80"
+      },
+      {
+        "task": "adjust_bottle",
+        "episode": 0,
+        "seed": 100000,
+        "seed_file_sha256": "0de2f70fa5b30d35ba5fec23efcd48c381b974ba4e4ab629c179438885a8697c"
+      },
+      {
+        "task": "move_playingcard_away",
+        "episode": 9,
+        "seed": 100010,
+        "seed_file_sha256": "34d2aa9b498d3a6536151f4d867348057f658dea457127e5f016c85ad6a942e5"
+      },
+      {
+        "task": "move_can_pot",
+        "episode": 6,
+        "seed": 100006,
+        "seed_file_sha256": "1f14261a7d844e7afa6f0de2f41a62b74bca8964e1d9c663293c79a23a2bb3aa"
+      },
+      {
+        "task": "stack_bowls_three",
+        "episode": 6,
+        "seed": 100012,
+        "seed_file_sha256": "09e94878de4c3570cb3ff5b63e63906be167f67b2d18c4350d1759b8852b6cdb"
+      },
+      {
+        "task": "stack_blocks_two",
+        "episode": 5,
+        "seed": 100005,
+        "seed_file_sha256": "e7e0533bdabff37e089689a21b7f3a4c0f98385f2ff11d6232557e4b73550150"
+      },
+      {
+        "task": "press_stapler",
+        "episode": 3,
+        "seed": 100003,
+        "seed_file_sha256": "dacd94511b3aa60baa37fad4488f30e70e9dc5427fad52312b50367bf6b2c4ab"
+      },
+      {
+        "task": "place_bread_basket",
+        "episode": 9,
+        "seed": 100010,
+        "seed_file_sha256": "90278ae7ee5a8d3b1c00b44d791ea40b337e03deef426c495d0e0170cd365e14"
+      },
+      {
+        "task": "move_stapler_pad",
+        "episode": 2,
+        "seed": 100002,
+        "seed_file_sha256": "b43fa7e45c7d5a06fb9c6c8b48fa852fd167904e1be9e37b09199b1dfb6b0ac1"
+      },
+      {
+        "task": "place_object_stand",
+        "episode": 2,
+        "seed": 100003,
+        "seed_file_sha256": "a07400e96e04b052023aca424f19c04411746f37cc85bf5832e9c160114bcd50"
+      },
+      {
+        "task": "open_microwave",
+        "episode": 4,
+        "seed": 100004,
+        "seed_file_sha256": "13beedad377e661432db75783d5dc96c24aedba9644399661958596e693cd6d2"
+      },
+      {
+        "task": "place_object_basket",
+        "episode": 2,
+        "seed": 100003,
+        "seed_file_sha256": "4660169d1c1a4bb68dc26b32cfc960a0da69a562b0d1d8db146951fe236a0819"
+      },
+      {
+        "task": "shake_bottle_horizontally",
+        "episode": 9,
+        "seed": 100014,
+        "seed_file_sha256": "5678edc26c881affadea83b33c3c3baffdb7eead25e50ed7e19a702128113d2f"
+      },
+      {
+        "task": "place_mouse_pad",
+        "episode": 7,
+        "seed": 100007,
+        "seed_file_sha256": "e6b3658a059a813f3382c1681288262d71bb707505cad039282e7dd6e8db2411"
+      },
+      {
+        "task": "place_bread_skillet",
+        "episode": 4,
+        "seed": 100017,
+        "seed_file_sha256": "eee837d4bbd0d22d1412a124c5ae2f220f6f2ab75ac7fb4c2e8dc4a97e8e558f"
+      },
+      {
+        "task": "click_alarmclock",
+        "episode": 8,
+        "seed": 100011,
+        "seed_file_sha256": "e3cf176dbb43006524f669a0c776e7696f49171dfc4f88a398cf7d716a95c5e0"
+      },
+      {
+        "task": "scan_object",
+        "episode": 7,
+        "seed": 100033,
+        "seed_file_sha256": "c12993b2217050b5f291dc921c7989ae99d6c4320b9b4a6f87fec1242a9ffb5e"
+      },
+      {
+        "task": "place_a2b_left",
+        "episode": 3,
+        "seed": 100005,
+        "seed_file_sha256": "b0376c0bc0a98ff5ff9881cfa016d26c8677d58c57e04ac47b6a378ec84c7e41"
+      },
+      {
+        "task": "blocks_ranking_rgb",
+        "episode": 8,
+        "seed": 100008,
+        "seed_file_sha256": "9a94e54296e1f3296d4c56a30587999da694e14f0bdd4027d08870efabd55bf2"
+      },
+      {
+        "task": "lift_pot",
+        "episode": 9,
+        "seed": 100029,
+        "seed_file_sha256": "77240ebe62775c69aa037738765bd673ba47dab2b3d899ae76125c36606f5389"
+      },
+      {
+        "task": "place_burger_fries",
+        "episode": 4,
+        "seed": 100004,
+        "seed_file_sha256": "766cbfd03609f1575e0fd4daa32f148dbc3a55a74af602838937fd205d43b22d"
+      },
+      {
+        "task": "pick_diverse_bottles",
+        "episode": 7,
+        "seed": 100026,
+        "seed_file_sha256": "06801646bcd1aed992ae9fb5bdbe81f512d41bc7b0ef7491232f10a1a68a8201"
+      },
+      {
+        "task": "blocks_ranking_size",
+        "episode": 8,
+        "seed": 100009,
+        "seed_file_sha256": "72a3702c79708593b39532f4bcd518cd8ba0d8c40ae476ae39b5b61fd1d72e1c"
+      },
+      {
+        "task": "place_can_basket",
+        "episode": 2,
+        "seed": 100004,
+        "seed_file_sha256": "100748b08e2da2dcc71a9d7e444b712c405df5cdbbb98ab1ed68c982e63b472a"
+      },
+      {
+        "task": "place_a2b_right",
+        "episode": 2,
+        "seed": 100002,
+        "seed_file_sha256": "6e80ca8b686114df2d25e1c879a55fc4f19454ee35a55867c82f02c156ef7e61"
+      },
+      {
+        "task": "place_shoe",
+        "episode": 7,
+        "seed": 100010,
+        "seed_file_sha256": "4323ef3fa559b0866045c10a1176efda3f4605b85a87a28b685c7bdf37212883"
+      },
+      {
+        "task": "click_bell",
+        "episode": 0,
+        "seed": 100000,
+        "seed_file_sha256": "a6914937dc974c7768ae5646fa0fe9429fe1b36635082beaf4eee9af18a55d71"
+      }
+    ],
+    "s6": [
+      {
+        "task": "stack_bowls_two",
+        "episode": 7,
+        "seed": 100015,
+        "seed_file_sha256": "ec4b650a7f3eb8579d9d842e22b4dabdf8d5b316e55395bf8e5bed900e388aa3"
+      },
+      {
+        "task": "put_bottles_dustbin",
+        "episode": 3,
+        "seed": 100017,
+        "seed_file_sha256": "d1cf318a061023a4a45d64d5eb77987d68c3318e75b03df908b0030c3b06ef7d"
+      },
+      {
+        "task": "move_pillbottle_pad",
+        "episode": 1,
+        "seed": 100002,
+        "seed_file_sha256": "8500100ce67cb4e71076e5e63636d16e2020c41cb2f5d08759cce96c426c649f"
+      },
+      {
+        "task": "place_phone_stand",
+        "episode": 7,
+        "seed": 100017,
+        "seed_file_sha256": "b00e47b49fa66cb97429a0b68c435fef98ca1583e9ea884c3595196c1cd4b2dc"
+      },
+      {
+        "task": "place_cans_plasticbox",
+        "episode": 2,
+        "seed": 100003,
+        "seed_file_sha256": "e7563e090ef96daee4626419984603225935a26a5ee4cf9ca059f31b9b77c8ff"
+      },
+      {
+        "task": "put_object_cabinet",
+        "episode": 5,
+        "seed": 100060,
+        "seed_file_sha256": "51e6a9f3a0bd6d8011c6f3486c5238ff17442685bf0c0fc09fa7b892f343f1af"
+      },
+      {
+        "task": "rotate_qrcode",
+        "episode": 7,
+        "seed": 100008,
+        "seed_file_sha256": "7e5768547d82a883e415f777a51a308ea84c187f1520a9eedf2287a14d1b5db4"
+      },
+      {
+        "task": "place_container_plate",
+        "episode": 9,
+        "seed": 100011,
+        "seed_file_sha256": "f900dacb0087320ca42e10290bc9c9f6d666adda383f9faa6ef9df98318f04e9"
+      },
+      {
+        "task": "handover_mic",
+        "episode": 4,
+        "seed": 100005,
+        "seed_file_sha256": "cb81e5cc7ee7761e1fb4d837f220efa2110c858511cb428394f4d0672523372f"
+      },
+      {
+        "task": "place_empty_cup",
+        "episode": 6,
+        "seed": 100006,
+        "seed_file_sha256": "66c8083dc80a039d49fc1f67dc80f8e591f43ba52c7c0fde67f97ea18b291cef"
+      },
+      {
+        "task": "place_object_scale",
+        "episode": 0,
+        "seed": 100000,
+        "seed_file_sha256": "eadc0daa491a64eeb7fd044e468890fabe2399143601b944bc5e34fc396e5e42"
+      },
+      {
+        "task": "hanging_mug",
+        "episode": 2,
+        "seed": 100003,
+        "seed_file_sha256": "29551d1ae47400b91673e6dbb45fb7ba3b338c5a43526c54a84e26e1f5ed3f31"
+      },
+      {
+        "task": "pick_dual_bottles",
+        "episode": 5,
+        "seed": 100005,
+        "seed_file_sha256": "1e8f6d58b7832d3809811c61021aa74213a1ff111737c5b16f13d2d5a9df49e6"
+      },
+      {
+        "task": "open_laptop",
+        "episode": 9,
+        "seed": 100012,
+        "seed_file_sha256": "ce8e0df66fc3ab19130ffbaa224f98663e61ca22f1b0440b01a58035c6c73832"
+      },
+      {
+        "task": "stamp_seal",
+        "episode": 2,
+        "seed": 100005,
+        "seed_file_sha256": "35afb42aaf6d8299b5a6d8e68f334618391358c49d90e43b26b325b84960eb64"
+      },
+      {
+        "task": "beat_block_hammer",
+        "episode": 6,
+        "seed": 100007,
+        "seed_file_sha256": "1c6176640bf424774380f5a03a08ebca13eed8185e4091bce775075db4b88019"
+      },
+      {
+        "task": "place_fan",
+        "episode": 3,
+        "seed": 100005,
+        "seed_file_sha256": "b7057740dc0763ce108958d6cae786d17e8409eda5494cff5cea9d98006f888b"
+      },
+      {
+        "task": "place_dual_shoes",
+        "episode": 0,
+        "seed": 100000,
+        "seed_file_sha256": "cd787ff2d2653866496ed56251cb636206ccbd6681a0f2df0c932a72508569a8"
+      },
+      {
+        "task": "stack_blocks_three",
+        "episode": 0,
+        "seed": 100000,
+        "seed_file_sha256": "82c67fb95336199622aab8edb72fe159627148b72b779ce51cd26b90aea0845c"
+      },
+      {
+        "task": "shake_bottle",
+        "episode": 7,
+        "seed": 100011,
+        "seed_file_sha256": "5678edc26c881affadea83b33c3c3baffdb7eead25e50ed7e19a702128113d2f"
+      },
+      {
+        "task": "turn_switch",
+        "episode": 2,
+        "seed": 100003,
+        "seed_file_sha256": "8286cb650bfdfa2cb74eea0f5b1b7ff56f0ba5f32d2c5e1e7d5d2bd4e339f1d1"
+      },
+      {
+        "task": "dump_bin_bigbin",
+        "episode": 2,
+        "seed": 100019,
+        "seed_file_sha256": "81d05376ea9e9a33599868f6ab507c377cba80f1f0a8208a4ead82359da551e0"
+      },
+      {
+        "task": "grab_roller",
+        "episode": 9,
+        "seed": 100012,
+        "seed_file_sha256": "a810321b025d12930cf4f01703c3586b70fbe9852cc0ad482d61b7ec61c5ccc8"
+      },
+      {
+        "task": "handover_block",
+        "episode": 1,
+        "seed": 100002,
+        "seed_file_sha256": "ba48d608388871eedfc694c5097a5862f256b2dc0644bd4019c0845666f65d80"
+      },
+      {
+        "task": "adjust_bottle",
+        "episode": 2,
+        "seed": 100003,
+        "seed_file_sha256": "0de2f70fa5b30d35ba5fec23efcd48c381b974ba4e4ab629c179438885a8697c"
+      },
+      {
+        "task": "move_playingcard_away",
+        "episode": 2,
+        "seed": 100002,
+        "seed_file_sha256": "34d2aa9b498d3a6536151f4d867348057f658dea457127e5f016c85ad6a942e5"
+      },
+      {
+        "task": "move_can_pot",
+        "episode": 7,
+        "seed": 100007,
+        "seed_file_sha256": "1f14261a7d844e7afa6f0de2f41a62b74bca8964e1d9c663293c79a23a2bb3aa"
+      },
+      {
+        "task": "stack_bowls_three",
+        "episode": 4,
+        "seed": 100007,
+        "seed_file_sha256": "09e94878de4c3570cb3ff5b63e63906be167f67b2d18c4350d1759b8852b6cdb"
+      },
+      {
+        "task": "stack_blocks_two",
+        "episode": 7,
+        "seed": 100007,
+        "seed_file_sha256": "e7e0533bdabff37e089689a21b7f3a4c0f98385f2ff11d6232557e4b73550150"
+      },
+      {
+        "task": "press_stapler",
+        "episode": 2,
+        "seed": 100002,
+        "seed_file_sha256": "dacd94511b3aa60baa37fad4488f30e70e9dc5427fad52312b50367bf6b2c4ab"
+      },
+      {
+        "task": "place_bread_basket",
+        "episode": 0,
+        "seed": 100000,
+        "seed_file_sha256": "90278ae7ee5a8d3b1c00b44d791ea40b337e03deef426c495d0e0170cd365e14"
+      },
+      {
+        "task": "move_stapler_pad",
+        "episode": 3,
+        "seed": 100003,
+        "seed_file_sha256": "b43fa7e45c7d5a06fb9c6c8b48fa852fd167904e1be9e37b09199b1dfb6b0ac1"
+      },
+      {
+        "task": "place_object_stand",
+        "episode": 9,
+        "seed": 100011,
+        "seed_file_sha256": "a07400e96e04b052023aca424f19c04411746f37cc85bf5832e9c160114bcd50"
+      },
+      {
+        "task": "open_microwave",
+        "episode": 0,
+        "seed": 100000,
+        "seed_file_sha256": "13beedad377e661432db75783d5dc96c24aedba9644399661958596e693cd6d2"
+      },
+      {
+        "task": "place_object_basket",
+        "episode": 0,
+        "seed": 100000,
+        "seed_file_sha256": "4660169d1c1a4bb68dc26b32cfc960a0da69a562b0d1d8db146951fe236a0819"
+      },
+      {
+        "task": "shake_bottle_horizontally",
+        "episode": 0,
+        "seed": 100001,
+        "seed_file_sha256": "5678edc26c881affadea83b33c3c3baffdb7eead25e50ed7e19a702128113d2f"
+      },
+      {
+        "task": "place_mouse_pad",
+        "episode": 8,
+        "seed": 100008,
+        "seed_file_sha256": "e6b3658a059a813f3382c1681288262d71bb707505cad039282e7dd6e8db2411"
+      },
+      {
+        "task": "place_bread_skillet",
+        "episode": 0,
+        "seed": 100001,
+        "seed_file_sha256": "eee837d4bbd0d22d1412a124c5ae2f220f6f2ab75ac7fb4c2e8dc4a97e8e558f"
+      },
+      {
+        "task": "click_alarmclock",
+        "episode": 9,
+        "seed": 100012,
+        "seed_file_sha256": "e3cf176dbb43006524f669a0c776e7696f49171dfc4f88a398cf7d716a95c5e0"
+      },
+      {
+        "task": "scan_object",
+        "episode": 2,
+        "seed": 100013,
+        "seed_file_sha256": "c12993b2217050b5f291dc921c7989ae99d6c4320b9b4a6f87fec1242a9ffb5e"
+      },
+      {
+        "task": "place_a2b_left",
+        "episode": 2,
+        "seed": 100004,
+        "seed_file_sha256": "b0376c0bc0a98ff5ff9881cfa016d26c8677d58c57e04ac47b6a378ec84c7e41"
+      },
+      {
+        "task": "blocks_ranking_rgb",
+        "episode": 9,
+        "seed": 100009,
+        "seed_file_sha256": "9a94e54296e1f3296d4c56a30587999da694e14f0bdd4027d08870efabd55bf2"
+      },
+      {
+        "task": "lift_pot",
+        "episode": 8,
+        "seed": 100027,
+        "seed_file_sha256": "77240ebe62775c69aa037738765bd673ba47dab2b3d899ae76125c36606f5389"
+      },
+      {
+        "task": "place_burger_fries",
+        "episode": 7,
+        "seed": 100007,
+        "seed_file_sha256": "766cbfd03609f1575e0fd4daa32f148dbc3a55a74af602838937fd205d43b22d"
+      },
+      {
+        "task": "pick_diverse_bottles",
+        "episode": 6,
+        "seed": 100024,
+        "seed_file_sha256": "06801646bcd1aed992ae9fb5bdbe81f512d41bc7b0ef7491232f10a1a68a8201"
+      },
+      {
+        "task": "blocks_ranking_size",
+        "episode": 2,
+        "seed": 100002,
+        "seed_file_sha256": "72a3702c79708593b39532f4bcd518cd8ba0d8c40ae476ae39b5b61fd1d72e1c"
+      },
+      {
+        "task": "place_can_basket",
+        "episode": 5,
+        "seed": 100007,
+        "seed_file_sha256": "100748b08e2da2dcc71a9d7e444b712c405df5cdbbb98ab1ed68c982e63b472a"
+      },
+      {
+        "task": "place_a2b_right",
+        "episode": 5,
+        "seed": 100006,
+        "seed_file_sha256": "6e80ca8b686114df2d25e1c879a55fc4f19454ee35a55867c82f02c156ef7e61"
+      },
+      {
+        "task": "place_shoe",
+        "episode": 5,
+        "seed": 100006,
+        "seed_file_sha256": "4323ef3fa559b0866045c10a1176efda3f4605b85a87a28b685c7bdf37212883"
+      },
+      {
+        "task": "click_bell",
+        "episode": 8,
+        "seed": 100008,
+        "seed_file_sha256": "a6914937dc974c7768ae5646fa0fe9429fe1b36635082beaf4eee9af18a55d71"
+      }
+    ],
+    "s7": [
+      {
+        "task": "stack_bowls_two",
+        "episode": 1,
+        "seed": 100001,
+        "seed_file_sha256": "ec4b650a7f3eb8579d9d842e22b4dabdf8d5b316e55395bf8e5bed900e388aa3"
+      },
+      {
+        "task": "put_bottles_dustbin",
+        "episode": 2,
+        "seed": 100003,
+        "seed_file_sha256": "d1cf318a061023a4a45d64d5eb77987d68c3318e75b03df908b0030c3b06ef7d"
+      },
+      {
+        "task": "move_pillbottle_pad",
+        "episode": 3,
+        "seed": 100004,
+        "seed_file_sha256": "8500100ce67cb4e71076e5e63636d16e2020c41cb2f5d08759cce96c426c649f"
+      },
+      {
+        "task": "place_phone_stand",
+        "episode": 1,
+        "seed": 100009,
+        "seed_file_sha256": "b00e47b49fa66cb97429a0b68c435fef98ca1583e9ea884c3595196c1cd4b2dc"
+      },
+      {
+        "task": "place_cans_plasticbox",
+        "episode": 5,
+        "seed": 100006,
+        "seed_file_sha256": "e7563e090ef96daee4626419984603225935a26a5ee4cf9ca059f31b9b77c8ff"
+      },
+      {
+        "task": "put_object_cabinet",
+        "episode": 2,
+        "seed": 100026,
+        "seed_file_sha256": "51e6a9f3a0bd6d8011c6f3486c5238ff17442685bf0c0fc09fa7b892f343f1af"
+      },
+      {
+        "task": "rotate_qrcode",
+        "episode": 2,
+        "seed": 100002,
+        "seed_file_sha256": "7e5768547d82a883e415f777a51a308ea84c187f1520a9eedf2287a14d1b5db4"
+      },
+      {
+        "task": "place_container_plate",
+        "episode": 5,
+        "seed": 100006,
+        "seed_file_sha256": "f900dacb0087320ca42e10290bc9c9f6d666adda383f9faa6ef9df98318f04e9"
+      },
+      {
+        "task": "handover_mic",
+        "episode": 0,
+        "seed": 100000,
+        "seed_file_sha256": "cb81e5cc7ee7761e1fb4d837f220efa2110c858511cb428394f4d0672523372f"
+      },
+      {
+        "task": "place_empty_cup",
+        "episode": 3,
+        "seed": 100003,
+        "seed_file_sha256": "66c8083dc80a039d49fc1f67dc80f8e591f43ba52c7c0fde67f97ea18b291cef"
+      },
+      {
+        "task": "place_object_scale",
+        "episode": 2,
+        "seed": 100002,
+        "seed_file_sha256": "eadc0daa491a64eeb7fd044e468890fabe2399143601b944bc5e34fc396e5e42"
+      },
+      {
+        "task": "hanging_mug",
+        "episode": 1,
+        "seed": 100002,
+        "seed_file_sha256": "29551d1ae47400b91673e6dbb45fb7ba3b338c5a43526c54a84e26e1f5ed3f31"
+      },
+      {
+        "task": "pick_dual_bottles",
+        "episode": 8,
+        "seed": 100008,
+        "seed_file_sha256": "1e8f6d58b7832d3809811c61021aa74213a1ff111737c5b16f13d2d5a9df49e6"
+      },
+      {
+        "task": "open_laptop",
+        "episode": 1,
+        "seed": 100001,
+        "seed_file_sha256": "ce8e0df66fc3ab19130ffbaa224f98663e61ca22f1b0440b01a58035c6c73832"
+      },
+      {
+        "task": "stamp_seal",
+        "episode": 5,
+        "seed": 100010,
+        "seed_file_sha256": "35afb42aaf6d8299b5a6d8e68f334618391358c49d90e43b26b325b84960eb64"
+      },
+      {
+        "task": "beat_block_hammer",
+        "episode": 4,
+        "seed": 100004,
+        "seed_file_sha256": "1c6176640bf424774380f5a03a08ebca13eed8185e4091bce775075db4b88019"
+      },
+      {
+        "task": "place_fan",
+        "episode": 1,
+        "seed": 100002,
+        "seed_file_sha256": "b7057740dc0763ce108958d6cae786d17e8409eda5494cff5cea9d98006f888b"
+      },
+      {
+        "task": "place_dual_shoes",
+        "episode": 2,
+        "seed": 100002,
+        "seed_file_sha256": "cd787ff2d2653866496ed56251cb636206ccbd6681a0f2df0c932a72508569a8"
+      },
+      {
+        "task": "stack_blocks_three",
+        "episode": 7,
+        "seed": 100007,
+        "seed_file_sha256": "82c67fb95336199622aab8edb72fe159627148b72b779ce51cd26b90aea0845c"
+      },
+      {
+        "task": "shake_bottle",
+        "episode": 9,
+        "seed": 100014,
+        "seed_file_sha256": "5678edc26c881affadea83b33c3c3baffdb7eead25e50ed7e19a702128113d2f"
+      },
+      {
+        "task": "turn_switch",
+        "episode": 7,
+        "seed": 100009,
+        "seed_file_sha256": "8286cb650bfdfa2cb74eea0f5b1b7ff56f0ba5f32d2c5e1e7d5d2bd4e339f1d1"
+      },
+      {
+        "task": "dump_bin_bigbin",
+        "episode": 0,
+        "seed": 100007,
+        "seed_file_sha256": "81d05376ea9e9a33599868f6ab507c377cba80f1f0a8208a4ead82359da551e0"
+      },
+      {
+        "task": "grab_roller",
+        "episode": 0,
+        "seed": 100000,
+        "seed_file_sha256": "a810321b025d12930cf4f01703c3586b70fbe9852cc0ad482d61b7ec61c5ccc8"
+      },
+      {
+        "task": "handover_block",
+        "episode": 7,
+        "seed": 100009,
+        "seed_file_sha256": "ba48d608388871eedfc694c5097a5862f256b2dc0644bd4019c0845666f65d80"
+      },
+      {
+        "task": "adjust_bottle",
+        "episode": 3,
+        "seed": 100004,
+        "seed_file_sha256": "0de2f70fa5b30d35ba5fec23efcd48c381b974ba4e4ab629c179438885a8697c"
+      },
+      {
+        "task": "move_playingcard_away",
+        "episode": 8,
+        "seed": 100009,
+        "seed_file_sha256": "34d2aa9b498d3a6536151f4d867348057f658dea457127e5f016c85ad6a942e5"
+      },
+      {
+        "task": "move_can_pot",
+        "episode": 1,
+        "seed": 100001,
+        "seed_file_sha256": "1f14261a7d844e7afa6f0de2f41a62b74bca8964e1d9c663293c79a23a2bb3aa"
+      },
+      {
+        "task": "stack_bowls_three",
+        "episode": 1,
+        "seed": 100001,
+        "seed_file_sha256": "09e94878de4c3570cb3ff5b63e63906be167f67b2d18c4350d1759b8852b6cdb"
+      },
+      {
+        "task": "stack_blocks_two",
+        "episode": 9,
+        "seed": 100010,
+        "seed_file_sha256": "e7e0533bdabff37e089689a21b7f3a4c0f98385f2ff11d6232557e4b73550150"
+      },
+      {
+        "task": "press_stapler",
+        "episode": 6,
+        "seed": 100007,
+        "seed_file_sha256": "dacd94511b3aa60baa37fad4488f30e70e9dc5427fad52312b50367bf6b2c4ab"
+      },
+      {
+        "task": "place_bread_basket",
+        "episode": 5,
+        "seed": 100006,
+        "seed_file_sha256": "90278ae7ee5a8d3b1c00b44d791ea40b337e03deef426c495d0e0170cd365e14"
+      },
+      {
+        "task": "move_stapler_pad",
+        "episode": 8,
+        "seed": 100008,
+        "seed_file_sha256": "b43fa7e45c7d5a06fb9c6c8b48fa852fd167904e1be9e37b09199b1dfb6b0ac1"
+      },
+      {
+        "task": "place_object_stand",
+        "episode": 4,
+        "seed": 100006,
+        "seed_file_sha256": "a07400e96e04b052023aca424f19c04411746f37cc85bf5832e9c160114bcd50"
+      },
+      {
+        "task": "open_microwave",
+        "episode": 7,
+        "seed": 100008,
+        "seed_file_sha256": "13beedad377e661432db75783d5dc96c24aedba9644399661958596e693cd6d2"
+      },
+      {
+        "task": "place_object_basket",
+        "episode": 4,
+        "seed": 100008,
+        "seed_file_sha256": "4660169d1c1a4bb68dc26b32cfc960a0da69a562b0d1d8db146951fe236a0819"
+      },
+      {
+        "task": "shake_bottle_horizontally",
+        "episode": 4,
+        "seed": 100007,
+        "seed_file_sha256": "5678edc26c881affadea83b33c3c3baffdb7eead25e50ed7e19a702128113d2f"
+      },
+      {
+        "task": "place_mouse_pad",
+        "episode": 2,
+        "seed": 100002,
+        "seed_file_sha256": "e6b3658a059a813f3382c1681288262d71bb707505cad039282e7dd6e8db2411"
+      },
+      {
+        "task": "place_bread_skillet",
+        "episode": 7,
+        "seed": 100029,
+        "seed_file_sha256": "eee837d4bbd0d22d1412a124c5ae2f220f6f2ab75ac7fb4c2e8dc4a97e8e558f"
+      },
+      {
+        "task": "click_alarmclock",
+        "episode": 2,
+        "seed": 100003,
+        "seed_file_sha256": "e3cf176dbb43006524f669a0c776e7696f49171dfc4f88a398cf7d716a95c5e0"
+      },
+      {
+        "task": "scan_object",
+        "episode": 3,
+        "seed": 100015,
+        "seed_file_sha256": "c12993b2217050b5f291dc921c7989ae99d6c4320b9b4a6f87fec1242a9ffb5e"
+      },
+      {
+        "task": "place_a2b_left",
+        "episode": 6,
+        "seed": 100008,
+        "seed_file_sha256": "b0376c0bc0a98ff5ff9881cfa016d26c8677d58c57e04ac47b6a378ec84c7e41"
+      },
+      {
+        "task": "blocks_ranking_rgb",
+        "episode": 7,
+        "seed": 100007,
+        "seed_file_sha256": "9a94e54296e1f3296d4c56a30587999da694e14f0bdd4027d08870efabd55bf2"
+      },
+      {
+        "task": "lift_pot",
+        "episode": 7,
+        "seed": 100023,
+        "seed_file_sha256": "77240ebe62775c69aa037738765bd673ba47dab2b3d899ae76125c36606f5389"
+      },
+      {
+        "task": "place_burger_fries",
+        "episode": 9,
+        "seed": 100009,
+        "seed_file_sha256": "766cbfd03609f1575e0fd4daa32f148dbc3a55a74af602838937fd205d43b22d"
+      },
+      {
+        "task": "pick_diverse_bottles",
+        "episode": 4,
+        "seed": 100013,
+        "seed_file_sha256": "06801646bcd1aed992ae9fb5bdbe81f512d41bc7b0ef7491232f10a1a68a8201"
+      },
+      {
+        "task": "blocks_ranking_size",
+        "episode": 6,
+        "seed": 100006,
+        "seed_file_sha256": "72a3702c79708593b39532f4bcd518cd8ba0d8c40ae476ae39b5b61fd1d72e1c"
+      },
+      {
+        "task": "place_can_basket",
+        "episode": 7,
+        "seed": 100010,
+        "seed_file_sha256": "100748b08e2da2dcc71a9d7e444b712c405df5cdbbb98ab1ed68c982e63b472a"
+      },
+      {
+        "task": "place_a2b_right",
+        "episode": 9,
+        "seed": 100011,
+        "seed_file_sha256": "6e80ca8b686114df2d25e1c879a55fc4f19454ee35a55867c82f02c156ef7e61"
+      },
+      {
+        "task": "place_shoe",
+        "episode": 1,
+        "seed": 100002,
+        "seed_file_sha256": "4323ef3fa559b0866045c10a1176efda3f4605b85a87a28b685c7bdf37212883"
+      },
+      {
+        "task": "click_bell",
+        "episode": 6,
+        "seed": 100006,
+        "seed_file_sha256": "a6914937dc974c7768ae5646fa0fe9429fe1b36635082beaf4eee9af18a55d71"
+      }
+    ],
+    "s8": [
+      {
+        "task": "stack_bowls_two",
+        "episode": 2,
+        "seed": 100002,
+        "seed_file_sha256": "ec4b650a7f3eb8579d9d842e22b4dabdf8d5b316e55395bf8e5bed900e388aa3"
+      },
+      {
+        "task": "put_bottles_dustbin",
+        "episode": 5,
+        "seed": 100011,
+        "seed_file_sha256": "d1cf318a061023a4a45d64d5eb77987d68c3318e75b03df908b0030c3b06ef7d"
+      },
+      {
+        "task": "move_pillbottle_pad",
+        "episode": 8,
+        "seed": 100013,
+        "seed_file_sha256": "8500100ce67cb4e71076e5e63636d16e2020c41cb2f5d08759cce96c426c649f"
+      },
+      {
+        "task": "place_phone_stand",
+        "episode": 6,
+        "seed": 100015,
+        "seed_file_sha256": "b00e47b49fa66cb97429a0b68c435fef98ca1583e9ea884c3595196c1cd4b2dc"
+      },
+      {
+        "task": "place_cans_plasticbox",
+        "episode": 9,
+        "seed": 100010,
+        "seed_file_sha256": "e7563e090ef96daee4626419984603225935a26a5ee4cf9ca059f31b9b77c8ff"
+      },
+      {
+        "task": "put_object_cabinet",
+        "episode": 1,
+        "seed": 100007,
+        "seed_file_sha256": "51e6a9f3a0bd6d8011c6f3486c5238ff17442685bf0c0fc09fa7b892f343f1af"
+      },
+      {
+        "task": "rotate_qrcode",
+        "episode": 3,
+        "seed": 100004,
+        "seed_file_sha256": "7e5768547d82a883e415f777a51a308ea84c187f1520a9eedf2287a14d1b5db4"
+      },
+      {
+        "task": "place_container_plate",
+        "episode": 4,
+        "seed": 100005,
+        "seed_file_sha256": "f900dacb0087320ca42e10290bc9c9f6d666adda383f9faa6ef9df98318f04e9"
+      },
+      {
+        "task": "handover_mic",
+        "episode": 8,
+        "seed": 100009,
+        "seed_file_sha256": "cb81e5cc7ee7761e1fb4d837f220efa2110c858511cb428394f4d0672523372f"
+      },
+      {
+        "task": "place_empty_cup",
+        "episode": 8,
+        "seed": 100008,
+        "seed_file_sha256": "66c8083dc80a039d49fc1f67dc80f8e591f43ba52c7c0fde67f97ea18b291cef"
+      },
+      {
+        "task": "place_object_scale",
+        "episode": 8,
+        "seed": 100011,
+        "seed_file_sha256": "eadc0daa491a64eeb7fd044e468890fabe2399143601b944bc5e34fc396e5e42"
+      },
+      {
+        "task": "hanging_mug",
+        "episode": 3,
+        "seed": 100004,
+        "seed_file_sha256": "29551d1ae47400b91673e6dbb45fb7ba3b338c5a43526c54a84e26e1f5ed3f31"
+      },
+      {
+        "task": "pick_dual_bottles",
+        "episode": 1,
+        "seed": 100001,
+        "seed_file_sha256": "1e8f6d58b7832d3809811c61021aa74213a1ff111737c5b16f13d2d5a9df49e6"
+      },
+      {
+        "task": "open_laptop",
+        "episode": 7,
+        "seed": 100009,
+        "seed_file_sha256": "ce8e0df66fc3ab19130ffbaa224f98663e61ca22f1b0440b01a58035c6c73832"
+      },
+      {
+        "task": "stamp_seal",
+        "episode": 0,
+        "seed": 100003,
+        "seed_file_sha256": "35afb42aaf6d8299b5a6d8e68f334618391358c49d90e43b26b325b84960eb64"
+      },
+      {
+        "task": "beat_block_hammer",
+        "episode": 1,
+        "seed": 100001,
+        "seed_file_sha256": "1c6176640bf424774380f5a03a08ebca13eed8185e4091bce775075db4b88019"
+      },
+      {
+        "task": "place_fan",
+        "episode": 4,
+        "seed": 100006,
+        "seed_file_sha256": "b7057740dc0763ce108958d6cae786d17e8409eda5494cff5cea9d98006f888b"
+      },
+      {
+        "task": "place_dual_shoes",
+        "episode": 1,
+        "seed": 100001,
+        "seed_file_sha256": "cd787ff2d2653866496ed56251cb636206ccbd6681a0f2df0c932a72508569a8"
+      },
+      {
+        "task": "stack_blocks_three",
+        "episode": 9,
+        "seed": 100009,
+        "seed_file_sha256": "82c67fb95336199622aab8edb72fe159627148b72b779ce51cd26b90aea0845c"
+      },
+      {
+        "task": "shake_bottle",
+        "episode": 6,
+        "seed": 100010,
+        "seed_file_sha256": "5678edc26c881affadea83b33c3c3baffdb7eead25e50ed7e19a702128113d2f"
+      },
+      {
+        "task": "turn_switch",
+        "episode": 6,
+        "seed": 100008,
+        "seed_file_sha256": "8286cb650bfdfa2cb74eea0f5b1b7ff56f0ba5f32d2c5e1e7d5d2bd4e339f1d1"
+      },
+      {
+        "task": "dump_bin_bigbin",
+        "episode": 5,
+        "seed": 100023,
+        "seed_file_sha256": "81d05376ea9e9a33599868f6ab507c377cba80f1f0a8208a4ead82359da551e0"
+      },
+      {
+        "task": "grab_roller",
+        "episode": 6,
+        "seed": 100008,
+        "seed_file_sha256": "a810321b025d12930cf4f01703c3586b70fbe9852cc0ad482d61b7ec61c5ccc8"
+      },
+      {
+        "task": "handover_block",
+        "episode": 0,
+        "seed": 100001,
+        "seed_file_sha256": "ba48d608388871eedfc694c5097a5862f256b2dc0644bd4019c0845666f65d80"
+      },
+      {
+        "task": "adjust_bottle",
+        "episode": 8,
+        "seed": 100010,
+        "seed_file_sha256": "0de2f70fa5b30d35ba5fec23efcd48c381b974ba4e4ab629c179438885a8697c"
+      },
+      {
+        "task": "move_playingcard_away",
+        "episode": 7,
+        "seed": 100008,
+        "seed_file_sha256": "34d2aa9b498d3a6536151f4d867348057f658dea457127e5f016c85ad6a942e5"
+      },
+      {
+        "task": "move_can_pot",
+        "episode": 9,
+        "seed": 100009,
+        "seed_file_sha256": "1f14261a7d844e7afa6f0de2f41a62b74bca8964e1d9c663293c79a23a2bb3aa"
+      },
+      {
+        "task": "stack_bowls_three",
+        "episode": 3,
+        "seed": 100006,
+        "seed_file_sha256": "09e94878de4c3570cb3ff5b63e63906be167f67b2d18c4350d1759b8852b6cdb"
+      },
+      {
+        "task": "stack_blocks_two",
+        "episode": 8,
+        "seed": 100008,
+        "seed_file_sha256": "e7e0533bdabff37e089689a21b7f3a4c0f98385f2ff11d6232557e4b73550150"
+      },
+      {
+        "task": "press_stapler",
+        "episode": 5,
+        "seed": 100006,
+        "seed_file_sha256": "dacd94511b3aa60baa37fad4488f30e70e9dc5427fad52312b50367bf6b2c4ab"
+      },
+      {
+        "task": "place_bread_basket",
+        "episode": 3,
+        "seed": 100004,
+        "seed_file_sha256": "90278ae7ee5a8d3b1c00b44d791ea40b337e03deef426c495d0e0170cd365e14"
+      },
+      {
+        "task": "move_stapler_pad",
+        "episode": 5,
+        "seed": 100005,
+        "seed_file_sha256": "b43fa7e45c7d5a06fb9c6c8b48fa852fd167904e1be9e37b09199b1dfb6b0ac1"
+      },
+      {
+        "task": "place_object_stand",
+        "episode": 0,
+        "seed": 100001,
+        "seed_file_sha256": "a07400e96e04b052023aca424f19c04411746f37cc85bf5832e9c160114bcd50"
+      },
+      {
+        "task": "open_microwave",
+        "episode": 9,
+        "seed": 100011,
+        "seed_file_sha256": "13beedad377e661432db75783d5dc96c24aedba9644399661958596e693cd6d2"
+      },
+      {
+        "task": "place_object_basket",
+        "episode": 5,
+        "seed": 100009,
+        "seed_file_sha256": "4660169d1c1a4bb68dc26b32cfc960a0da69a562b0d1d8db146951fe236a0819"
+      },
+      {
+        "task": "shake_bottle_horizontally",
+        "episode": 6,
+        "seed": 100010,
+        "seed_file_sha256": "5678edc26c881affadea83b33c3c3baffdb7eead25e50ed7e19a702128113d2f"
+      },
+      {
+        "task": "place_mouse_pad",
+        "episode": 5,
+        "seed": 100005,
+        "seed_file_sha256": "e6b3658a059a813f3382c1681288262d71bb707505cad039282e7dd6e8db2411"
+      },
+      {
+        "task": "place_bread_skillet",
+        "episode": 8,
+        "seed": 100034,
+        "seed_file_sha256": "eee837d4bbd0d22d1412a124c5ae2f220f6f2ab75ac7fb4c2e8dc4a97e8e558f"
+      },
+      {
+        "task": "click_alarmclock",
+        "episode": 6,
+        "seed": 100007,
+        "seed_file_sha256": "e3cf176dbb43006524f669a0c776e7696f49171dfc4f88a398cf7d716a95c5e0"
+      },
+      {
+        "task": "scan_object",
+        "episode": 4,
+        "seed": 100024,
+        "seed_file_sha256": "c12993b2217050b5f291dc921c7989ae99d6c4320b9b4a6f87fec1242a9ffb5e"
+      },
+      {
+        "task": "place_a2b_left",
+        "episode": 5,
+        "seed": 100007,
+        "seed_file_sha256": "b0376c0bc0a98ff5ff9881cfa016d26c8677d58c57e04ac47b6a378ec84c7e41"
+      },
+      {
+        "task": "blocks_ranking_rgb",
+        "episode": 3,
+        "seed": 100003,
+        "seed_file_sha256": "9a94e54296e1f3296d4c56a30587999da694e14f0bdd4027d08870efabd55bf2"
+      },
+      {
+        "task": "lift_pot",
+        "episode": 6,
+        "seed": 100022,
+        "seed_file_sha256": "77240ebe62775c69aa037738765bd673ba47dab2b3d899ae76125c36606f5389"
+      },
+      {
+        "task": "place_burger_fries",
+        "episode": 1,
+        "seed": 100001,
+        "seed_file_sha256": "766cbfd03609f1575e0fd4daa32f148dbc3a55a74af602838937fd205d43b22d"
+      },
+      {
+        "task": "pick_diverse_bottles",
+        "episode": 3,
+        "seed": 100009,
+        "seed_file_sha256": "06801646bcd1aed992ae9fb5bdbe81f512d41bc7b0ef7491232f10a1a68a8201"
+      },
+      {
+        "task": "blocks_ranking_size",
+        "episode": 1,
+        "seed": 100001,
+        "seed_file_sha256": "72a3702c79708593b39532f4bcd518cd8ba0d8c40ae476ae39b5b61fd1d72e1c"
+      },
+      {
+        "task": "place_can_basket",
+        "episode": 4,
+        "seed": 100006,
+        "seed_file_sha256": "100748b08e2da2dcc71a9d7e444b712c405df5cdbbb98ab1ed68c982e63b472a"
+      },
+      {
+        "task": "place_a2b_right",
+        "episode": 8,
+        "seed": 100010,
+        "seed_file_sha256": "6e80ca8b686114df2d25e1c879a55fc4f19454ee35a55867c82f02c156ef7e61"
+      },
+      {
+        "task": "place_shoe",
+        "episode": 4,
+        "seed": 100005,
+        "seed_file_sha256": "4323ef3fa559b0866045c10a1176efda3f4605b85a87a28b685c7bdf37212883"
+      },
+      {
+        "task": "click_bell",
+        "episode": 2,
+        "seed": 100002,
+        "seed_file_sha256": "a6914937dc974c7768ae5646fa0fe9429fe1b36635082beaf4eee9af18a55d71"
+      }
+    ],
+    "s9": [
+      {
+        "task": "stack_bowls_two",
+        "episode": 8,
+        "seed": 100016,
+        "seed_file_sha256": "ec4b650a7f3eb8579d9d842e22b4dabdf8d5b316e55395bf8e5bed900e388aa3"
+      },
+      {
+        "task": "put_bottles_dustbin",
+        "episode": 4,
+        "seed": 100010,
+        "seed_file_sha256": "d1cf318a061023a4a45d64d5eb77987d68c3318e75b03df908b0030c3b06ef7d"
+      },
+      {
+        "task": "move_pillbottle_pad",
+        "episode": 9,
+        "seed": 100015,
+        "seed_file_sha256": "8500100ce67cb4e71076e5e63636d16e2020c41cb2f5d08759cce96c426c649f"
+      },
+      {
+        "task": "place_phone_stand",
+        "episode": 3,
+        "seed": 100012,
+        "seed_file_sha256": "b00e47b49fa66cb97429a0b68c435fef98ca1583e9ea884c3595196c1cd4b2dc"
+      },
+      {
+        "task": "place_cans_plasticbox",
+        "episode": 8,
+        "seed": 100009,
+        "seed_file_sha256": "e7563e090ef96daee4626419984603225935a26a5ee4cf9ca059f31b9b77c8ff"
+      },
+      {
+        "task": "put_object_cabinet",
+        "episode": 0,
+        "seed": 100002,
+        "seed_file_sha256": "51e6a9f3a0bd6d8011c6f3486c5238ff17442685bf0c0fc09fa7b892f343f1af"
+      },
+      {
+        "task": "rotate_qrcode",
+        "episode": 4,
+        "seed": 100005,
+        "seed_file_sha256": "7e5768547d82a883e415f777a51a308ea84c187f1520a9eedf2287a14d1b5db4"
+      },
+      {
+        "task": "place_container_plate",
+        "episode": 7,
+        "seed": 100008,
+        "seed_file_sha256": "f900dacb0087320ca42e10290bc9c9f6d666adda383f9faa6ef9df98318f04e9"
+      },
+      {
+        "task": "handover_mic",
+        "episode": 7,
+        "seed": 100008,
+        "seed_file_sha256": "cb81e5cc7ee7761e1fb4d837f220efa2110c858511cb428394f4d0672523372f"
+      },
+      {
+        "task": "place_empty_cup",
+        "episode": 0,
+        "seed": 100000,
+        "seed_file_sha256": "66c8083dc80a039d49fc1f67dc80f8e591f43ba52c7c0fde67f97ea18b291cef"
+      },
+      {
+        "task": "place_object_scale",
+        "episode": 5,
+        "seed": 100006,
+        "seed_file_sha256": "eadc0daa491a64eeb7fd044e468890fabe2399143601b944bc5e34fc396e5e42"
+      },
+      {
+        "task": "hanging_mug",
+        "episode": 8,
+        "seed": 100010,
+        "seed_file_sha256": "29551d1ae47400b91673e6dbb45fb7ba3b338c5a43526c54a84e26e1f5ed3f31"
+      },
+      {
+        "task": "pick_dual_bottles",
+        "episode": 7,
+        "seed": 100007,
+        "seed_file_sha256": "1e8f6d58b7832d3809811c61021aa74213a1ff111737c5b16f13d2d5a9df49e6"
+      },
+      {
+        "task": "open_laptop",
+        "episode": 2,
+        "seed": 100002,
+        "seed_file_sha256": "ce8e0df66fc3ab19130ffbaa224f98663e61ca22f1b0440b01a58035c6c73832"
+      },
+      {
+        "task": "stamp_seal",
+        "episode": 3,
+        "seed": 100006,
+        "seed_file_sha256": "35afb42aaf6d8299b5a6d8e68f334618391358c49d90e43b26b325b84960eb64"
+      },
+      {
+        "task": "beat_block_hammer",
+        "episode": 2,
+        "seed": 100002,
+        "seed_file_sha256": "1c6176640bf424774380f5a03a08ebca13eed8185e4091bce775075db4b88019"
+      },
+      {
+        "task": "place_fan",
+        "episode": 5,
+        "seed": 100009,
+        "seed_file_sha256": "b7057740dc0763ce108958d6cae786d17e8409eda5494cff5cea9d98006f888b"
+      },
+      {
+        "task": "place_dual_shoes",
+        "episode": 9,
+        "seed": 100013,
+        "seed_file_sha256": "cd787ff2d2653866496ed56251cb636206ccbd6681a0f2df0c932a72508569a8"
+      },
+      {
+        "task": "stack_blocks_three",
+        "episode": 5,
+        "seed": 100005,
+        "seed_file_sha256": "82c67fb95336199622aab8edb72fe159627148b72b779ce51cd26b90aea0845c"
+      },
+      {
+        "task": "shake_bottle",
+        "episode": 5,
+        "seed": 100008,
+        "seed_file_sha256": "5678edc26c881affadea83b33c3c3baffdb7eead25e50ed7e19a702128113d2f"
+      },
+      {
+        "task": "turn_switch",
+        "episode": 9,
+        "seed": 100011,
+        "seed_file_sha256": "8286cb650bfdfa2cb74eea0f5b1b7ff56f0ba5f32d2c5e1e7d5d2bd4e339f1d1"
+      },
+      {
+        "task": "dump_bin_bigbin",
+        "episode": 3,
+        "seed": 100020,
+        "seed_file_sha256": "81d05376ea9e9a33599868f6ab507c377cba80f1f0a8208a4ead82359da551e0"
+      },
+      {
+        "task": "grab_roller",
+        "episode": 2,
+        "seed": 100002,
+        "seed_file_sha256": "a810321b025d12930cf4f01703c3586b70fbe9852cc0ad482d61b7ec61c5ccc8"
+      },
+      {
+        "task": "handover_block",
+        "episode": 2,
+        "seed": 100003,
+        "seed_file_sha256": "ba48d608388871eedfc694c5097a5862f256b2dc0644bd4019c0845666f65d80"
+      },
+      {
+        "task": "adjust_bottle",
+        "episode": 4,
+        "seed": 100005,
+        "seed_file_sha256": "0de2f70fa5b30d35ba5fec23efcd48c381b974ba4e4ab629c179438885a8697c"
+      },
+      {
+        "task": "move_playingcard_away",
+        "episode": 6,
+        "seed": 100007,
+        "seed_file_sha256": "34d2aa9b498d3a6536151f4d867348057f658dea457127e5f016c85ad6a942e5"
+      },
+      {
+        "task": "move_can_pot",
+        "episode": 4,
+        "seed": 100004,
+        "seed_file_sha256": "1f14261a7d844e7afa6f0de2f41a62b74bca8964e1d9c663293c79a23a2bb3aa"
+      },
+      {
+        "task": "stack_bowls_three",
+        "episode": 8,
+        "seed": 100021,
+        "seed_file_sha256": "09e94878de4c3570cb3ff5b63e63906be167f67b2d18c4350d1759b8852b6cdb"
+      },
+      {
+        "task": "stack_blocks_two",
+        "episode": 4,
+        "seed": 100004,
+        "seed_file_sha256": "e7e0533bdabff37e089689a21b7f3a4c0f98385f2ff11d6232557e4b73550150"
+      },
+      {
+        "task": "press_stapler",
+        "episode": 9,
+        "seed": 100011,
+        "seed_file_sha256": "dacd94511b3aa60baa37fad4488f30e70e9dc5427fad52312b50367bf6b2c4ab"
+      },
+      {
+        "task": "place_bread_basket",
+        "episode": 2,
+        "seed": 100003,
+        "seed_file_sha256": "90278ae7ee5a8d3b1c00b44d791ea40b337e03deef426c495d0e0170cd365e14"
+      },
+      {
+        "task": "move_stapler_pad",
+        "episode": 4,
+        "seed": 100004,
+        "seed_file_sha256": "b43fa7e45c7d5a06fb9c6c8b48fa852fd167904e1be9e37b09199b1dfb6b0ac1"
+      },
+      {
+        "task": "place_object_stand",
+        "episode": 5,
+        "seed": 100007,
+        "seed_file_sha256": "a07400e96e04b052023aca424f19c04411746f37cc85bf5832e9c160114bcd50"
+      },
+      {
+        "task": "open_microwave",
+        "episode": 2,
+        "seed": 100002,
+        "seed_file_sha256": "13beedad377e661432db75783d5dc96c24aedba9644399661958596e693cd6d2"
+      },
+      {
+        "task": "place_object_basket",
+        "episode": 6,
+        "seed": 100012,
+        "seed_file_sha256": "4660169d1c1a4bb68dc26b32cfc960a0da69a562b0d1d8db146951fe236a0819"
+      },
+      {
+        "task": "shake_bottle_horizontally",
+        "episode": 8,
+        "seed": 100013,
+        "seed_file_sha256": "5678edc26c881affadea83b33c3c3baffdb7eead25e50ed7e19a702128113d2f"
+      },
+      {
+        "task": "place_mouse_pad",
+        "episode": 4,
+        "seed": 100004,
+        "seed_file_sha256": "e6b3658a059a813f3382c1681288262d71bb707505cad039282e7dd6e8db2411"
+      },
+      {
+        "task": "place_bread_skillet",
+        "episode": 2,
+        "seed": 100008,
+        "seed_file_sha256": "eee837d4bbd0d22d1412a124c5ae2f220f6f2ab75ac7fb4c2e8dc4a97e8e558f"
+      },
+      {
+        "task": "click_alarmclock",
+        "episode": 4,
+        "seed": 100005,
+        "seed_file_sha256": "e3cf176dbb43006524f669a0c776e7696f49171dfc4f88a398cf7d716a95c5e0"
+      },
+      {
+        "task": "scan_object",
+        "episode": 6,
+        "seed": 100031,
+        "seed_file_sha256": "c12993b2217050b5f291dc921c7989ae99d6c4320b9b4a6f87fec1242a9ffb5e"
+      },
+      {
+        "task": "place_a2b_left",
+        "episode": 8,
+        "seed": 100010,
+        "seed_file_sha256": "b0376c0bc0a98ff5ff9881cfa016d26c8677d58c57e04ac47b6a378ec84c7e41"
+      },
+      {
+        "task": "blocks_ranking_rgb",
+        "episode": 1,
+        "seed": 100001,
+        "seed_file_sha256": "9a94e54296e1f3296d4c56a30587999da694e14f0bdd4027d08870efabd55bf2"
+      },
+      {
+        "task": "lift_pot",
+        "episode": 5,
+        "seed": 100021,
+        "seed_file_sha256": "77240ebe62775c69aa037738765bd673ba47dab2b3d899ae76125c36606f5389"
+      },
+      {
+        "task": "place_burger_fries",
+        "episode": 6,
+        "seed": 100006,
+        "seed_file_sha256": "766cbfd03609f1575e0fd4daa32f148dbc3a55a74af602838937fd205d43b22d"
+      },
+      {
+        "task": "pick_diverse_bottles",
+        "episode": 8,
+        "seed": 100027,
+        "seed_file_sha256": "06801646bcd1aed992ae9fb5bdbe81f512d41bc7b0ef7491232f10a1a68a8201"
+      },
+      {
+        "task": "blocks_ranking_size",
+        "episode": 5,
+        "seed": 100005,
+        "seed_file_sha256": "72a3702c79708593b39532f4bcd518cd8ba0d8c40ae476ae39b5b61fd1d72e1c"
+      },
+      {
+        "task": "place_can_basket",
+        "episode": 0,
+        "seed": 100002,
+        "seed_file_sha256": "100748b08e2da2dcc71a9d7e444b712c405df5cdbbb98ab1ed68c982e63b472a"
+      },
+      {
+        "task": "place_a2b_right",
+        "episode": 4,
+        "seed": 100005,
+        "seed_file_sha256": "6e80ca8b686114df2d25e1c879a55fc4f19454ee35a55867c82f02c156ef7e61"
+      },
+      {
+        "task": "place_shoe",
+        "episode": 0,
+        "seed": 100001,
+        "seed_file_sha256": "4323ef3fa559b0866045c10a1176efda3f4605b85a87a28b685c7bdf37212883"
+      },
+      {
+        "task": "click_bell",
+        "episode": 7,
+        "seed": 100007,
+        "seed_file_sha256": "a6914937dc974c7768ae5646fa0fe9429fe1b36635082beaf4eee9af18a55d71"
+      }
+    ],
+    "s10": [
+      {
+        "task": "stack_bowls_two",
+        "episode": 3,
+        "seed": 100004,
+        "seed_file_sha256": "ec4b650a7f3eb8579d9d842e22b4dabdf8d5b316e55395bf8e5bed900e388aa3"
+      },
+      {
+        "task": "put_bottles_dustbin",
+        "episode": 7,
+        "seed": 100016,
+        "seed_file_sha256": "d1cf318a061023a4a45d64d5eb77987d68c3318e75b03df908b0030c3b06ef7d"
+      },
+      {
+        "task": "move_pillbottle_pad",
+        "episode": 6,
+        "seed": 100010,
+        "seed_file_sha256": "8500100ce67cb4e71076e5e63636d16e2020c41cb2f5d08759cce96c426c649f"
+      },
+      {
+        "task": "place_phone_stand",
+        "episode": 5,
+        "seed": 100014,
+        "seed_file_sha256": "b00e47b49fa66cb97429a0b68c435fef98ca1583e9ea884c3595196c1cd4b2dc"
+      },
+      {
+        "task": "place_cans_plasticbox",
+        "episode": 1,
+        "seed": 100002,
+        "seed_file_sha256": "e7563e090ef96daee4626419984603225935a26a5ee4cf9ca059f31b9b77c8ff"
+      },
+      {
+        "task": "put_object_cabinet",
+        "episode": 9,
+        "seed": 100153,
+        "seed_file_sha256": "51e6a9f3a0bd6d8011c6f3486c5238ff17442685bf0c0fc09fa7b892f343f1af"
+      },
+      {
+        "task": "rotate_qrcode",
+        "episode": 6,
+        "seed": 100007,
+        "seed_file_sha256": "7e5768547d82a883e415f777a51a308ea84c187f1520a9eedf2287a14d1b5db4"
+      },
+      {
+        "task": "place_container_plate",
+        "episode": 0,
+        "seed": 100000,
+        "seed_file_sha256": "f900dacb0087320ca42e10290bc9c9f6d666adda383f9faa6ef9df98318f04e9"
+      },
+      {
+        "task": "handover_mic",
+        "episode": 5,
+        "seed": 100006,
+        "seed_file_sha256": "cb81e5cc7ee7761e1fb4d837f220efa2110c858511cb428394f4d0672523372f"
+      },
+      {
+        "task": "place_empty_cup",
+        "episode": 2,
+        "seed": 100002,
+        "seed_file_sha256": "66c8083dc80a039d49fc1f67dc80f8e591f43ba52c7c0fde67f97ea18b291cef"
+      },
+      {
+        "task": "place_object_scale",
+        "episode": 4,
+        "seed": 100005,
+        "seed_file_sha256": "eadc0daa491a64eeb7fd044e468890fabe2399143601b944bc5e34fc396e5e42"
+      },
+      {
+        "task": "hanging_mug",
+        "episode": 6,
+        "seed": 100008,
+        "seed_file_sha256": "29551d1ae47400b91673e6dbb45fb7ba3b338c5a43526c54a84e26e1f5ed3f31"
+      },
+      {
+        "task": "pick_dual_bottles",
+        "episode": 4,
+        "seed": 100004,
+        "seed_file_sha256": "1e8f6d58b7832d3809811c61021aa74213a1ff111737c5b16f13d2d5a9df49e6"
+      },
+      {
+        "task": "open_laptop",
+        "episode": 5,
+        "seed": 100007,
+        "seed_file_sha256": "ce8e0df66fc3ab19130ffbaa224f98663e61ca22f1b0440b01a58035c6c73832"
+      },
+      {
+        "task": "stamp_seal",
+        "episode": 6,
+        "seed": 100011,
+        "seed_file_sha256": "35afb42aaf6d8299b5a6d8e68f334618391358c49d90e43b26b325b84960eb64"
+      },
+      {
+        "task": "beat_block_hammer",
+        "episode": 8,
+        "seed": 100011,
+        "seed_file_sha256": "1c6176640bf424774380f5a03a08ebca13eed8185e4091bce775075db4b88019"
+      },
+      {
+        "task": "place_fan",
+        "episode": 8,
+        "seed": 100012,
+        "seed_file_sha256": "b7057740dc0763ce108958d6cae786d17e8409eda5494cff5cea9d98006f888b"
+      },
+      {
+        "task": "place_dual_shoes",
+        "episode": 3,
+        "seed": 100003,
+        "seed_file_sha256": "cd787ff2d2653866496ed56251cb636206ccbd6681a0f2df0c932a72508569a8"
+      },
+      {
+        "task": "stack_blocks_three",
+        "episode": 3,
+        "seed": 100003,
+        "seed_file_sha256": "82c67fb95336199622aab8edb72fe159627148b72b779ce51cd26b90aea0845c"
+      },
+      {
+        "task": "shake_bottle",
+        "episode": 0,
+        "seed": 100001,
+        "seed_file_sha256": "5678edc26c881affadea83b33c3c3baffdb7eead25e50ed7e19a702128113d2f"
+      },
+      {
+        "task": "turn_switch",
+        "episode": 5,
+        "seed": 100007,
+        "seed_file_sha256": "8286cb650bfdfa2cb74eea0f5b1b7ff56f0ba5f32d2c5e1e7d5d2bd4e339f1d1"
+      },
+      {
+        "task": "dump_bin_bigbin",
+        "episode": 8,
+        "seed": 100038,
+        "seed_file_sha256": "81d05376ea9e9a33599868f6ab507c377cba80f1f0a8208a4ead82359da551e0"
+      },
+      {
+        "task": "grab_roller",
+        "episode": 1,
+        "seed": 100001,
+        "seed_file_sha256": "a810321b025d12930cf4f01703c3586b70fbe9852cc0ad482d61b7ec61c5ccc8"
+      },
+      {
+        "task": "handover_block",
+        "episode": 6,
+        "seed": 100008,
+        "seed_file_sha256": "ba48d608388871eedfc694c5097a5862f256b2dc0644bd4019c0845666f65d80"
+      },
+      {
+        "task": "adjust_bottle",
+        "episode": 6,
+        "seed": 100007,
+        "seed_file_sha256": "0de2f70fa5b30d35ba5fec23efcd48c381b974ba4e4ab629c179438885a8697c"
+      },
+      {
+        "task": "move_playingcard_away",
+        "episode": 1,
+        "seed": 100001,
+        "seed_file_sha256": "34d2aa9b498d3a6536151f4d867348057f658dea457127e5f016c85ad6a942e5"
+      },
+      {
+        "task": "move_can_pot",
+        "episode": 5,
+        "seed": 100005,
+        "seed_file_sha256": "1f14261a7d844e7afa6f0de2f41a62b74bca8964e1d9c663293c79a23a2bb3aa"
+      },
+      {
+        "task": "stack_bowls_three",
+        "episode": 5,
+        "seed": 100008,
+        "seed_file_sha256": "09e94878de4c3570cb3ff5b63e63906be167f67b2d18c4350d1759b8852b6cdb"
+      },
+      {
+        "task": "stack_blocks_two",
+        "episode": 0,
+        "seed": 100000,
+        "seed_file_sha256": "e7e0533bdabff37e089689a21b7f3a4c0f98385f2ff11d6232557e4b73550150"
+      },
+      {
+        "task": "press_stapler",
+        "episode": 8,
+        "seed": 100010,
+        "seed_file_sha256": "dacd94511b3aa60baa37fad4488f30e70e9dc5427fad52312b50367bf6b2c4ab"
+      },
+      {
+        "task": "place_bread_basket",
+        "episode": 6,
+        "seed": 100007,
+        "seed_file_sha256": "90278ae7ee5a8d3b1c00b44d791ea40b337e03deef426c495d0e0170cd365e14"
+      },
+      {
+        "task": "move_stapler_pad",
+        "episode": 6,
+        "seed": 100006,
+        "seed_file_sha256": "b43fa7e45c7d5a06fb9c6c8b48fa852fd167904e1be9e37b09199b1dfb6b0ac1"
+      },
+      {
+        "task": "place_object_stand",
+        "episode": 3,
+        "seed": 100004,
+        "seed_file_sha256": "a07400e96e04b052023aca424f19c04411746f37cc85bf5832e9c160114bcd50"
+      },
+      {
+        "task": "open_microwave",
+        "episode": 3,
+        "seed": 100003,
+        "seed_file_sha256": "13beedad377e661432db75783d5dc96c24aedba9644399661958596e693cd6d2"
+      },
+      {
+        "task": "place_object_basket",
+        "episode": 8,
+        "seed": 100014,
+        "seed_file_sha256": "4660169d1c1a4bb68dc26b32cfc960a0da69a562b0d1d8db146951fe236a0819"
+      },
+      {
+        "task": "shake_bottle_horizontally",
+        "episode": 5,
+        "seed": 100008,
+        "seed_file_sha256": "5678edc26c881affadea83b33c3c3baffdb7eead25e50ed7e19a702128113d2f"
+      },
+      {
+        "task": "place_mouse_pad",
+        "episode": 3,
+        "seed": 100003,
+        "seed_file_sha256": "e6b3658a059a813f3382c1681288262d71bb707505cad039282e7dd6e8db2411"
+      },
+      {
+        "task": "place_bread_skillet",
+        "episode": 3,
+        "seed": 100013,
+        "seed_file_sha256": "eee837d4bbd0d22d1412a124c5ae2f220f6f2ab75ac7fb4c2e8dc4a97e8e558f"
+      },
+      {
+        "task": "click_alarmclock",
+        "episode": 5,
+        "seed": 100006,
+        "seed_file_sha256": "e3cf176dbb43006524f669a0c776e7696f49171dfc4f88a398cf7d716a95c5e0"
+      },
+      {
+        "task": "scan_object",
+        "episode": 5,
+        "seed": 100029,
+        "seed_file_sha256": "c12993b2217050b5f291dc921c7989ae99d6c4320b9b4a6f87fec1242a9ffb5e"
+      },
+      {
+        "task": "place_a2b_left",
+        "episode": 7,
+        "seed": 100009,
+        "seed_file_sha256": "b0376c0bc0a98ff5ff9881cfa016d26c8677d58c57e04ac47b6a378ec84c7e41"
+      },
+      {
+        "task": "blocks_ranking_rgb",
+        "episode": 5,
+        "seed": 100005,
+        "seed_file_sha256": "9a94e54296e1f3296d4c56a30587999da694e14f0bdd4027d08870efabd55bf2"
+      },
+      {
+        "task": "lift_pot",
+        "episode": 4,
+        "seed": 100017,
+        "seed_file_sha256": "77240ebe62775c69aa037738765bd673ba47dab2b3d899ae76125c36606f5389"
+      },
+      {
+        "task": "place_burger_fries",
+        "episode": 5,
+        "seed": 100005,
+        "seed_file_sha256": "766cbfd03609f1575e0fd4daa32f148dbc3a55a74af602838937fd205d43b22d"
+      },
+      {
+        "task": "pick_diverse_bottles",
+        "episode": 5,
+        "seed": 100020,
+        "seed_file_sha256": "06801646bcd1aed992ae9fb5bdbe81f512d41bc7b0ef7491232f10a1a68a8201"
+      },
+      {
+        "task": "blocks_ranking_size",
+        "episode": 3,
+        "seed": 100003,
+        "seed_file_sha256": "72a3702c79708593b39532f4bcd518cd8ba0d8c40ae476ae39b5b61fd1d72e1c"
+      },
+      {
+        "task": "place_can_basket",
+        "episode": 3,
+        "seed": 100005,
+        "seed_file_sha256": "100748b08e2da2dcc71a9d7e444b712c405df5cdbbb98ab1ed68c982e63b472a"
+      },
+      {
+        "task": "place_a2b_right",
+        "episode": 7,
+        "seed": 100008,
+        "seed_file_sha256": "6e80ca8b686114df2d25e1c879a55fc4f19454ee35a55867c82f02c156ef7e61"
+      },
+      {
+        "task": "place_shoe",
+        "episode": 9,
+        "seed": 100013,
+        "seed_file_sha256": "4323ef3fa559b0866045c10a1176efda3f4605b85a87a28b685c7bdf37212883"
+      },
+      {
+        "task": "click_bell",
+        "episode": 1,
+        "seed": 100001,
+        "seed_file_sha256": "a6914937dc974c7768ae5646fa0fe9429fe1b36635082beaf4eee9af18a55d71"
+      }
+    ]
+  }
+}

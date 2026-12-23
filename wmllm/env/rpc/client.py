@@ -218,6 +218,7 @@ class SubprocessRpcEnvBackend:
     ) -> None:
         if not command:
             raise ValueError("SubprocessRpcEnvBackend requires a nonempty command")
+        self.start_new_session = True
         self.command = list(command)
         self.cwd = cwd
         self.env = env
@@ -245,7 +246,7 @@ class SubprocessRpcEnvBackend:
             stderr=subprocess.PIPE,
             text=False,
             bufsize=0,
-            start_new_session=True,
+            start_new_session=self.start_new_session,
         )
         for pipe in (self._proc.stdin, self._proc.stdout, self._proc.stderr):
             if pipe is not None:
@@ -257,7 +258,7 @@ class SubprocessRpcEnvBackend:
             if pipe is not None:
                 try:
                     pipe.close()
-                except Exception:
+                except Exception:  # noqa: BLE001, S110 - close all remaining pipes
                     pass
 
     def _drain_stderr_nonblocking(self, proc: subprocess.Popen[bytes]) -> None:
@@ -284,7 +285,10 @@ class SubprocessRpcEnvBackend:
         if proc is None:
             return
         try:
-            os.killpg(proc.pid, signal.SIGKILL)
+            if self.start_new_session:
+                os.killpg(proc.pid, signal.SIGKILL)
+            else:
+                proc.kill()
         except (ProcessLookupError, PermissionError):
             pass
         self._close_pipes(proc)
@@ -415,11 +419,23 @@ class SubprocessRpcEnvBackend:
         res = self._call("snapshot", {})
         return str(res["snapshot_id"])
 
-    def restore(self, snapshot_id: str) -> None:
+    def restore(self, snapshot_id: str, *, drop: bool | None = None) -> None:
         """Restore a previously saved in-worker simulator state snapshot."""
-        res = self._call("restore", {"snapshot_id": snapshot_id})
+        # Preserve the old wire request for workers without a drop parameter.
+        params = {"snapshot_id": snapshot_id}
+        if drop is not None:
+            params["drop"] = drop
+        res = self._call("restore", params)
+        if res.get("restored") is False:
+            raise RpcProtocolError("Snapshot restore failed")
         if isinstance(res.get("privileged_state"), dict):
             self._last_privileged = dict(res["privileged_state"])
+
+    def physical_state(self) -> dict[str, Any]:
+        return self._call("physical_state", {})
+
+    def raw_observation(self) -> Observation:
+        return deserialize_observation(self._call("raw_observation", {}))
 
     def close(self) -> None:
         with self._io_lock:
@@ -448,7 +464,7 @@ class SubprocessRpcEnvBackend:
                                 break
                             written += n
                     proc.wait(timeout=1.5)
-                except Exception:
+                except Exception:  # noqa: BLE001 - force cleanup if graceful shutdown fails
                     self._kill_process()
                     return
             self._close_pipes(proc)

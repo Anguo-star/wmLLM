@@ -22,12 +22,19 @@ _WM_ROOT = Path(__file__).resolve().parents[2]
 if str(_WM_ROOT) not in sys.path:
     sys.path.insert(0, str(_WM_ROOT))
 
-from wmllm.trainer.checkpoints import resolve_checkpoint, swanlab_run_id
-from wmllm.trainer.intervals import SWIFT_INTERVALS, translate_intervals
-from wmllm.dataset import (  # noqa: E402
+from wmllm.dataset import (
     create_dataset_source,
     parse_datasets_config,
     serialize_dataset_specs,
+)
+from wmllm.eval.serving import normalize_backend_args, recipe_value
+from wmllm.trainer.checkpoints import resolve_checkpoint, swanlab_run_id
+from wmllm.trainer.intervals import SWIFT_INTERVALS, translate_intervals
+from wmllm.trainer.node_monitor import monitor_node
+from wmllm.trainer.parallel import (
+    PARALLEL_HELP,
+    PARALLEL_OPTIONS,
+    configure_parallelism,
 )
 
 # Override names in Swift SFT and Megatron-SWIFT, in that order.
@@ -53,6 +60,7 @@ OVERRIDES = {
     "PER_DEVICE_EVAL_BATCH_SIZE": ("per_device_eval_batch_size", None),
     "GRADIENT_ACCUMULATION_STEPS": ("gradient_accumulation_steps", None),
     "GLOBAL_BATCH_SIZE": ("global_batch_size", "global_batch_size"),
+    "MAX_GLOBAL_BATCH_SIZE": ("max_global_batch_size", None),
     "GRADIENT_CHECKPOINTING": ("gradient_checkpointing", None),
     "TUNER_TYPE": ("tuner_type", "tuner_type"),
     "LORA_RANK": ("lora_rank", "lora_rank"),
@@ -68,12 +76,9 @@ OVERRIDES = {
     "SWANLAB_EXP_NAME": ("swanlab_exp_name", "swanlab_exp_name"),
     "DEEPSPEED": ("deepspeed", None),
     "LOSS_TYPE": ("loss_type", None),
-    "TENSOR_MODEL_PARALLEL_SIZE": (None, "tensor_model_parallel_size"),
-    "PIPELINE_MODEL_PARALLEL_SIZE": (None, "pipeline_model_parallel_size"),
-    "CONTEXT_PARALLEL_SIZE": (None, "context_parallel_size"),
-    "EXPERT_MODEL_PARALLEL_SIZE": (None, "expert_model_parallel_size"),
 }
-SETTINGS = OVERRIDES.keys() | {
+PARALLEL_SETTINGS = set(PARALLEL_OPTIONS.values())
+SETTINGS = OVERRIDES.keys() | PARALLEL_SETTINGS | {
     "EVAL_BACKEND",
     "WM_EVAL_REUSE_SERVICE",
     "BENCHMARK_ENABLED",
@@ -106,7 +111,6 @@ SETTINGS = OVERRIDES.keys() | {
     "SWANLAB_MODE",
     "SWANLAB_RUN_ID",
     "SWANLAB_RESUME",
-    "MODEL_PARALLEL_ORDER",
 }
 BACKENDS = {
     "swift": ("swift.cli.main", "swift_sft.yaml"),
@@ -142,6 +146,7 @@ def read_options(argv, env, *, show_help=True):
     swift_args = []
     native_only = False
     native_intervals = {}
+    parallel_options = {}
     remaining = deque(argv)
     while remaining:
         argument = remaining.popleft()
@@ -159,8 +164,9 @@ def read_options(argv, env, *, show_help=True):
                 "Dataset overrides: --DATASET_PATH[.<name|train|val>]=/path "
                 "--DATASET_SAMPLES[.<name|train|val>]=N"
             )
+            print(f"Training parallelism: {PARALLEL_HELP}")
             print("SFT settings (environment or CLI):")
-            print(*(f"  {name}" for name in sorted(SETTINGS)), sep="\n")
+            print(*(f"  {name}" for name in sorted(SETTINGS - PARALLEL_SETTINGS)), sep="\n")
             raise SystemExit(0)
         if argument == "--dry-run" and not native_only:
             dry_run = True
@@ -169,6 +175,19 @@ def read_options(argv, env, *, show_help=True):
         name = option.removeprefix("--")
         key = name.replace("-", "_")
         native_name = NATIVE_INPUTS.get(key)
+        if key in PARALLEL_OPTIONS and (option.startswith("--") or name in PARALLEL_SETTINGS):
+            native_name = PARALLEL_OPTIONS[key]
+            if previous := parallel_options.get(native_name):
+                fail(f"Conflicting parallel options {previous} and {option}. Specify {native_name} only once.", 2)
+            parallel_options[native_name] = option
+            # Legacy Megatron accepts --sequence_parallel without an explicit value.
+            next_key = remaining[0].partition("=")[0] if remaining else ""
+            if key == "sequence_parallel" and not equals and (
+                not remaining or next_key.startswith("--") or next_key in SETTINGS
+            ):
+                equals, value = "=", "true"
+        elif option.startswith("--") and (key == "parallel" or key.startswith("parallel.")):
+            fail(f"Unknown parallel option {option}. Use --parallel.<dimension>=<value>.", 2)
         if option.startswith("--") and key in SWIFT_INTERVALS.values():
             if not equals and (not remaining or remaining[0].startswith("--")):
                 fail(f"Missing value for {option}", 2)
@@ -219,15 +238,21 @@ def expand(value, env):
     return Template(value).safe_substitute(env)
 
 
-def recipe_value(value):
-    if isinstance(value, bool):
-        return str(value).lower()
-    if isinstance(value, dict):
-        return json.dumps(value, ensure_ascii=False)
-    return str(value)
+EVALUATION_EXTENSIONS = {
+    "after_train", "recording", "distributed", "on_unavailable", "enable_thinking",
+    "purpose", "download_dir", "round_timeout",
+}
 
 
-def read_evaluation(recipe, datasets, settings):
+def _unified(evaluation, env):
+    tasks = evaluation.get("tasks", [])
+    return (bool(EVALUATION_EXTENSIONS.intersection(evaluation))
+            or not isinstance(tasks, list) or any(not isinstance(x, str) for x in tasks)
+            or evaluation.get("interval") == "after_train"
+            or env.get("BENCHMARK_INTERVAL") == "after_train")
+
+
+def read_evaluation(recipe, datasets, settings, env=None):
     """Translate the optional evaluation block to launcher settings, keeping Swift's validation data intact."""
     fields = {
         "enabled": "BENCHMARK_ENABLED",
@@ -241,9 +266,17 @@ def read_evaluation(recipe, datasets, settings):
     evaluation = recipe.pop("evaluation", {})
     if not isinstance(evaluation, dict):
         fail("evaluation must be a mapping", 2)
-    unknown = evaluation.keys() - fields.keys() - {"tasks", "backend_args"}
-    if unknown:
-        fail(f"Unknown evaluation settings: {sorted(unknown)}", 2)
+    unified = _unified(evaluation, env or {})
+    tasks = evaluation.get("tasks", [])
+    if not isinstance(tasks, list):
+        fail("evaluation.tasks 请使用对象列表，如 - task: robotwin", 2)
+    unknown = evaluation.keys() - fields.keys() - {"tasks", "backend_args"} - EVALUATION_EXTENSIONS
+    if unknown or any(not isinstance(k, str) for k in evaluation):
+        fail(f"Unknown evaluation settings: {sorted(map(str, unknown))}", 2)
+    if any(isinstance(x, str) for x in tasks) and not all(isinstance(x, str) for x in tasks):
+        fail("evaluation.tasks 请统一使用对象列表，如 - task: robotwin", 2)
+    if _unified(evaluation, {}) and "concurrency" in evaluation:
+        fail("新评测请用 evaluation.distributed.workers_per_node 设置并发", 2)
     if evaluation:
         evaluation.setdefault("enabled", True)
 
@@ -259,34 +292,29 @@ def read_evaluation(recipe, datasets, settings):
         if unknown:
             fail(f"Unknown validation settings: {sorted(unknown)}", 2)
         if "benchmarks" in validation:
+            if unified:
+                fail("datasets.validation.benchmarks 仅支持旧模式，请改用 evaluation.tasks", 2)
             if "tasks" in evaluation:
                 fail("Configure only one of validation.benchmarks and evaluation.tasks", 2)
             evaluation["tasks"] = validation["benchmarks"]
         datasets["validation"] = validation.get("loss", [])
 
-    backend_args = evaluation.pop("backend_args", {})
-    if not isinstance(backend_args, dict) or backend_args.keys() - {"sglang", "vllm"}:
-        fail("evaluation.backend_args must map sglang or vllm to a list of CLI arguments", 2)
-    for backend, args in backend_args.items():
-        if isinstance(args, dict):
-            argv = []
-            for key, value in args.items():
-                if not isinstance(key, str) or not key:
-                    fail(f"Invalid option name in evaluation.backend_args.{backend}", 2)
-                option = "--" + key.removeprefix("--").replace("_", "-")
-                if isinstance(value, bool):
-                    argv.append(f"{option}={recipe_value(value)}")
-                    continue
-                argv.append(option)
-                if value is None:
-                    continue
-                values = value if isinstance(value, list) else [value]
-                argv.extend(recipe_value(item) for item in values)
-            backend_args[backend] = argv
-        elif not isinstance(args, list) or not all(isinstance(arg, str) for arg in args):
-            fail(f"evaluation.backend_args.{backend} must be a mapping or a list of CLI tokens", 2)
+    try:
+        backend_args = normalize_backend_args(evaluation.pop("backend_args", {}), section="evaluation")
+    except ValueError as exc:
+        fail(str(exc), 2)
     if backend_args:
         settings["WM_EVAL_BACKEND_ARGS"] = json.dumps(backend_args)
+    if unified:
+        for key in ("enabled", "reuse_service", "before_train"):
+            if key in evaluation and type(evaluation[key]) is not bool:
+                fail(f"evaluation.{key} 必须是布尔值", 2)
+        if "interval" in evaluation and type(evaluation["interval"]) not in (int, str):
+            fail("evaluation.interval 必须为非负整数或 after_train", 2)
+        settings.update({fields[key]: value for key, value in evaluation.items() if key in fields})
+        settings.setdefault("VAL_BEFORE_TRAIN", False)
+        settings.setdefault("BENCHMARK_INTERVAL", 0)
+        return evaluation
     tasks = evaluation.pop("tasks", [])
     if not isinstance(tasks, list) or any(not isinstance(task, str) for task in tasks):
         fail("evaluation.tasks must be a list of task names", 2)
@@ -294,7 +322,7 @@ def read_evaluation(recipe, datasets, settings):
         from wmllm.eval.vqa_benchmarks import TASKS
 
         if len(set(tasks)) != len(tasks) or set(tasks) - TASKS.keys():
-            fail(f"Choose distinct evaluation.tasks from {', '.join(TASKS)}", 2)
+            fail(f"Choose distinct evaluation.tasks from {', '.join(TASKS)}，扩展任务请使用 - task: robotwin", 2)
         settings["WM_VQA_TASKS"] = json.dumps(tasks)
     settings.update({fields[key]: value for key, value in evaluation.items()})
 
@@ -363,7 +391,8 @@ def read_recipe(env, root):
     # Existing CLI/environment schedules opt in before recipe defaults are applied.
     if "BENCHMARK_INTERVAL" in env or env.get("VAL_BEFORE_TRAIN", "").lower() == "true":
         env.setdefault("BENCHMARK_ENABLED", "true")
-    read_evaluation(recipe, datasets_cfg, configured_env)
+    override_zero = env.get("BENCHMARK_INTERVAL") == "0"
+    evaluation = read_evaluation(recipe, datasets_cfg, configured_env, env)
 
     fields = {
         **{name: recipe.pop(key, None) for key, name in NATIVE_INPUTS.items()},
@@ -383,12 +412,27 @@ def read_recipe(env, root):
         env.setdefault(name, recipe_value(value))
     if "LOGGING_STEPS" in configured_env:
         env.setdefault("LOGGING_INTERVAL", env["LOGGING_STEPS"])
-    if "BENCHMARK_INTERVAL" in env:
+    if evaluation is not None or "BENCHMARK_INTERVAL" in env:
         # YAML references use recipe names even after conversion to Swift's *_steps flags.
         intervals = {name: env.get(name.upper(), recipe.get(flag)) for name, flag in SWIFT_INTERVALS.items()}
-        env["BENCHMARK_INTERVAL"] = expand(env["BENCHMARK_INTERVAL"], {
-            **env, **{name: value for name, value in intervals.items() if value is not None},
-        })
+        variables = {**env, **{name: value for name, value in intervals.items() if value is not None}}
+        env["BENCHMARK_INTERVAL"] = expand(env.get("BENCHMARK_INTERVAL", "0"), variables)
+    env.pop("WM_TRAIN_BENCHMARKS", None)
+    env.pop("WM_AFTER_TRAIN_HANDOFF", None)
+    if evaluation is not None:
+        env.pop("WM_VQA_TASKS", None)
+        from wmllm.trainer.eval_benchmarks import build_plan, check_server_flags
+        try:
+            check_server_flags(env)
+            if env.get("BENCHMARK_ENABLED", "").lower() != "false":
+                env.pop("OPENAI_API_KEY", None)
+                plan = build_plan(evaluation, env, variables, root, override_zero=override_zero)
+                if plan["periodic"] or plan["after_train"]:
+                    env["WM_TRAIN_BENCHMARKS"] = json.dumps(plan, ensure_ascii=False)
+                else:
+                    env["BENCHMARK_ENABLED"] = "false"
+        except (OSError, TypeError, ValueError) as exc:
+            fail(f"[wm-eval] {exc}", 2)
     if any(key.lower() == "swanlab_api_key" for key in recipe):
         fail("Set SWANLAB_API_KEY as a secret environment variable.", 2)
     return config, hashlib.sha256(contents).hexdigest(), recipe, set(configured_env.keys()), datasets_cfg
@@ -405,7 +449,14 @@ def load_yaml(contents, env):
         sys.path.append(str(package.parent))
         import yaml
     try:
-        return yaml.safe_load(contents)
+        from wmllm._yaml import UniqueKeyLoader
+
+        data = yaml.load(contents, Loader=UniqueKeyLoader)
+        evaluation = data.get("evaluation") if isinstance(data, dict) else None
+        if isinstance(evaluation, dict) and _unified(evaluation, env):
+            from wmllm.eval.benchmarks.recipe import _RecipeLoader
+            return yaml.load(contents, Loader=_RecipeLoader)
+        return data
     except yaml.YAMLError as error:
         raise ValueError(str(error)) from error
 
@@ -437,27 +488,41 @@ def resume_swanlab(checkpoint, arguments, env):
         print("[wm-train] No SwanLab run ID for this checkpoint. Starting a new experiment.")
 
 
-def swift_batch_arguments(arguments, env):
-    """Translate a global batch into Swift's native accumulation setting after overrides."""
-    if "global_batch_size" not in native_flags(arguments):
+def swift_batch_arguments(arguments, env, batch_record=None):
+    """Resolve an exact global batch or a ceiling into whole accumulation steps."""
+    if not {"global_batch_size", "max_global_batch_size"}.intersection(native_flags(arguments)):
         return arguments
 
     parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
     for name, default in (
-        ("global_batch_size", None), ("per_device_train_batch_size", 1),
+        ("global_batch_size", None), ("max_global_batch_size", None), ("per_device_train_batch_size", 1),
         ("sequence_parallel_size", 1), ("gradient_accumulation_steps", None),
     ):
         parser.add_argument(f"--{name}", "--" + name.replace("_", "-"), type=int, default=default)
     batch, other = parser.parse_known_args(arguments)
     world = int(env.get("NNODES", 1)) * int(env.get("NPROC_PER_NODE", 1))
     micro, sp = batch.per_device_train_batch_size, batch.sequence_parallel_size
-    if min(batch.global_batch_size, micro, sp) < 1:
+    capped = batch.max_global_batch_size is not None
+    if capped and (batch.global_batch_size is not None or batch.gradient_accumulation_steps is not None):
+        fail("max_global_batch_size cannot be combined with global_batch_size or gradient_accumulation_steps.", 2)
+    limit = batch.max_global_batch_size if capped else batch.global_batch_size
+    if min(limit, micro, sp, world) < 1:
         fail("Batch sizes and sequence_parallel_size must be positive integers.", 2)
     dp, remainder = divmod(world, sp)
     if remainder:
         fail(f"sequence_parallel_size={sp} must divide the total process count ({world}).", 2)
-    accumulation, remainder = divmod(batch.global_batch_size, dp * micro)
-    if remainder:
+    unit = dp * micro
+    accumulation, remainder = divmod(limit, unit)
+    if capped:
+        if not accumulation:
+            fail(f"max_global_batch_size={limit} is smaller than one distributed microbatch ({unit}).", 2)
+        effective = unit * accumulation
+        print(f"[wm-train] max_global_batch_size={limit} effective_global_batch_size={effective} "
+              f"dp={dp} per_device_train_batch_size={micro} gradient_accumulation_steps={accumulation}")
+        if batch_record is not None:
+            batch_record.update(max_global_batch_size=limit, effective_global_batch_size=effective,
+                                gradient_accumulation_steps=accumulation)
+    elif remainder:
         fail(f"global_batch_size={batch.global_batch_size} must be divisible by "
              f"{dp} data-parallel ranks × per_device_train_batch_size={micro}.", 2)
     if batch.gradient_accumulation_steps not in (None, accumulation):
@@ -705,20 +770,6 @@ def build_launch(env, swift_args, recipe_data=None, output=None):
     config, digest, recipe, recipe_env, datasets_cfg = recipe_data or read_recipe(env, root)
     output = output if output is not None else output_directory(env)
     backend, precision = training_mode(env)
-    parallel_order = env.get("MODEL_PARALLEL_ORDER")
-    if parallel_order:
-        if backend != "megatron":
-            fail("MODEL_PARALLEL_ORDER requires TRAIN_BACKEND=megatron.", 2)
-        dimensions = parallel_order.lower().replace("-", "_").split("_")
-        if len(dimensions) != len(set(dimensions)) or set(dimensions) - {
-            "tp",
-            "cp",
-            "ep",
-            "pp",
-            "dp",
-        }:
-            fail("Invalid MODEL_PARALLEL_ORDER. Use distinct dimensions, e.g. tp_cp_ep_pp_dp.", 2)
-        env["MODEL_PARALLEL_ORDER"] = "_".join(dimensions)
     module, _ = BACKENDS[backend]
     if not env.get("MODEL_DIR"):
         fail("Set model in the recipe or pass MODEL_DIR with a local model directory")
@@ -739,6 +790,12 @@ def build_launch(env, swift_args, recipe_data=None, output=None):
     configure_data_paths(env)
 
     swift_flags = native_flags(swift_args)
+    try:
+        parallel, parallel_plugin = configure_parallelism(
+            backend, recipe, env, recipe_env, model_config, precision, swift_flags
+        )
+    except (TypeError, ValueError) as exc:
+        fail(str(exc), 2)
     data_args, plugins, dataset_audit = dataset_arguments(
         datasets_cfg, recipe, env, root, swift_flags
     )
@@ -752,23 +809,39 @@ def build_launch(env, swift_args, recipe_data=None, output=None):
     if env.get("EVAL_BACKEND", "sglang") not in {"sglang", "vllm"}:
         fail("evaluation.backend must be sglang or vllm", 2)
     if enabled == "true" or (not enabled and scheduled):
-        if not re.fullmatch(r"[0-9]+", env.get("BENCHMARK_INTERVAL", "0")):
+        plan = json.loads(env["WM_TRAIN_BENCHMARKS"]) if env.get("WM_TRAIN_BENCHMARKS") else None
+        if not plan and not re.fullmatch(r"[0-9]+", env.get("BENCHMARK_INTERVAL", "0")):
             fail("BENCHMARK_INTERVAL must be a nonnegative integer", 2)
         if env.get("WM_EVAL_REUSE_SERVICE", "true").lower() not in {"true", "false"}:
             fail("evaluation.reuse_service must be true or false", 2)
         from wmllm.eval.serving import configure_eval_parallelism
         try:
-            configure_eval_parallelism(env)
+            if plan:
+                from wmllm.trainer.eval_benchmarks import configure
+                configure(plan, env)
+                if plan["after_train"]:
+                    run = env.get("WM_CONSOLE_RUN") or f"node-{env.get('NODE_RANK', '0')}"
+                    env["WM_AFTER_TRAIN_HANDOFF"] = str(output / "logs" / "console" / f"{run}.handoff.json")
+            else:
+                configure_eval_parallelism(env)
         except ValueError as error:
             fail(str(error), 2)
-        if not re.fullmatch(r"[1-9][0-9]*", env.get("WM_VQA_CONCURRENCY", "8")):
+        if not plan and not re.fullmatch(r"[1-9][0-9]*", env.get("WM_VQA_CONCURRENCY", "8")):
             fail("evaluation.concurrency must be a positive integer", 2)
         if "WM_VQA_DATA_DIR" in env:
             env["WM_VQA_DATA_DIR"] = str((root / expand(env["WM_VQA_DATA_DIR"], env)).resolve())
-        env.setdefault("WM_VQA_TASKS", "[]")
+        if plan:
+            audit = {
+                "before_train": plan["before_train"],
+                "periodic": [dict(t["request"], interval=t["interval"]) for t in plan["periodic"]],
+                "after_train": (plan["after_train"] or {}).get("tasks", []),
+            }
+        else:
+            env.setdefault("WM_VQA_TASKS", "[]")
+            audit = json.loads(env["WM_VQA_TASKS"]) or "default"
         callback = "transformers_eval_callback.py" if backend == "swift" else "sft_eval_callback.py"
         plugins.append(str(root / "wmllm/trainer/backends/swift" / callback))
-        dataset_audit = dict(dataset_audit or {}, benchmarks=json.loads(env["WM_VQA_TASKS"]) or "default")
+        dataset_audit = dict(dataset_audit or {}, benchmarks=audit)
     args = ["--model", str(model), *data_args]
     resume = env.get("RESUME", "false")
     checkpoint = None
@@ -803,9 +876,9 @@ def build_launch(env, swift_args, recipe_data=None, output=None):
     args.extend(["--output_dir", str(output)])
     log_dir = output / "logs"
     env["WM_LOG_DIR"] = str(log_dir)
+    if parallel_plugin:
+        plugins.append(str(root / "wmllm/trainer/backends/swift" / parallel_plugin))
     if backend == "megatron":
-        if parallel_order:
-            plugins.append(str(root / "wmllm/trainer/backends/swift/megatron_parallel.py"))
         plugins.append(str(root / "wmllm/trainer/backends/swift/megatron_logging.py"))
     else:
         plugins.append(str(root / "wmllm/trainer/backends/swift/sft_logging.py"))
@@ -867,18 +940,23 @@ def build_launch(env, swift_args, recipe_data=None, output=None):
         args.extend(["--ignore_args_error", "true"])
 
     overridden = native_flags(args) | swift_flags
-    if backend == "swift" and "global_batch_size" in overridden:
-        overridden.add("gradient_accumulation_steps")
+    if backend == "swift":
+        if {"max_global_batch_size", "global_batch_size"}.intersection(overridden):
+            overridden.update({"max_global_batch_size", "global_batch_size", "gradient_accumulation_steps"})
+        elif "gradient_accumulation_steps" in overridden:
+            overridden.add("max_global_batch_size")
     defaults = recipe_arguments(recipe, overridden)
     arguments = [*defaults, *args, *swift_args]
+    batch_record = {}
     if backend == "swift":
-        arguments = swift_batch_arguments(arguments, env)
+        arguments = swift_batch_arguments(arguments, env, batch_record)
     if checkpoint:
         resume_swanlab(checkpoint, arguments, env)
 
     launch_settings = (
         (SETTINGS | recipe_env)
         - OVERRIDES.keys()
+        - PARALLEL_SETTINGS
         - {"MODEL_DIR", "SAVE_DIR", "TRAIN_CONFIG", "DATASET_PATH", "DATASET_SAMPLES"}
     )
     launch_record = {
@@ -887,6 +965,7 @@ def build_launch(env, swift_args, recipe_data=None, output=None):
         "trainer": "sft",
         "backend": backend,
         "precision_override": precision or None,
+        "parallel": parallel.configured(),
         "swift_source": str(swift_dir),
         "python": sys.executable,
         "model_dir": str(model),
@@ -894,6 +973,7 @@ def build_launch(env, swift_args, recipe_data=None, output=None):
         "save_dir": str(output),
         "log_dir": str(log_dir),
         "datasets": dataset_audit,
+        **batch_record,
         "environment": {
             name: env[name]
             for name in sorted(
@@ -1023,10 +1103,14 @@ def train_with_console(env, swift_args, recipe_data, output):
                     status = console.run([sys.executable, str(check)], Path.cwd(), env)
                     if status:
                         return status
-                status = console.run(command, swift_dir, env)
+                with monitor_node(file.name, env):
+                    status = console.run(command, swift_dir, env)
                 print(f"[wm-train] Training exit status: {status}")
+                if status == 0 and env.get("WM_AFTER_TRAIN_HANDOFF"):
+                    from wmllm.trainer.eval_benchmarks import run_after_train
+                    return run_after_train(env, console)
                 return status
-            except Exception:
+            except Exception:  # noqa: BLE001 - report launcher failures in the console log
                 traceback.print_exc()
                 return 1
 
@@ -1052,7 +1136,7 @@ def main():
     output = output_directory(env)
     if dry_run:
         _, _, command, record = build_launch(env, swift_args, recipe_data, output)
-        if order := record["environment"].get("MODEL_PARALLEL_ORDER"):
+        if order := record["parallel"].get("order"):
             print(f"[wm-parallel] order={order}")
         print(shlex.join(command))
         return

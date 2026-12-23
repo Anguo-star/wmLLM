@@ -30,13 +30,13 @@ def test_plan_weights_sources_and_eval_isolation():
 
 
 def test_html_plan_download_catalog_priorities_and_report_are_consistent():
-    page=(ROOT/'reports/world_model_predictor_survey.html').read_text()
+    page=(ROOT/'docs/assets/archive/world_model_predictor_survey.html').read_text()
     plan=json.loads((ROOT/'tools/data/predictor_plan.json').read_text())
     blob=re.search(r'id="download-predictor-plan"[^>]*href="data:application/json;base64,([^"]+)"',page)[1]
     assert json.loads(base64.b64decode(blob))==plan
     catalog=json.loads(re.search(r'<script id="catalog-json" type="application/json">(.*?)</script>',page,re.S)[1])
     config=json.loads((ROOT/'tools/data/datasets.json').read_text())
-    report=json.loads((ROOT/'reports/data-capacity/capacity_report.json').read_text())
+    report=json.loads((ROOT/'docs/assets/data-capacity/capacity_report.json').read_text())
     assert {x['id'] for x in catalog}=={x['id'] for x in config['datasets']}=={x['id'] for x in report['datasets']}
     assert {x['id'] for x in catalog if x['priority']=='start'}==set(plan['stages'][1]['mixture'])
     for row in catalog:

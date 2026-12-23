@@ -13,3 +13,18 @@ responses:
     Each step has "left" and "right" command arrays. Use ["wait"] for an idle arm. Do not report success or emit done.
   state: >-
     Return only JSON with "left" and "right", each containing position_cm, rpy_deg and measured_opening.
+single:
+  execution: |-
+    Combine the arm's motion into one target per step.
+    A gripper command in the same step acts during motion. To close after arrival, use a separate step.
+    Steps run sequentially from the latest measurements. On failure skip remaining steps and reobserve.
+  responses:
+    action: |-
+      Return only JSON with "progress" (brief motion description) and "steps" (an array of length {steps}).
+      Each step has one "arm" command array. Use ["wait"] for an idle arm. Do not report success or emit done.
+    state: >-
+      Return only JSON with "arm" containing position_cm, rpy_deg and measured_opening.
+    grounding_2d3d: >-
+      Return only JSON with "current_point_2d", "target_point_2d" and "action".
+      Each point is an [x, y] pair of integers in [0, 1000] inclusive.
+      The action contains only "steps", an array of length 1 with one "arm" command array in its step.

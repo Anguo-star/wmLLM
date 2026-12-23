@@ -1,0 +1,1142 @@
+"""CPU-only DP contracts, isolated worker smoke tests and cloud launcher checks."""
+
+import json
+import os
+import subprocess
+import sys
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from wmllm.eval import serving
+from wmllm.eval.benchmarks import (
+    cli,
+    execution,
+    recipe_summary,
+    recording,
+    registry,
+    results,
+)
+from wmllm.eval.benchmarks import distributed as dp
+from wmllm.eval.benchmarks.adapters import erqa, libero, nanoastra, vqa_common
+from wmllm.eval.benchmarks.collections import collection_requests
+from wmllm.eval.benchmarks.service import BenchmarkService
+from wmllm.eval.benchmarks.types import (
+    BenchmarkError,
+    BenchmarkRunPlan,
+    ExecutionOptions,
+    RunRequest,
+    WorkUnit,
+)
+
+ROOT = Path(__file__).resolve().parents[1]
+LAUNCH = ROOT / "scripts/eval/run_eval.sh"
+STANDARD = {
+    "request.json",
+    "plan.json",
+    "environment.json",
+    "events.jsonl",
+    "samples.jsonl",
+    "status.json",
+    "summary.json",
+    "upstream",
+}
+
+
+def plan_for(name="cv-bench", protocol="test", *, episodes=None, manifest=None, n=7):
+    req = RunRequest(name, protocol, model="mock", episodes=episodes, manifest=manifest)
+    selection = tuple(f"q{i}" for i in range(n))
+    return BenchmarkRunPlan(
+        req,
+        registry.protocol(name, protocol).kind,
+        "v1",
+        selection,
+        n * (episodes or 1),
+        False,
+        (),
+        "upstream",
+        "frozen",
+        manifest=manifest,
+    )
+
+
+@pytest.mark.parametrize(
+    ("name", "protocol", "episodes", "manifest", "count"),
+    [
+        ("robotwin", "official", 4, None, 7),
+        ("robotwin", "nanoastra", None, "sampled100", 7),
+        ("robotwin", "nanoastra", 3, None, 21),
+        *(("libero", suite, 50, None, 350) for suite in registry.SUITES),
+        ("libero", "libero_plus", None, "sampled56", 7),
+        ("libero", "libero_plus", 1, None, 7),
+        ("simpler", "variant_aggregation", None, None, 7),
+        ("simpler", "visual_matching", None, None, 7),
+        ("inspatio", "public-mujoco", None, None, 7),
+        ("erqa", "official", None, None, 3),
+        ("erqa", "lmms_eval_0_7_4", None, None, 3),
+        ("cv-bench", "test", None, None, 3),
+        ("mmmu", "validation", None, None, 3),
+        ("track-b", "next_state", None, None, 25),
+    ],
+)
+def test_plan_and_assignment(name, protocol, episodes, manifest, count, monkeypatch):
+    monkeypatch.setenv("WM_BENCHMARK_VQA_SHARD_SIZE", "3")
+    monkeypatch.delenv("WM_BENCHMARK_TRACK_B_SHARD_SIZE", raising=False)
+    n = registry.protocol(name, protocol).count if name == "track-b" else 7
+    plan = plan_for(name, protocol, episodes=episodes, manifest=manifest, n=n)
+    units = dp.expand_units(plan)
+    assert len(units) == count and sum(u.expected for u in units) == plan.expected
+    assert [u.ordinal for u in units] == list(range(count))
+    assert len({u.unit_id for u in units}) == count
+    if manifest:
+        assert all(u.selection == plan.selection and u.indices == (u.ordinal,) for u in units)
+    elif name == "robotwin" and protocol == "official":
+        assert all(u.expected == 4 and u.selection == (plan.selection[u.ordinal],) for u in units)
+    elif name == "track-b":
+        assert all(u.expected == 16 for u in units)
+        assert tuple(key for u in units for key in u.selection) == plan.selection
+    elif plan.kind == "vqa":
+        assert [u.expected for u in units] == [3, 3, 1]
+        assert [i for u in units for i in u.indices] == list(range(7))
+    elif episodes and episodes > 1:
+        assert [(u.selection[0], u.episodes[0]) for u in units] == [
+            (task, ep) for task in plan.selection for ep in range(episodes)
+        ]
+    else:
+        assert [u.selection[0] for u in units] == list(plan.selection)
+    assigned = dp.assign_nodes(units, 3)
+    assert dp.assign_nodes(reversed(units), 3) == assigned
+    assert sorted(u.ordinal for group in assigned.values() for u in group) == list(range(count))
+    loads = [sum(u.weight for u in group) for group in assigned.values()]
+    assert max(loads) - min(loads) <= max(u.weight for u in units)
+
+
+def test_lpt_and_validation():
+    units = [WorkUnit(str(i), i, ("task",), weight=w) for i, w in enumerate((1, 4, 1, 2, 2))]
+    assert dp.assign_nodes(units, 2) == {0: [units[1], units[0]], 1: [units[3], units[4], units[2]]}
+    for invalid in (
+        {"nnodes": 2},
+        {"nnodes": 0},
+        {"node_rank": 1},
+        {"workers_per_node": 0},
+        {"run_id": "../"},
+        {"stagger_seconds": float("nan")},
+        {"min_free_gpu_mb": -1},
+        {"attempt_id": ".."},
+        {"node_timeout": 0},
+        {"poll_interval": -1},
+        {"run_key": " "},
+    ):
+        with pytest.raises(BenchmarkError):
+            dp.validate_execution(ExecutionOptions(**invalid))
+    plan = plan_for()
+    assert dp.resolve_run_id(plan, ExecutionOptions()) != dp.resolve_run_id(
+        plan, ExecutionOptions()
+    )
+    assert dp.resolve_run_id(plan, ExecutionOptions(run_id="a" * 32, run_key="abc")) == "a" * 32
+
+
+@pytest.fixture
+def cluster(tmp_path, monkeypatch):
+    monkeypatch.setenv("WM_EVAL_OUTPUT", str(tmp_path))
+    monkeypatch.setenv("WM_RUNTIME", str(tmp_path))
+    monkeypatch.setenv("WM_BENCHMARK_VQA_SHARD_SIZE", "2")
+    # Physical nodes have independent /tmp resource locks. Simulate that boundary.
+    local = threading.local()
+    resource_lock = execution.resource_lock
+    locks = []
+
+    def lock(resource):
+        locks.append((local.rank, resource))
+        return resource_lock(f"{tmp_path.name}-{local.rank}-{resource}")
+
+    monkeypatch.setattr(execution, "resource_lock", lock)
+    plan = plan_for()
+    monkeypatch.setattr(BenchmarkService, "_ready", lambda *args: (plan, {}))
+    calls = []
+    adapter = registry.adapter("cv-bench")
+    monkeypatch.setattr(adapter, "fingerprint", lambda req: plan.fingerprint)
+
+    def rows(selection, scoring):
+        for key in selection:
+            i = int(key[1:])
+            source = ["COCO", "COCO", "COCO", "ADE20K", "Omni3D", "Omni3D", "Omni3D"][i]
+            yield {
+                "question_id": key,
+                "group": "3D" if i >= 4 else "2D",
+                "source": source,
+                "answer": "A" if i in (0, 4, 5, 6) else "B",
+                "choices": ["yes", "no"],
+            }
+
+    monkeypatch.setattr(adapter, "rows_for", rows)
+    monkeypatch.setattr(vqa_common, "prompt", lambda row: row["question_id"])
+
+    def complete(model, prompt, budget, record):
+        record({"id": prompt})
+        return "A"
+
+    monkeypatch.setattr(vqa_common, "complete", complete)
+
+    def launch(req, data, files, monitor, overrides=None):
+        unit = WorkUnit(**data["unit"]) if "unit" in data else None
+        calls.append((unit, overrides))
+        if unit:
+            time.sleep(0.003 * (4 - unit.ordinal))
+            adapter.run_unit(req, unit.selection, files, unit)
+        else:
+            adapter.run(req, data["selection"], files)
+        rua = files.upstream / "rua"
+        rua.mkdir()
+        for key in data["selection"]:
+            files.raw(key + "-skipped", [1])
+            files.raw(key + "-trials", [key])
+            for i in range(2):
+                results.append(rua / "audit.jsonl", [key, i])
+
+    monkeypatch.setattr(execution, "launch_worker", launch)
+
+    def run(options, rank=0, callback=None):
+        local.rank = rank
+        if options:
+            options = replace(options, node_rank=rank)
+        return BenchmarkService().run(plan.request, execution=options, on_submit=callback)
+
+    def together(options, callback=None):
+        with ThreadPoolExecutor(max_workers=options.nnodes) as pool:
+            jobs = [
+                pool.submit(run, options, rank, callback)
+                for rank in reversed(range(options.nnodes))
+            ]
+            return [j.exception() or j.result() for j in jobs]
+
+    options = ExecutionOptions(run_key="cpu", poll_interval=0.01, node_timeout=2)
+    key = dp.resolve_run_id(plan, options)
+    return SimpleNamespace(
+        plan=plan,
+        local=local,
+        calls=calls,
+        locks=locks,
+        launch=launch,
+        run=run,
+        together=together,
+        options=options,
+        base=results.root() / ".distributed" / key,
+        output=results.root() / plan.request.benchmark / key,
+    )
+
+
+def test_invariance_and_canonical_publish(cluster):
+    serial = cluster.run(None)
+    assert serial["metric"] == "cv_bench_weighted"
+    assert serial["score"] == pytest.approx(7 / 12)
+    assert serial["breakdown"] == {"cv_bench_2d": 1 / 6, "cv_bench_3d": 1}
+    base = results.lookup(serial["run_id"])
+    for nodes, workers in ((1, 1), (1, 3), (2, 2), (3, 1)):
+        cluster.locks.clear()
+        options = replace(cluster.options, nnodes=nodes, workers_per_node=workers, resume=False)
+        values = cluster.together(options)
+        assert all(isinstance(v, dict) for v in values), values
+        assert values == [dict(serial, run_id=cluster.output.name)] * nodes
+        assert sorted(cluster.locks) == [(i, "cv-bench") for i in range(nodes)]
+        output = results.lookup(values[0]["run_id"])
+        assert {p.name for p in output.path.iterdir()} == STANDARD
+        assert output.samples == base.samples
+        assert [r["id"] for r in output.samples] == list(cluster.plan.selection)
+        assert results.read(output.path / "summary.json") == values[0]
+        assert BenchmarkService().status(output.path.name)["status"] == "completed"
+        assert values[0]["skipped_seeds"] == 7
+        for file in base.upstream.rglob("*"):
+            if file.is_file():
+                assert (
+                    output.upstream / file.relative_to(base.upstream)
+                ).read_bytes() == file.read_bytes()
+        for index in range(7):
+            assert results.read(output.upstream / f"response-{index:04d}.json") == {
+                "id": f"q{index}"
+            }
+        attempt = (
+            cluster.base / "attempts" / results.read(cluster.base / "execution.json")["attempt_id"]
+        )
+        assert results.read(attempt / "completion.json")["summary"] == values[0]
+        for rank in range(nodes):
+            state = results.read(attempt / "nodes" / f"rank_{rank}.json")
+            assert state["status"] == "done" and state["completed_units"] == state["total_units"]
+
+
+def test_partial_resume_and_identity(cluster, monkeypatch):
+    def failing(req, data, *args):
+        if data["unit"]["ordinal"] == 2:
+            raise BenchmarkError("stop", "TEST", 409)
+        cluster.launch(req, data, *args)
+
+    monkeypatch.setattr(execution, "launch_worker", failing)
+    with pytest.raises(BenchmarkError, match="stop"):
+        cluster.run(cluster.options)
+    assert len(cluster.calls) == 2
+    monkeypatch.setattr(execution, "launch_worker", cluster.launch)
+    options = replace(cluster.options, nnodes=2, workers_per_node=2)
+    values = cluster.together(options)
+    assert values[0] == values[1] and values[0]["completed"] == 7
+    assert sorted(u.ordinal for u, _ in cluster.calls) == list(range(4))
+    assert cluster.run(cluster.options) == values[0]
+    assert len(cluster.calls) == 4
+    shard = cluster.base / "shards" / "unit_000000"
+    (shard / "samples.jsonl").write_text("bad")
+    assert cluster.run(cluster.options) == values[0] and len(cluster.calls) == 5
+    (shard / "upstream" / "response-0000.json").unlink()
+    assert cluster.run(cluster.options) == values[0] and len(cluster.calls) == 6
+    first = replace(cluster.options, checkpoint_identity="ckpt2")
+    second = replace(first, serving_signature="new")
+    for i, config in enumerate((first, second, replace(second, resume=False)), 1):
+        assert cluster.run(config)["fingerprint"] == "frozen"
+        assert len(cluster.calls) == 6 + i * 4
+    plan = cluster.plan
+    assert dp.execution_digest(plan, options) == dp.execution_digest(
+        replace(plan, request=replace(plan.request, timeout=100)), cluster.options
+    )
+
+
+@pytest.mark.parametrize("cause", ["peer", "cancel", "canonical_cancel", "missing", "stale"])
+def test_fail_fast(cluster, monkeypatch, cause):
+    options = replace(cluster.options, nnodes=2, node_timeout=0.4)
+
+    def launch(req, data, *args):
+        if data["unit"]["ordinal"] == 1 and cause == "peer":
+            raise BenchmarkError("peer failure", "PEER", 422, reason="test")
+        cluster.launch(req, data, *args)
+
+    def submit(key):
+        if cause.endswith("cancel"):
+            path = cluster.output if cause == "canonical_cancel" else cluster.base
+            (path / "cancel").touch()
+        if cause == "stale":
+            attempt = results.read(cluster.base / "execution.json")["attempt_id"]
+            directory = cluster.base / "attempts" / attempt / "nodes"
+            results.atomic(directory / "rank_1.json", {"status": "running", "updated_at": 0})
+
+    monkeypatch.setattr(execution, "launch_worker", launch)
+    if cause in ("missing", "stale"):
+        with pytest.raises(BenchmarkError) as exc:
+            cluster.run(options, callback=submit)
+        assert exc.value.code == "NODE_TIMEOUT"
+    else:
+        values = cluster.together(options, submit)
+        assert all(isinstance(v, BenchmarkError) for v in values), values
+        assert values[0].response() == values[1].response()
+        if cause == "peer":
+            assert values[0].details == {"reason": "test"} and values[0].status == 422
+        else:
+            assert all(v.code == "CANCELLED" for v in values)
+    assert not (cluster.output / "summary.json").exists()
+    attempt = results.read(cluster.base / "execution.json")["attempt_id"]
+    assert results.read(cluster.base / "attempts" / attempt / "completion.json")["exit_code"] == 1
+
+
+def test_slot_pinning_and_memory(cluster, monkeypatch):
+    options = replace(
+        cluster.options,
+        workers_per_node=2,
+        gpus=("4", "7"),
+        endpoints=("a", "b"),
+        gpu_endpoints={"4": "override"},
+        min_free_gpu_mb=8,
+    )
+    monkeypatch.setattr(subprocess, "check_output", lambda *args, **kw: "20")
+    cluster.run(options)
+    assert {
+        (env["CUDA_VISIBLE_DEVICES"], env["WM_BENCHMARK_BASE_URL"]) for _, env in cluster.calls
+    } == {("4", "override"), ("7", "b")}
+    with pytest.raises(BenchmarkError, match="GPU"):
+        cluster.run(replace(options, resume=False, min_free_gpu_mb=30))
+
+
+def test_real_isolated_cpu_workers(tmp_path, monkeypatch):
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    monkeypatch.setenv("WM_RUNTIME", str(tmp_path))
+    monkeypatch.setenv("WM_EVAL_OUTPUT", str(tmp_path))
+    monkeypatch.setenv("WM_BENCHMARK_ERQA_DIR", str(tmp_path))
+    monkeypatch.setenv("WM_BENCHMARK_VQA_SHARD_SIZE", "2")
+    rows = [
+        {
+            "question_id": f"id{i}",
+            "question": "?",
+            "question_type": "test",
+            "images": [],
+            "visual_indices": [],
+            "answer": "A" if i else "B",
+        }
+        for i in range(5)
+    ]
+    pq.write_table(pa.Table.from_pylist(rows), erqa.dataset())
+    service = BenchmarkService()
+    req = {"benchmark": "erqa", "all": True, "model": "mock"}
+    baseline = service.run(req)
+    summary = service.run(req, execution=ExecutionOptions(workers_per_node=2, poll_interval=0.02))
+    assert summary == dict(baseline, run_id=summary["run_id"])
+    assert summary["score"] == 0.8
+    assert (
+        service.result(summary["run_id"])["samples"]
+        == service.result(baseline["run_id"])["samples"]
+    )
+
+    # Two actual supervisors, separate node-local lock directories, one shared output.
+    processes = []
+    for rank in (1, 0):
+        local = tmp_path / f"node-{rank}"
+        local.mkdir()
+        args = [
+            sys.executable,
+            "-m",
+            "wmllm.eval",
+            "benchmark",
+            "run",
+            "erqa",
+            "--all",
+            "--model",
+            "mock",
+            "--nnodes",
+            "2",
+            "--node-rank",
+            str(rank),
+            "--run-key",
+            "cpu-ranks",
+            "--node-timeout",
+            "10",
+            "--poll-interval",
+            "0.05",
+            "--json",
+        ]
+        processes.append(
+            subprocess.Popen(
+                args,
+                cwd=ROOT,
+                env=dict(os.environ, TMPDIR=str(local)),
+                text=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            )
+        )
+    try:
+        values = []
+        for proc in processes:
+            stdout, stderr = proc.communicate(timeout=25)
+            assert proc.returncode == 0, stderr
+            values.append(json.loads(stdout))
+        assert values[0] == values[1] == dict(baseline, run_id=values[0]["run_id"])
+        assert (
+            service.result(values[0]["run_id"])["samples"]
+            == service.result(baseline["run_id"])["samples"]
+        )
+    finally:
+        for proc in processes:
+            if proc.poll() is None:
+                proc.terminate()
+                proc.wait(timeout=5)
+
+
+def test_manifest_validation_and_episode_start(tmp_path, monkeypatch):
+    plan = plan_for("libero", "libero_plus", manifest="sampled56")
+    req = replace(plan.request, budget_profile="openvla-oft")
+    unit = dp.expand_units(plan)[3]
+    sink = results.RunFiles(tmp_path)
+    sink.start(req, plan, {})
+    monkeypatch.setattr(libero, "catalog", lambda protocol: {})
+    monkeypatch.setattr(libero, "manifest_selection", lambda *args: plan.selection)
+    monkeypatch.setattr(libero, "fingerprint", lambda req: "frozen")
+    monkeypatch.setattr(libero, "rollout", lambda req, task, ep, sink: {"id": f"{task}:{ep}"})
+    libero.run_unit(req, unit.selection, sink, unit)
+    assert sink.samples == [{"id": "q3:0", "manifest": "sampled56"}]
+    with pytest.raises(BenchmarkError):
+        libero.run_unit(req, unit.selection[::-1], sink, unit)
+    rows = [
+        {"task": "a", "round": "s1", "seed": 45, "episode": 2},
+        {"task": "b", "round": "s1", "seed": 8, "episode": 3},
+    ]
+    req = RunRequest("robotwin", "nanoastra", config="paused", manifest="sampled50")
+    selection = nanoastra.selection_ids(rows)
+    monkeypatch.setattr(nanoastra, "manifest_rows", lambda key, files: rows)
+    unit = WorkUnit("one", 1, selection, (1,))
+    assert list(nanoastra.batches(req, selection, {}, tmp_path, unit)) == [
+        ("b", tmp_path / "sampled50/s1/b", [8], rows[1])
+    ]
+    with pytest.raises(BenchmarkError):
+        list(nanoastra.batches(req, selection[::-1], {}, tmp_path, unit))
+    req = replace(req, manifest=None, episodes=4, model="test")
+    monkeypatch.setattr(nanoastra, "seed_files", lambda: {"a": None})
+    monkeypatch.setattr(nanoastra, "seeds", lambda path: [10, 11, 12, 13])
+    monkeypatch.setattr(nanoastra, "seed_fingerprint", lambda files: "fixed")
+
+    def calibrated(cmd, **kwargs):
+        assert cmd[cmd.index("--episodes") + 1] == "1"
+        assert cmd[cmd.index("--start_episode") + 1] == "2"
+        output = Path(cmd[cmd.index("--output") + 1]) / "episode_002"
+        output.mkdir(parents=True)
+        results.atomic(
+            output / "result.json",
+            {"task": "a", "mode": "paused", "seed": 12, "episode": 2, "success": True},
+        )
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(nanoastra.subprocess, "run", calibrated)
+    nanoastra.run_unit(req, ("a",), sink, WorkUnit("one", 2, ("a",), (2,), (2,)))
+    assert sink.samples[-1]["id"] == "a-12"
+
+
+def test_suite_cli_and_ordered_execution(tmp_path, monkeypatch, capsys):
+    groups = BenchmarkService().collections()["collections"]
+    assert [g["id"] for g in groups] == ["open-lite", "open-full", "own-suite"]
+    monkeypatch.setenv("WM_EVAL_OUTPUT", str(tmp_path))
+    monkeypatch.setenv("WM_RUNTIME", str(tmp_path))
+    monkeypatch.setenv("WM_VQA_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("NANOASTRA_ROOT", str(tmp_path))
+    monkeypatch.setenv("WM_LIBERO_PLUS_DIR", str(tmp_path))
+    monkeypatch.setenv("WM_BENCHMARK_ERQA_DIR", str(tmp_path))
+    monkeypatch.setenv("WM_TRACK_B_BUNDLE", str(tmp_path))
+    monkeypatch.setenv("WM_BENCHMARK_MODELS", "first,second")
+    assert cli.main(["suite", "lite", "--dry-run", "--json", "--run-key", "trial"]) == 0
+    dry = json.loads(capsys.readouterr().out)
+    assert [i["request"] for i in dry["items"]] == [
+        dict(r, model="first") for r in collection_requests("lite")
+    ]
+    with pytest.raises(BenchmarkError) as unavailable:
+        BenchmarkService().suite("lite")
+    assert (
+        unavailable.value.details["item"] == 0
+        and unavailable.value.details["request"]["manifest"] == "full500"
+    )
+    assert all(i["status"] == "unavailable" and i["failure"]["error"] for i in dry["items"])
+    assert not list(tmp_path.iterdir())
+    calls = []
+
+    def run(self, request, *, dry_run, execution):
+        assert not dry_run
+        calls.append((request, execution))
+        return {"status": "completed", "score": 0.5}
+
+    monkeypatch.setattr(BenchmarkService, "run", run)
+    args = [
+        "suite",
+        "lite",
+        "--model",
+        "example",
+        "--purpose",
+        "experiment",
+        "--timeout",
+        "50",
+        "--nnodes",
+        "3",
+        "--node-rank",
+        "2",
+        "--workers-per-node",
+        "4",
+        "--run-key",
+        "trial",
+        "--gpus",
+        "0,1",
+        "--endpoints",
+        "a,b",
+        "--no-resume",
+        "--stagger-seconds",
+        "1.5",
+        "--min-free-gpu-mb",
+        "512",
+        "--checkpoint-identity",
+        "model-v1",
+        "--serving-signature",
+        "tp2",
+    ]
+    assert cli.main(args) == 0
+    value = json.loads(capsys.readouterr().out)
+    assert value["status"] == "completed" and len(calls) == 15
+    assert [r.get("config") for r, _ in calls[-3:]] == ["offline1", "offline3", "closed_loop"]
+    for i, (req, options) in enumerate(calls):
+        assert req == dict(
+            collection_requests("lite")[i], model="example", purpose="experiment", timeout=50
+        )
+        assert options.run_key.startswith(f"trial/{i}-")
+        assert options == ExecutionOptions(
+            nnodes=3,
+            node_rank=2,
+            workers_per_node=4,
+            run_key=dry["items"][i]["run_key"],
+            resume=False,
+            gpus=("0", "1"),
+            endpoints=("a", "b"),
+            stagger_seconds=1.5,
+            min_free_gpu_mb=512,
+            checkpoint_identity="model-v1",
+            serving_signature="tp2",
+        )
+
+
+def test_peer_digest_rejected(cluster):
+    options = replace(cluster.options, nnodes=2)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        jobs = [
+            pool.submit(cluster.run, replace(options, serving_signature=str(rank)), rank)
+            for rank in range(2)
+        ]
+        assert [j.exception().code for j in jobs] == ["PLAN_CHANGED", "PLAN_CHANGED"]
+    assert not (cluster.output / "summary.json").exists()
+
+
+def test_duplicate_ids_and_reducer_errors(cluster, monkeypatch):
+    def duplicate(req, data, files, *args):
+        for _ in data["selection"]:
+            files.sample({"id": "repeated", "correct": True})
+
+    monkeypatch.setattr(execution, "launch_worker", duplicate)
+    with pytest.raises(BenchmarkError) as exc:
+        cluster.run(cluster.options)
+    assert exc.value.code == "INCOMPLETE"
+    assert not list((cluster.base / "shards").iterdir())
+    monkeypatch.setattr(execution, "launch_worker", cluster.launch)
+
+    def reduce_shards(plan, paths, files):
+        assert [results.read(p / "done.json")["ordinal"] for p in paths] == [0, 1, 2, 3]
+        assert len(files.samples) == plan.expected
+        raise BenchmarkError("reduce failed", "BAD_EVIDENCE", 422, path="x")
+
+    monkeypatch.setattr(registry.adapter("cv-bench"), "reduce_shards", reduce_shards, raising=False)
+    errors = cluster.together(replace(cluster.options, nnodes=3))
+    assert all(
+        e.code == "BAD_EVIDENCE" and e.status == 422 and e.details == {"path": "x"} for e in errors
+    )
+    assert not (cluster.output / "summary.json").exists()
+
+
+def test_loopback_replica(tmp_path, monkeypatch):
+    monkeypatch.setenv("WORLD_SIZE", "32")
+    monkeypatch.setenv("LOCAL_WORLD_SIZE", "8")
+    monkeypatch.setenv("CODE_DIR", str(ROOT))
+
+    def launch(args, **kwargs):
+        assert args[:3] == [sys.executable, "-m", "wmllm.serving"]
+        assert "--LISTEN_HOST=127.0.0.1" in args
+        Path(args[-1].split("=", 1)[1]).write_text("http://127.0.0.1:42/v1\nmodel\n")
+        return SimpleNamespace(poll=lambda: 0, wait=lambda: 0)
+
+    monkeypatch.setattr(serving.subprocess, "Popen", launch)
+    with serving.node_replica("model", tmp_path, "0", loopback=True) as endpoint:
+        assert endpoint == ("http://127.0.0.1:42/v1", "model")
+
+
+def launch_script(*args, **kwargs):
+    env = {"PATH": os.environ["PATH"], "HOME": os.environ["HOME"], **kwargs}
+    return subprocess.run(
+        ["bash", str(LAUNCH), *args],
+        env=env,
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        timeout=15,
+        check=False,
+    )
+
+
+@pytest.mark.parametrize("policy", ["reference", "empty"])
+@pytest.mark.parametrize("joined", [False, True])
+def test_launcher_non_model_policy(policy, joined):
+    flags = [f"--policy={policy}"] if joined else ["--policy", policy]
+    proc = launch_script("--dry-run", "--", "run", "inspatio", *flags, "--all")
+    assert proc.returncode == 0, proc.stderr
+    assert "--model" not in proc.stdout and "SERVE_MODE=none" in proc.stdout
+
+
+@pytest.mark.parametrize("protocol,mode", [("vqa3", "single"), ("t1", "tp_pool")])
+@pytest.mark.parametrize("joined", [False, True])
+def test_launcher_forwarded_model_protocol(protocol, mode, joined):
+    flags = ["--model", "explicit", "--protocol", protocol]
+    if joined:
+        flags = ["--model=explicit", f"--protocol={protocol}"]
+    proc = launch_script("--dry-run", "--MODEL_DIR=/demo", "--", "run", "roboquiz", *flags)
+    assert proc.returncode == 0, proc.stderr
+    assert f"SERVE_MODE={mode}" in proc.stdout and proc.stdout.count("--model") == 1
+    if mode == "tp_pool":
+        assert proc.stdout.strip().endswith("--serving-signature sglang/1//")
+    else:
+        assert "sglang/1//--data-parallel-size 1" in proc.stdout
+
+
+@pytest.mark.parametrize("benchmark,protocol", [("erqa", "official"), ("cv-bench", "test")])
+def test_raw_response_ordinal_by_question(monkeypatch, tmp_path, benchmark, protocol):
+    adapter = registry.adapter(benchmark)
+    module = erqa if benchmark == "erqa" else vqa_common
+    unit = WorkUnit("reverse", 2, ("a", "b"), (41, 42), expected=2)
+    sink = results.RunFiles(tmp_path)
+    sink.upstream.mkdir()
+    results.atomic(tmp_path / "environment.json", {})
+
+    def rows(selection, scoring):
+        for key in reversed(selection):
+            yield {
+                "question_id": key,
+                "answer": "A",
+                "choices": ["yes", "no"],
+                "group": "2D",
+                "question_type": "test",
+            }
+
+    def complete(model, prompt, budget, record):
+        record({"id": prompt})
+        return "A"
+
+    monkeypatch.setattr(adapter, "fingerprint", lambda req: "test")
+    monkeypatch.setattr(adapter, "rows_for", rows)
+    monkeypatch.setattr(module, "prompt", lambda row, *args: row["question_id"])
+    monkeypatch.setattr(module, "complete", complete)
+    adapter.run_unit(RunRequest(benchmark, protocol), unit.selection, sink, unit)
+    for key, idx in zip(unit.selection, unit.indices, strict=True):
+        assert results.read(sink.upstream / f"response-{idx:04d}.json") == {"id": key}
+
+
+def test_platform_and_pool(tmp_path):
+    platform = {
+        "run_shell_script": "scripts/eval/run_eval.sh",
+        "work_dir": str(ROOT),
+        "MA_NUM_HOSTS": "6",
+        "MA_NUM_GPUS": "8",
+        "VC_TASK_INDEX": "3",
+        "VC_WORKER_HOSTS": "node0, node1,node2,node3,node4,node5",
+        "VC_MASTER_PORT": "2345",
+    }
+    proc = launch_script(
+        "--dry-run",
+        "--MODEL_DIR=/demo",
+        "--RUN_KEY=test",
+        "--TP=2",
+        "--COLLECTION=lite",
+        "--MEM_FRACTION=0.64",
+        "--SERVER_ARG=--disable-cuda-graph=true",
+        "--STAGGER_SECONDS=3",
+        "--MIN_FREE_GPU_MB=1024",
+        "--",
+        "--purpose",
+        "experiment",
+        **platform,
+    )
+    assert proc.returncode == 0, proc.stderr
+    output = proc.stdout
+    assert "WM_PLATFORM_LAUNCH=1 NPROC_PER_NODE=8 NNODES=6 NODE_RANK=3 master=node0:2345" in output
+    assert "SERVE_MODE=tp_pool WORKERS_PER_NODE=8" in output
+    assert output.count("-m wmllm.serving") == 4
+    assert "--SUITE=" not in output and "--OUT_DIR=" not in output
+    assert output.count("--LISTEN_HOST=127.0.0.1") == output.count("--READY_FILE=") == 4
+    for pair in ("0,1", "2,3", "4,5", "6,7"):
+        assert f"--GPU={pair} --TP=2" in output
+    assert "benchmark suite lite --purpose experiment" in output
+    assert "--run-key test" in output and "--min-free-gpu-mb 1024" in output
+    assert (
+        output.count("--MEM_FRACTION=0.64") == 4
+        and "--SERVER_ARG=--disable-cuda-graph=true" in output
+    )
+    # Capture the real environment seen by the startup interpreter.
+    venv = tmp_path / "env"
+    (venv / "bin").mkdir(parents=True)
+    py = venv / "bin/python"
+    py.write_text(f'#!/bin/bash\nenv > "{tmp_path}/env.txt"\nexec "{sys.executable}" "$@"\n')
+    py.chmod(0o755)
+    proc = launch_script(
+        "--startup-check",
+        "--WM_VENV",
+        str(venv),
+        "--RUNTIME_DIR=/runtime",
+        "--DATA_DIR=/data",
+        "--MODELS_DIR=/models",
+        "--CODE_DIR",
+        str(ROOT),
+        NCCL_DEBUG="polluted",
+        NCCL_IB_HCA="polluted",
+        GLOO_SOCKET_IFNAME="polluted",
+        **platform,
+    )
+    assert proc.returncode == 0 and "startup-check OK" in proc.stdout, proc.stderr
+    captured = (tmp_path / "env.txt").read_text()
+    assert "polluted" not in captured
+    assert all(
+        s in captured
+        for s in (
+            "WM_PLATFORM_LAUNCH=1",
+            "WM_RUNTIME=/runtime",
+            "DATA_DIR=/data",
+            "MODELS_DIR=/models",
+        )
+    )
+
+
+@pytest.mark.parametrize("backend", ["sglang", "vllm"])
+def test_single_and_explicit_topology(backend):
+    proc = launch_script(
+        "--dry-run",
+        "--MODEL_DIR=/demo",
+        "--TP=2",
+        "--SERVE_MODE=single",
+        f"--BACKEND={backend}",
+        "--WORKERS_PER_NODE=3",
+        "--RUN_ID=" + "f" * 32,
+        "--",
+        "run",
+        "erqa",
+        "--all",
+        NNODES="2",
+        NODE_RANK="1",
+        NPROC_PER_NODE="8",
+        MASTER_ADDR="explicit",
+        MASTER_PORT="1234",
+        MA_NUM_HOSTS="6",
+        MA_NUM_GPUS="4",
+        VC_TASK_INDEX="3",
+        VC_WORKER_HOSTS="a,b",
+        VC_MASTER_PORT="4321",
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert "NPROC_PER_NODE=8 NNODES=2 NODE_RANK=1 master=explicit:1234" in proc.stdout
+    assert "WM_VQA_CONCURRENCY=8" in proc.stdout and "--workers-per-node 3" in proc.stdout
+    assert "--SERVER_ARG=--data-parallel-size --SERVER_ARG=4" in proc.stdout
+    assert proc.stdout.count("--READY_FILE=") == 1 and "--run-id " + "f" * 32 in proc.stdout
+
+
+def test_external_endpoint_and_no_serve():
+    for arg in ("--BASE_URL=http://example/v1", "--SERVE_MODE=none"):
+        proc = launch_script(
+            "--dry-run",
+            "--MODEL_DIR=/demo",
+            "--MODEL=custom",
+            "--GPU=3,5",
+            arg,
+            "--",
+            "suite",
+            "track-b",
+        )
+        assert proc.returncode == 0, proc.stderr
+        assert "--READY_FILE" not in proc.stdout and "WM_BENCHMARK_MODELS=custom" in proc.stdout
+        assert "--gpus 3,5" in proc.stdout and "--model custom" in proc.stdout
+        if "BASE_URL" in arg:
+            assert "--endpoints http://example/v1" in proc.stdout
+
+
+@pytest.mark.parametrize(
+    "env",
+    [
+        {"NNODES": "0"},
+        {"NODE_RANK": "2"},
+        {"NPROC_PER_NODE": "-2"},
+        {"MASTER_PORT": "65536"},
+        {"NNODES": "2", "VC_WORKER_HOSTS": "a,,b"},
+        {"NNODES": "2", "VC_WORKER_HOSTS": "a"},
+        {"NNODES": "2"},
+        {"WORKERS_PER_NODE": "0"},
+        {"GPU": "0,0"},
+    ],
+)
+def test_bad_topology(env):
+    proc = launch_script("--dry-run", "--COLLECTION=lite", **env)
+    assert proc.returncode != 0 and "[benchmark]" in proc.stderr
+
+
+def test_pool_lifecycle_with_server_doubles(tmp_path):
+    # The doubles exchange real ready files and signals but open no sockets.
+    package = tmp_path / "wmllm"
+    package.mkdir()
+    (package / "__init__.py").touch()
+    (package / "serving.py").write_text(r"""
+import os, signal, sys
+from pathlib import Path
+args = dict(token.split("=", 1) for token in sys.argv[1:])
+ready = Path(args["--READY_FILE"])
+gpu = args["--GPU"]
+def stop(*_):
+    Path("stopped-" + gpu).touch()
+    sys.exit()
+signal.signal(signal.SIGTERM, stop)
+Path("started-" + gpu).write_text(str(os.getpid()))
+tmp = ready.with_suffix(".tmp")
+tmp.write_text(f"http://127.0.0.1:{args['--PORT']}/v1\nmodel\n")
+tmp.replace(ready)
+signal.pause()
+""")
+    py = tmp_path / "bin/python"
+    py.parent.mkdir()
+    py.write_text(f"""#!/bin/bash
+if [[ $1 == -c && $2 == 'import socket,'* ]]; then
+    printf '30200\\n30201\\n'
+else
+    exec "{sys.executable}" "$@"
+fi
+""")
+    py.chmod(0o755)
+    (package / "eval.py").write_text("""
+import json, os, sys
+from pathlib import Path
+for gpu in ("0,1", "2,3"):
+    os.kill(int(Path("started-" + gpu).read_text()), 0)
+    assert not Path("stopped-" + gpu).exists()
+assert sys.argv[1:4] == ["benchmark", "suite", "lite"]
+urls = sys.argv[sys.argv.index("--endpoints") + 1].split(",")
+assert urls == ["http://127.0.0.1:30200/v1", "http://127.0.0.1:30201/v1"]
+assert os.environ["WM_BENCHMARK_BASE_URL"] == urls[0]
+assert json.loads(sys.argv[sys.argv.index("--gpu-endpoints") + 1]) == {str(i): urls[i//2] for i in range(4)}
+sys.exit(17)
+""")
+    proc = launch_script(
+        f"--CODE_DIR={tmp_path}",
+        f"--WM_VENV={tmp_path}",
+        "--MODEL_DIR=/model",
+        "--SERVE_MODE=tp_pool",
+        "--TP=2",
+        "--COLLECTION=lite",
+        NPROC_PER_NODE="4",
+        TMPDIR=str(tmp_path),
+    )
+    assert proc.returncode == 17, (proc.stdout, proc.stderr)
+    assert (tmp_path / "stopped-0,1").is_file() and (tmp_path / "stopped-2,3").is_file()
+    assert not list(tmp_path.glob("wm-benchmark.*"))
+
+
+def test_launcher_auto_selects_prepared_uv_venv(tmp_path):
+    venv = tmp_path / "runtime/envs/vqa-eval-py312"
+    (venv / "bin").mkdir(parents=True)
+    marker = tmp_path / "used.txt"
+    py = venv / "bin/python"
+    py.write_text(f'#!/bin/bash\necho "$WM_BENCHMARK_PYTHON" > "{marker}"\nexec "{sys.executable}" "$@"\n')
+    py.chmod(0o755)
+    proc = launch_script(
+        "--startup-check",
+        f"--RUNTIME_DIR={tmp_path / 'runtime'}",
+        f"--CODE_DIR={ROOT}",
+        WM_BENCHMARK_PYTHON="",
+        WM_VENV="",
+    )
+    assert proc.returncode == 0 and "startup-check OK" in proc.stdout, proc.stderr
+    assert marker.read_text().strip() == str(py)
+
+
+def test_thinking_settings_have_distinct_shard_digests(monkeypatch):
+    values = []
+    for setting in ("", "true", "false"):
+        monkeypatch.setenv("WM_BENCHMARK_ENABLE_THINKING", setting)
+        values.append(dp.execution_digest(plan_for(), ExecutionOptions()))
+    assert len(set(values)) == 3
+
+
+@pytest.mark.parametrize(
+    "benchmark,protocol,recordable",
+    [
+        ("cv-bench", "test", False),
+        ("erqa", "official", False),
+        ("mmmu", "validation", False),
+        ("robotwin", "official", False),
+        ("robotwin", "nanoastra", True),
+        ("libero", "libero_plus", True),
+        ("inspatio", "public-mujoco", True),
+    ],
+)
+def test_recording_identity(benchmark, protocol, recordable):
+    plan = plan_for(benchmark, protocol)
+    options = ExecutionOptions(run_key="one")
+    for key, value in plan.request.recording.items():
+        other = replace(plan, request=replace(plan.request, **{key: not value}))
+        assert dp.resolve_run_id(plan, options) == dp.resolve_run_id(other, options)
+        changed = dp.execution_digest(plan, options) != dp.execution_digest(other, options)
+        assert changed == (recordable and key != "save_logs")
+
+
+@pytest.mark.parametrize("key", ["save_logs", "save_videos", "save_trajectories"])
+def test_recording_consensus(cluster, key):
+    def run(rank):
+        options = replace(cluster.options, nnodes=2, node_rank=rank)
+        request = {"benchmark": "cv-bench", "protocol": "test", key: bool(rank)}
+        return BenchmarkService().run_recipe([(request, "fail")], execution=options)
+
+    with ThreadPoolExecutor(2) as pool:
+        jobs = [pool.submit(run, rank) for rank in (0, 1)]
+        assert all(job.exception().code == "PLAN_CHANGED" for job in jobs)
+    assert not cluster.calls
+    assert results.read(recipe_summary.recipe_dir("cpu") / "summary.json")["status"] == "failed"
+
+
+def test_cached_logs_filtered_on_resume(cluster, monkeypatch):
+    def launch(req, data, files, *args):
+        (files.upstream / "worker.log").write_text("original")
+        cluster.launch(req, data, files, *args)
+
+    monkeypatch.setattr(execution, "launch_worker", launch)
+    first = cluster.run(cluster.options)
+    plan = replace(cluster.plan, request=replace(cluster.plan.request, save_logs=False))
+    monkeypatch.setattr(BenchmarkService, "_ready", lambda *args: (plan, {}))
+    assert cluster.run(cluster.options) == first
+    assert len(cluster.calls) == 4
+    output = cluster.output / "upstream"
+    assert not list(output.glob("response-*.json")) and not (output / "worker.log").exists()
+    assert (output / "rua/audit.jsonl").stat().st_size
+
+
+@pytest.mark.parametrize("cause", ["exception", "bad_samples", "missing_trajectory", "empty_video"])
+def test_failed_shard_log_survives_validation(tmp_path, monkeypatch, cause):
+    monkeypatch.setenv("WM_EVAL_OUTPUT", str(tmp_path))
+    options = ExecutionOptions(run_key="failure", poll_interval=0.01)
+    plan = plan_for("libero", "libero_goal", n=1)
+    plan = replace(
+        plan, request=replace(plan.request, save_logs=False, save_videos=cause == "empty_video")
+    )
+    monkeypatch.setattr(BenchmarkService, "_ready", lambda *args: (plan, {}))
+
+    def launch(req, data, files, *args):
+        (files.upstream / "worker.log").write_text("must survive")
+        if cause == "exception":
+            raise BenchmarkError("crash")
+        files.sample({"id": "a"})
+        if cause == "bad_samples":
+            files.sample({"id": "a"})
+        if cause == "empty_video":
+            (files.upstream / "trajectories").mkdir()
+            (files.upstream / "videos").mkdir()
+            name = recording.safe_name("a")
+            (files.upstream / f"trajectories/{name}.jsonl").write_text("{}\n")
+            (files.upstream / f"videos/{name}.mp4").touch()
+
+    monkeypatch.setattr(execution, "launch_worker", launch)
+    with pytest.raises(BenchmarkError):
+        BenchmarkService().run(plan.request, execution=options)
+    base = results.root() / ".distributed" / dp.resolve_run_id(plan, options)
+    (log,) = base.glob("attempts/*/errors/unit_000000/worker.log")
+    assert log.read_text() == "must survive"
+    assert not list(base.glob("shards/*/done.json"))
+
+
+def test_safe_recipe_directories(monkeypatch, tmp_path):
+    monkeypatch.setenv("WM_EVAL_OUTPUT", str(tmp_path))
+    keys = ["../a/b", "a:b", "A-B", "a-b", "CON", "a|b", ".", "中文", "x" * 300, "x" * 301]
+    names = [recipe_summary.recipe_dir(k) for k in keys]
+    assert len({p.name.casefold() for p in names}) == len(keys)
+    assert all(p.parent == tmp_path / "benchmarks/recipes" and len(p.name) < 128 for p in names)
+    assert names == [recipe_summary.recipe_dir(k) for k in keys]
+
+
+@pytest.mark.parametrize("code,status", [("TEST", "failed"), ("CANCELLED", "cancelled")])
+def test_recipe_sample_progress_and_partial_results(cluster, monkeypatch, code, status):
+    from wmllm.eval.benchmarks.types import wire
+
+    cluster.local.rank = 0
+    folder = recipe_summary.recipe_dir(cluster.options.run_key)
+    published = []
+    publish = recipe_summary.RecipeSummary.publish
+
+    def capture(report):
+        publish(report)
+        snapshot = results.read(folder / "summary.json")
+        assert (folder / "summary.md").read_text() == recipe_summary.markdown(snapshot)
+        published.append(snapshot)
+        if snapshot["items"][0]["status"] == "running" and snapshot["items"][0]["completed"] == 0:
+            report.last_write -= 3  # allow one progress update without sleeping
+
+    monkeypatch.setattr(recipe_summary.RecipeSummary, "publish", capture)
+    plan = cluster.plan
+    service = BenchmarkService()
+    second = plan_for("erqa", "official")
+    service._ready = lambda req, action: (plan if req["benchmark"] == "cv-bench" else second, {})
+
+    def launch(req, data, files, *args):
+        if req.benchmark == "erqa":
+            raise BenchmarkError("failure | reason\nnext line", code)
+        cluster.launch(req, data, files, *args)
+
+    monkeypatch.setattr(execution, "launch_worker", launch)
+    requests = [(wire(p.request), "fail") for p in (plan, second, plan)]
+    options = replace(cluster.options, poll_interval=0.002)
+    with pytest.raises(BenchmarkError, match="failure"):
+        service.run_recipe(requests, execution=options)
+    assert [row["status"] for row in published[0]["items"]] == ["pending"] * 3
+    running = [
+        s["items"][0]["completed"] for s in published if s["items"][0]["status"] == "running"
+    ]
+    assert running[0] == 0 and len(running) == 2 and running[1] in (2, 4, 6, 7)
+    final = published[-1]
+    assert final["status"] == status
+    a, b, c = final["items"]
+    assert [a["status"], b["status"], c["status"]] == ["completed", status, "pending"]
+    assert a["completed"] == a["expected"] == 7
+    assert a["summary"] == results.read(folder / a["artifacts"] / "summary.json")
+    md = (folder / "summary.md").read_text()
+    assert "58.33%" in md and "2D 16.67%" in md and "3D 100.00%" in md
+    assert "failure &#124; reason next line" in md and status.title() in md
+
+
+def test_summary_units_highlights_and_rank_lock(tmp_path, monkeypatch):
+    from wmllm.eval.benchmarks.types import wire
+
+    monkeypatch.setenv("WM_EVAL_OUTPUT", str(tmp_path))
+    monkeypatch.setenv("WM_BENCHMARK_ENABLE_THINKING", "true")
+    monkeypatch.setenv("BACKEND", "sglang")
+    monkeypatch.setenv("SERVE_MODE", "tp_pool")
+    monkeypatch.setenv("TP", "4")
+    monkeypatch.setenv("MEM_FRACTION", "0.6")
+    requests = [
+        (wire(RunRequest(bench, proto, model="test")), "fail")
+        for bench, proto in (("robotwin", "nanoastra"), ("track-b", "next_state"))
+    ]
+    follower = ExecutionOptions(
+        nnodes=2, node_rank=1, run_key="../test", checkpoint_identity="/checkpoint"
+    )
+    folder = recipe_summary.recipe_dir(follower.run_key)
+    with recipe_summary.publication(requests, follower, False) as report:
+        assert report is None and not folder.exists()
+    leader = replace(follower, node_rank=0)
+    with recipe_summary.publication(requests, leader, False) as report:
+        with (
+            pytest.raises(BenchmarkError, match="资源"),
+            recipe_summary.publication(requests, leader, False),
+        ):
+            pytest.fail("recipe lock accepted two writers")
+        for index, (request, _) in enumerate(requests):
+            key = str(index) * 32
+            report.start(index, 2, key)
+            if index == 0:
+                path = results.root() / "robotwin" / key
+                path.mkdir(parents=True)
+                results.atomic(
+                    path / "samples.jsonl",
+                    [
+                        {"source_group": "pick", "correct": True},
+                        {"source_group": "drop", "correct": False},
+                    ],
+                    lines=True,
+                )
+            summary = {
+                "benchmark": request["benchmark"],
+                "run_id": key,
+                "completed": 2,
+                "expected": 2,
+                "unit": "mm" if index else "fraction",
+                "score": 9.25 if index else 0.5,
+                "metric": "pos_l2_mm" if index else "success_rate",
+            }
+            report.finish_item(index, {"status": "completed", "summary": summary})
+    snapshot = results.read(folder / "summary.json")
+    assert snapshot["status"] == "completed" and "score" not in snapshot
+    assert snapshot["serving"] == {
+        "backend": "sglang",
+        "serve_mode": "tp_pool",
+        "tp": 4,
+        "mem_fraction": 0.6,
+    }
+    md = (folder / "summary.md").read_text()
+    assert all(
+        text in md
+        for text in (
+            "9.25 mm",
+            "50.00%",
+            "Top pick 100.00%",
+            "Bottom drop 0.00%",
+            "nanoAstra always off",
+            "/checkpoint",
+        )
+    )

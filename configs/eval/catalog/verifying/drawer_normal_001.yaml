@@ -1,0 +1,19 @@
+version: 1
+title: 开抽屉
+scene: bimanual_code/hold_and_pull
+condition: normal
+pair_group: drawer_001
+start: {type: reset, seed: 51001}
+instruction: 把抽屉拉开至少 7 厘米。完成时，柜体相对起点的水平偏移要小于 3 厘米。
+observation:
+  views: [cam_high, cam_low, cam_left_wrist, cam_right_wrist]
+  history: native_v1
+execution:
+  protocol: native_waypoints_v1
+  timing: serial
+  max_rounds: 12
+  max_waypoints_per_round: 8
+  end_policy: explicit_stop
+judge: {ref: drawer_terminal@v1}
+verification: {checks: hold_and_pull@v1}
+capability: [动作选择, 事后复核]

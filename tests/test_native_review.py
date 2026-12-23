@@ -10,8 +10,8 @@ from pathlib import Path
 
 from PIL import Image
 
-from tools.data.prepare_native_review import main
 from wmllm.dataset.chat_files import ChatFilesSource
+from wmllm.dataset.cot.review import main
 
 
 def rows(folder, name="review"):
@@ -339,7 +339,7 @@ class NativeReviewTest(unittest.TestCase):
 
     def test_student_recovery_requires_continuation_and_verified_outcome(self):
         success = {"source": "仿真检查", "label": "成功"}
-        a, b = [dict(self.online(i), model="local:Qwen4", result=success) for i in (1, 2)]
+        a, b = [dict(self.online(i), model="local:Qwen4", actor="student", result=success) for i in (1, 2)]
         a["feedback"]["error"] = "interrupted"
         for patch, category in [
             ({}, "autonomous_recovery"),
@@ -347,7 +347,7 @@ class NativeReviewTest(unittest.TestCase):
             ({"result": dict(success, source="模型复核")}, "unverified"),
             ({"model_input": None}, "unverified"),
             ({"guidance": ["向左"]}, "hinted"),
-            ({"model": "codex:teacher", "handoff_after": 1}, "takeover"),
+            ({"model": "codex:teacher", "actor": "teacher", "handoff_after": 1}, "takeover"),
             ({"before": self.online()["before"]}, "unverified"),
         ]:
             packet = self.run_tool(online=[a, dict(b, **patch)])
@@ -362,7 +362,7 @@ class NativeReviewTest(unittest.TestCase):
                 self.assertEqual(len(rows(packet, "posthoc")), 2)
         # A rejection changes no physical state. A failed dry run never issues a command.
         a.update(executed=False, after=a["before"], feedback={"ticks": 0, "error": "blocked"})
-        b = dict(self.online(), model="local:Qwen4", result=success, turn=2)
+        b = dict(self.online(), model="local:Qwen4", actor="student", result=success, turn=2)
         report, = rows(self.run_tool(online=[a, b]), "episodes")
         self.assertEqual(report["category"], "success_after_rejection")
         a["decision"]["action"] = "check " + a["decision"]["action"]
@@ -399,6 +399,26 @@ class NativeReviewTest(unittest.TestCase):
         terminal, = rows(packet)[0]["terminal_images"]
         for task in ("decide", "posthoc"):
             self.assertNotIn(terminal, rows(packet, task)[0]["images"])
+
+    def test_teacher_correction_requires_evidence_and_does_not_imply_recovery(self):
+        policy = {"handoff_on_error": True, "scheduled_teacher": "codex:teacher"}
+        student = dict(self.online(), actor="student", model="local:Qwen4", **policy)
+        teacher = dict(self.online(2), actor="teacher", model="codex:teacher", **policy)
+        student["feedback"]["error"] = "interrupted"
+        for outcome in (None, True, False):
+            if outcome is not None:
+                teacher["result"] = {"source": "仿真检查", "label": "成功" if outcome else "失败"}
+            packet = self.run_tool(online=[student, teacher])
+            report, = rows(packet, "episodes")
+            self.assertEqual(report["category"], "takeover")
+            self.assertEqual(report["handoffs"], [2])
+            self.assertEqual(report["handoff_reasons"], ["execution_error"])
+            self.assertIs(report["simulator_success"], outcome)
+            self.assertFalse(rows(packet, "sft_chat"))
+        student["feedback"].update(error=None, warning="contact")
+        packet = self.run_tool(online=[student, teacher])
+        self.assertIn("missing evidence", rows(packet)[1]["diagnostic"])
+        self.assertFalse(rows(packet, "episodes")[0]["handoffs"])
 
     def test_scheduled_teacher_can_be_unused_and_preview_is_not_motion(self):
         a = dict(self.online(), actor="student", handoff_after=3, scheduled_teacher="codex:gpt")

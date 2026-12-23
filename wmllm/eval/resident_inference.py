@@ -1,9 +1,9 @@
 """Keep a node's inference workers alive between training checkpoints."""
 
 import argparse
-from contextlib import ExitStack, contextmanager
 import json
 import os
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from secrets import compare_digest, token_urlsafe
 from time import monotonic
@@ -13,10 +13,12 @@ from wmllm.eval.serving import Endpoint, node_replica
 
 
 @contextmanager
-def training_inference_service():
+def training_inference_service(active=None):
     """One service per node leader, owned by the enclosing training run."""
     reuse = os.environ.get("WM_EVAL_REUSE_SERVICE", "true").lower() == "true"
-    if not reuse or os.environ.get("BENCHMARK_INTERVAL") == "0":
+    if active is None:
+        active = os.environ.get("BENCHMARK_INTERVAL") != "0"
+    if not reuse or not active:
         yield None
         return
     with ExitStack() as processes:
@@ -50,7 +52,7 @@ class ResidentInference:
             raise TimeoutError(f"{self.backend} {path} timed out after {timeout}s") from exc
 
     def reload(self, checkpoint):
-        timeout = int(os.environ.get("WM_SGLANG_START_TIMEOUT", 600))
+        timeout = int(os.environ.get("WM_SGLANG_START_TIMEOUT", "600"))
         if self.backend == "sglang":
             self.request("/resume_memory_occupation", {}, timeout=timeout)
             reply = self.request("/update_weights_from_disk", {
@@ -63,7 +65,7 @@ class ResidentInference:
         return self.request("/v1/models")["data"][0]["id"]
 
     @contextmanager
-    def active(self, model_dir, out_dir, gpu, *, max_length):
+    def active(self, model_dir, out_dir, gpu, *, max_length, loopback=False, model_name=None):
         checkpoint = str(Path(model_dir).resolve())
         started = monotonic()
         cold = self.url is None
@@ -71,12 +73,14 @@ class ResidentInference:
             if cold:
                 self.url, model = self.processes.enter_context(node_replica(
                     checkpoint, out_dir, gpu, max_length=max_length, control_token=self.token,
+                    loopback=loopback, model_name=model_name,
                 ))
             else:
                 model = self.reload(checkpoint)
             action = "started" if cold else "reloaded"
             print(f"[wm-eval] {self.backend} {action} {checkpoint} on {self.url} in {monotonic() - started:.1f}s", flush=True)
-            yield Endpoint(self.url, model, self.api_key)
+            # SGLang's /v1/models may report the new disk path after a hot reload.
+            yield Endpoint(self.url, model_name or model, self.api_key)
             started = monotonic()
             self.request("/release_memory_occupation" if self.backend == "sglang" else "/wm-eval/sleep", {})
             print(f"[wm-eval] {self.backend} sleeping in {monotonic() - started:.1f}s", flush=True)

@@ -5,8 +5,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from examples.real2sim.console import episode, stations
 from wmllm.api.types import ArmState, CameraFrame, Observation, StepOutcome, TaskSpec
+from wmllm.workflow.native import episode, stations
 
 
 def observation(step, z):
@@ -149,7 +149,7 @@ def test_dry_run_does_not_erase_refusals_or_trigger_a_pause(monkeypatch):
     ],
 )
 def test_inflight_observation_and_guarded_handover(monkeypatch, case):
-    from examples.real2sim.console.server import Session
+    from apps.console.server import Session
 
     session = Session(None)
     session.state = "running"
@@ -265,7 +265,8 @@ def test_inflight_observation_and_guarded_handover(monkeypatch, case):
 
 
 def test_timing_is_explicit_and_cannot_bypass_model_control():
-    from examples.real2sim.console import duplex, server
+    from apps.console import server
+    from wmllm.workflow.native import duplex
 
     assert duplex.trigger(64, 40) == 38
     assert duplex.trigger(1, 40) is None

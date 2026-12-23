@@ -119,6 +119,19 @@ python tools/data/check_action_events.py --data-dir "$DATA_DIR" \
   --assets "$WM_RUNTIME/assets/fineart_geometry_20261130" --cache "$WORK/hy_umi"
 ```
 
+## V11 历史图像
+
+[训练配置](../../configs/training/sft/fast_action/v11_qwen4_35b_a3b_fsdp2_ep_bf16_action_history_honey_vqa_num_loss.yaml)从 `$DATA_DIR/processed/llm_wm` 下的 `fineart_history` 和 `hy_umi_history` 读取 `train/train.jsonl`、`test/validation.jsonl` 和 `images/`。**云端迁移时还需保留三个同级目录的 images 子目录**，即 `fineart_file_groups_7`、`hy_umi_events` 和 `hy_umi_transitions`。清单按相对路径复用 V9 的当前图，最后一个目录含两条 HY-UMI 验证样本的替换图。Honey VQA 仍读原路径。
+
+从 V9 重建时需要 `fineart_transitions` 和 `hy_umi_transitions` 中的对话及逐行审计记录。FineART 还需原始 LeRobot 表和视频，HY-UMI 需原始 Lance 表。使用安装相应数据依赖的环境，在仓库根目录运行以下命令。
+
+```bash
+python tools/data/build_action_history.py --source fineart --workers 16
+python tools/data/build_action_history.py --source hy_umi --workers 16
+```
+
+脚本按 `history_start` 找上一轮起点，只补与当前轮相同的视角，图像依次对应历史和当前两轮。没有历史的样本保留单轮。脚本检查轨迹隔离、相机顺序、两轮时间衔接和图片文件，通过后发布清单和 `audit/counts.json`。FineART 可从 `audit/frames.jsonl` 中已完成的轨迹继续。
+
 ## HY-UMI 数据处理设计
 
 V7 在 `$DATA_DIR/processed/llm_wm/` 下并列存放 `fineart_arm_frame` 和 `hy_umi`。选择各自的 `train/` 子目录即可复用 `chat_files`、分片和预取。不要将父目录整体交给加载器。
@@ -153,11 +166,11 @@ export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 LANCE_IO_THREADS=4 LANCE_CPU_THR
 
 ## FineART 数据处理管线
 
-日常从仓库根目录运行 [`scripts/data/build_fineart_fast_batch.sh`](../../scripts/data/build_fineart_fast_batch.sh)。同一个入口提供分组、按组处理、续跑、长度汇总和固定窗口对照。批处理按 Parquet 生成 FAST 样本，100 个固定窗口用于早期对照。方案和真实示例见[统一方案](../../reports/nanoastra_fineart_semantic_world_model_roadmap.html#data-plan)。
+日常从仓库根目录运行 [`scripts/data/build_fineart_fast_batch.sh`](../../scripts/data/build_fineart_fast_batch.sh)。同一个入口提供分组、按组处理、续跑、长度汇总和固定窗口对照。批处理按 Parquet 生成 FAST 样本，100 个固定窗口用于早期对照。方案和真实示例见[统一方案](../../docs/assets/archive/nanoastra_fineart_semantic_world_model_roadmap.html#data-plan)。
 
 **第一步仅训练 FAST ACT，不等待新增语义标注。** 动作由脚本转换，progress 使用当前有效子任务。后续以独立 JSONL 问答加入 DESCRIBE（真实画面→当前状态）、PREDICT（当前画面+指定动作→未来状态）、COMPARE（真实前后画面→变化）；FAST / SLOW 是各任务的回答方式，预测不必写 think。共享机器人/状态定义，按任务选择输出格式；不能全部使用动作专用 system。同源任务变体按 episode 统一划分，未来图只对预测任务禁止作为输入。
 
-**起步采用 nanoAstra 式短序列闭环。** 动作任务中 FAST 空 think，SLOW 可加 state / forecast / check，两者都输出 progress + steps。模型根据当前观测决定动作段数，在下一次需要观测的位置结束；执行失败时跳过剩余步骤。历史先保留最近一轮真实反馈，长期记忆、异步调度和 RL 验证服务留作扩展。详见[统一方案](../../reports/nanoastra_fineart_semantic_world_model_roadmap.html#structured-contract)。
+**起步采用 nanoAstra 式短序列闭环。** 动作任务中 FAST 空 think，SLOW 可加 state / forecast / check，两者都输出 progress + steps。模型根据当前观测决定动作段数，在下一次需要观测的位置结束；执行失败时跳过剩余步骤。历史先保留最近一轮真实反馈，长期记忆、异步调度和 RL 验证服务留作扩展。详见[统一方案](../../docs/assets/archive/nanoastra_fineart_semantic_world_model_roadmap.html#structured-contract)。
 
 固定窗口使用输入 `step_ticks` 做数值诊断。事件采样模式由行为边界决定段数，源时长和实际切点保存在审计中。未来画面只作为离线目标或真实后续轮次；示教回放不能伪造成模型执行成功。FineART.action 是原始关节位置目标，我们的 steps 是转换后的文本动作。
 
@@ -355,7 +368,7 @@ WM_RUNTIME=/opt/huawei/explorer-env/dataset/ag_data/wm_runtime
 
 JSONL 的 assistant content 只存 JSON，空 think 由 Swift 模板生成。数据构建阶段校验格式并报告完整序列长度。正式训练可根据分布和算力设置序列预算，并用目标模型的 processor 复核。单独运行校验器时，可传 `--max-length` 检查指定的训练预算。
 
-本轮跨 10 任务、20 episodes 的 100 窗口结果见 [JSONL 验证记录](../../reports/experiments/fineart_fast_jsonl_validation.json)：完整 6 目标版本导出 95 行，三段压缩版本导出 83 行，全部通过文件回读数值校验和 Swift 编码；5 个窗口实际约 90 Hz，与元数据 30 Hz 不一致，仍被隔离。完整目标版本最大还原误差为位置 0.0895 mm、姿态 0.0814°、滑块 0.005 mm。真实单行示例见 [example.jsonl](../../examples/fineart/fast/ee_delta_training_row_v3.jsonl)。SLOW 后续单独构造，不承担补齐 FAST 动作字段的职责。
+本轮跨 10 任务、20 episodes 的 100 窗口结果见 [JSONL 验证记录](../../docs/assets/experiments/fineart_fast_jsonl_validation.json)：完整 6 目标版本导出 95 行，三段压缩版本导出 83 行，全部通过文件回读数值校验和 Swift 编码；5 个窗口实际约 90 Hz，与元数据 30 Hz 不一致，仍被隔离。完整目标版本最大还原误差为位置 0.0895 mm、姿态 0.0814°、滑块 0.005 mm。真实单行示例见 [example.jsonl](../../examples/fineart/fast/ee_delta_training_row_v3.jsonl)。SLOW 后续单独构造，不承担补齐 FAST 动作字段的职责。
 
 ## 自有清单和本地统计
 
@@ -374,7 +387,7 @@ python tools/data/inspect_lerobot_local.py \
   --output "$WM_RUNTIME/logs/fineart-local-probe.json"
 ```
 
-正式数据合成顺序见[统一方案](../../reports/nanoastra_fineart_semantic_world_model_roadmap.html#data-plan)。
+正式数据合成顺序见[统一方案](../../docs/assets/archive/nanoastra_fineart_semantic_world_model_roadmap.html#data-plan)。
 
 ### FineART 100 条候选与单条样本审阅
 
@@ -423,7 +436,7 @@ python wm_data.py download --manifest wm_plan/manifest.json \
 
 HTTP 下载前检查长度、ETag、Last-Modified；GCS 固定 generation，Human bucket 比较 Xet hash，HF 固定 commit。内容变化需重新 plan。RECON 的旧 gzip/x-gzip 响应必须保留归档原始字节，不自动解压。断点续传检查范围与长度；`--sha256` 可校验具有 LFS SHA256 的 HF 文件。长度核验不等同内容哈希核验或样本质量检查。
 
-工具包 `audit/` 包含报告、已选清单、CSV 和补充证据；大型完整文件树保存在 Git 仓库 `reports/data-capacity/inventories/`。本次完成在线元数据核验、离线合成响应测试和页面交互验证，未进行 TB 级真实下载。有效训练量须在筛选、去重和解包后另行统计；同一内容的不同镜像、转码或视角组合不能直接相加。
+工具包 `audit/` 包含报告、已选清单、CSV 和补充证据；大型完整文件树保存在 Git 仓库 `docs/assets/data-capacity/inventories/`。本次完成在线元数据核验、离线合成响应测试和页面交互验证，未进行 TB 级真实下载。有效训练量须在筛选、去重和解包后另行统计；同一内容的不同镜像、转码或视角组合不能直接相加。
 
 ## FAST v0 单条约束试制
 
@@ -457,7 +470,7 @@ assistant JSON 793 tokens，监督 799 tokens（包含空 think 与轮次结束�
 
 该 JSONL 只有一条，状态仍为 `pilot_review_only`；没有正式 train/val/test 划分，也没有实机验证。
 重试字段已预留，但本例只有已记录的示教历史，不含可确认的失败或重试标签。
-完整方案继续见 [FAST v0 接口](../../reports/nanoastra_fineart_semantic_world_model_roadmap.html#robot-interface)。
+完整方案继续见 [FAST v0 接口](../../docs/assets/archive/nanoastra_fineart_semantic_world_model_roadmap.html#robot-interface)。
 
 ## 逐段实录证据
 
@@ -472,7 +485,7 @@ export WM_RUNTIME=/opt/huawei/explorer-env/dataset/ag_data/wm_runtime
   --knots 2 4 6 --out /tmp/fineart_step_review
 ```
 
-`--video-python` 默认使用当前解释器；分离环境时复用已有 Swift 的 PyAV，不重复安装。输出目录须新建。本条边界 253 / 255 / 257 / 259，共 16 张实录图片；三段结束画面嵌入统一 HTML，证据在 `reports/experiments/fineart_step_evidence.jsonl`。没有调用大模型补标。
+`--video-python` 默认使用当前解释器；分离环境时复用已有 Swift 的 PyAV，不重复安装。输出目录须新建。本条边界 253 / 255 / 257 / 259，共 16 张实录图片；三段结束画面嵌入统一 HTML，证据在 `docs/assets/experiments/fineart_step_evidence.jsonl`。没有调用大模型补标。
 
 此窗口原始 `FineART.action[t] == observation.state[t+1]`，两列都是 14 维位置坐标；action 不是增量。生成方向与独立传感器来源尚未确认，不能用相等证明实机零误差。画面可标注示教场景变化，但不同的新动作没有这条示教的反事实 GT。
 

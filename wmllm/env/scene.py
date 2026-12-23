@@ -8,6 +8,7 @@ from pathlib import Path
 
 import yaml
 
+from wmllm._yaml import UniqueKeyLoader as _SceneLoader
 from wmllm.env import kinematics
 
 ROBOT_FIELDS = (
@@ -20,14 +21,6 @@ ROBOT_FIELDS = (
     "intrinsics_sha256",
 )
 _LENGTHS = ("wall_thickness", "floor_thickness", "hinge_travel")
-
-
-class _SceneLoader(yaml.SafeLoader):
-    def construct_mapping(self, node, deep=False):
-        result = super().construct_mapping(node, deep)
-        if len(result) != len(node.value):
-            raise ValueError(f"Duplicate YAML key in mapping at line {node.start_mark.line + 1}")
-        return result
 
 
 def _fields(mapping, required, optional=()):

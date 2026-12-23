@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from examples.real2sim.console import duplex
+from wmllm.workflow.native import duplex
 
 
 def pose(gap, angle=0):
@@ -119,8 +119,8 @@ def test_residual_touch_after_release_needs_review_without_claiming_a_drop():
 def test_piper_handover_on_measured_contacts():
     """Fixed model replies exercise scheduling with live MuJoCo contacts."""
     pytest.importorskip("r2s2r")
-    from examples.real2sim.console import episode
     from wmllm.env.inspatio import task_dir
+    from wmllm.workflow.native import episode
 
     if not (task_dir() / "task_contract.yaml").is_file():
         pytest.skip("optional PiPER task")

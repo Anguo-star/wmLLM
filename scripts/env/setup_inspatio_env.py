@@ -137,7 +137,7 @@ def assets(*, extra=False):
     for command in ("validate", "audit-assets"):
         run(cli, "code-policy", command, target / "piper_public", cwd=SRC)
     if extra:
-        run(PYTHON, "-m", "examples.real2sim.console.retail")
+        run(PYTHON, "-m", "wmllm.env.inspatio.retail")
 
 
 def verify_manifest(manifest):
@@ -174,7 +174,7 @@ def main():
         run(
             PYTHON,
             "-m",
-            "examples.real2sim.console.server",
+            "apps.console.server",
             WM_CONSOLE_PYTHON=str(PYTHON),
         )
 

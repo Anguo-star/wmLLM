@@ -14,7 +14,7 @@ from export_fineart_fast_trial import (encode_actions,decode_actions,parse_respo
 
 @pytest.fixture
 def profile():
-    return json.loads((ROOT/'configs/data_preparation/fineart/joint_delta_fast_trial_v0/joint_action_profile.json').read_text())
+    return json.loads((ROOT/'configs/data/fineart/joint_delta_fast_trial_v0/joint_action_profile.json').read_text())
 
 
 def test_first_delta_uses_observation_but_later_deltas_use_previous_target():

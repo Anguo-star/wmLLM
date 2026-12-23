@@ -16,12 +16,11 @@ from pathlib import Path
 from typing import Any
 
 from wmllm.api import (
+    OUTCOME_CATEGORIES,
     ArmState,
     BimanualSkill,
     CameraFrame,
     FineARTEeDeltaProtocol,
-    OUTCOME_CATEGORIES,
-    Observation,
     ParseError,
     SimProbe,
     TaskSpec,
@@ -38,6 +37,7 @@ from wmllm.env.bimanual_code import SCENARIO_NAMES
 from wmllm.env.offline_fineart import discover_fineart_robot_prompt
 
 from .client import OpenAICompatiblePolicyClient, PolicyClient
+from .physical_metrics import PhysicalMetrics
 
 
 def _extract_json_dict(raw_text: str) -> dict[str, Any]:
@@ -49,8 +49,15 @@ def _extract_json_dict(raw_text: str) -> dict[str, Any]:
             cleaned = "\n".join(lines[1:-1]).strip()
     obj = json.loads(cleaned)
     if not isinstance(obj, dict):
-        raise ValueError("Expected JSON object")
+        raise ParseError("Expected JSON object")
     return obj
+
+
+def _try_json_dict(raw_text: str) -> dict[str, Any] | None:
+    try:
+        return _extract_json_dict(raw_text)
+    except (TypeError, ValueError, RecursionError):
+        return None
 
 
 def _macro_f1(y_true: list[str], y_pred: list[str]) -> float:
@@ -114,64 +121,16 @@ def _eval_state_snapshot_metrics(pred_ws: WorldState, gt_ws: WorldState) -> dict
     }
 
 
-def _strip_skill_coords(sk: Any) -> Any:
-    if not isinstance(sk, dict):
-        return sk
-    out: dict[str, Any] = {}
-    for k in sorted(sk.keys()):
-        if k in {"pos_cm", "delta_cm"}:
-            continue
-        if k in {"left", "right"} and isinstance(sk[k], dict):
-            out[k] = _strip_skill_coords(sk[k])
-        else:
-            out[k] = sk[k]
-    return out
-
-
 def _extract_predict_template_key(user_content: str) -> str | None:
-    txt = user_content
-    while txt.startswith("<image>"):
-        txt = txt.removeprefix("<image>").lstrip("\n")
-    try:
-        q = json.loads(txt)
-    except Exception:
-        return None
-    cands = q.get("candidate_skills")
-    if not isinstance(cands, list):
-        return None
-    stripped = [_strip_skill_coords(c) for c in cands]
-    return json.dumps({"task": q.get("task"), "skills": stripped}, sort_keys=True, ensure_ascii=False)
+    from .blind_shortcut import extract_predict_template_key
+
+    return extract_predict_template_key(user_content)
 
 
 def _build_blind_template_lookup(train_jsonl: Path) -> dict[str, str]:
-    buckets: dict[str, Counter[str]] = defaultdict(Counter)
-    exemplar_reply: dict[tuple[str, str], str] = {}
-    for line in train_jsonl.read_text(encoding="utf-8").splitlines():
-        if not line.strip():
-            continue
-        row = json.loads(line)
-        if (row.get("task_type") or row.get("sample_type")) not in {"predict", "counterfactual_predict"}:
-            continue
-        msgs = row.get("messages") or []
-        if len(msgs) < 3:
-            continue
-        t_key = _extract_predict_template_key(str(msgs[1]["content"]))
-        if t_key is None:
-            continue
-        gt_raw = str(msgs[-1]["content"])
-        try:
-            gt_obj = _extract_json_dict(gt_raw)
-        except Exception:
-            continue
-        lbl = f"{gt_obj.get('outcome_category')}|{gt_obj.get('failure_code')}"
-        buckets[t_key][lbl] += 1
-        if (t_key, lbl) not in exemplar_reply:
-            exemplar_reply[(t_key, lbl)] = gt_raw
-    lookup: dict[str, str] = {}
-    for t_key, cnt in buckets.items():
-        best_lbl, _ = cnt.most_common(1)[0]
-        lookup[t_key] = exemplar_reply[(t_key, best_lbl)]
-    return lookup
+    from .blind_shortcut import build_template_lookup
+
+    return build_template_lookup(train_jsonl)
 
 
 def _build_blind_first_action_lookup(train_jsonl: Path) -> dict[str, dict[str, Any]]:
@@ -186,10 +145,9 @@ def _build_blind_first_action_lookup(train_jsonl: Path) -> dict[str, dict[str, A
         msgs = row.get("messages") or []
         if len(msgs) < 3:
             continue
-        try:
-            first_actions[str(sc)] = _extract_json_dict(str(msgs[-1]["content"]))
-        except Exception:
-            continue
+        action = _try_json_dict(str(msgs[-1]["content"]))
+        if action is not None:
+            first_actions[str(sc)] = action
     return first_actions
 
 
@@ -200,7 +158,7 @@ def _extract_predict_task_text(user_content: str) -> str:
     try:
         obj = json.loads(raw)
         return str(obj.get("task", ""))
-    except Exception:
+    except (ValueError, AttributeError, RecursionError):
         return ""
 
 
@@ -221,9 +179,8 @@ def _build_stateful_mod4_lookup(train_jsonl: Path) -> dict[tuple[str, int], str]
         slot = req_idx % 4
         req_idx += 1
         gt_raw = str(msgs[-1]["content"])
-        try:
-            gt_obj = _extract_json_dict(gt_raw)
-        except Exception:
+        gt_obj = _try_json_dict(gt_raw)
+        if gt_obj is None:
             continue
         lbl = f"{gt_obj.get('outcome_category')}|{gt_obj.get('failure_code')}"
         buckets[(task_txt, slot)][lbl] += 1
@@ -283,6 +240,7 @@ def evaluate_world_state_tasks(
     pred_state_f1s: list[float] = []
     pred_parse_ok = 0
     pred_total = 0
+    physical = PhysicalMetrics()
     fork_groups: dict[str, list[bool]] = defaultdict(list)
 
     predictions_log: list[dict[str, Any]] = []
@@ -350,12 +308,9 @@ def evaluate_world_state_tasks(
         gt_obj = _extract_json_dict(gt_raw)
         raw_reply = raw_replies_by_idx[orig_idx]
 
-        parse_ok = True
-        pred_obj: dict[str, Any] = {}
-        try:
-            pred_obj = _extract_json_dict(raw_reply)
-        except Exception:
-            parse_ok = False
+        parsed = _try_json_dict(raw_reply)
+        parse_ok = parsed is not None
+        pred_obj = parsed or {}
 
         predictions_log.append(
             {
@@ -404,6 +359,7 @@ def evaluate_world_state_tasks(
 
         elif kind == "predict":
             pred_total += 1
+            physical.add(gt_obj, pred_obj if parse_ok else None, stage=row.get("stage_id"))
             g_out = str(gt_obj.get("outcome_category") or "uncertain")
             g_fail = gt_obj.get("failure_code")
             pred_true.append(g_out)
@@ -419,11 +375,13 @@ def evaluate_world_state_tasks(
                 pred_fail_hits.append(1.0 if fail_ok else 0.0)
                 exact_hit = (p_out == g_out) and fail_ok
                 if isinstance(gt_obj.get("after_state"), dict) and isinstance(pred_obj.get("after_state"), dict):
-                    st_m = _eval_state_snapshot_metrics(
-                        WorldState.from_dict(pred_obj["after_state"]),
-                        WorldState.from_dict(gt_obj["after_state"]),
-                    )
-                    pred_state_f1s.append(0.5 * st_m["held_by_acc"] + 0.5 * st_m["zone_acc"])
+                    gt_state = WorldState.from_dict(gt_obj["after_state"])
+                    try:
+                        st_m = _eval_state_snapshot_metrics(WorldState.from_dict(pred_obj["after_state"]), gt_state)
+                    except (ValueError, TypeError, OverflowError):
+                        pred_state_f1s.append(0.0)
+                    else:
+                        pred_state_f1s.append(0.5 * st_m["held_by_acc"] + 0.5 * st_m["zone_acc"])
             else:
                 pred_pred.append("__parse_error__")
                 pred_fail_hits.append(0.0)
@@ -467,6 +425,7 @@ def evaluate_world_state_tasks(
         fork_consistent = [all(hits) and len(hits) >= 2 for hits in fork_groups.values() if len(hits) >= 2]
         summary["predict"] = {
             "count": pred_total,
+            "physical_facts": physical.summary(),
             "parse_success_rate": round(pred_parse_ok / pred_total, 4),
             "outcome_accuracy": round(sum(1 for t, p in zip(pred_true, pred_pred) if t == p) / pred_total, 4),
             "outcome_macro_f1": _macro_f1(pred_true, pred_pred),
@@ -492,10 +451,40 @@ def evaluate_world_state_tasks(
     return summary
 
 
+def _reference_action(info):
+    arms = {name: ArmState.from_dict(value) for name, value in info["arms_0"].items()}
+    skills = [BimanualSkill.from_dict(step["skill"]) for step in info["nominal"]["steps"]]
+    return skills, compile_skill_chain_to_ee_delta_payload(skills, arms, position_unit="cm")
+
+
+def _benchmark_cases(path, scenarios, count, offset, *, train=False):
+    if path is None:
+        return {name: [(offset + i * 1000 + j, None) for j in range(count)] for i, name in enumerate(scenarios)}
+
+    groups = defaultdict(list)
+    seen = set()
+    splits = set()
+    for spec in TaskSpec.iter_manifest(path):
+        kw = spec.init_kwargs
+        name = kw.get("scenario_name")
+        if spec.env_name != "bimanual_code" or not name or kw.get("seed") != spec.seed:
+            raise ValueError("Expected a bimanual task with a consistent seed")
+        if (name, spec.seed) in seen:
+            raise ValueError("Repeated evaluation layout")
+        seen.add((name, spec.seed))
+        splits.add(spec.metadata.get("split"))
+        groups[name].append((spec.seed, spec))
+    allowed = {"train"} if train else {"validation", "test"}
+    if len(splits) != 1 or not splits <= allowed:
+        raise ValueError("Expected training references" if train else "Evaluate one held-out split at a time")
+    return groups
+
+
 def evaluate_bimanual_causal_benchmark(
     policy: PolicyClient | str = "oracle_sim",
     *,
     episodes_per_scenario: int = 2,
+    task_manifest: str | Path | None = None,
     scenarios: tuple[str, ...] = SCENARIO_NAMES,
     think_mode: str = "slow",
     seed_offset: int = 500,
@@ -503,7 +492,7 @@ def evaluate_bimanual_causal_benchmark(
     train_reference_path: str | Path | None = None,
     out_dir: str | Path | None = None,
 ) -> dict[str, Any]:
-    """Evaluate single-turn `I_0`-only long-chain execution & world-model probe fidelity on the 4 bimanual scenarios."""
+    """Evaluate single-turn `I_0`-only long-chain execution & world-model probe fidelity on fixed manifests or generated seeds."""
     robot_prompt = discover_fineart_robot_prompt(
         explicit_prompt_file=robot_prompt_file,
         fallback_canonical=True,
@@ -512,44 +501,47 @@ def evaluate_bimanual_causal_benchmark(
     t_mode = ThinkMode(think_mode)
     sys_prompt = proto.render_system(think_mode=t_mode)
 
-    blind_actions: dict[str, dict[str, Any]] = {}
-    if isinstance(policy, str) and policy == "blind_first_action":
-        if train_reference_path is None:
-            raise ValueError("--policy blind_first_action requires --train-reference <train/sft_chat.jsonl>")
-        blind_actions = _build_blind_first_action_lookup(Path(train_reference_path).resolve())
-
+    cases = _benchmark_cases(task_manifest, scenarios, episodes_per_scenario, seed_offset)
     env = create_env("bimanual_code")
     records: list[dict[str, Any]] = []
     per_sc: dict[str, list[dict[str, Any]]] = defaultdict(list)
 
     try:
-        for sc_idx, sc_name in enumerate(scenarios):
-            for ep_i in range(episodes_per_scenario):
-                seed = seed_offset + sc_idx * 1000 + ep_i
-                info = env.inspect_scenario(sc_name, seed=seed, render_init=not isinstance(policy, str))
-                arms_0 = {k: ArmState.from_dict(v) for k, v in info["arms_0"].items()}
-                frames = tuple(
-                    CameraFrame(
-                        camera=str(f["camera"]),
-                        image_base64=str(f["data_b64"]),
-                        mime_type=str(f.get("mime_type", "image/jpeg")),
-                        width=int(f.get("width", 640)),
-                        height=int(f.get("height", 360)),
+        if isinstance(policy, str) and policy == "blind_first_action":
+            if train_reference_path is None:
+                raise ValueError("blind_first_action requires --train-reference")
+            if task_manifest:
+                train = _benchmark_cases(train_reference_path, (), 0, 0, train=True)
+                blind_actions = {}
+                for name, layouts in train.items():
+                    if {s for s, _ in layouts} & {s for s, _ in cases.get(name, [])}:
+                        raise ValueError("Train reference overlaps the benchmark")
+                    info = env.inspect_scenario(name, seed=layouts[0][0], render_init=False)
+                    _, blind_actions[name] = _reference_action(info)
+                if not cases.keys() <= blind_actions.keys():
+                    raise ValueError("Missing training reference for a benchmark task")
+            else:
+                blind_actions = _build_blind_first_action_lookup(Path(train_reference_path).resolve())
+        for sc_name, layouts in cases.items():
+            for seed, spec in layouts:
+                oracle = isinstance(policy, str) and policy in {"oracle_sim", "oracle_free", "oracle_fast"}
+                if spec is None or oracle:
+                    info = env.inspect_scenario(sc_name, seed=seed, render_init=False)
+                    if spec is not None and info["instruction"] != spec.instruction:
+                        raise ValueError("Evaluation goal does not match the simulator")
+                if spec is None:
+                    spec = TaskSpec(
+                        task_id=f"{sc_name}_s{seed}",
+                        instruction=info["instruction"],
+                        env_name="bimanual_code",
+                        seed=seed,
+                        init_kwargs={"scenario_name": sc_name, "seed": seed},
                     )
-                    for f in info.get("frames_0", ())
-                    if f.get("data_b64")
-                )
-                obs0 = Observation(
-                    step_index=0,
-                    frames=frames,
-                    arms=arms_0,
-                    control=None,
-                )
-                spec = TaskSpec(task_id=f"{sc_name}_s{seed}", instruction=str(info["instruction"]), env_name="bimanual_code", seed=seed)
+                if not isinstance(policy, str):
+                    obs0 = env.reset(spec)
 
-                if isinstance(policy, str) and policy in {"oracle_sim", "oracle_free", "oracle_fast"}:
-                    nom_skills = [BimanualSkill.from_dict(s["skill"]) for s in info["nominal"]["steps"]]
-                    act_payload = compile_skill_chain_to_ee_delta_payload(nom_skills, arms_0, position_unit="cm")
+                if oracle:
+                    nom_skills, act_payload = _reference_action(info)
                     if policy == "oracle_sim":
                         cf0 = next(
                             (c for c in info["counterfactuals"] if c["steps"] and c["steps"][0].get("failure_code")),
@@ -665,6 +657,8 @@ def evaluate_bimanual_causal_benchmark(
     probe_vals = [r["probe_outcome_accuracy"] for r in records if r["probe_outcome_accuracy"] is not None]
     summary = {
         "suite": "bimanual_causal_benchmark",
+        "policy": policy if isinstance(policy, str) else "model",
+        "task_manifest": str(task_manifest) if task_manifest else None,
         "episodes": len(records),
         "think_mode": think_mode,
         "overall": {
@@ -699,16 +693,17 @@ def evaluate_bimanual_causal_benchmark(
 def main(argv: list[str] | None = None, *, prog: str | None = None) -> int:
     ap = argparse.ArgumentParser(prog=prog, description=__doc__)
     ap.add_argument("--dataset", type=Path, default=None, help="Compiled DESCRIBE/COMPARE/PREDICT JSONL")
-    ap.add_argument("--bimanual-benchmark", action="store_true", help="Run 4-scenario headless bimanual one-shot benchmark")
+    ap.add_argument("--bimanual-benchmark", action="store_true", help="Run headless bimanual one-shot benchmark")
+    ap.add_argument("--task-manifest", type=Path, help="Fixed validation or test layouts for --bimanual-benchmark")
     ap.add_argument("--episodes-per-scenario", type=int, default=2)
     ap.add_argument("--seed-offset", type=int, default=500)
     ap.add_argument("--think-mode", default="slow", choices=("fast", "slow_short", "slow_free", "slow"))
     ap.add_argument(
         "--policy",
-        default="oracle",
+        default=None,
         help="oracle | oracle_sim | oracle_free | oracle_fast | majority_progressed | blind_template | blind_first_action | all_wait | openai",
     )
-    ap.add_argument("--train-reference", type=Path, default=None, help="Optional training sft_chat.jsonl for blind shortcut controls")
+    ap.add_argument("--train-reference", type=Path, default=None, help="For blind controls use train.jsonl with --task-manifest or sft_chat.jsonl otherwise")
     ap.add_argument("--base-url", default=None)
     ap.add_argument("--model", "--model-name", dest="model", default="Qwen3.5-9B")
     ap.add_argument("--api-key", default="EMPTY")
@@ -717,7 +712,9 @@ def main(argv: list[str] | None = None, *, prog: str | None = None) -> int:
     ap.add_argument("--out-dir", type=Path, default=None)
     args = ap.parse_args(argv)
 
-    client: PolicyClient | str = args.policy
+    if args.task_manifest and not (args.policy or args.base_url):
+        ap.error("Specify --base-url for a model or --policy for a named control")
+    client: PolicyClient | str = args.policy or "oracle"
     if args.base_url:
         client = OpenAICompatiblePolicyClient(
             base_url=args.base_url,
@@ -727,6 +724,8 @@ def main(argv: list[str] | None = None, *, prog: str | None = None) -> int:
             max_tokens=args.max_tokens,
         )
 
+    if args.task_manifest and not args.bimanual_benchmark:
+        ap.error("--task-manifest requires --bimanual-benchmark")
     if args.dataset is None and not args.bimanual_benchmark:
         ap.error("Specify --dataset <jsonl>, --bimanual-benchmark, or both")
         return 2
@@ -757,6 +756,7 @@ def main(argv: list[str] | None = None, *, prog: str | None = None) -> int:
         bm_res = evaluate_bimanual_causal_benchmark(
             b_pol,
             episodes_per_scenario=args.episodes_per_scenario,
+            task_manifest=args.task_manifest,
             think_mode=args.think_mode,
             seed_offset=args.seed_offset,
             robot_prompt_file=args.robot_prompt_file,
@@ -788,6 +788,7 @@ def main(argv: list[str] | None = None, *, prog: str | None = None) -> int:
         res = evaluate_bimanual_causal_benchmark(
             b_pol,
             episodes_per_scenario=args.episodes_per_scenario,
+            task_manifest=args.task_manifest,
             think_mode=args.think_mode,
             seed_offset=args.seed_offset,
             robot_prompt_file=args.robot_prompt_file,

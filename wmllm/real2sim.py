@@ -8,13 +8,17 @@ import os
 import subprocess
 from pathlib import Path
 
+from wmllm.paths import current_paths
+
 _WM_ROOT = Path(__file__).resolve().parents[1]
 
 
+def dataset_dir(source):
+    return current_paths().data_dir / source["dataset"]
+
+
 def inspatio_runtime() -> Path:
-    default = Path.home() if os.name == "nt" else _WM_ROOT.parent.parent
-    data = Path(os.environ.get("WM_AG_DATA") or default)
-    return Path(os.environ.get("WM_RUNTIME") or data / "wm_runtime").resolve()
+    return current_paths().runtime
 
 
 def inspatio_python() -> Path:
@@ -28,8 +32,7 @@ def discover_mujoco_python() -> str | None:
     if explicit:
         # Preserve symlink path (`.../venv/bin/python`) so Python resolves `pyvenv.cfg` instead of system `/usr/bin/python`!
         return os.path.abspath(os.path.expanduser(explicit))
-    wm_ag_data = Path(os.environ.get("WM_AG_DATA") or _WM_ROOT.parent.parent).resolve()
-    wm_runtime = Path(os.environ.get("WM_RUNTIME") or (wm_ag_data / "wm_runtime")).resolve()
+    wm_runtime = inspatio_runtime()
     candidate = wm_runtime / "envs" / "fineart-mujoco-py310" / "bin" / "python"
     if candidate.is_file() and os.access(candidate, os.X_OK):
         return os.path.abspath(str(candidate))
@@ -44,8 +47,7 @@ def discover_mujoco_native_libdir(py_executable: str | Path) -> str | None:
     native_lib = venv_root / "native" / "usr" / "lib" / "x86_64-linux-gnu"
     if native_lib.is_dir():
         return str(native_lib)
-    wm_ag_data = Path(os.environ.get("WM_AG_DATA") or _WM_ROOT.parent.parent).resolve()
-    wm_runtime = Path(os.environ.get("WM_RUNTIME") or (wm_ag_data / "wm_runtime")).resolve()
+    wm_runtime = inspatio_runtime()
     fallback = wm_runtime / "envs" / "fineart-mujoco-py310" / "native" / "usr" / "lib" / "x86_64-linux-gnu"
     if fallback.is_dir():
         return str(fallback)
@@ -122,8 +124,7 @@ def main(argv: list[str] | None = None) -> int:
                 print(json.dumps(task.to_dict(), ensure_ascii=False), file=stream)
         return 0
     if args.command == "sample":
-        base = Path(os.environ.get("WM_AG_DATA", _WM_ROOT.parent.parent))
-        runtime = Path(os.environ.get("WM_RUNTIME", base / "wm_runtime"))
+        runtime = inspatio_runtime()
         reader = Path(os.environ.get("REAL2SIM_DATA_PYTHON", _WM_ROOT / ".venv-real2sim/bin/python"))
         if not reader.is_file() and "REAL2SIM_DATA_PYTHON" not in os.environ:
             reader = runtime / "envs/swift-py311/bin/python"

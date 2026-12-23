@@ -1,0 +1,55 @@
+version: 1
+worker_python: ${WM_RUNTIME}/envs/production-py311/bin/python
+workers: 2
+max_attempts: 2
+timeout_s: 300
+reserved_layouts:
+  - ${DATA_DIR}/processed/llm_wm/bimanual_causal_v2/train/world_state_records.jsonl
+  - ${DATA_DIR}/processed/llm_wm/bimanual_causal_v2/val/world_state_records.jsonl
+sources:
+  - type: robot_window
+    dataset_id: lerobot/FineART
+    root: ${DATA_DIR}/lerobot/FineART
+    profile_source: fineart
+    candidates: ${WM_RUNTIME}/outputs/native/20261221-cot-real/source/candidates.jsonl
+    exclude_episodes:
+      - ${WM_AG_DATA}/ljx/cot-data/datasets/fineart/v1/index.jsonl
+    limit: 12
+    windows_per_episode: 2
+    window_frames: 15
+    encoding: {max_steps: 4, position_mm: 2.0, rotation_deg: 1.5, carriage_mm: 0.5}
+    split_counts: {train: 8, validation: 2, sealed: 2}
+  - type: simulated
+    dataset_id: wmllm/bimanual_code
+    scenario: dual_bin_sort
+    seed_start: 810000
+    limit: 6
+    split_counts: {train: 4, validation: 1, sealed: 1}
+  - type: simulated
+    dataset_id: wmllm/bimanual_code
+    scenario: handover_reorient
+    seed_start: 820000
+    limit: 2
+    split_counts: {train: 1, validation: 1}
+  - type: simulated
+    dataset_id: wmllm/bimanual_code
+    scenario: hold_and_pull
+    seed_start: 830000
+    limit: 2
+    split_counts: {train: 1, validation: 1}
+  - type: simulated
+    dataset_id: wmllm/bimanual_code
+    scenario: obstacle_deconfliction
+    seed_start: 840000
+    limit: 2
+    split_counts: {train: 1, validation: 1}
+  - type: robot_window
+    dataset_id: nvidia/Cosmos3-DROID/success
+    root: ${DATA_DIR}/nvidia/Cosmos3-DROID/success
+    profile_source: droid
+    candidates: ${CODE_DIR}/configs/data/production/droid_pilot_windows.jsonl
+    limit: 1
+    windows_per_episode: 1
+    window_frames: 15
+    split_counts: {validation: 1}
+

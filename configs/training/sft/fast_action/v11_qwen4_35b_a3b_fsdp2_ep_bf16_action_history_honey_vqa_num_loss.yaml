@@ -1,0 +1,206 @@
+# V11 沿用 V9 动作与顺序，已有历史时增加上轮起始帧的同视角图，历史回答不计损失。
+# Qwen4-35B-A3B 主干全参 SFT，Swift / PyTorch FSDP2。
+ENV:
+  TRAIN_BACKEND: swift
+  WM_SWIFT_PROFILE: fp8  # 使用带 Hopper 算子的离线环境。训练精度由下一行指定。
+  TRAIN_PRECISION: bf16
+  WM_SGLANG_START_TIMEOUT: 1800  # 两种推理后端首次启动和后续换权的超时（秒）。
+  NGRAM_EMBEDDING_CPU_OFFLOAD: 1  # 冻结 PLE 的 n-gram 查找表，驻留 CPU。
+  HF_DATASETS_CACHE: ${DATA_DIR}/processed/llm_wm/sft_arrow/hf_cache
+
+loss:
+  - type: num_loss
+    weight: 0.3
+
+model: ${MODELS_DIR}/Qwen/Qwen4-35B-A3B
+output_dir: ${RUNTIME_DIR}/outputs/qwen4_35b_a3b_fsdp2_ep_bf16_action_history_honey_vqa_num_loss
+resume: auto  # false 从头训，auto 自动续训，也可填 checkpoint 路径。
+
+dataset_shuffle: false  # 动作数据已离线分层排序，保留文件顺序
+streaming: true  # 训练时按需读取数据
+strict: true  # 动作编码错误直接报告；Honey 超长对话按原策略跳过
+datasets:
+  read_workers: 32  # 各流式数据源并发预取，1 为串行
+  train:
+    - name: fineart
+      type: chat_files
+      split: train
+      path: ${DATA_DIR}/processed/llm_wm/fineart_history/train
+      weight: 0.6
+    - name: hy_umi
+      type: chat_files
+      split: train
+      path: ${DATA_DIR}/processed/llm_wm/hy_umi_history/train
+      weight: 0.2
+    - name: honey_vqa
+      split: train
+      path: ${DATA_DIR}/HoneyDataV2/Honey-Data-V2
+      weight: 0.2
+      options:
+        global_shuffle: true
+  validation:
+    - name: fineart
+      type: chat_files
+      split: validation
+      path: ${DATA_DIR}/processed/llm_wm/fineart_history/test/validation.jsonl
+      samples: 1920
+    - name: hy_umi
+      type: chat_files
+      split: validation
+      path: ${DATA_DIR}/processed/llm_wm/hy_umi_history/test/validation.jsonl
+      samples: 1920
+
+stopping_strategy: first_exhausted
+
+parallel:
+  ep: 16      # 专家并行。单机八卡设 8，设 1 关闭。
+  sp_size: 1  # Swift 序列并行。启用 EP 时须为 1。
+  # 以下维度设为 1 表示关闭。当前 Swift 后端不支持调大，启用需用 Megatron 配方。
+  tp: 1       # 张量并行
+  pp: 1       # 流水线阶段数
+  vpp: 1      # 每个流水线阶段的虚拟分段数
+  cp: 1       # 上下文并行
+  etp: 1      # 专家内部张量并行
+  # DP 按总卡数除以 sp_size 自动计算。
+
+# FSDP2 原生配置
+fsdp:
+  fsdp_version: 2
+  # 默认按 Transformer 层分片。按参数量分片可选 SIZE_BASED_WRAP，并设置 min_num_params 为正整数。
+  auto_wrap_policy: TRANSFORMER_BASED_WRAP
+  reshard_after_forward: true  # 前向后重新分片以节省显存。false 保留完整参数至反向，减少通信。
+  activation_checkpointing: true  # 反向时重算激活以节省显存。显存充足时可关闭。
+  cpu_offload: false  # 开启可将参数、梯度和优化器状态卸载到 CPU。当前 Qwen4 开启时须将下一项设为 false。
+  cpu_ram_efficient_loading: true  # true 时每个节点仅本地 rank 0 读取完整权重。
+  state_dict_type: SHARDED_STATE_DICT  # 各卡保存分片。FULL_STATE_DICT 汇总完整权重，需更多主机内存。
+
+accelerator_config:
+  dispatch_batches: false
+  gradient_accumulation_kwargs:
+    sync_each_batch: true  # 每个微批都分片梯度，避免累积期间每卡保留完整的 35B 梯度。
+
+gradient_checkpointing: false  # 激活重算统一由上面的 activation_checkpointing 控制。
+tuner_type: full
+freeze_vit: false
+freeze_aligner: false
+freeze_parameters_regex: '\.self_attn\.indexer\.|\.ple_embedding\.ngram_embedding\.weight$'  # 本地 Swift 依据 requires_grad 将冻结的表留在 CPU。
+torch_dtype: bfloat16
+bf16: true
+attn_impl: sdpa
+router_aux_loss_coef: 0.001
+enable_thinking: false
+add_non_thinking_prefix: true
+max_length: 8192
+packing: false
+padding_free: false
+
+# 启动器按作业分配的卡数和单卡 batch 自动计算梯度累积。
+per_device_train_batch_size: 1
+group_by_length: true  # 在每个全局训练 batch 内按 token 长度分组，组大小跟随单卡 batch。
+per_device_eval_batch_size: 1
+max_global_batch_size: 192
+max_steps: 3000
+learning_rate: 1.0e-5
+lr_scheduler_type: cosine
+warmup_steps: 100
+weight_decay: 0.1
+optim: adamw_torch_fused
+
+logging_interval: 1
+eval_strategy: steps
+eval_interval: 100
+save_strategy: steps
+save_interval: 500
+save_total_limit: 3  # 保留最近三个断点。
+dataloader_num_workers: 1  # 单个有序数据流，三个数据源各自并发预取
+# dataloader_prefetch_factor: 2  # 手动指定预取的全局 micro batch 数，覆盖按梯度累积推导的默认值。
+dataset_num_proc: 4
+seed: 42
+report_to: [swanlab]
+swanlab_project: wmLLM
+swanlab_exp_name: qwen4_35b_a3b_fsdp2_ep_bf16_action_history_honey_vqa_num_loss
+run_name: qwen4_35b_a3b_fsdp2_ep_bf16_action_history_honey_vqa_num_loss
+
+# 训练结束后，释放训练进程，再用最终导出的 HF 权重运行统一完整评测。
+evaluation:
+  enabled: true
+  interval: after_train
+  before_train: false
+  purpose: experiment
+  on_unavailable: fail
+  backend: sglang
+  enable_thinking: false
+  tasks:
+    - task: robotwin
+      protocol: nanoastra
+      config: paused
+      all: true
+      episodes: 10  # 50 任务 × 10 局 = 500 局（可调 1–20；与 nanoAstra 论文同批种子）
+      timeout: 86400
+    - task: libero
+      protocol: libero_spatial
+      all: true
+      episodes: 50  # 10 任务 × 50 初态 = 500 局
+      seed: 42
+      budget_profile: openvla-oft
+      timeout: 86400
+    - task: libero
+      protocol: libero_object
+      all: true
+      episodes: 50  # 10 任务 × 50 初态 = 500 局
+      seed: 42
+      budget_profile: openvla-oft
+      timeout: 86400
+    - task: libero
+      protocol: libero_goal
+      all: true
+      episodes: 50  # 10 任务 × 50 初态 = 500 局
+      seed: 42
+      budget_profile: openvla-oft
+      timeout: 86400
+    - task: libero
+      protocol: libero_10
+      all: true
+      episodes: 50  # 10 任务 × 50 初态 = 500 局
+      seed: 42
+      budget_profile: openvla-oft
+      timeout: 86400
+    - task: erqa
+      protocol: official
+      all: true  # 400 题
+    - task: cv-bench
+      protocol: test
+      all: true  # 2,638 题（分别报告 2D / 3D / 综合）
+    - task: mmmu
+      protocol: validation
+      all: true  # 900 题
+  recording:
+    save_trajectories: true
+    save_videos: false
+    save_logs: true
+  distributed:
+    stagger_seconds: 1
+    min_free_gpu_mb: 8192
+    node_timeout: 600
+    poll_interval: 1
+  after_train:
+    ENV:
+      WM_SGLANG_START_TIMEOUT: 1800
+    serving:
+      backend: sglang
+      serve_mode: tp_pool
+      gpus: auto
+      tp: 4
+      mem_fraction: 0.60
+      enable_thinking: false
+      backend_args:
+        sglang:
+          dtype: bfloat16
+          trust_remote_code: true
+          context_length: 16384
+          max_running_requests: 8
+          reasoning_parser: qwen4
+          default_chat_template_kwargs: {reasoning_effort: 'off'}
+          ple_offload_embedding: false
+          disable_decode_cuda_graph: true
+          disable_prefill_cuda_graph: true

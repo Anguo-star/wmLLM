@@ -1,0 +1,28 @@
+# Sensor fractions and absolute command fractions have different denominators.
+robotwin:
+  embodiment: RoboTwin
+  frame: "nanoAstra task axes: +x forward, +y left, +z up."
+  reference_point: The grasp point is 120 mm along wrist +x, between the fingers.
+  wrist_offset_mm: [120, 0, 0]
+  origin_mm: [0, -650, 0]
+  world_to_task: [[0, 1, 0], [-1, 0, 0], [0, 0, 1]]
+  gripper: {measurement: joint_limits, target: [0, 1]}
+  opening: measured_opening is the measured finger joint normalized by its physical limits. Absolute drive targets range from 0 to 1.
+  cameras: [overview, left_wrist, right_wrist]
+piper:
+  embodiment: PiPER
+  frame: Both arms share the fixed workcell frame with +z up.
+  reference_point: Use forward kinematics at left_pinch and right_pinch.
+  gripper: {measurement: total_width, sensor_mm: 105, command_mm: 89}
+  opening: measured_opening is the total gap between the fingers divided by 105 mm. A gripper command of 1 targets 89 mm.
+  cameras: [front, left_wrist, right_wrist]
+trossen:
+  embodiment: Trossen
+  diagnostic_only: true
+  frame: Use the fixed robot base frame.
+  reference_point: Use ee_gripper_link on each arm.
+  gripper: {measurement: single_slider, sensor_mm: 44, command_mm: 44}
+  opening: measured_opening and gripper commands use one slider's travel divided by 44 mm.
+  cameras: [cam_high, cam_low, cam_left_wrist, cam_right_wrist]
+agibot:
+  profile: agibot.yaml

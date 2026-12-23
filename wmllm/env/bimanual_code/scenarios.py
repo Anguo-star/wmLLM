@@ -11,10 +11,11 @@ from __future__ import annotations
 import math
 import random
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from wmllm.api.causal import BimanualSkill
+from wmllm.api.physical_facts import PhysicalFacts
 
 from .engine import HeadlessTrossenEngine, SceneObjectSpec
 
@@ -89,6 +90,10 @@ class ScenarioAdapter:
     build_fn: Callable[[int], ScenarioInstance]
     eval_fn: Callable[[HeadlessTrossenEngine, ScenarioInstance], tuple[bool, float, dict[str, Any]]]
     recovery_fn: Callable[[ScenarioInstance, dict[str, Any]], tuple[BimanualSkill, ...]]
+    stage_goal_fn: Callable[[str, PhysicalFacts], bool] | None = None
+    recovery_plan_fn: Callable[[ScenarioInstance, str, PhysicalFacts], tuple[BimanualSkill, ...]] | None = None
+    continuation_plan_fn: Callable[[ScenarioInstance, str], tuple[BimanualSkill, ...]] | None = None
+    bin_targets: tuple[tuple[str, str], ...] = ()
 
 
 _CUSTOM_SCENARIO_ADAPTERS: dict[str, ScenarioAdapter] = {}
@@ -950,11 +955,50 @@ def _recover_dual_bin_sort(_instance: ScenarioInstance, world_state_dict: dict[s
     )
 
 
+def _sort_stage_goal(stage: str, facts: PhysicalFacts) -> bool:
+    blue, orange = facts.objects["blue_cube"], facts.objects["orange_cube"]
+    if stage == "grasp":
+        return blue.held_by == "left" and orange.held_by == "right"
+    if stage == "place_left":
+        return blue.held_by == "none" and bool(blue.inside_target and blue.supported_by_bin_floor)
+    if stage == "place":
+        return all(o.held_by == "none" and o.inside_target and o.supported_by_bin_floor for o in (blue, orange))
+    raise ValueError(f"Unknown sort stage {stage!r}")
+
+
+def _sort_recovery_plan(inst: ScenarioInstance, stage: str, facts: PhysicalFacts) -> tuple[BimanualSkill, ...]:
+    grasp, place = inst.nominal_skills
+    if _sort_stage_goal(stage, facts):
+        return ()
+    if stage == "grasp":
+        missing = []
+        for arm, cube in (("left", "blue_cube"), ("right", "orange_cube")):
+            obj = facts.objects[cube]
+            if obj.held_by == "none":
+                missing.append(replace(getattr(grasp, arm), pos_cm=(*obj.pos_cm[:2], 2.3)))
+        return tuple(missing)
+    blue = facts.objects["blue_cube"]
+    if blue.held_by == "left":
+        return (place.left,)
+    # For a free-falling cube, intercept at its projected landing point.
+    z = 2.8 if blue.inside_bin_xy_extent else 2.3
+    return (replace(grasp.left, pos_cm=(*blue.pos_cm[:2], z)), place.left)
+
+
+def _sort_remaining_plan(inst: ScenarioInstance, stage: str) -> tuple[BimanualSkill, ...]:
+    place = inst.nominal_skills[1]
+    return (place,) if stage == "grasp" else (place.right,)
+
+
 register_scenario_adapter(
     ScenarioAdapter(
         name="dual_bin_sort",
         build_fn=_build_dual_bin_sort,
         eval_fn=_eval_dual_bin_sort,
         recovery_fn=_recover_dual_bin_sort,
+        stage_goal_fn=_sort_stage_goal,
+        recovery_plan_fn=_sort_recovery_plan,
+        continuation_plan_fn=_sort_remaining_plan,
+        bin_targets=(("blue_cube", "blue_bin"), ("orange_cube", "orange_bin")),
     )
 )

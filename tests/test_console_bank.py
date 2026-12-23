@@ -5,10 +5,10 @@ import json
 import pytest
 import yaml
 
-from examples.real2sim.console import bank, episode, stations
 from wmllm.api.types import TaskSpec
 from wmllm.env.inspatio import case_tasks, scene_config
 from wmllm.env.inspatio.judges import HOLD, PLACE
+from wmllm.workflow.native import bank, episode, stations
 
 SORT = "bimanual_code/dual_bin_sort"
 CAN = "piper_retail@v1/obj_000022-left"

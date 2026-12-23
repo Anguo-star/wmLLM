@@ -9,15 +9,10 @@ import time
 import webbrowser
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent
-sibling = ROOT.parent / "wm_runtime"
-if not (os.getenv("WM_RUNTIME") or os.getenv("WM_AG_DATA")) and (
-    sibling / "envs/inspatio-py312"
-).is_dir():
-    os.environ["WM_RUNTIME"] = str(sibling)
+from apps.console import lab
+from scripts.env import setup_inspatio_env as setup
 
-from examples.real2sim.console import lab  # noqa: E402
-from scripts.env import setup_inspatio_env as setup  # noqa: E402
+ROOT = Path(__file__).resolve().parent
 
 
 def prepare():
@@ -31,7 +26,7 @@ def prepare():
         )
     if not uv:
         raise RuntimeError("请先安装 uv 或设置 UV 指向可执行文件")
-    os.environ.update(UV=uv, PYTHONUTF8="1", WM_RUNTIME=str(runtime))
+    os.environ.update(UV=uv, PYTHONUTF8="1")
     os.environ.setdefault("UV_LINK_MODE", "copy")
     manifest = setup.ASSETS / "public.sha256"
     if not manifest.is_file() or not setup.SRC.is_dir():
@@ -77,7 +72,7 @@ def launch(port):
     print(f"启动日志 {log}", flush=True)
     with log.open("ab") as stream:
         process = subprocess.Popen(
-            [setup.PYTHON, "-m", "examples.real2sim.console.server", "--port", str(port)],
+            [setup.PYTHON, "-m", "apps.console.server", "--port", str(port)],
             cwd=ROOT, stdin=subprocess.DEVNULL, stdout=stream, stderr=stream,
             start_new_session=os.name != "nt",
             creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
@@ -110,9 +105,10 @@ def main():
         data = lab.config(port)
     url = f"http://127.0.0.1:{port}/"
     print(url, data.get("accounts", {}), flush=True)
-    if args.action != "status" and not args.no_browser:
-        if os.name == "nt" or os.getenv("DISPLAY") or os.getenv("WAYLAND_DISPLAY"):
-            webbrowser.open(url)
+    if args.action != "status" and not args.no_browser and (
+        os.name == "nt" or os.getenv("DISPLAY") or os.getenv("WAYLAND_DISPLAY")
+    ):
+        webbrowser.open(url)
 
 
 if __name__ == "__main__":

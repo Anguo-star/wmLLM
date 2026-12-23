@@ -1,6 +1,9 @@
 """Measure one Swift optimizer update, including all accumulation rounds."""
 
+import json
 import os
+import resource
+from datetime import datetime, timezone
 from functools import wraps
 from time import perf_counter
 
@@ -9,22 +12,52 @@ import torch.distributed as dist
 from transformers import TrainerCallback
 
 
-def _rank_metrics(seconds, device):
+def _step_json(step, elapsed_ms, first_rank, columns, data):
+    """Keep each rank on one line. All non-time metrics are counts or whole MiB."""
+    header = {
+        "utc": datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
+        "step": step,
+        "stats_gather_ms": elapsed_ms,
+    }
+    lines = ["{", *(f'  "{key}": {json.dumps(value)},' for key, value in header.items()), '  "ranks": {']
+    for rank, row in enumerate(data, first_rank):
+        metrics = {
+            key: round(float(value), 5) if key.endswith("_s") else int(round(value))  # noqa: RUF046 - JSON counters must be native ints
+            for key, value in zip(columns, row, strict=True)
+        }
+        comma = "," if rank + 1 < first_rank + len(data) else ""
+        lines.append(f'    "{rank}": {json.dumps(metrics)}{comma}')
+    return "\n".join([*lines, "  }", "}"])
+
+
+def _rank_metrics(seconds, device, *, step=None, columns=()):
     """Collect a single small vector per log, without a barrier at each phase."""
     if not dist.is_initialized() or dist.get_world_size() == 1:
         return seconds, [0] * len(seconds)
     local = torch.tensor([seconds], dtype=torch.float32, device=device)
     rows = local.new_empty((dist.get_world_size(), len(seconds)))
+    start = perf_counter()
     dist.all_gather_into_tensor(rows, local)
-    if dist.get_rank() != 0:
+    rank = dist.get_rank()
+    width = int(os.environ.get("LOCAL_WORLD_SIZE", "1"))
+    if rank and (not columns or rank % width):
         return None
-    maxima, ranks = rows.cpu().max(dim=0)
+    rows = rows.cpu()
+    if columns:
+        # Reuse the existing gather. Only each node's leader writes its local rows.
+        data = rows[rank:rank + width].tolist()
+        elapsed_ms = round((perf_counter() - start) * 1000, 2)
+        print("[wm-step] " + _step_json(step, elapsed_ms, rank, columns, data), flush=True)
+    if rank != 0:
+        return None
+    maxima, ranks = rows.max(dim=0)
     return maxima.tolist(), ranks.tolist()
 
 
 class StepTiming(TrainerCallback):
     def __init__(self, trainer):
         self.cuda = trainer.args.device.type == "cuda"
+        self.multinode = int(os.environ.get("NNODES", "1")) > 1
         self.events = [torch.cuda.Event(enable_timing=True) if self.cuda else 0.0 for _ in range(3)]
         get_batches = trainer.get_batch_samples
 
@@ -35,9 +68,26 @@ class StepTiming(TrainerCallback):
             self.start = perf_counter()
             result = get_batches(*args, **kwargs)
             self.wait = perf_counter() - self.start
+            if self.multinode:
+                self.usage = resource.getrusage(resource.RUSAGE_SELF)
+                batches = result[0]
+                ids = [b["input_ids"] for b in batches if b.get("input_ids") is not None]
+                self.batch = {
+                    "input_slots": sum(t.numel() for t in ids),
+                    "max_length": max((t.shape[-1] for t in ids), default=0),
+                    "image_patches": sum(
+                        b["pixel_values"].shape[0] for b in batches if b.get("pixel_values") is not None
+                    ),
+                }
             return result
 
         trainer.get_batch_samples = timed_batches
+
+    def on_train_begin(self, args, state, control, **kwargs):
+        if self.cuda and self.multinode:
+            device = torch.cuda.get_device_properties(args.device)
+            print(f"[wm-node] rank={args.process_index} device={args.device} "
+                  f"uuid={getattr(device, 'uuid', 'unknown')}", flush=True)
 
     def _mark(self, index):
         if self.cuda:
@@ -65,13 +115,32 @@ class StepTiming(TrainerCallback):
         if self.background is not None:
             names.extend(["sample_wait_s", "dispatch_s", "encode_s"])
             times.extend(self.background[key] for key in names[4:])
-        result = _rank_metrics(times, args.device)
+        columns = []
+        if self.multinode:
+            # Memory-mapped model tables can fault during forward, after data loading.
+            usage = resource.getrusage(resource.RUSAGE_SELF)
+            detail = dict(
+                self.batch,
+                major_faults=usage.ru_majflt - self.usage.ru_majflt,
+                input_blocks=usage.ru_inblock - self.usage.ru_inblock,
+            )
+            if self.cuda:
+                memory = torch.cuda.memory_stats(args.device)
+                detail.update(
+                    allocated_mib=memory.get("allocated_bytes.all.current", 0) // 2**20,
+                    reserved_mib=memory.get("reserved_bytes.all.current", 0) // 2**20,
+                    alloc_retries=memory.get("num_alloc_retries", 0),
+                    ooms=memory.get("num_ooms", 0),
+                )
+            columns = [*names, *detail]
+            times.extend(detail.values())
+        result = _rank_metrics(times, args.device, step=getattr(state, "global_step", None), columns=columns)
         if result is not None:
             seconds, ranks = result
             logs.update(zip(names, seconds))
             logs["data_wait_rank"] = ranks[1]
             if self.background is not None:
-                logs["encode_rank"] = ranks[-1]
+                logs["encode_rank"] = ranks[names.index("encode_s")]
 
 
 def attach_step_timing(trainer, loader):

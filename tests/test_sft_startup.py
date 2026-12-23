@@ -17,6 +17,7 @@ import yaml
 SCRIPTS_ROOT = Path(__file__).resolve().parents[1] / 'scripts'
 STARTUP = SCRIPTS_ROOT / 'train/run_sft.sh'
 KEYS = ['NPROC_PER_NODE', 'NNODES', 'NODE_RANK', 'MASTER_ADDR', 'MASTER_PORT',
+        'NCCL_DEBUG', 'NCCL_DEBUG_SUBSYS',
         'NCCL_SOCKET_IFNAME', 'GLOO_SOCKET_IFNAME', 'NCCL_IB_GID_INDEX',
         'NCCL_IB_TC', 'NCCL_IB_DISABLE', 'NCCL_IB_HCA', 'LD_LIBRARY_PATH', 'SWIFT_DIR',
         'work_dir', 'run_shell_script', 'WM_PLATFORM_LAUNCH', 'WM_SWIFT_OVERLAY']
@@ -92,6 +93,7 @@ def test_default_dispatch(job):
     assert data['cwd'] == str(job[1].parent)
     assert data['env']['NPROC_PER_NODE'] == '1'
     assert data['env']['NNODES'] == '1'
+    assert data['env']['NCCL_DEBUG'] == 'WARN'
     assert data['env']['NODE_RANK'] == '0'
     assert data['env']['MASTER_ADDR'] == '127.0.0.1'
 
@@ -203,6 +205,8 @@ def test_multinode_values_are_preserved(job):
     proc = launch(job, **settings)
     assert proc.returncode == 0, proc.stderr
     assert all(result(job)['env'][k] == v for k, v in settings.items())
+    assert result(job)['env']['NCCL_DEBUG'] == 'INFO'
+    assert result(job)['env']['NCCL_DEBUG_SUBSYS'] == 'INIT,NET'
 
 
 def test_multinode_from_cce(job):
@@ -211,6 +215,39 @@ def test_multinode_from_cce(job):
     assert proc.returncode == 0, proc.stderr
     env = result(job)['env']
     assert [env[key] for key in KEYS[:5]] == ['8', '2', '1', 'worker0', '29519']
+
+
+@pytest.mark.parametrize('world, micro, sp, expected', [
+    (8, 1, 1, 192), (40, 1, 1, 160), (48, 1, 1, 192), (56, 1, 1, 168),
+    (112, 2, 2, 112), (192, 1, 1, 192),
+])
+def test_swift_global_batch_ceiling(world, micro, sp, expected):
+    from wmllm.trainer.sft import swift_batch_arguments
+
+    record = {}
+    args = swift_batch_arguments(
+        ['--max_global_batch_size', '192', '--per_device_train_batch_size', str(micro),
+         '--sequence_parallel_size', str(sp)],
+        {'NNODES': str(world // 8), 'NPROC_PER_NODE': '8'}, record,
+    )
+    unit = world // sp * micro
+    assert '--max_global_batch_size' not in args
+    assert int(args[args.index('--gradient_accumulation_steps') + 1]) * unit == expected
+    assert record['effective_global_batch_size'] == expected
+    assert expected <= 192 < expected + unit
+
+
+@pytest.mark.parametrize('args', [
+    ['--global_batch_size', '192'],  # Exact batch sizes still require divisibility.
+    ['--max_global_batch_size', '39'],
+    ['--max_global_batch_size', '192', '--gradient_accumulation_steps', '4'],
+    ['--max_global_batch_size', '192', '--global_batch_size', '160'],
+])
+def test_invalid_swift_batch_settings(args):
+    from wmllm.trainer.sft import swift_batch_arguments
+
+    with pytest.raises(SystemExit, match='2'):
+        swift_batch_arguments(args, {'NNODES': '5', 'NPROC_PER_NODE': '8'})
 
 
 def test_training_preset_and_explicit_overrides(tmp_path):
@@ -268,6 +305,30 @@ def test_training_preset_and_explicit_overrides(tmp_path):
         assert fsdp[fsdp.index('--gradient_accumulation_steps') + 1] == str(expected)
         assert '--global_batch_size' not in fsdp
         assert json.loads(fsdp[fsdp.index('--fsdp') + 1]) == {'fsdp_config': fsdp_options}
+    v9_27b = fast_action / 'v9_qwen3_8_27b_fsdp2_bf16_action_transitions_honey_vqa_num_loss.yaml'
+    v9 = yaml.safe_load(v9_27b.read_text())
+    v9_9b = yaml.safe_load(v9_27b.with_name(v9_27b.name.replace('3_8_27b', '3_5_9b')).read_text())
+    assert v9['model'] == '${MODELS_DIR}/Qwen/Qwen3.8-27B'
+    assert v9['datasets'] == v9_9b['datasets']
+    assert v9['loss'] == v9_9b['loss']
+    assert v9['max_global_batch_size'] == v9_9b['global_batch_size'] == 192
+    capped = argv(f'--TRAIN_CONFIG={fsdp_recipe}', '--MAX_GLOBAL_BATCH_SIZE=192', MA_NUM_GPUS='8',
+                  MA_NUM_HOSTS='5', VC_TASK_INDEX='0', MASTER_ADDR='worker0')
+    assert capped[capped.index('--gradient_accumulation_steps') + 1] == '4'
+    assert '--global_batch_size' not in capped and '--max_global_batch_size' not in capped
+    for extra, steps in [((), '4'), (('--GLOBAL_BATCH_SIZE=120',), '3'),
+                         (('--GRADIENT_ACCUMULATION_STEPS=2',), '2')]:
+        resolved = argv(f'--TRAIN_CONFIG={v9_27b}', *extra, MA_NUM_GPUS='8', MA_NUM_HOSTS='5',
+                        VC_TASK_INDEX='0', MASTER_ADDR='worker0')
+        assert '--max_global_batch_size' not in resolved
+        assert resolved[resolved.index('--gradient_accumulation_steps') + 1] == steps
+    cloud = argv(f'--TRAIN_CONFIG={v9_27b}', MA_NUM_GPUS='8', MA_NUM_HOSTS='6',
+                 VC_TASK_INDEX='5', MASTER_ADDR='worker0')
+    assert cloud[cloud.index('--gradient_accumulation_steps') + 1] == '4'
+    assert cloud[cloud.index('--loss_type') + 1] == 'fineart_num_loss'
+    assert cloud[cloud.index('--max_steps') + 1] == '3000'
+    assert cloud[cloud.index('--bf16') + 1] == 'true'
+    assert json.loads(cloud[cloud.index('--fsdp') + 1]) == {'fsdp_config': v9['fsdp']}
     overridden_batch = argv('--global_batch_size=96', '--per_device_train_batch_size', '2', MA_NUM_GPUS='8')
     assert overridden_batch[overridden_batch.index('--gradient_accumulation_steps') + 1] == '6'
     explicit_default = tmp_path / 'default_loss.yaml'
@@ -446,6 +507,45 @@ def test_console_keeps_stdout_and_traceback_from_failed_rank(tmp_path, monkeypat
         assert line in log
     assert env['SWANLAB_API_KEY'] not in log
     assert log == capsys.readouterr().out
+
+
+def test_node_monitor_records_allocation_without_swanlab(tmp_path, monkeypatch):
+    from threading import Event
+    from wmllm.trainer import node_monitor
+
+    sampled = Event()
+    counter = tmp_path / "port_xmit_data"
+    counter.write_text("123\n")
+    monkeypatch.setattr(node_monitor, "_counters", lambda: [counter])
+
+    def query():
+        sampled.set()
+        return [["0", "GPU-test"]]
+
+    monkeypatch.setattr(node_monitor, "_gpus", query)
+    path = tmp_path / "node-01.log"
+    env = dict(NNODES="2", NODE_RANK="1", MASTER_ADDR="job", SWANLAB_API_KEY="private")
+    with node_monitor.monitor_node(path, env):
+        assert sampled.wait(3)
+    text = path.with_suffix(".jsonl").read_text()
+    header, sample = map(json.loads, text.splitlines())
+    assert header["node"] == 1 and header["host"] and header["master"] == "job"
+    assert sample["gpu"][0][header["gpu_fields"].index("uuid")] == "GPU-test"
+    assert sample[str(counter)] == "123" and sample["utc"].endswith("+00:00")
+    assert "private" not in text
+
+
+def test_node_monitor_tolerates_missing_devices(tmp_path, monkeypatch):
+    from wmllm.trainer import node_monitor
+
+    def unavailable():
+        raise subprocess.TimeoutExpired("nvidia-smi", 5)
+
+    monkeypatch.setattr(node_monitor, "_gpus", unavailable)
+    assert node_monitor._sample([tmp_path / "missing"])["gpu_error"] == "TimeoutExpired"
+    with node_monitor.monitor_node(tmp_path / "single.log", {"NNODES": "1"}):
+        pass
+    assert not (tmp_path / "single.jsonl").exists()
 
 
 @pytest.mark.parametrize('settings', [

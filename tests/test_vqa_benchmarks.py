@@ -1,4 +1,9 @@
 import json
+import os
+import signal
+import socket
+import subprocess
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -12,18 +17,202 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_eval_launcher_ignores_changes_after_main_starts(tmp_path):
-    import os
-    import subprocess
-
     # While main is busy printing help, simulate another writer extending the script.
     script = tmp_path / "run_eval.sh"
     script.write_bytes((ROOT / "scripts/eval/run_eval.sh").read_bytes())
     hook = tmp_path / "hook.sh"
     hook.write_text("""cat() { printf '"' >> "$0"; command cat; }\n""")
-    result = subprocess.run(["bash", str(script), "--help"], env={**os.environ, "BASH_ENV": str(hook)},
+    result = subprocess.run(["bash", str(script), "--help"], check=False, env={**os.environ, "BASH_ENV": str(hook)},
                             capture_output=True, text=True)
     assert script.read_bytes().endswith(b'"')
     assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize(("backend", "venv", "parallel", "memory"), [
+    ("sglang", "areal", "--tp-size", "--mem-fraction-static"),
+    ("vllm", "vllm", "--tensor-parallel-size", "--gpu-memory-utilization"),
+])
+def test_serve_model_dry_run(tmp_path, backend, venv, parallel, memory):
+    args = [sys.executable, "-m", "wmllm.serving", f"--MODEL_DIR={tmp_path}", f"--BACKEND={backend}",
+            "--GPU=2,3", "--TP=2", "--MEM_FRACTION=0.65", "--dry-run"]
+    env = {"PATH": os.environ["PATH"], "WM_RUNTIME": str(tmp_path)}
+    output = subprocess.check_output(args, text=True, env=env)
+    assert f"/{venv}-py312/bin/python" in output and "CUDA_VISIBLE_DEVICES=2,3" in output
+    assert f"{parallel} 2 {memory} 0.65" in output and "wmllm.eval " not in output
+    (tmp_path / "config.json").write_text('{"model_type": "qwen4_moe"}')
+    output = subprocess.check_output([*args, "--SERVER_ARG=--custom=false"], text=True, env=env)
+    assert f"/{backend}-qwen4-py312/bin/python" in output and "wmllm.eval.serving" in output
+    assert "--custom=false" in output
+    output = subprocess.check_output(args, text=True, env=dict(env, WM_EVAL_CONTROL_TOKEN="secret"))
+    assert "wmllm.eval.serving" in output and "secret" not in output
+
+
+@pytest.fixture
+def fake_server(tmp_path, monkeypatch):
+    # Exercise both real launchers, including staging and cleanup, using only a loopback HTTP stub.
+    for name in ("WM_VENV", "RUNTIME_DIR", "CUDA_VISIBLE_DEVICES", "WM_EVAL_BACKEND_ARGS", "WM_EVAL_SERVER_PYTHON"):
+        monkeypatch.delenv(name, raising=False)
+    for key, value in {
+        "CODE_DIR": ROOT, "WM_ROOT": ROOT, "TMPDIR": tmp_path, "WM_RUNTIME": tmp_path,
+        "WM_LOCAL_ENV_CACHE": "off", "EVAL_BACKEND": "sglang", "WM_SGLANG_START_TIMEOUT": 12,
+        "WM_BENCHMARK_PYTHON": tmp_path / "envs/vqa-eval-py312/bin/python",
+    }.items():
+        monkeypatch.setenv(key, str(value))
+
+    def executable(path, body):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("#!/bin/bash\nset -eu\n" + body)
+        path.chmod(0o755)
+
+    executable(tmp_path / "bin/nvidia-smi", "printf '0, 120, 0\\n1, 350, 1\\n'")
+    monkeypatch.setenv("PATH", f"{tmp_path}/bin:{os.environ['PATH']}")
+    monkeypatch.setenv("http_proxy", "http://127.0.0.1:1")
+    monkeypatch.setenv("no_proxy", "")
+    for profile in ("areal", "vqa-eval", "sglang-qwen4", "vllm"):
+        path = tmp_path / f"envs/{profile}-py312/bin/python"
+        path.parent.mkdir(parents=True)
+        path.write_text(f"#!{sys.executable}\n" + r"""
+import os, signal, sys
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+
+root = Path(os.environ["TMPDIR"])
+args = sys.argv[1:]
+if args[0] == "-c":
+    print(root / "empty")
+    sys.exit()
+if args[:2] == ["-m", "wmllm.serving"]:
+    os.execv(sys.executable, [sys.executable, *args])
+if args[0] == "-m":
+    assert args[1:3] == ["wmllm.eval", "vqa-benchmarks"] and "LD_LIBRARY_PATH" not in os.environ
+    (root / "scored").write_text("\n".join(args))
+    (root / "summary.json").write_text('{"accuracy":{"erqa":0.5}}')
+    sys.exit()
+if (root / "retry").exists():
+    (root / "retry").unlink()
+    sys.exit("DistNetworkError: EADDRINUSE")
+
+class Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        (root / "health").write_text("http://" + self.headers["Host"] + self.path)
+        if (root / "interrupt").exists():
+            os.kill(os.getppid(), signal.SIGHUP)
+        self.send_response(200)
+        self.end_headers()
+
+server = HTTPServer(("127.0.0.1", int(args[args.index("--port") + 1])), Handler)
+(root / "started").write_text("\n".join([sys.argv[0], os.environ["CUDA_VISIBLE_DEVICES"], *args]))
+worker = os.fork()
+def stop(*_):
+    if worker:
+        os.waitpid(worker, 0)
+    (root / ("stopped" if worker else "worker-stopped")).touch()
+    sys.exit()
+signal.signal(signal.SIGTERM, stop)
+if worker:
+    server.serve_forever()
+else:
+    signal.pause()
+""")
+        path.chmod(0o755)
+        path.with_name("activate").touch()
+
+
+@pytest.mark.parametrize(("stamp", "profile"), [("uv-test", "vqa-eval"), ("legacy", "areal")])
+def test_router_environment(tmp_path, fake_server, stamp, profile):
+    (tmp_path / "envs/vqa-eval-py312/.wm-ready").write_text(stamp)
+    output = subprocess.check_output([
+        sys.executable, "-m", "wmllm.serving", "--ROUTER_CONFIG=router.yaml", "--MODEL=test", "--dry-run",
+    ], text=True)
+    assert f"{profile}-py312/bin/python -u -c 'from litellm" in output
+    assert "WM_SERVER_MODEL=test" in output
+
+
+@pytest.fixture
+def port():
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+@pytest.mark.parametrize("standalone", [False, True])
+def test_stop_during_probe_does_not_publish_or_score(tmp_path, fake_server, port, standalone):
+    ready = tmp_path / "endpoint"
+    (tmp_path / "interrupt").touch()
+    (tmp_path / "config.json").write_text('{"model_type": "qwen4_moe"}')
+    launcher = ["bash", str(ROOT / "scripts/eval/run_eval.sh")] if standalone else [sys.executable, "-m", "wmllm.serving"]
+    command = [] if standalone else ["--", "touch", str(tmp_path / "scored")]
+    result = subprocess.run([
+        *launcher, f"--model-dir={tmp_path}", f"--PORT={port}", f"--READY_FILE={ready}", *command,
+    ], timeout=20, check=False)
+    assert result.returncode == 128 + signal.SIGHUP
+    assert "sglang-qwen4-py312" in (tmp_path / "started").read_text()
+    assert not ready.exists() and not (tmp_path / "scored").exists()
+    assert (tmp_path / "worker-stopped").exists()
+
+
+def test_group_escalation_after_leader_exits(monkeypatch):
+    from wmllm import serving
+
+    process = Mock(pid=123, returncode=0)
+    kill = Mock()
+    monkeypatch.setattr(os, "killpg", kill)
+    monkeypatch.setattr(serving, "monotonic", Mock(side_effect=[0, 1, 20]))
+    monkeypatch.setattr(serving, "sleep", Mock())
+    serving._stop_group(process)
+    assert [call.args for call in kill.call_args_list] == [(123, signal.SIGTERM), (123, 0), (123, signal.SIGKILL)]
+    process.wait.assert_called_once()
+
+
+def test_serve_ready_retry_and_command_cleanup(tmp_path, fake_server, port):
+    ready = tmp_path / "endpoint"
+    (tmp_path / "retry").touch()
+    result = subprocess.run([
+        sys.executable, "-m", "wmllm.serving", f"--MODEL_DIR={tmp_path}", f"--READY_FILE={ready}",
+        f"--SERVER_ARG=--port={port}", "--SERVER_ARG=--host", "--SERVER_ARG=0.0.0.0",
+        "--SERVER_ARG=--served-model-name=served", "--", "bash", "-c",
+        'printf "%s\\n" "$WM_SERVER_URL" "$WM_SERVER_MODEL"; exit 17',
+    ], check=False, text=True, capture_output=True, timeout=20)
+    assert result.returncode == 17, (result.stdout, result.stderr)
+    assert result.stdout.count("Retrying once") == 1
+    assert ready.read_text() == f"http://127.0.0.1:{port}/v1\nserved\n"
+    assert ready.read_text() in result.stdout and not ready.with_suffix(".tmp").exists()
+    assert (tmp_path / "health").read_text().strip() == f"http://127.0.0.1:{port}/health"
+    assert (tmp_path / "started").read_text().splitlines()[1] == "1,0"
+    assert (tmp_path / "stopped").exists() and (tmp_path / "worker-stopped").exists()
+
+
+def test_node_replica_serves_until_terminated(tmp_path, fake_server):
+    from wmllm.eval.serving import node_replica
+
+    with node_replica(tmp_path, tmp_path, "0", model_name="test", loopback=True,
+                      control_token="secret") as (url, model):
+        assert model == "test" and url.startswith("http://127.0.0.1:")
+        assert "wmllm.eval.serving" in (tmp_path / "started").read_text()
+        assert not (tmp_path / "stopped").exists()
+    assert (tmp_path / "stopped").exists() and not (tmp_path / "scored").exists()
+
+
+@pytest.mark.parametrize("replicas", [0, 1, 2])
+def test_checkpoint_launcher_paths(tmp_path, fake_server, replicas):
+    from wmllm.eval.serving import Endpoint, run_checkpoint
+
+    endpoints = [Endpoint(f"http://node{i}/v1", "served") for i in range(replicas)]
+    result = run_checkpoint(tmp_path, tmp_path, ["erqa"], gpu="0", replicas=endpoints)
+    assert result == {"erqa": 0.5}
+    args = (tmp_path / "scored").read_text().splitlines()
+    assert args[args.index("--tasks") + 1] == "erqa"
+    assert args[args.index("--model") + 1] == ("served" if replicas else tmp_path.name)
+    url = args[args.index("--base-url") + 1]
+    if replicas == 1:
+        assert url == endpoints[0].url and not (tmp_path / "started").exists()
+    else:
+        assert url.startswith("http://127.0.0.1:")
+        health = url + "/models" if replicas else url.removesuffix("/v1") + "/health"
+        assert (tmp_path / "health").read_text().strip() == health
+        expected = "vqa-eval" if replicas else "areal"
+        assert f"/{expected}-py312/bin/python" in (tmp_path / "started").read_text()
+        assert (tmp_path / "stopped").exists()
 
 
 def test_benchmark_recipe_preserves_loss_and_cli_override(tmp_path):
@@ -129,8 +318,8 @@ def test_cv_bench_weights_sources_and_rejects_failed_requests(tmp_path, monkeypa
     monkeypatch.setattr(vqa, "version", lambda _: "test")
     rows = []
     for source, correct in [("COCO", True), ("COCO", True), ("ADE20K", False), ("Omni3D", True)]:
-        rows.append(dict(doc_id=len(rows), filtered_resps=["A"], target="A",
-                         cv_bench_acc={"source": source, "is_correct": correct}))
+        rows.append({"doc_id": len(rows), "filtered_resps": ["A"], "target": "A",
+                     "cv_bench_acc": {"source": source, "is_correct": correct}})
     result = {"samples": {"cv_bench": rows}, "n-samples": {"cv_bench": {"effective": 4}}}
     vqa.save_results(result, ["cv_bench"], tmp_path, "model")
     summary = json.loads((tmp_path / "summary.json").read_text())
@@ -295,7 +484,9 @@ def test_context_length_inherits_effective_training_value(backend, option):
 
 def _rank_switch(rank, init_file):
     from contextlib import contextmanager
+
     from torch import distributed as dist
+
     from wmllm.trainer.train_eval_switch import run_evaluation
 
     dist.init_process_group("gloo", init_method=init_file, rank=rank, world_size=2)
@@ -340,6 +531,7 @@ def test_distributed_switch_restores_every_rank(tmp_path):
 
 def test_native_bool_forms_preserve_false_and_typed_values():
     import argparse
+
     from wmllm.eval.serving import _native_booleans
 
     parser = argparse.ArgumentParser()
@@ -355,7 +547,6 @@ def test_native_bool_forms_preserve_false_and_typed_values():
 def test_sglang_accepts_dash_prefixed_control_token(monkeypatch, client_key):
     import argparse
     import runpy
-    import sys
 
     server_args = pytest.importorskip("sglang.srt.server_args").ServerArgs
     from wmllm.eval.serving import _serve
@@ -380,9 +571,12 @@ def test_sglang_accepts_dash_prefixed_control_token(monkeypatch, client_key):
 @pytest.mark.parametrize("key", ["PYTORCH_CUDA_ALLOC_CONF", "PYTORCH_ALLOC_CONF"])
 def test_expandable_segments_disabled_only_for_resident_workers(tmp_path, monkeypatch, key):
     import os
+
     from wmllm.eval import serving
 
     def launch(args, *, env, cwd):
+        assert args[:3] == [sys.executable, "-m", "wmllm.serving"]
+        assert not any(arg.startswith(("--SUITE=", "--OUT_DIR=", "--CONCURRENCY=")) for arg in args)
         Path(args[-1].removeprefix("--READY_FILE=")).write_text("http://localhost/v1\nmodel\n")
         return Mock(poll=lambda: 0)
 
@@ -400,6 +594,7 @@ def test_expandable_segments_disabled_only_for_resident_workers(tmp_path, monkey
 @pytest.mark.parametrize("seconds", [None, 1800])
 def test_resident_weight_load_timeout(monkeypatch, backend, seconds):
     from io import BytesIO
+
     from wmllm.eval import resident_inference as inference
 
     monkeypatch.setenv("EVAL_BACKEND", backend)
@@ -420,6 +615,7 @@ def test_resident_weight_load_timeout(monkeypatch, backend, seconds):
 
 def test_resident_service_scores_only_after_current_weights_load(tmp_path, monkeypatch):
     from contextlib import contextmanager
+
     from wmllm.eval import resident_inference as inference
 
     events = []
@@ -450,9 +646,11 @@ def test_resident_service_scores_only_after_current_weights_load(tmp_path, monke
         for name in ("base", "checkpoint-2"):
             with service.active(tmp_path / name, tmp_path, "0", max_length=512) as endpoint:
                 events.append(("score", endpoint.model))
-        with pytest.raises(RuntimeError, match="Incomplete checkpoint"):
-            with service.active(tmp_path / "bad", tmp_path, "0", max_length=512):
-                pytest.fail("Scored after a failed weight update")
+        with (
+            pytest.raises(RuntimeError, match="Incomplete checkpoint"),
+            service.active(tmp_path / "bad", tmp_path, "0", max_length=512),
+        ):
+            pytest.fail("Scored after a failed weight update")
     assert events == [
         ("start", "base"), ("score", "model"), ("/release_memory_occupation", None),
         ("/resume_memory_occupation", None), ("load", "checkpoint-2"), ("score", "updated"),
@@ -478,3 +676,119 @@ def test_vllm_reloads_weights_before_waking_kv_cache(monkeypatch):
         call.collective_rpc("reload_weights", kwargs={"weights_path": "/checkpoint-8"}),
         call.wake_up(tags=["kv_cache"]),
     ]
+
+
+FAST_ACTION = sorted((ROOT / "configs/training/sft/fast_action").glob("v*.yaml"))
+SPAR_RECIPES = sorted((ROOT / "configs/training/sft/spar").glob("v1_*.yaml"))
+
+
+@pytest.mark.parametrize("path", [*FAST_ACTION, *SPAR_RECIPES], ids=lambda path: f"{path.parent.name}/{path.stem}")
+def test_historical_sft_recipes_keep_vqa_and_validation(tmp_path, monkeypatch, path):
+    import yaml
+
+    from wmllm.trainer import sft
+
+    assert len(FAST_ACTION) >= 17 and len(SPAR_RECIPES) >= 3
+    original = yaml.safe_load(path.read_bytes())
+    config = original["evaluation"]
+    model_meta = {"model_type": "qwen4_moe", "text_config": {"num_experts": 256}} if "qwen4" in path.name else {}
+    (tmp_path / "config.json").write_text(json.dumps(model_meta))
+    env = {"TRAIN_CONFIG": str(path), "MODEL_DIR": str(tmp_path), "SAVE_DIR": str(tmp_path),
+           "RESUME": "false", "NNODES": "6", "NPROC_PER_NODE": "8"}
+    data = sft.read_recipe(env, ROOT)
+    assert data[-1] == original["datasets"]
+    assert "evaluation" not in data[2]
+    # Keep dataset and loss parsing real. Only suppress access to mounted training data.
+    monkeypatch.setattr(sft, "create_dataset_source", Mock())
+    _, backend, command, record = sft.build_launch(env, [], data, tmp_path)
+    assert "WM_VQA_TASKS" not in env
+    assert env["VAL_BEFORE_TRAIN"] == str(config["before_train"]).lower()
+    assert env["BENCHMARK_ENABLED"] == str(config["enabled"]).lower()
+    expected = str(config["interval"])
+    for key in ("save_interval", "eval_interval"):
+        if key in original:
+            expected = expected.replace("${" + key + "}", str(original[key]))
+    assert env["BENCHMARK_INTERVAL"] == expected
+    callback = "transformers_eval_callback.py" if backend == "swift" else "sft_eval_callback.py"
+    if config["enabled"]:
+        plan = json.loads(env["WM_TRAIN_BENCHMARKS"])
+        if expected == "after_train":
+            assert not plan["periodic"] and len(plan["after_train"]["tasks"]) == 8
+            assert "WM_AFTER_TRAIN_HANDOFF" in env
+        else:
+            assert [t["request"]["benchmark"] for t in plan["periodic"]] == ["mmmu", "erqa", "cv-bench"]
+            assert plan["after_train"] is None
+    else:
+        assert "WM_TRAIN_BENCHMARKS" not in env
+    assert any(arg.endswith("/" + callback) for arg in command) == config["enabled"]
+    if "eval_interval" in original:
+        assert command[command.index("--eval_steps") + 1] == str(original["eval_interval"])
+    assert command[command.index("--save_steps") + 1] == str(original["save_interval"])
+    if original["datasets"].get("validation"):
+        assert [x["samples"] for x in record["datasets"]["val"]] == [
+            item["samples"] for item in original["datasets"]["validation"]
+        ]
+        assert "--val_dataset" in command
+
+
+def test_legacy_string_vqa_tasks_still_supported(tmp_path):
+    recipe = tmp_path / "legacy_vqa.json"
+    recipe.write_text(json.dumps({
+        "eval_interval": 250,
+        "evaluation": {
+            "enabled": True,
+            "before_train": True,
+            "interval": "${eval_interval}",
+            "tasks": ["mmmu", "erqa", "cv_bench"],
+            "concurrency": "auto",
+        },
+    }))
+    env = {"TRAIN_CONFIG": str(recipe)}
+    read_recipe(env, ROOT)
+    assert "WM_TRAIN_BENCHMARKS" not in env
+    assert json.loads(env["WM_VQA_TASKS"]) == ["mmmu", "erqa", "cv_bench"]
+    assert env["BENCHMARK_INTERVAL"] == "250"
+
+
+def test_switch_single_rank_contract(monkeypatch):
+    pytest.importorskip("torch")
+    from contextlib import contextmanager
+
+    from wmllm.trainer import train_eval_switch as switch
+
+    events = []
+
+    @contextmanager
+    def pause():
+        events.append("pause")
+        try:
+            yield
+        finally:
+            events.append("restore")
+
+    @contextmanager
+    def replica():
+        events.append("start")
+        try:
+            yield "local"
+        finally:
+            events.append("stop")
+
+    def score(*args, replicas, **kwargs):
+        assert replicas == ["local"] and args[2] == ["erqa"]
+        events.append("score")
+        return {"erqa": 0.625}
+
+    monkeypatch.setattr(switch, "run_checkpoint", score)
+    monkeypatch.setenv("LOCAL_RANK", "0")
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "0")
+    service = SimpleNamespace(active=lambda *a, **kw: replica())
+    result = switch.evaluate_training_checkpoint(
+        "model", "out", ["erqa"], None, training_pause=pause(), max_length=512, service=service,
+    )
+    assert result == {"eval_vqa_erqa": 0.625}
+    assert events == ["pause", "start", "score", "stop", "restore"]
+    with pytest.raises(RuntimeError, match="interrupted"):
+        switch.run_evaluation(Mock(side_effect=RuntimeError("interrupted")), training_pause=pause(),
+                              group=None, replica=replica())
+    assert events[-4:] == ["pause", "start", "stop", "restore"]

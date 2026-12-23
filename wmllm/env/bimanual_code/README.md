@@ -43,7 +43,7 @@
 
 ---
 
-## 3. 四大双臂刚体反事实基准场景
+## 3. 五类双臂操作任务
 
 所有技能原语均通过**工作台可观测坐标 `pos_cm` + 可供性部位 `part`** 寻址（零特权 `obj_id` 泄露）：
 
@@ -59,7 +59,7 @@
 
 ## 3.5 物理保真度与精度边界声明（`physics_profile="assisted_v1"`）
 
-这里记录程序化任务的检查范围。真机黄块回放使用 `assisted_v2`，见[带物体复验](../../../reports/real2sim_stability.html)。
+这里记录程序化任务的检查范围。真机黄块回放使用 `assisted_v2`，见[带物体复验](../../../docs/assets/archive/real2sim_stability.html)。
 
 - **运动学和空场景检查**　下列误差只描述对应测试，不能外推到真实抓取、滑落或相机标定。
   - 14-DoF Trossen 双臂正/逆运动学（独立 URDF FK 与 MuJoCo 误差 `< 0.01 mm / 0.01°`）；
@@ -83,7 +83,7 @@
 bash scripts/env/setup_mujoco_env.sh
 ```
 
-### 场景 B：合成正式配对数据集 `bimanual_causal_v2`（动作专训 + 多任务 + RLVR 任务清单）
+### 场景 B · 生成四类任务的配对示范 `bimanual_causal_v2`
 
 ```bash
 python3 tools/data/synthesize_bimanual_causal_traces.py \
@@ -93,10 +93,12 @@ python3 tools/data/synthesize_bimanual_causal_traces.py \
 产出（默认采用便携相对图像路径 `frames/...`）：
 - `sft_action_free_cot.jsonl` & `sft_action_sim_cot.jsonl`：**纯动作策略配对 SFT 数据**（不含辅助 `PREDICT` 样本，生产 SFT 配方默认使用）；
 - `sft_free_cot.jsonl` & `sft_sim_cot.jsonl`（及 `sft_chat.jsonl`、`sft_predict.jsonl`）：含反事实结果预测的多任务 SFT/评测数据；
-- `rlvr_manifest.jsonl`：零渲染在线 RLVR 任务清单；
+- `rlvr_manifest.jsonl`：旧版起点，用于重建和排查重复布局。
 - `world_state_records.jsonl`：带 `fork_group_id` 的同图异动 `world_state_v1` 记录。
 
-### 场景 C：一键启动生产级 CoT SFT 与在线 RLVR（6 套成品配置）
+### 场景 C · 启动 CoT SFT 和在线 RLVR
+
+SFT 沿用上面的示范。RL 新批次用 `WM_TASK_MANIFEST` 和 `WM_VALID_TASK_MANIFEST` 分别指定训练和验证清单，测试集单独保留。见[起点与评测](../../../docs/rl.html#rl-data)。
 
 ```bash
 # 1) Free-CoT / Sim-CoT 生产级全参 SFT（Qwen3.5-9B · FSDP2 · BF16）

@@ -5,10 +5,10 @@ import fcntl
 import hashlib
 import json
 import os
-import re
 import tempfile
 from collections import Counter
 from concurrent.futures import ProcessPoolExecutor, as_completed
+from contextlib import ExitStack
 from functools import lru_cache
 from pathlib import Path
 
@@ -17,12 +17,12 @@ from tokenizers import Tokenizer
 
 from tools.data.audit_spar_packs import documents
 from tools.data.build_spar_fast import build, source_messages
-from wmllm.dataset.spar import compact
-from wmllm.protocols.robot_profile import robot_profiles
+from wmllm.dataset.spar import compact, fast_files, safe_path, shard_index
+from wmllm.protocols.action_primitives import strict_json
+from wmllm.protocols.robot_profile import conversion_matches, source_embodiment_policy
 
 SUFFIXES = ("frames.bin", "tokens.data.npy", "token_types.data.npy", "metas.data", "metas.data.offsets.npy")
 MEDIA = "<|vision_start|><|image_pad|><|vision_end|>"
-FAST_FILES = ("control.jsonl", "rotation.jsonl", "idm.jsonl", "rejected.jsonl")
 FORMATS = {"dialogues": "spar-dialogues-v1", "shards": "spar-fast-v1"}
 
 
@@ -38,7 +38,7 @@ def decoder(path):
 
 def inspect_input(shard, entry, length):
     """Only use completed files. Check array headers, metadata boundaries and JPEG container size."""
-    files = [shard / f"part-0000_{name}" for name in SUFFIXES]
+    files = [safe_path(shard, f"part-0000_{name}") for name in SUFFIXES]
     if not all(f.is_file() for f in files) or files[0].stat().st_size != entry["bin_bytes"]:
         return None
     rows = entry["rows"]
@@ -100,23 +100,26 @@ def read_dialogues(shard, tokenizer, emit):
                 emit(key, packed)
 
 
-def checksums(folder, kind):
-    names = FAST_FILES if kind == "shards" else ("dialogues.jsonl",)
-    return {name: digest(folder / name) for name in names}
-
-
-def complete(folder, kind, identity):
+def complete(folder, kind, identity, entry):
+    source, tag = entry["source"], entry["embodiment_tag"]
+    names = fast_files(source, tag) if kind == "shards" else ("dialogues.jsonl",)
+    marker = safe_path(folder, "summary.json")
+    files = [safe_path(folder, name) for name in names]
     try:
-        report = json.loads((folder / "summary.json").read_text())
+        report = strict_json(marker.read_bytes())
         return (report["format"] == FORMATS[kind] and report["shard"] == folder.name
                 and report["total_rows"] == report["stats"]["rows"] == identity["rows"]
-                and report["input"] == identity and report["sha256"] == checksums(folder, kind))
+                and report["input"] == identity
+                and (kind != "shards" or conversion_matches(report, source, tag, folder.name))
+                and report["sha256"] == {f.name: digest(f) for f in files})
     except (FileNotFoundError, KeyError, TypeError, ValueError):
         return False
 
 
 def seal(folder, kind, identity, report):
-    report.update(input=identity, sha256=checksums(folder, kind))
+    report["input"] = identity
+    if kind == "dialogues":
+        report["sha256"] = {"dialogues.jsonl": digest(folder / "dialogues.jsonl")}
     (folder / "summary.json").write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
 
 
@@ -174,7 +177,7 @@ def publish(staged, final):
 
 def process(args, entry):
     name = entry["chunk_id"]
-    shard = args.source / "shards" / name
+    shard = safe_path(args.source, "shards", name)
     signature = inspect_input(shard, entry, args.length)
     if signature is None:
         return {"input": "pending"}
@@ -183,16 +186,25 @@ def process(args, entry):
     if args.mode != "fast":
         status["dialogues"] = "ready"
     if args.mode != "dialogues":
-        status["shards"] = "ready" if entry["embodiment_tag"] in robot_profiles() else "unsupported"
-    locks = args.output / ".locks"
-    locks.mkdir(parents=True, exist_ok=True)
-    with (locks / (name + ".lock")).open("a") as lock:
         try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            return {"input": "busy"}
+            source_embodiment_policy(entry["source"], entry["embodiment_tag"])
+        except ValueError:
+            status["shards"] = "unsupported"
+        else:
+            status["shards"] = "ready"
+    lock_path = safe_path(args.output, ".locks", name + ".lock")
+    with ExitStack() as stack:
+        if not args.plan:
+            lock_path.parent.mkdir(parents=True, exist_ok=True)
+        if not args.plan or lock_path.exists():
+            lock = stack.enter_context(lock_path.open("rb" if args.plan else "ab"))
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return {"input": "busy"}
         for kind, state in status.items():
-            if state == "ready" and complete(args.output / kind / name, kind, identity):
+            folder = safe_path(args.output, kind, name)
+            if state == "ready" and complete(folder, kind, identity, entry):
                 status[kind] = "skipped"
         todo = {k for k, v in status.items() if v == "ready"}
         if not todo or args.plan:
@@ -220,18 +232,14 @@ def main():
     parser.add_argument("--mode", choices=["both", "dialogues", "fast"], default="both")
     parser.add_argument("--plan", action="store_true", help="Check readiness and existing outputs only")
     args = parser.parse_args()
-    args.output = (args.output or args.source.parent / "SPAR-SFT-RoboDesk").resolve()
+    args.output = safe_path(args.output or args.source.parent / "SPAR-SFT-RoboDesk").resolve()
     if args.workers < 1 or args.output == args.source.resolve() or args.source.resolve() in args.output.parents:
         parser.error("Use positive workers and an output outside the source directory")
-    index = json.loads((args.source / "all_full" / "row_sources.json").read_text())
+    index = shard_index(args.source)
     args.length = index["packed_length"]
     entries = index["shards"]
-    names = [e["chunk_id"] for e in entries]
-    if (len(names) != len(set(names)) or len(entries) != index["total_chunks"]
-            or any(not re.fullmatch(r"chunk_[0-9]+_[A-Za-z0-9_.-]+", name) for name in names)):
-        parser.error("Inconsistent or unsafe SPAR index")
     if args.chunks:
-        entries = [e for e in entries if e["chunk_index"] in args.chunks]
+        entries = [e for e in entries if int(e["chunk_id"].split("_")[1]) in args.chunks]
         if len(entries) != len(set(args.chunks)):
             parser.error("Unknown chunk index")
     args.tokenizer_sha256 = digest(args.tokenizer)

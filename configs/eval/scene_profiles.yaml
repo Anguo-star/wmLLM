@@ -1,0 +1,98 @@
+version: 1
+# 主任务族按模板计数。辅助任务族只用于检索。
+families:
+  rigid_pick_place: 刚体取放
+  bimanual: 双臂协作
+  environment: 环境操作
+  fine_contact: 精细接触
+  deformable: 柔性操作
+
+# 左右起点、入篮和持物共用物体模板。
+piper: &piper
+  family: rigid_pick_place
+  secondary_families: []
+  robot: PiPER
+  stage: [接近与对准, 接触与抓取, 运动与操作, 放置与释放]
+  capability: [状态描述, 动作选择, 终止判断]
+  coverage_task: null
+
+profiles:
+  bimanual_code/dual_bin_sort:
+    family: rigid_pick_place
+    secondary_families: [bimanual]
+    robot: Trossen
+    object: [色块, 分拣箱]
+    stage: [接触与抓取, 放置与释放]
+    capability: [任务拆解, 动作选择, 事后复核]
+    coverage_task: dual_bin_sort
+  bimanual_code/obstacle_deconfliction:
+    family: rigid_pick_place
+    secondary_families: []
+    robot: Trossen
+    object: [色块, 托盘]
+    stage: [运动与操作, 放置与释放]
+    capability: [任务拆解, 事前预判, 动作选择]
+    coverage_task: obstacle_deconfliction
+  bimanual_code/hold_and_pull:
+    family: environment
+    secondary_families: [bimanual]
+    robot: Trossen
+    object: [抽屉, 柜体]
+    stage: [接触与抓取, 运动与操作, 等待与结束]
+    capability: [动作选择, 事后复核, 自主恢复]
+    coverage_task: hold_and_pull
+  bimanual_code/handover_reorient:
+    family: bimanual
+    secondary_families: [fine_contact]
+    robot: Trossen
+    object: [蓝杆, 槽]
+    stage: [双手切换, 放置与释放]
+    capability: [动作选择, 事前预判, 事后复核]
+    coverage_task: handover_reorient
+  bimanual_code/simultaneous_lift:
+    family: bimanual
+    secondary_families: []
+    robot: Trossen
+    object: [平衡杆]
+    stage: [接触与抓取, 运动与操作, 等待与结束]
+    capability: [动作选择, 事后复核, 终止判断]
+    coverage_task: simultaneous_lift
+
+  piper_retail@v1/obj_000022: {<<: *piper, object: [饮料罐]}
+  piper_retail@v1/obj_000010: {<<: *piper, object: [绿瓶口香糖]}
+  piper_extra@v1/obj_000002: {<<: *piper, object: [牛奶盒]}
+  piper_extra@v1/obj_000009: {<<: *piper, object: [巧克力棒]}
+  piper_extra@v1/obj_000017: {<<: *piper, object: [盒装香皂]}
+
+  robotwin/click_bell:
+    family: fine_contact
+    secondary_families: [environment]
+    robot: RoboTwin
+    object: [铃]
+    stage: [接近与对准, 运动与操作]
+    capability: [动作选择, 事后复核]
+    coverage_task: null
+  robotwin/place_container_plate:
+    family: rigid_pick_place
+    secondary_families: []
+    robot: RoboTwin
+    object: [容器, 盘子]
+    stage: [接触与抓取, 放置与释放]
+    capability: [动作选择, 终止判断]
+    coverage_task: null
+  robotwin/open_laptop:
+    family: environment
+    secondary_families: [fine_contact]
+    robot: RoboTwin
+    object: [笔记本电脑]
+    stage: [接近与对准, 运动与操作]
+    capability: [动作选择, 事后复核]
+    coverage_task: null
+  fineart_replay/fineart_08691_443:
+    family: rigid_pick_place
+    secondary_families: []
+    robot: Trossen
+    object: [黄块, 分拣箱]
+    stage: [接触与抓取, 运动与操作, 放置与释放]
+    capability: [动作选择, 事后复核]
+    coverage_task: null

@@ -201,6 +201,7 @@ def test_swift_bridge_blends_fineart_honey_and_multiple_chat_files(tmp_path, mon
     parquet = pytest.importorskip("pyarrow.parquet")
     pytest.importorskip("swift")
     from swift.dataset import load_dataset
+
     from wmllm.dataset import parse_datasets_config
     from wmllm.trainer.backends.swift import dataset_bridge
 
@@ -372,7 +373,11 @@ def test_local_dataset_split_layouts(tmp_path, name, suffix):
 
 
 def test_global_shuffle_preserves_population_and_camera_alignment(tmp_path, monkeypatch, records):
-    from wmllm.dataset.fineart_fast import CAMERAS, FineARTFastSource, iter_fineart_fast_records
+    from wmllm.dataset.fineart_fast import (
+        CAMERAS,
+        FineARTFastSource,
+        iter_fineart_fast_records,
+    )
 
     monkeypatch.setenv("HF_DATASETS_CACHE", str(tmp_path / "cache"))
     shards = []
@@ -429,6 +434,7 @@ def test_image_paths_defer_symlink_traversal_until_read(tmp_path):
 def test_honey_global_shuffle_visits_each_dialogue(tmp_path, monkeypatch):
     import pyarrow as pa
     import pyarrow.parquet as pq
+
     from wmllm.dataset.honey_vqa import iter_shuffled_honey_records
 
     monkeypatch.setenv("HF_DATASETS_CACHE", str(tmp_path / "cache"))
@@ -470,6 +476,7 @@ def test_honey_global_shuffle_visits_each_dialogue(tmp_path, monkeypatch):
     state = stream.state_dict()
     prefix.close()
     from unittest.mock import patch
+
     from wmllm.dataset.honey_vqa import shuffled_locations
 
     stream.load_state_dict(state)
@@ -480,6 +487,7 @@ def test_honey_global_shuffle_visits_each_dialogue(tmp_path, monkeypatch):
 
 def test_task_stratified_split_and_shuffle(tmp_path, monkeypatch, records):
     from collections import Counter
+
     from wmllm.dataset.fineart_fast import FineARTFastSource
 
     monkeypatch.setenv("HF_DATASETS_CACHE", str(tmp_path / "cache"))
@@ -549,6 +557,7 @@ def test_strict_encoding_only_skips_overlength_honey(monkeypatch):
     pytest.importorskip("swift")
     from swift.pipelines.train import sft
     from swift.template import MaxLengthError
+
     from wmllm.dataset import DatasetSpec
     from wmllm.trainer.backends.swift import dataset_bridge
 
@@ -586,6 +595,7 @@ def test_swift_dispatcher_prefetch(monkeypatch, rank, workers, explicit, accumul
     from swift.dataloader import DataLoaderDispatcher
     from swift.trainers.mixin import DataLoaderMixin
     from torch.utils.data import DataLoader
+
     from wmllm.trainer.backends.swift.dataset_bridge import _configure_stream_prefetch
 
     reader = DataLoader(range(16), num_workers=workers, prefetch_factor=explicit * 4 if explicit else None)
@@ -606,6 +616,7 @@ def test_fixed_validation_shards_before_encoding(tmp_path, monkeypatch):
     pytest.importorskip("swift")
     from accelerate.data_loader import prepare_data_loader
     from torch.utils.data import DataLoader
+
     from wmllm.dataset import DatasetSpec
     from wmllm.trainer.backends.swift import dataset_bridge as bridge
 
@@ -636,8 +647,12 @@ def test_fixed_validation_shards_before_encoding(tmp_path, monkeypatch):
 
 
 def test_dataset_names_share_reader_without_sharing_overrides(tmp_path):
-    from wmllm.dataset import (create_dataset_source, deserialize_dataset_specs,
-                               parse_datasets_config, serialize_dataset_specs)
+    from wmllm.dataset import (
+        create_dataset_source,
+        deserialize_dataset_specs,
+        parse_datasets_config,
+        serialize_dataset_specs,
+    )
 
     def entry(name):
         path = tmp_path / f"{name}.jsonl"
@@ -669,7 +684,11 @@ def test_dataset_names_share_reader_without_sharing_overrides(tmp_path):
 
 def test_stream_prefetch_keeps_input_order_images_and_resume(tmp_path):
     pytest.importorskip("datasets")
-    from wmllm.dataset import deserialize_dataset_specs, parse_datasets_config, serialize_dataset_specs
+    from wmllm.dataset import (
+        deserialize_dataset_specs,
+        parse_datasets_config,
+        serialize_dataset_specs,
+    )
     from wmllm.dataset.materialize import materialize
 
     image = tmp_path / "camera.jpg"
@@ -769,7 +788,9 @@ def test_node_dispatch_selection(monkeypatch):
 
 
 def _check_node_dispatch(rank, rendezvous):
+    import io
     import os
+    from contextlib import redirect_stdout
     from datetime import timedelta
 
     import torch.distributed as dist
@@ -809,6 +830,7 @@ def _check_node_dispatch(rank, rendezvous):
             assert (loader.batch_times["dispatch_s"] > 0) == (rank == 0)
 
         from datasets import Dataset
+
         from wmllm.trainer.backends.swift.stream_resume import StreamCursor
 
         raw = Dataset.from_dict({"i": list(range(33))}).to_iterable_dataset()
@@ -860,6 +882,21 @@ def _check_node_dispatch(rank, rendezvous):
         result = _rank_metrics([rank, 4 - rank], "cpu")
         assert result == (([3, 4], [3, 0]) if rank == 0 else None)
 
+        with redirect_stdout(io.StringIO()) as out:
+            measured = _rank_metrics([rank, 4 - rank], "cpu", step=17, columns=["step_time_s", "input_slots"])
+        assert measured == result
+        if rank % 2 == 0:
+            row = json.loads(out.getvalue().removeprefix("[wm-step] "))
+            assert row["step"] == 17 and "columns" not in row
+            assert len(out.getvalue().splitlines()) == 9
+            for r in (rank, rank + 1):
+                metrics = row["ranks"][str(r)]
+                assert metrics == {"step_time_s": r, "input_slots": 4 - r}
+                assert type(metrics["step_time_s"]) is float
+                assert type(metrics["input_slots"]) is int
+        else:
+            assert not out.getvalue()
+
         def broken(row):
             if row["i"] == 2:
                 raise ValueError("bad annotation")
@@ -882,9 +919,62 @@ def test_node_dispatch_preserves_filtered_global_order_and_resume(tmp_path, monk
     mp.start_processes(_check_node_dispatch, args=((tmp_path / "group").as_uri(),), nprocs=4, start_method="fork")
 
 
+def test_step_log_json_layout_and_units():
+    pytest.importorskip("swift")
+    from wmllm.trainer.backends.swift.step_timing import _step_json
+
+    counts = ["input_slots", "max_length", "image_patches", "major_faults", "input_blocks",
+              "allocated_mib", "reserved_mib", "alloc_retries", "ooms"]
+    names = ["step_time_s", "data_wait_s", *counts]
+    rows = [[30.607801, 0.155748, *([3.9] * len(counts))] for _ in range(8)]
+    block = "[wm-step] " + _step_json(2992, 0.38, 8, names, rows)
+    data = json.loads(block.removeprefix("[wm-step] "))
+    assert list(data) == ["utc", "step", "stats_gather_ms", "ranks"]
+    assert data["stats_gather_ms"] == 0.38 and data["step"] == 2992
+    assert list(data["ranks"]) == list(map(str, range(8, 16)))
+    for i, values in enumerate(data["ranks"].values()):
+        assert block.splitlines()[5 + i].startswith(f'    "{8 + i}": ' + json.dumps(values))
+        assert values["step_time_s"] == 30.6078 and values["data_wait_s"] == 0.15575
+        assert all(type(values[key]) is int and values[key] == 4 for key in counts)
+
+
+def test_multinode_step_details_stay_out_of_trainer_metrics(monkeypatch):
+    pytest.importorskip("swift")
+    from collections import Counter
+
+    import torch
+
+    from wmllm.trainer.backends.swift import step_timing
+
+    monkeypatch.setenv("NNODES", "2")
+    batch = [{"input_ids": torch.zeros(2, 7), "pixel_values": torch.zeros(18, 4)},
+             {"input_ids": torch.zeros(1, 5)}]
+    args = SimpleNamespace(device=torch.device("cpu"))
+    trainer = SimpleNamespace(args=args, get_batch_samples=lambda: (batch, 3))
+    timer = step_timing.StepTiming(trainer)
+    timer.background = Counter()
+    trainer.get_batch_samples()
+    timer.on_step_begin(args, None, None)
+    timer.on_pre_optimizer_step(args, None, None)
+    timer.on_optimizer_step(args, None, None)
+
+    def collect(values, device, *, step, columns):
+        details = dict(zip(columns, values))
+        assert step == 17 and details["input_slots"] == 19 and details["max_length"] == 7
+        assert details["image_patches"] == 18 and details["major_faults"] >= 0
+        return values, list(range(len(columns)))
+
+    monkeypatch.setattr(step_timing, "_rank_metrics", collect)
+    logs = {"loss": 1}
+    timer.on_log(args, SimpleNamespace(global_step=17), None, logs)
+    assert logs["encode_rank"] == 6 and logs["data_wait_rank"] == 1
+    assert not {"input_slots", "major_faults", "input_blocks"} & logs.keys()
+
+
 def test_step_timing_tracks_consumed_rounds_and_rebuilt_loader(monkeypatch):
     pytest.importorskip("swift")
     from collections import Counter
+
     from wmllm.trainer.backends.swift import step_timing
 
     monkeypatch.delenv("WM_STEP_TIMING", raising=False)
@@ -909,8 +999,8 @@ def test_step_timing_tracks_consumed_rounds_and_rebuilt_loader(monkeypatch):
         timer.on_optimizer_step(args, None, None)
         logs = {"loss": 1}
         timer.on_log(args, None, None, logs)
-        assert logs == dict(loss=1, step_time_s=7, data_wait_s=1, forward_backward_s=3, optimizer_s=2,
-                            sample_wait_s=2, dispatch_s=1, encode_s=4, data_wait_rank=0, encode_rank=0)
+        assert logs == {"loss": 1, "step_time_s": 7, "data_wait_s": 1, "forward_backward_s": 3, "optimizer_s": 2,
+                            "sample_wait_s": 2, "dispatch_s": 1, "encode_s": 4, "data_wait_rank": 0, "encode_rank": 0}
         validation = {"eval_loss": 1}
         timer.on_log(args, None, None, validation)
         assert validation == {"eval_loss": 1}

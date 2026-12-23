@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def run():
-    report = json.loads((ROOT/'reports/data-capacity/capacity_report.json').read_text())
+    report = json.loads((ROOT/'docs/assets/data-capacity/capacity_report.json').read_text())
     with sync_playwright() as p:
         options = {'headless':True}
         if os.environ.get('WM_CHROMIUM_EXECUTABLE'):
@@ -20,7 +20,7 @@ def run():
         page = browser.new_page(viewport={'width':1440,'height':1000})
         errors = []
         page.on('pageerror',lambda error:errors.append(str(error)))
-        page.goto((ROOT/'reports/world_model_predictor_survey.html').as_uri()+'#data-capacity-summary')
+        page.goto((ROOT/'docs/assets/archive/world_model_predictor_survey.html').as_uri()+'#data-capacity-summary')
         assert page.locator('#cap-selected-total').inner_text() == '1.654 TB'
         assert '414.709 GB' in page.locator('[data-cap-id="droid"]').inner_text()
         assert '804554' in page.locator('[data-cap-id="agibot2026"]').inner_text()
@@ -111,7 +111,7 @@ def run():
         page.screenshot(path='/tmp/wm-predictor-mobile.png')
         assert not errors, errors
         no_js = browser.new_page(java_script_enabled=False)
-        no_js.goto((ROOT/'reports/world_model_predictor_survey.html').as_uri()+'#data-capacity-summary')
+        no_js.goto((ROOT/'docs/assets/archive/world_model_predictor_survey.html').as_uri()+'#data-capacity-summary')
         assert no_js.locator('#cap-selected-total').inner_text() == '1.654 TB'
         browser.close()
         print('Browser checks passed: report imports/reset, escaping, 34-entry catalog, 8-source filter, plan/CSV downloads, calculator, mobile, no-JS.')

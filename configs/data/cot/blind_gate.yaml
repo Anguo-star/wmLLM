@@ -1,0 +1,12 @@
+policy_version: "blind_gate_v1"
+min_independent_parents: 30
+warn:
+  max_blind_accuracy: 0.75
+  max_balanced_accuracy: 0.70
+  max_gain_over_majority: 0.10
+  max_single_outcome_share: 0.75
+fail:
+  max_blind_accuracy: 0.90
+  max_balanced_accuracy: 0.80
+  max_gain_over_majority: 0.20
+  max_single_outcome_share: 0.85

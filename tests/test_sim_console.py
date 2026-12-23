@@ -7,9 +7,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from examples.real2sim.console import episode
-from examples.real2sim.console.accounts import AccountModel
-from examples.real2sim.console.server import Session
+from apps.console.server import Session
+from wmllm.agent.backends.accounts import AccountModel
+from wmllm.workflow.native import episode
 
 
 def test_codex_passes_selected_effort_only_to_current_command(monkeypatch, tmp_path):
@@ -262,9 +262,9 @@ def test_drop_warning_reports_measured_order_without_assuming_a_collision():
 def test_dual_arm_commands_are_absolute_and_omissions_hold():
     from scipy.spatial.transform import Rotation
 
-    from examples.real2sim.console import motion
     from wmllm.api.protocol import compose_arm_step
     from wmllm.api.types import ArmState
+    from wmllm.workflow.native import motion
 
     start = ArmState(
         (11, 22, 33),
@@ -304,7 +304,7 @@ def test_dual_arm_commands_are_absolute_and_omissions_hold():
     ],
 )
 def test_invalid_waypoints(bad):
-    from examples.real2sim.console.motion import waypoints
+    from wmllm.workflow.native.motion import waypoints
 
     with pytest.raises(ValueError):
         waypoints(bad, ["left", "right"], 89)
@@ -312,7 +312,7 @@ def test_invalid_waypoints(bad):
 
 @pytest.mark.parametrize("idle", [None, [None] * 7])
 def test_explicitly_idle_arm_is_an_omission(idle):
-    from examples.real2sim.console.motion import waypoints
+    from wmllm.workflow.native.motion import waypoints
 
     move = {"left": [None] * 6 + [35]}
     assert waypoints(json.dumps([{**move, "right": idle}]), ["left", "right"], 89) == [
@@ -374,9 +374,9 @@ def test_release_duration_uses_drive_state_not_blocked_finger_gap():
     pytest.importorskip("r2s2r")
     import numpy as np
 
-    from examples.real2sim.console import motion
     from wmllm.api.types import ArmState
     from wmllm.env.inspatio.worker import PiperWorker
+    from wmllm.workflow.native import motion
 
     w = PiperWorker(high_rate=True)
     w.env = SimpleNamespace(_fidelity=SimpleNamespace(_grip_state={"left": 0.0}))
@@ -394,7 +394,7 @@ def test_release_duration_uses_drive_state_not_blocked_finger_gap():
 
 
 def test_contact_loss_and_rim_evidence_survive_turns_and_retry():
-    from examples.real2sim.console.server import attempt_summary
+    from apps.console.server import attempt_summary
     from wmllm.env.inspatio.trace import contact_changes, describe_contacts
 
     trace = episode.ContactTrace()
@@ -423,7 +423,7 @@ def test_contact_loss_and_rim_evidence_survive_turns_and_retry():
 
 
 def test_mark_maps_to_the_original_camera_plane():
-    from examples.real2sim.console.marks import project
+    from wmllm.workflow.native.marks import project
 
     rays = [[0.001, 0, 0, 0], [0, 0.001, 0, 0], [0, 0, -1, 1]]
     assert project(rays, [140, 200], 0) == pytest.approx([0.14, 0.20])
@@ -530,7 +530,7 @@ def test_marks_use_frozen_reference_without_painting_live_cameras():
 
 
 def test_marks_must_match_current_frame_and_valid_tools():
-    from examples.real2sim.console.marks import validate
+    from wmllm.workflow.native.marks import validate
 
     mark = {
         "view": "front",
@@ -559,7 +559,7 @@ def test_marks_must_match_current_frame_and_valid_tools():
 
 
 def test_program_compiles_with_frozen_inputs_and_accumulates_relative_moves():
-    from examples.real2sim.console.program import compile_steps
+    from wmllm.workflow.native.program import compile_steps
 
     arms = {"left": [10, 20, 30, 0, 0, 0, 50], "right": [50, 60, 70, 0, 0, 0, 80]}
     steps = compile_steps(
@@ -597,7 +597,7 @@ step(right=[None,None,right[2]+5,None,None,None,None])""",
     ],
 )
 def test_program_rejects_non_motion_code_or_unbounded_values(source):
-    from examples.real2sim.console.program import compile_steps
+    from wmllm.workflow.native.program import compile_steps
 
     with pytest.raises(ValueError):
         compile_steps(source, {"left": [0] * 7}, 89)
@@ -637,7 +637,7 @@ def test_missing_model_never_falls_back_to_preset():
 
 
 def test_policy_registry_is_scoped_to_the_selected_scene():
-    from examples.real2sim.console.server import configure_mode
+    from apps.console.server import configure_mode
 
     catalog = {"policies": {"s": episode.POLICIES}}
     configure_mode({"model": "script", "scene": "s", "policy": "upright"}, catalog)
@@ -663,8 +663,8 @@ def test_query_has_no_physical_effect_and_identifies_orientation_failure():
 
     if not (task_dir() / "task_contract.yaml").is_file():
         pytest.skip("optional PiPER task")
-    from examples.real2sim.console import motion
     from wmllm.env.inspatio.worker import PiperWorker, Unreachable
+    from wmllm.workflow.native import motion
 
     w = PiperWorker(high_rate=True)
     try:
@@ -774,9 +774,9 @@ def test_in_place_rotation_stays_at_the_requested_point():
     pytest.importorskip("r2s2r")
     import numpy as np
 
-    from examples.real2sim.console import motion
     from wmllm.env.inspatio import task_dir
     from wmllm.env.inspatio.worker import PiperWorker
+    from wmllm.workflow.native import motion
 
     if not (task_dir() / "task_contract.yaml").is_file():
         pytest.skip("optional PiPER task")
@@ -883,7 +883,7 @@ def test_provider_timeout_is_not_an_invalid_action(tmp_path):
     import subprocess
     import sys
 
-    from examples.real2sim.console.accounts import rpc
+    from wmllm.agent.backends.accounts import rpc
 
     with (
         rpc(
@@ -931,10 +931,10 @@ def test_native_carry_preserves_contact_until_requested_release():
     pytest.importorskip("r2s2r")
     import numpy as np
 
-    from examples.real2sim.console import motion
     from wmllm.env.inspatio import task_dir
     from wmllm.env.inspatio.physics import bounds
     from wmllm.env.inspatio.worker import PiperWorker
+    from wmllm.workflow.native import motion
 
     if not (task_dir() / "task_contract.yaml").is_file():
         pytest.skip("optional PiPER task")
@@ -985,7 +985,7 @@ def test_native_carry_preserves_contact_until_requested_release():
 
 
 def test_calibration_store_isolated_atomic_and_cancellable(tmp_path):
-    from examples.real2sim.console.server import CalibrationStore
+    from apps.console.server import CalibrationStore
 
     waiting, proceed = threading.Event(), threading.Event()
 
@@ -1034,7 +1034,7 @@ def test_calibration_store_isolated_atomic_and_cancellable(tmp_path):
 
 
 def test_program_uses_read_only_measurements_and_rejects_missing_values():
-    from examples.real2sim.console.program import compile_steps
+    from wmllm.workflow.native.program import compile_steps
 
     arms = {"left": [1] * 7}
     readings = {"left_plus": [0.8, None, 1, 1, 1, 1, 1]}
@@ -1048,7 +1048,7 @@ def test_program_uses_read_only_measurements_and_rejects_missing_values():
 def test_notebook_reuses_one_port_and_defers_upgrade_until_settled(
     tmp_path, monkeypatch
 ):
-    from examples.real2sim.console import lab, server
+    from apps.console import lab, server
 
     catalog = {"models": {}, "views": {}, "scenes": {}}
     job = SimpleNamespace(job={})
@@ -1088,7 +1088,7 @@ def test_notebook_reuses_one_port_and_defers_upgrade_until_settled(
 
 
 def test_notebook_does_not_scan_or_replace_an_occupied_port(monkeypatch):
-    from examples.real2sim.console import lab
+    from apps.console import lab
 
     calls = []
 

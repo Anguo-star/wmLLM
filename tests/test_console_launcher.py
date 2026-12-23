@@ -4,7 +4,7 @@ import threading
 import pytest
 
 import console
-from examples.real2sim.console import lab, server
+from apps.console import lab, server
 from scripts.env import setup_inspatio_env as setup
 
 

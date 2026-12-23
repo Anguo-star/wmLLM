@@ -1,0 +1,14 @@
+# 双箱分拣。使用配套参考策略，不调用模型。相同布局重复运行不增加覆盖量。
+steps:
+  - id: source
+    op: automatic
+    question: "572813999c603901"
+    count: 1
+    start_seed: 61000
+  - id: questions
+    op: prepare
+    trajectory: ["@source/trajectory.jsonl"]
+  - id: candidates
+    op: preview
+    questions: "@questions/posthoc.jsonl"
+    selection: flagged

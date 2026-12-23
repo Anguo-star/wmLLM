@@ -21,6 +21,7 @@ from .registry import (
     list_dataset_classes,
     register_dataset_class,
 )
+from .spar import SparSource
 from .spec import (
     DatasetSpec,
     deserialize_dataset_specs,
@@ -29,14 +30,15 @@ from .spec import (
 )
 
 __all__ = [
-    "BaseDatasetSource",
     "CAMERAS",
+    "BaseDatasetSource",
     "ChatFilesSource",
     "DatasetSpec",
     "FineARTFastDataset",
     "FineARTFastSource",
     "HoneyVQASource",
     "PreparedArrowSource",
+    "SparSource",
     "create_dataset_source",
     "deserialize_dataset_specs",
     "get_dataset_class",

@@ -1,4 +1,4 @@
-"""Offline physics diagnostics. Run in a dedicated process, never in the rollout loop."""
+"""PiPER contact diagnostics. Use a dedicated process for each audited simulation."""
 
 from contextlib import contextmanager
 from dataclasses import replace
@@ -27,7 +27,11 @@ def contacts(env):
     # diagnostic runs alone in this process and restores mj_step even on failure.
     physics_step = mj.mj_step
 
-    def sample(model, data):
+    def sample(model, data, nstep=1):
+        for _ in range(nstep):
+            sample_step(model, data)
+
+    def sample_step(model, data):
         nonlocal peak, detail, deep
         physics_step(model, data)
         if not data.ncon:

@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>wmLLM · Real2Sim 跨场景复验</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1120;--panel:#111c31;--deep:#0c162a;--line:#293e59;--fg:#eff6ff;--muted:#adc0d8;--blue:#5cd1ff;--green:#50dfb6;--gold:#ffd37c;--rose:#ffad9d;--purple:#c3b1ff}
+*{box-sizing:border-box;min-width:0}html{scroll-padding-top:14px}body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.7 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif;font-variant-numeric:tabular-nums}
+main,header,footer{width:min(1150px,93%);margin:auto}header,nav,.row,.spread,.filters{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header,.spread{justify-content:space-between}
+header{padding:18px 0;border-bottom:1px solid var(--line)}header strong{font-size:19px}header i{color:var(--blue);margin-right:8px;font-style:normal}nav{gap:21px}a,summary{color:var(--blue);text-underline-offset:4px}nav a{color:var(--muted);text-decoration:none}nav a:hover{color:var(--blue)}
+h1,h2,h3,p{margin:0}h1{font-size:clamp(27px,3.15vw,43px);line-height:1.26;letter-spacing:-.04em;margin:7px 0 14px}h2{font-size:clamp(21px,2.2vw,28px);line-height:1.4;letter-spacing:-.03em;margin-bottom:6px}h2 span{font-size:16px;letter-spacing:.04em;vertical-align:3px;margin-right:12px;color:var(--blue)}h3{font-size:17px;line-height:1.45;margin-bottom:6px}
+.hero{padding-top:34px}.kicker{letter-spacing:.09em;color:var(--blue);font-weight:650;font-size:13px}
+p,li{color:var(--muted)}p+p{margin-top:7px}b,strong{color:var(--fg)}.small,small,figcaption,footer{color:var(--muted);font-size:13px}
+.blue{color:var(--blue)}.green{color:var(--green)}.gold{color:var(--gold)}.rose{color:var(--rose)}.muted{color:var(--muted)}
+section{margin:36px 0}.grid{display:grid;gap:14px;grid-template-columns:repeat(2,minmax(0,1fr));margin:15px 0}.three{grid-template-columns:repeat(3,minmax(0,1fr))}.split{grid-template-columns:1.1fr 1fr}
+.card,details{border:1px solid var(--line);border-radius:14px;background:var(--panel);padding:19px 21px}.card h3+div,.card h3+p,.mt{margin-top:9px}.card>p:last-child{margin-bottom:0}.stripe{border-top:3px solid var(--green)}.stripe:nth-child(2){border-color:var(--blue)}.stripe:nth-child(3){border-color:var(--gold)}
+.tag{font-size:12px;color:var(--muted);display:inline-block;border-radius:7px;padding:2px 8px;border:1px solid var(--line);background:var(--deep);white-space:nowrap}
+.num{font-size:30px;font-weight:700;line-height:1.3;display:inline-block;margin-right:5px}.numbers{background:var(--deep);border-radius:10px;display:flex;align-items:center;gap:20px;flex-wrap:wrap;padding:14px 16px;margin:12px 0}
+.note{border-left:3px solid var(--gold);padding:10px 15px;background:#282431;border-radius:0 9px 9px 0;margin:12px 0;color:#e6d9bf}
+
+button,select{color:inherit;border:1px solid #395673;border-radius:9px;background:var(--deep);padding:7px 12px;font:inherit;cursor:pointer}
+button:hover,select:hover,button.on{border-color:var(--blue);color:var(--blue)}button.on{background:#12354f}
+.pills{display:flex;gap:8px;flex-wrap:wrap}.lead{max-width:860px;font-size:16px}
+.four{grid-template-columns:repeat(4,1fr)}.four .card{padding:14px 18px}.num{display:block;font-size:34px}
+figure{margin:12px 0 10px}.shots{overflow:hidden;position:relative;aspect-ratio:1056/396;border-radius:9px;background:#080e18}
+.shots img{width:100%;position:absolute;display:block}.shots span{position:absolute;left:6px;top:6px;font-size:12px;border-radius:5px;background:#070e1dd9;padding:1px 7px}
+.shots #sim{top:calc(50% + 6px);color:var(--green)}
+figcaption{margin-top:7px}.under{margin-top:13px}.sub{color:var(--muted);font-size:14px}
+th,td{text-align:left;padding:9px 11px;border-bottom:1px solid var(--line);font-size:14px;white-space:nowrap}table{border-collapse:collapse;width:100%}th{font-weight:500;color:var(--muted)}
+td:last-child{width:43%;white-space:normal;min-width:200px}table button{padding:1px 10px;color:var(--blue)}
+.scroll{overflow:auto;margin:12px 0}.tiny td:last-child{min-width:0;width:auto;white-space:nowrap}.tiny th,.tiny td{padding:7px 10px}
+#result{font-size:16px}#compare{margin-top:16px}.cells{display:flex;gap:8px 22px;flex-wrap:wrap;color:var(--muted);font-size:13px}.cells b{font-size:16px}
+#checks{padding-top:9px;border-top:1px solid var(--line);margin-top:12px}
+.bar{display:flex;gap:3px;height:9px;border-radius:5px;overflow:hidden;margin:8px 0}
+.bar i{background:var(--blue)}.bar i+i{background:var(--green)}.bar i+i+i{background:var(--gold)}
+details{margin-top:12px}summary{cursor:pointer}details p{margin-top:9px}footer{padding:15px 0 36px}code{overflow-wrap:anywhere;font-size:13px}
+@media(max-width:800px){.grid{grid-template-columns:1fr}.four{grid-template-columns:1fr 1fr}.card,details{padding:12px}.four .card{padding:12px}.num{font-size:clamp(18px,5.5vw,27px);margin-right:0}nav{gap:12px;font-size:14px}.pills{gap:5px}button,select{font-size:14px;padding:6px 8px}section{margin:24px 0}.shots span{padding:0 4px;font-size:10px}#compare{padding:9px}.grid{gap:8px}.small{font-size:12px}}
+
+.viewer{display:grid;grid-template-columns:1.68fr 1fr;gap:20px;margin-top:14px;align-items:center}
+.shots{aspect-ratio:16/9;margin:0;background:#091120}.shots img{top:0;left:0}.shots span{font-weight:600}.shots span:nth-of-type(2){top:calc(33.333% + 5px);color:var(--blue)}.shots span:nth-of-type(3){top:calc(66.666% + 5px);color:var(--green)}
+.heads{display:grid;grid-template-columns:repeat(3,1fr);text-align:center;color:var(--muted);font-size:13px;margin-bottom:6px}
+figure{margin:0}.viewer p{font-size:14px}.viewer td,.viewer th{padding:5px 6px;font-size:14px}.viewer td:not(:first-child),.viewer th:not(:first-child){text-align:right}
+.pills{margin-top:10px}.desc{line-height:1.8}.metric{color:var(--muted)}.four b{letter-spacing:-.03em}
+@media(max-width:990px){.viewer{grid-template-columns:1fr}.viewer table{max-width:580px}.heads{font-size:12px}}
+</style>
+</head>
+<body>
+<header><strong><i>◫</i> wmLLM　<span class="muted">Real2Sim</span></strong><nav><a href="#viewer">对照回放</a><a href="#cohort">全部记录</a><a href="#method">验证方法</a></nav></header>
+<main>
+<div class="hero">
+<div class="kicker">FINEART　/　跨场景复验　·　修复窄开度抓取前的基线　·　2026.12.15</div>
+<h1>换一张桌子，还能抓准吗？</h1>
+<p class="lead">32 条新轨迹中，29 条能在空场跟准动作。放入物体后，12 条里只有 19926 和 20086 在两种桌高估计下都经得住换节拍、挪箱和末端误差检查。20086 的滑块误差仍超过 6 毫米。</p>
+<p class="note">本页保留修复前的结果。<a href="real2sim_precision.html">新版抓取精度复验</a>中，36782 在历史估高下能搬运骰子，入箱仍受动作节拍影响。真实毫米精度尚未验证。</p>
+<div class="grid four">
+<div class="card"><b class="num blue">29 / 32</b>空场通过<p class="small">另外 3 条都有双臂干涉</p></div>
+<div class="card"><b class="num blue">2 / 12</b>统一桌高入箱<p class="small">沿用首批桌高中位数 −27.8 毫米</p></div>
+<div class="card"><b class="num green">4 / 12</b>按历史估计桌高后入箱<p class="small">实录节拍，改用默认节拍为 3 条</p></div>
+<div class="card"><b class="num gold">0 / 4</b>小骰子入箱<p class="small">3 条没碰到，1 条碰到但没夹住</p></div>
+</div></div>
+<section id="viewer">
+<div class="spread"><h2><span>01</span>同一段动作，两种桌高</h2><select id="pick" aria-label="选择带物轨迹"></select></div>
+<div class="pills" id="jump"><button data-id="8487">8487　桌高影响</button><button data-id="19926">19926　方块入箱</button><button data-id="20086">20086　滑块偏差</button><button data-id="8213">8213　绿色桌垫</button><button data-id="36766">36766　抓空</button></div>
+<article class="card viewer">
+<figure><div class="heads"><span>初态</span><span>搬运时段</span><span>松爪后</span></div>
+<div class="shots"><img id="frames" alt="真机腕图和两种仿真回放" src="../media/real2sim/transfer_compare.jpg"><span>真机</span><span>统一桌高</span><span>历史估计</span></div><figcaption id="caption"></figcaption></figure>
+<div><h3 id="title"></h3><p id="note"></p>
+<table class="tiny under"><thead><tr><th>检查项</th><th class="blue">统一桌高</th><th class="green">历史估计</th></tr></thead><tbody id="detail"></tbody></table>
+<p class="small mt">桌高、末端和滑块误差均为毫米。三档节拍分别每 6 帧、3 帧、1 帧执行。挪箱沿 X 和 Y 各正负移动 10 毫米。</p></div>
+</article>
+<p class="note">这里只复现一个物体和一个箱子。箱内已有物体、遮挡和堆叠会改变结果。两条通过多项仿真检查的记录仍需真机验证抓取、滑落和落点。暂不用于 RL 接触奖励。</p>
+</section>
+<section id="cohort">
+<div class="spread"><h2><span>02</span>32 条新轨迹逐条查</h2><div class="row"><select id="filter" aria-label="筛选轨迹"><option value="all">全部 32 条</option><option value="loaded">带物复验 12 条</option><option value="hits">双臂干涉 3 条</option><option value="96">按颜色分拣</option><option value="67">物品入箱</option><option value="104">按尺寸分拣</option><option value="26">抓放骰子</option></select><button id="csv">导出 CSV</button></div></div>
+<p>每个任务 8 条，按滑块行程选 3 条左爪、3 条右爪和 2 条双爪。双爪都动过不一定发生交接。点击编号可查窗口起点的俯视图。</p>
+<div class="card viewer" style="grid-template-columns:minmax(95px,1fr) 1.8fr">
+<div class="shots"><img id="start" src="../media/real2sim/transfer_starts.jpg" alt="任务标注起点的俯视图"></div>
+<div><h3 id="case"></h3><p id="info"></p><button class="under" id="go">看带物回放 ↑</button></div></div>
+<div class="scroll"><table class="tiny"><thead><tr><th>编号</th><th>任务</th><th>台面</th><th>滑块</th><th>空场 P95</th><th>干涉帧数</th><th>统一桌高</th><th>历史估计</th></tr></thead><tbody id="rows"></tbody></table></div>
+<p class="small">空场 P95 为两臂末端位置误差的第 95 百分位，取左、右和合并统计中的最大值。干涉帧数来自逐帧代入真机关节读数。最后两列采用实录节拍，每 6 帧发一次动作。横线表示未测或回放中断。</p>
+</section>
+<section id="method"><h2><span>03</span>结果能说明什么</h2>
+<div class="grid three">
+<div class="card stripe"><h3>能复用机械臂模型</h3><p>同一型号，四类任务共 7,329 帧。配套几何把双臂干涉从 283 帧降到 147 帧。13585、20056、36806 仍然干涉，保留拦截。</p></div>
+<div class="card stripe"><h3>不能只看动作误差</h3><p>36766 真机夹起了蓝骰子。仿真中末端位置 P95 仅 0.33 毫米。把真机关节读数直接代入，夹指离初始骰子仍至少有 4.99 毫米。应先核对建模位置。</p></div>
+<div class="card stripe"><h3>历史估计有边界</h3><p>只看任务开始前的记录，每 3 帧检查一次桌面范围内的最低指尖。手臂可能没碰到桌面，估计仍有偏差。若桌面高过初态指尖，停止建模。</p></div>
+</div>
+<details><summary>样本怎么选，哪些信息参与了建模？</summary>
+<p>取自 FineART Recovery 预留的四个任务，32 条原始轨迹均与首批和 8691 分开。每条从人工标注中选一个窗口。8 毫米作为两侧滑块行程分组界线。标注和整段行程只用于选样。任务、工位和机器人型号没有全部独立留出。</p>
+<p>根据形状与抓前可见性选取 8 个积木、4 个小骰子做带物诊断。按颜色、按尺寸和骰子各 4 条，每组左、右各 2 条。物品入箱含软包装和线缆等，整组只检查空场。12 条结果不代表全量成功率。</p>
+<p>手工标出俯视图桌角、箱口和腕图目标。前 3 张腕图拟合，后 2 张留作检查。拍摄时刻不晚于初态的俯视图参与重建。箱高统一假设 64 毫米，箱长宽从四个角估计。箱子与坐标轴平行，目标按直立长方体建模，使用辅助抓持。轨迹表上方的俯视图只展示窗口起点。</p>
+<p>两次使用相同的轮廓、相机、控制器和判分。桌高改变时重新计算物体和箱位。统一桌高是初次复验，自动从历史估计是看到结果后的探索对照。每条轨迹只计一次，未用入箱结果回调场景参数。整批留在验证侧，未用于训练。</p>
+</details>
+<details><summary>怎样算通过，哪些失败不能交给 RL？</summary>
+<p>间隔检查把目标固定在重建初始位置，逐帧代入松爪前的真机关节，沿盒子三个轴估算最小间隔下限。正数表示在这些采样帧中始终分离。零不能证明接触。这项检查不含目标被推动、两帧间运动或物体变形。</p>
+<p>空场要求无双臂干涉、无同臂自碰撞，末端位置 P95 不超过 2 毫米、角度 P95 不超过 1.5°。参照位姿由记录关节经同一套正运动学计算，只说明动作跟踪。</p>
+<p>带物检查两种桌高下的实录和默认节拍、三种采样间隔、四次挪箱，以及等待和半程对照。辅助抓持和箱底接触判分只描述仿真。成功或失败都不能直接作为真实反事实标签。尚未验证陌生机械臂、独立工位和仅凭一张图的重建。</p></details>
+</section>
+<footer>wmLLM　/　FineART　·　Scale AI 与 Hugging Face LeRobot　·　实拍帧经抽取与缩放　·　<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a></footer></main>
+<script>
+const data=[
+{"id":8073,"t":96,"arm":"双爪","window":[1512,1673],"table":"木纹","idx":0,"before":0,"empty":[0.2387,0.1038,0.2318],"hit":0},
+{"id":8213,"t":96,"arm":"左爪","window":[1314,1502],"table":"绿垫","idx":1,"ep":0,"frames":[1359,1467,1520],"before":0,"empty":[0.2623,0.0938,0.163],"hit":0,"note":"真机从绿垫上夹起蓝块。统一桌高时只碰到目标，改用历史估计后能夹住，最后没有接触箱底。","shared":{"floor_frame":null,"bin_size":[151,208,64],"touch":4,"grasp":0,"reset":1359,"table":-27.8,"height":32.1,"checks":[8.72,12.92],"success":false,"default":false,"flag":false,"floor":false,"held":false,"inside":false,"shift":[0,0,0,0],"wait":false,"prefix":false,"branches":0,"errors":0,"cadence":[[false,0.3016,0.0958,0.8088],[false,1.9236,0.2708,3.954],[false,0.8858,0.1412,3.843]]},"auto":{"floor_frame":786,"bin_size":[150,206,64],"touch":14,"grasp":9,"reset":1359,"table":-19.5,"height":30.6,"checks":[8.83,13.15],"success":false,"default":false,"flag":false,"floor":false,"held":false,"inside":false,"shift":[0,0,0,0],"wait":false,"prefix":false,"branches":0,"errors":0,"cadence":[[false,0.3991,0.0862,4.296],[false,2.1415,0.2903,4.7805],[false,0.8536,0.1441,3.373]]}},
+{"id":8261,"t":96,"arm":"左爪","window":[372,632],"table":"木纹","idx":2,"before":0,"empty":[1.0299,0.2078,0.1772],"hit":0},
+{"id":8439,"t":96,"arm":"双爪","window":[759,1202],"table":"木纹","idx":3,"before":0,"empty":[0.2585,0.1058,0.2327],"hit":0},
+{"id":8487,"t":96,"arm":"右爪","window":[1344,1634],"table":"木纹","idx":4,"ep":1,"frames":[1467,1563,1652],"before":0,"empty":[0.1889,0.0987,0.2565],"hit":0,"note":"真机把浅绿长块放在另一块旁边。历史估计能复现入箱，沿 X 正向挪箱 10 毫米后失败。","shared":{"floor_frame":null,"bin_size":[156,207,64],"touch":25,"grasp":21,"reset":1467,"table":-27.8,"height":29.8,"checks":[2.15,4.72],"success":false,"default":false,"flag":false,"floor":true,"held":false,"inside":false,"shift":[1,1,0,0],"wait":false,"prefix":false,"branches":3,"errors":0,"cadence":[[false,0.348,0.1033,5.0459],[false,1.0748,0.1642,5.3349],[false,0.5699,0.1151,5.4057]]},"auto":{"floor_frame":648,"bin_size":[155,206,64],"touch":26,"grasp":21,"reset":1467,"table":-19.4,"height":28.4,"checks":[2.1,4.73],"success":true,"default":true,"flag":false,"floor":true,"held":false,"inside":true,"shift":[1,0,1,1],"wait":false,"prefix":false,"branches":3,"errors":0,"cadence":[[true,0.3294,0.0838,4.6509],[true,1.1336,0.1757,4.8249],[true,0.5353,0.1161,4.9319]]}},
+{"id":8490,"t":96,"arm":"右爪","window":[342,578],"table":"木纹","idx":5,"ep":2,"frames":[444,540,596],"before":0,"empty":[0.1465,0.0758,0.1461],"hit":0,"note":"更换桌高后能夹起橙块，但只在每 6 帧发一次动作时入箱。默认节拍失败，末端误差也超限。","shared":{"floor_frame":null,"bin_size":[151,203,64],"touch":5,"grasp":0,"reset":444,"table":-27.8,"height":27.2,"checks":[3.98,9.82],"success":false,"default":false,"flag":false,"floor":false,"held":false,"inside":false,"shift":[0,0,0,0],"wait":false,"prefix":false,"branches":0,"errors":0,"cadence":[[false,5.9439,0.9324,8.9369],[false,5.1951,0.7231,12.2702],[false,3.8061,0.5685,17.5724]]},"auto":{"floor_frame":264,"bin_size":[150,202,64],"touch":15,"grasp":10,"reset":444,"table":-19.6,"height":25.5,"checks":[3.63,10.04],"success":true,"default":false,"flag":false,"floor":true,"held":false,"inside":true,"shift":[1,1,0,1],"wait":false,"prefix":false,"branches":3,"errors":0,"cadence":[[true,4.434,0.6607,6.4147],[false,4.0263,0.6095,6.2313],[false,3.1206,0.3995,6.1625]]}},
+{"id":8586,"t":96,"arm":"右爪","window":[246,536],"table":"木纹","idx":6,"before":0,"empty":[0.3331,0.1162,0.4371],"hit":0},
+{"id":8667,"t":96,"arm":"左爪","window":[258,356],"table":"灰垫","idx":7,"ep":3,"frames":[288,330,374],"before":0,"empty":[0.2836,0.0842,0.3667],"hit":0,"note":"灰垫上的红色长块。统一桌高时能抓起，因释放过高判负。换成历史估计后只在每 3 帧发送动作时入箱。","shared":{"floor_frame":null,"bin_size":[158,112,64],"touch":8,"grasp":7,"reset":288,"table":-27.8,"height":32.2,"checks":[8.95,8.99],"success":false,"default":false,"flag":true,"floor":true,"held":false,"inside":false,"shift":[0,0,0,0],"wait":false,"prefix":false,"branches":0,"errors":0,"cadence":[[false,2.0083,0.2896,5.9394],[false,4.6651,0.599,6.1914],[false,2.0644,0.2444,5.9059]]},"auto":{"floor_frame":198,"bin_size":[155,110,64],"touch":3,"grasp":0,"reset":288,"table":-4.9,"height":28.7,"checks":[8.31,7.31],"success":false,"default":false,"flag":false,"floor":false,"held":false,"inside":false,"shift":[0,0,0,0],"wait":false,"prefix":false,"branches":0,"errors":0,"cadence":[[false,5.784,0.6987,2.7703],[true,6.5047,0.7864,4.8234],[false,6.0569,0.7856,4.2134]]}},
+{"id":13506,"t":67,"arm":"左爪","window":[462,617],"table":"木纹","idx":8,"before":0,"empty":[0.115,0.0695,0.209],"hit":0},
+{"id":13585,"t":67,"arm":"双爪","window":[528,743],"table":"木纹","idx":9,"before":37,"empty":null,"hit":19},
+{"id":13610,"t":67,"arm":"右爪","window":[276,368],"table":"木纹","idx":10,"before":0,"empty":[0.3291,0.0919,0.3248],"hit":0},
+{"id":13722,"t":67,"arm":"右爪","window":[708,836],"table":"木纹","idx":11,"before":0,"empty":[0.2924,0.1065,0.2217],"hit":0},
+{"id":13758,"t":67,"arm":"左爪","window":[1362,1634],"table":"木纹","idx":12,"before":0,"empty":[0.1557,0.0781,0.1684],"hit":0},
+{"id":14078,"t":67,"arm":"左爪","window":[237,332],"table":"木纹","idx":13,"before":0,"empty":[0.2818,0.1012,0.1588],"hit":0},
+{"id":14097,"t":67,"arm":"双爪","window":[360,482],"table":"木纹","idx":14,"before":0,"empty":[0.2354,0.0893,0.527],"hit":0},
+{"id":14121,"t":67,"arm":"右爪","window":[264,368],"table":"木纹","idx":15,"before":0,"empty":[0.3642,0.1218,0.6227],"hit":0},
+{"id":19914,"t":104,"arm":"右爪","window":[684,836],"table":"木纹","idx":16,"ep":4,"frames":[711,789,854],"before":0,"empty":[0.2905,0.0967,0.5112],"hit":0,"note":"实拍中蓝块与红块上下重叠。单物场景把蓝块放在桌面，仿真夹爪全程没碰到蓝块。统一桌高下，按真机关节逐帧检查，指尖到模型至少还差 19.07 毫米。","shared":{"floor_frame":null,"bin_size":[206,144,64],"touch":0,"grasp":0,"reset":711,"table":-27.8,"height":36.6,"checks":[2.16,2.54],"success":false,"default":false,"flag":false,"floor":false,"held":false,"inside":false,"shift":[0,0,0,0],"wait":false,"prefix":false,"branches":0,"errors":0,"cadence":[[false,0.2826,0.1043,0.6047],[false,2.7122,0.4713,2.8552],[false,1.3157,0.2367,1.1657]]},"auto":{"floor_frame":135,"bin_size":[207,144,64],"touch":0,"grasp":0,"reset":711,"table":-33.6,"height":37.6,"checks":[2.11,2.56],"success":false,"default":false,"flag":false,"floor":false,"held":false,"inside":false,"shift":[0,0,0,0],"wait":false,"prefix":false,"branches":0,"errors":0,"cadence":[[false,0.2826,0.1043,0.6047],[false,2.7122,0.4713,2.8552],[false,1.3157,0.2367,1.1657]]}},
+{"id":19917,"t":104,"arm":"双爪","window":[249,473],"table":"木纹","idx":17,"before":0,"empty":[0.3756,0.1219,0.3665],"hit":0},
+{"id":19926,"t":104,"arm":"右爪","window":[261,416],"table":"浅色台面","idx":18,"ep":5,"frames":[300,372,434],"before":0,"empty":[0.2054,0.0837,0.2833],"hit":0,"note":"真机把黄色方块放入透明箱。两种桌高下都通过节拍、跟踪和挪箱复验。实拍箱内已有物体，模拟省略了它。","shared":{"floor_frame":null,"bin_size":[175,207,64],"touch":14,"grasp":12,"reset":300,"table":-27.8,"height":30.6,"checks":[4.39,3.33],"success":true,"default":true,"flag":false,"floor":true,"held":false,"inside":true,"shift":[1,1,1,1],"wait":false,"prefix":false,"branches":5,"errors":0,"cadence":[[true,0.7226,0.1068,1.623],[true,0.8447,0.1447,2.2209],[true,0.5248,0.116,2.4884]]},"auto":{"floor_frame":201,"bin_size":[173,204,64],"touch":13,"grasp":10,"reset":300,"table":-10,"height":27.8,"checks":[4.51,3.17],"success":true,"default":true,"flag":false,"floor":true,"held":false,"inside":true,"shift":[1,1,1,1],"wait":false,"prefix":false,"branches":5,"errors":0,"cadence":[[true,0.7666,0.1269,1.0077],[true,0.9349,0.1681,1.4696],[true,0.5047,0.1107,1.649]]}},
+{"id":19930,"t":104,"arm":"右爪","window":[3753,3965],"table":"木纹","idx":19,"before":0,"empty":[0.342,0.101,0.5277],"hit":0},
+{"id":19960,"t":104,"arm":"左爪","window":[2613,2735],"table":"浅色台面","idx":20,"ep":6,"frames":[2652,2712,2753],"before":0,"empty":[0.2947,0.1128,0.3015],"hit":0,"note":"历史估计下能抓住红块，释放过高，仍判失败。透明箱轮廓部分被手臂遮挡。","shared":{"floor_frame":null,"bin_size":[190,236,64],"touch":6,"grasp":0,"reset":2652,"table":-27.8,"height":34.4,"checks":[1.53,3.34],"success":false,"default":false,"flag":false,"floor":false,"held":false,"inside":false,"shift":[0,0,0,0],"wait":false,"prefix":false,"branches":0,"errors":0,"cadence":[[false,5.2345,0.995,4.3836],[false,4.6758,0.9022,5.3662],[false,3.5519,0.6393,8.4406]]},"auto":{"floor_frame":783,"bin_size":[189,234,64],"touch":13,"grasp":6,"reset":2652,"table":-20.8,"height":31.5,"checks":[1.46,2.51],"success":false,"default":false,"flag":true,"floor":true,"held":false,"inside":false,"shift":[0,0,0,0],"wait":false,"prefix":false,"branches":0,"errors":0,"cadence":[[false,0.4583,0.1314,4.4563],[false,2.0828,0.375,4.3875],[false,1.5595,0.2923,4.4075]]}},
+{"id":20004,"t":104,"arm":"左爪","window":[249,428],"table":"木纹","idx":21,"before":0,"empty":[0.1686,0.0795,0.2618],"hit":0},
+{"id":20056,"t":104,"arm":"双爪","window":[807,1181],"table":"木纹","idx":22,"before":138,"empty":null,"hit":68},
+{"id":20086,"t":104,"arm":"左爪","window":[2166,2369],"table":"木纹","idx":23,"ep":7,"frames":[2253,2319,2387],"before":0,"empty":[0.1986,0.0905,0.2697],"hit":0,"note":"左臂将蓝色长块放入箱中。两种桌高都通过节拍、跟踪和挪箱复验，滑块 P95 仍超过 6 毫米。","shared":{"floor_frame":null,"bin_size":[216,146,64],"touch":18,"grasp":14,"reset":2253,"table":-27.8,"height":28.8,"checks":[7.05,7.58],"success":true,"default":true,"flag":false,"floor":true,"held":false,"inside":true,"shift":[1,1,1,1],"wait":false,"prefix":false,"branches":5,"errors":0,"cadence":[[true,1.2888,0.1644,6.0908],[true,1.6574,0.2221,5.2828],[true,0.8556,0.1362,4.8078]]},"auto":{"floor_frame":243,"bin_size":[216,146,64],"touch":18,"grasp":14,"reset":2253,"table":-29.4,"height":29.1,"checks":[7.05,7.57],"success":true,"default":true,"flag":false,"floor":true,"held":false,"inside":true,"shift":[1,1,1,1],"wait":false,"prefix":false,"branches":4,"errors":0,"cadence":[[true,1.2894,0.1647,6.2838],[true,1.6568,0.2196,4.8228],[true,0.9144,0.1487,4.3297]]}},
+{"id":36766,"t":26,"arm":"左爪","window":[630,869],"table":"木纹","idx":24,"ep":8,"frames":[777,837,887],"before":0,"empty":[0.2642,0.115,0.6286],"hit":0,"note":"实拍能抓起小蓝骰子。真机关节直接代入，夹指到初始目标的间隔下限分别为 4.99 和 15.81 毫米。","shared":{"floor_frame":null,"bin_size":[286,179,64],"touch":0,"grasp":0,"reset":777,"table":-27.8,"height":14.7,"checks":[1.98,5.13],"success":false,"default":false,"flag":false,"floor":false,"held":false,"inside":false,"shift":[0,0,0,0],"wait":false,"prefix":false,"branches":0,"errors":0,"cadence":[[false,0.3261,0.0929,0.3656],[false,1.6649,0.2756,1.1569],[false,1.3261,0.244,0.5879]]},"auto":{"floor_frame":210,"bin_size":[288,181,64],"touch":0,"grasp":0,"reset":777,"table":-40.1,"height":15.9,"checks":[3.81,7.51],"success":false,"default":false,"flag":false,"floor":false,"held":false,"inside":false,"shift":[0,0,0,0],"wait":false,"prefix":false,"branches":0,"errors":0,"cadence":[[false,0.3261,0.0929,0.3656],[false,1.6649,0.2756,1.1569],[false,1.3261,0.244,0.5879]]}},
+{"id":36782,"t":26,"arm":"右爪","window":[4023,4358],"table":"木纹","idx":25,"ep":9,"frames":[4242,4308,4376],"before":0,"empty":[0.1803,0.0754,0.2605],"hit":0,"note":"小橙骰子靠近指尖。两次回放都发生了接触，都没有夹稳。实拍箱内还有大骰子。","shared":{"floor_frame":null,"bin_size":[184,265,64],"touch":2,"grasp":0,"reset":4242,"table":-27.8,"height":15.6,"checks":[3.64,7.23],"success":false,"default":false,"flag":false,"floor":false,"held":false,"inside":false,"shift":[0,0,0,0],"wait":false,"prefix":false,"branches":0,"errors":0,"cadence":[[false,0.3027,0.0678,0.1512],[false,2.0745,0.2784,0.6966],[false,1.1545,0.1674,0.4373]]},"auto":{"floor_frame":3717,"bin_size":[183,265,64],"touch":3,"grasp":0,"reset":4242,"table":-26.1,"height":15.4,"checks":[3.64,7.21],"success":false,"default":false,"flag":false,"floor":false,"held":false,"inside":false,"shift":[0,0,0,0],"wait":false,"prefix":false,"branches":0,"errors":0,"cadence":[[false,0.6629,0.0931,3.0313],[false,1.75,0.2448,3.2293],[false,0.8988,0.1293,3.3054]]}},
+{"id":36786,"t":26,"arm":"左爪","window":[3870,4145],"table":"木纹","idx":26,"before":0,"empty":[0.1472,0.097,0.3461],"hit":0},
+{"id":36795,"t":26,"arm":"左爪","window":[786,1145],"table":"木纹","idx":27,"ep":10,"frames":[963,1077,1163],"before":0,"empty":[0.1514,0.0869,0.3069],"hit":0,"note":"实拍能抓起小红骰子。真机关节代入后，夹指到初始目标的间隔下限分别为 7.16 和 14.72 毫米。","shared":{"floor_frame":null,"bin_size":[216,260,64],"touch":0,"grasp":0,"reset":963,"table":-27.8,"height":18,"checks":[2.05,2.63],"success":false,"default":false,"flag":false,"floor":false,"held":false,"inside":false,"shift":[0,0,0,0],"wait":false,"prefix":false,"branches":0,"errors":0,"cadence":[[false,0.1202,0.0777,0.1653],[false,1.2191,0.1865,0.8592],[false,0.9541,0.1293,0.4615]]},"auto":{"floor_frame":189,"bin_size":[217,262,64],"touch":0,"grasp":0,"reset":963,"table":-38,"height":19.2,"checks":[2.1,2.8],"success":false,"default":false,"flag":false,"floor":false,"held":false,"inside":false,"shift":[0,0,0,0],"wait":false,"prefix":false,"branches":0,"errors":0,"cadence":[[false,0.1202,0.0777,0.1653],[false,1.2191,0.1865,0.8592],[false,0.9541,0.1293,0.4615]]}},
+{"id":36806,"t":26,"arm":"双爪","window":[807,1226],"table":"木纹","idx":28,"before":108,"empty":null,"hit":60},
+{"id":36817,"t":26,"arm":"右爪","window":[2598,2927],"table":"木纹","idx":29,"ep":11,"frames":[2763,2847,2945],"before":0,"empty":[0.1524,0.0683,0.1388],"hit":0,"note":"真机能夹住小红骰子。空中闭合时估计桌高会让指尖陷进桌面，已拦截。改用历史最低点后仿真稳定，静态检查仍至少差 16.62 毫米。","shared":{"floor_frame":null,"bin_size":[224,262,64],"touch":0,"grasp":0,"reset":2763,"table":-27.8,"height":19.3,"checks":[2.84,3.34],"success":false,"default":false,"flag":false,"floor":false,"held":false,"inside":false,"shift":[0,0,0,0],"wait":false,"prefix":false,"branches":0,"errors":0,"cadence":[[false,0.232,0.0757,0.2064],[false,2.8187,0.3291,0.6868],[false,0.9821,0.133,0.3603]]},"auto":{"floor_frame":1845,"bin_size":[222,259,64],"touch":0,"grasp":0,"reset":2763,"table":-11.9,"height":17.6,"checks":[2.43,2.71],"success":false,"default":false,"flag":false,"floor":false,"held":false,"inside":false,"shift":[0,0,0,0],"wait":false,"prefix":false,"branches":0,"errors":0,"cadence":[[false,0.232,0.0757,0.2064],[false,2.8187,0.3291,0.6868],[false,0.9821,0.133,0.3603]]}},
+{"id":36821,"t":26,"arm":"双爪","window":[1902,2255],"table":"木纹","idx":30,"before":0,"empty":[0.2286,0.0936,0.3783],"hit":0},
+{"id":36841,"t":26,"arm":"右爪","window":[1755,1973],"table":"木纹","idx":31,"before":0,"empty":[0.1352,0.0778,0.3033],"hit":0}
+]
+const tasks={96:'按颜色分拣',67:'物品入箱',104:'按尺寸分拣',26:'抓放骰子'}
+const $=id=>document.getElementById(id)
+const verdict=v=>v?'<b class="green">入箱</b>':'<span class="gold">失败</span>'
+const show=v=>v==null?'—':v.toFixed(2)
+const hits=a=>a.reduce((v,x)=>v+Number(x),0)
+const stages=t=>t.success?'入箱':t.flag?'释放过高':t.held?'仍夹持':t.grasp?'落位未过关':t.touch?'未夹稳':'未碰到目标'
+$('pick').innerHTML=data.filter(x=>x.shared).map(r=>'<option value="'+r.id+'">'+r.id+' · '+tasks[r.t]+'</option>').join('')
+function showReplay(n){
+ const r=data.find(t=>t.id===Number(n))
+ $('pick').value=n
+ document.querySelectorAll('#jump button').forEach(b=>b.classList.toggle('on',b.dataset.id==n))
+ $('frames').style.top=(-100*r.ep)+'%'
+ $('caption').textContent='同帧对照　'+r.frames.join(' / ')+'　·　'+r.table+'　·　'+r.arm
+ $('title').textContent=r.id+'　'+tasks[r.t]
+ $('note').textContent=r.note
+ const metrics=[
+ ['桌高',v=>v.table.toFixed(1)],
+ ['实录节拍',v=>verdict(v.success)],
+ ['默认节拍',v=>verdict(v.default)],
+ ['三档节拍入箱',v=>hits(v.cadence.map(t=>t[0]))+' / 3'],
+ ['挪箱后入箱',v=>hits(v.shift)+' / 4'],
+ ['末端位置 P95',v=>show(v.cadence[0][1])],
+ ['滑块 P95',v=>show(v.cadence[0][3])]]
+ $('detail').innerHTML=metrics.map(([k,f])=>'<tr><td class="muted">'+k+'</td><td>'+f(r.shared)+'</td><td>'+f(r.auto)+'</td></tr>').join('')
+}
+function overview(r){
+ $('start').style.top=(-100*r.idx)+'%'
+ $('case').textContent=r.id+' · '+tasks[r.t]+' · '+r.arm
+ $('info').textContent='第 '+r.window.join('–')+' 帧。'+(r.hit?'双臂干涉从 '+r.before+' 帧降至 '+r.hit+' 帧。仍不能通过空场检查。':r.auto?r.note:'空场跟踪达标。没有对本段的抓取或落点判分。')
+ $('go').hidden=!r.auto
+ $('go').onclick=()=>{showReplay(r.id);$('viewer').scrollIntoView()}
+}
+function rows(){
+ const group=$('filter').value
+ const cases=data.filter(r=>group==='all'||group==r.t||group==='loaded'&&r.auto||group==='hits'&&r.hit)
+ $('rows').innerHTML=cases.map(r=>'<tr><td><button data-case="'+r.id+'">'+r.id+'</button></td><td>'+tasks[r.t]+'</td><td>'+r.table+'</td><td>'+r.arm+'</td><td>'+show(r.empty?.[0])+'</td><td class="'+(r.hit?'rose':'muted')+'">'+r.hit+'</td>'+[r.shared,r.auto].map(t=>'<td>'+(t?t.success?verdict(true):stages(t):'—')+'</td>').join('')+'</tr>').join('')
+ overview(cases[0])
+}
+$('jump').onclick=e=>{if(e.target.dataset.id)showReplay(e.target.dataset.id)}
+$('rows').onclick=e=>{if(e.target.dataset.case){overview(data.find(r=>r.id==e.target.dataset.case));$('cohort').scrollIntoView()}}
+$('pick').onchange=e=>showReplay(e.target.value)
+$('filter').onchange=rows
+$('csv').onclick=()=>{
+ const cols=['桌高_mm','入箱','默认入箱','末端P95_mm','滑块P95_mm','三档入箱数','挪箱成功数','接触步数','持有步数','判分']
+ const table=[['轨迹','任务','台面','滑块','开始帧','结束帧','空场位置P95_mm','旧干涉帧','新干涉帧',...['统一','历史'].flatMap(k=>cols.map(x=>k+x))]]
+ for(const r of data)table.push([r.id,tasks[r.t],r.table,r.arm,...r.window,r.empty?.[0],r.before,r.hit,...[r.shared,r.auto].flatMap(v=>v?[v.table,+v.success,+v.default,v.cadence[0][1],v.cadence[0][3],hits(v.cadence.map(t=>t[0])),hits(v.shift),v.touch,v.grasp,stages(v)]:Array(cols.length).fill(''))])
+ const a=document.createElement('a')
+ a.download='real2sim_transfer.csv'
+ a.href=URL.createObjectURL(new Blob(['\ufeff'+table.map(t=>t.join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'}))
+ a.click()
+ setTimeout(()=>URL.revokeObjectURL(a.href),1000)
+}
+showReplay(8487);rows()
+</script>
+</body>
+</html>

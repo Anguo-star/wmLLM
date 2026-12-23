@@ -31,6 +31,7 @@
 | 文件 / 目录 | 一句话职责 |
 | --- | --- |
 | `sft.py` | **SFT 总入口**：解析数据集配比、超参覆盖与 `num_loss` 插件，分发给 `ms-swift` 或 `Megatron-SWIFT`。 |
+| `eval_benchmarks.py` | 解析评测计划，协调训练期间的评测和 Swift 退出后的独立评测。 |
 | `rl.py` | **RL 总入口**：解析 RL 配方、脱敏记录启动审计 `wm_launch.json`，按 `rl_backend` 分发到对应训练引擎。 |
 | `backends/base.py` | **RL 后端统一底座**：定义 `RLJobSpec / LaunchPlan / RLBackend` 注册表与日志脱敏工具。 |
 | `backends/swift/rl.py` & `orm_plugin.py` | **`ms-swift` GRPO 适配**：自动将 `TaskSpec` 清单编译为字节级一致的图文数据，并把 `wmllm.reward` 注册为 Swift ORM 插件。 |
@@ -81,6 +82,21 @@ python3 tools/data/curate_rollout_trajectories.py \
 ```
 产出 `sft_chat.jsonl`（可直接作为 `name: chat_files` 配进 SFT YAML 混训）、`episodes.jsonl` 与分类统计 `summary.json`。
 
+### 训练并行配置
+
+`parallel` 只写训练要用的并行参数，省略的维度保留后端默认值。`fsdp` 与它同级，沿用 Swift 原生的分片、重算和加载选项。训后评测的推理并行度由 `evaluation` 单独设置。
+
+| 配方 | 并行设置 | 执行方式 |
+| --- | --- | --- |
+| [V11 · Swift](../../configs/training/sft/fast_action/v11_qwen4_35b_a3b_fsdp2_ep_bf16_action_history_honey_vqa_num_loss.yaml) | `parallel: {ep: 16, sp_size: 1, tp: 1, pp: 1, vpp: 1, cp: 1, etp: 1}` | FSDP2 分片，组内按专家分工，组间同步相同专家的梯度。每卡独立读取样本。 |
+| [V8 · Megatron](../../configs/training/sft/fast_action/v8_qwen4_35b_a3b_megatron_bf16_action_events_honey_vqa_num_loss.yaml) | `parallel: {tp: 2, pp: 1, vpp: 1, cp: 1, ep: 8, etp: 1, tp_sp: true, order: tp_cp_ep_pp_dp}` | TP 组内启用序列并行。每个专家由单卡计算。 |
+
+- `ep` 控制一个专家组的卡数。当前 Swift 插件支持 Qwen4 MoE 全参 BF16 FSDP2，启用 EP 后 `sp_size` 必须为 1。总卡数和每层路由专家数都须能被 EP 整除。
+- `sp_size` 是 Swift 每条序列使用的卡数。Megatron 的 `tp_sp` 是 TP 组内序列并行的布尔开关。Megatron 另支持张量并行 `tp`、流水线并行 `pp`、每个流水线阶段的虚拟分段数 `vpp`、上下文并行 `cp`、专家内部张量并行 `etp` 和进程排列顺序 `order`。
+- 当前 Swift 配方中的 `tp`、`pp`、`vpp`、`cp`、`etp` 只能设为 1。Megatron 启用虚拟流水线要求 `pp > 1`。DP 由启动器或后端自动计算。
+- 单机八卡给 V11 加 `--parallel.ep=8`，关闭 EP 用 `--parallel.ep=1`。旧参数 `--EXPERT_MODEL_PARALLEL_SIZE` 仍有效。同一命令重复指定同一维度会报错，别名和相同值也算重复。单份 YAML 中的 `parallel`、原生顶层字段和 `ENV` 也只能选一处声明该维度。
+- 不同来源按命令行、外部环境变量、配方的优先级生效。加 `--dry-run` 可检查原生命令，启动后的 `wm_launch.json` 在 `parallel` 中记录实际采用的设置。
+
 ### V8 · Qwen4-35B-A3B
 
 将下表中的配方路径传给 `TRAIN_CONFIG`。两套配方共用 V8 数据、BF16、全局 batch 192 和生成式评测。冻结稀疏注意力索引器与 CPU 上的 PLE 查找表，更新其余主干参数。
@@ -102,7 +118,85 @@ Swift 流式训练将已消费批次的混采状态保存在 `trainer_state.json
 
 启用在线 SwanLab 后，续训自动沿用所选断点所属版本的实验 ID。每次启动仍有独立的本地日志。版本目录的 `swanlab_run_id` 保存实际 ID，旧版本从对应日志查找。找不到 ID 时会提示并新建实验。只想恢复训练并另开实验可设 `SWANLAB_RESUME=never`，指定已有实验可设 `SWANLAB_RUN_ID`。
 
-### SFT 同卡 VQA 评测
+### SFT 周期评测与训后评测
+
+训练配置的 `evaluation.tasks` 与[独立评测的 `tasks`](../../configs/eval/README.md#用-tasks-选择评测集) 使用相同写法。用 `task` 选择评测集，`subtask` 选择其中的一个任务，`collection` 选择一组评测。默认协议、题量和局数见[评测配置表](../../configs/eval/README.md#用-tasks-选择评测集)。
+
+下面的例子每次保存时跑 ERQA，每 1000 步跑 CV-Bench，最后一步两项都跑。Swift 退出后，再用最终权重评测 RoboTwin 和 LIBERO。
+
+```yaml
+save_interval: 500
+evaluation:
+  interval: ${save_interval}
+  tasks:
+    - task: erqa
+    - task: cv-bench
+      interval: 1000
+    - task: robotwin        # nanoastra，默认 full500
+      when: after_train
+    - task: libero          # libero_spatial，10 个任务各 50 局
+      when: after_train
+  after_train:
+    serving: {backend: sglang, tp: 4, mem_fraction: 0.60}
+    distributed: {workers_per_node: 2}
+```
+
+只在训后跑一次时，可用 `interval: after_train` 配合 `tasks`，也可以直接引用已有独立配置。下例用当前训练的最终权重、模型名、版本目录和评测标识替换文件中的相应值。路径相对仓库根目录，示例中的 TP4 需要每节点显卡数为 4 的倍数。
+
+```yaml
+evaluation:
+  after_train:
+    config: configs/eval/base/qwen3_8_27b.yaml
+```
+
+**执行时机**
+
+| 设置 | 效果 |
+|---|---|
+| 全局 `interval: N` | 默认每 N 步和最后一步评测，N 为正整数。可引用 `${save_interval}` 或 `${eval_interval}`。 |
+| 全局 `interval: 0` 或省略 | 不安排全局周期。单项周期和训后任务仍然有效。 |
+| 全局 `interval: after_train` | 默认归入训后，单项可以用正整数周期覆盖。 |
+| 单项 `interval: M` 或 `when: after_train` | 二选一。整个收录组继承同一个设置。 |
+| `before_train: true` | 首次更新前增加基线评测，跳过训后任务。新模式默认为 `false`。 |
+
+每项都要有执行时机。内联训后任务和 `after_train.config` 互斥。若只想测基线，可以设 `before_train: true`、`interval: 0`。训练验证 loss 仍使用 `datasets.validation` 与 `eval_interval`，独立于这张表。
+
+在原训练命令后加 `--dry-run` 可查看 `[wm-eval]` 的协议、范围、题量或局数以及执行时机。命令行优先于同名环境变量，其次是 YAML。
+
+- `--BENCHMARK_ENABLED=false` 关闭基线、周期和训后评测。
+- `--BENCHMARK_INTERVAL=0` 关闭全局周期，保留基线、显式单项周期和显式训后任务。`--BENCHMARK_INTERVAL=after_train` 修改默认执行时机。
+- `--VAL_BEFORE_TRAIN=true|false` 单独控制基线。
+
+**资源和失败处理**
+
+- ERQA、CV-Bench、MMMU 只需题库和问答环境。仿真还要准备对应的独立 Python 环境、资产与渲染依赖。所有节点共享训练版本目录和评测数据。RoboTwin 的 `nanoastra` 使用本机 OpenAI 兼容服务，`official` 另需 XPolicyLab 服务。
+- 同一步到期的任务只保存、导出和暂停一次。每节点启动一个本机推理服务和一个评测主管。默认 `reuse_service: true`，空闲时服务休眠。只做训后评测时，训练期间无需启动推理服务。
+- 周期仿真建议将 `backend_args.sglang.mem_fraction_static` 或 `backend_args.vllm.gpu_memory_utilization` 设为 0.60 或更低。用 `distributed.workers_per_node` 限制每节点进程数，也可设置 `stagger_seconds`、`min_free_gpu_mb`、`node_timeout` 和 `poll_interval`。
+- `round_timeout` 默认 7200 秒。服务或评测进程失败时，训练器清理进程、恢复训练，只上报已完成的有效分数。通信或训练状态恢复失败会终止训练。`on_unavailable` 默认 `fail`，设为 `skip` 可跳过预检确认不可用的评测集。
+- 内联训后任务继承 `purpose`、`download_dir`、`on_unavailable`、`enable_thinking`、`recording` 和 `distributed` 等共用设置。可以在 `after_train` 中覆盖，并用 `serving` 配置新的本地服务，`ENV` 设置额外环境变量。外部配置在启动训练前校验。训后评测需要加载最终权重，不能指向其他模型的现成服务。
+
+**查看结果**
+
+```text
+<训练版本目录>/
+├── checkpoint-N/                 完整 HF 权重或训练断点
+│   └── hf/                       FSDP2 导出或训后 LoRA 合并权重
+└── benchmarks/
+    ├── step-N/
+    │   ├── periodic -> ../recipes/<本轮目录>
+    │   └── after_train -> ../recipes/<训后目录>
+    └── recipes/<本轮目录>/
+        ├── summary.md
+        └── summary.json
+```
+
+基线和周期评测使用 `eval_bench_*` 指标，例如 `eval_bench_erqa_official_accuracy`、`eval_bench_cv_bench_2d`、`eval_bench_cv_bench_3d`、`eval_bench_cv_bench_weighted`。同名子集通过协议、清单或子任务等字段区分，仍有重名会在训练前报错。跳过和失败项不填零。
+
+训练期模型副本由 `python -m wmllm.serving` 管理。Swift 成功退出后，父进程调用 `scripts/eval/run_eval.sh` 执行训后评测。失败时会返回评测退出码，控制台保留最终权重路径和带 `--EVAL_CONFIG` 的续跑命令。多节点续跑时，各节点使用各自生成的 YAML，共用同一评测标识。相同标识已有完整报告时自动跳过。
+
+### 原有 SFT 同卡 VQA 评测
+
+未使用扩展字段和训后调度时，原有的 `tasks: [mmmu, erqa, cv_bench]` 保持原来的执行路径和指标。旧式 `datasets.validation.benchmarks` 只适用于此模式。切换到对象列表时请统一使用 `- task: ...`，并将 `cv_bench` 写成 `cv-bench`。
 
 在 Qwen3.5-9B FineART + Honey 配方末尾，将 `evaluation.enabled` 改为 `true` 即可启用。
 也可以单次传入 `--BENCHMARK_ENABLED=true`。命令行的 `--BENCHMARK_INTERVAL`、
@@ -177,7 +271,7 @@ Swift SFT 在每次记录训练 loss 时报告当前更新步，包含该步全�
 |---|---|
 | `node-*.log` 中的 `NCCL INFO` | 多节点默认记录 INIT 和 NET。检查各进程选择的网络、网卡及通道。仅凭设置了 IB 环境变量无法确认实际通路。 |
 | `[wm-node] rank=` | Swift 训练进程的全局 rank、CUDA 设备和 GPU UUID。跨作业按 UUID 比对实际使用的卡，主机名和编号都可能变化。 |
-| `[wm-step]` | Swift 每次记录训练 loss 时复用已有统计通信。按 `columns` 读取本节点各 rank 的阶段耗时、含填充的输入元素数、最长序列、图像块数、当前显存及累计分配重试和 OOM 次数。取完数据到记录日志之间的进程主缺页和文件系统输入块增量为 `major_faults`、`input_blocks`，可用于排查映射权重读盘。`stats_gather_ms` 只计本次统计汇总和读回，不代表模型通信总耗时。 |
+| `[wm-step]` | Swift 每次记录训练 loss 时复用已有统计通信。去掉前缀后整段可用 `json.loads` 解析。`ranks` 按全局进程编号列出本节点各进程，每行一个对象。阶段耗时（秒）保留至多 5 位小数，输入元素数（含填充）、最长序列、图像块数、显存（MiB）、累计分配重试和 OOM 次数均为整数。取完数据到记录日志之间的进程主缺页和文件系统输入块增量为 `major_faults`、`input_blocks`，可用于排查映射权重读盘。`stats_gather_ms` 只计本次统计汇总和读回，不代表模型通信总耗时。 |
 | 同名 `.jsonl` | 首行是主机、地址、通信配置和 GPU 列名。启动进程每 15 秒独立采集可见卡的功耗、利用率、显存、温度、频率、降频标志、PCIe 和 ECC，以及容器可读的 CPU、内存和网络计数。 |
 
 先按同一步比较慢卡的输入规模和取数等待，再看同一时间段各节点功耗和网络累计值的差分。`rdma_counters=false` 表示未发现 RDMA 计数文件，`read_errors` 和 `gpu_error` 标识读取失败。缺测项不能按零统计，普通网卡流量也不能代替 RDMA 流量。

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import Any
 
@@ -100,30 +99,7 @@ def load_task_manifest(
         manifest = Path(path)
         if not manifest.is_file():
             raise FileNotFoundError(f"RL task manifest not found: {manifest}")
-        rows = []
-        with manifest.open("r", encoding="utf-8") as stream:
-            for lineno, line in enumerate(stream, 1):
-                if not line.strip():
-                    continue
-                raw = json.loads(line)
-                if "env_name" not in raw:
-                    raw["env_name"] = default_env
-                init_kw = raw.get("init_kwargs")
-                if isinstance(init_kw, dict) and isinstance(init_kw.get("images"), list):
-                    resolved_imgs = []
-                    for img in init_kw["images"]:
-                        p_img = Path(str(img))
-                        resolved_imgs.append(
-                            str(p_img.resolve() if p_img.is_absolute() else (manifest.parent / p_img).resolve())
-                        )
-                    raw["init_kwargs"] = {**init_kw, "images": resolved_imgs}
-                try:
-                    spec = TaskSpec.from_dict(raw)
-                except KeyError as exc:
-                    raise ValueError(
-                        f"Task manifest {manifest}:{lineno} missing required key {exc}"
-                    ) from exc
-                rows.append(spec.to_dict())
+        rows = [spec.to_dict() for spec in TaskSpec.iter_manifest(manifest, default_env=default_env)]
         if not rows:
             raise ValueError(f"RL task manifest is empty: {manifest}")
 

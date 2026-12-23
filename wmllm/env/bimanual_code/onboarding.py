@@ -299,7 +299,7 @@ def build_from_onboarding_spec(spec: dict[str, Any], *, out_dir_override: Path |
     out_root.mkdir(parents=True, exist_ok=True)
 
     if mode == "procedural_bimanual":
-        from tools.data.synthesize_bimanual_causal_traces import synthesize_dataset
+        from wmllm.dataset.cot.simulate import synthesize_dataset
 
         scenarios = tuple(str(s) for s in spec["task"]["scenarios"])
         train_eps = int(ds_cfg.get("train_episodes_per_task", 4))

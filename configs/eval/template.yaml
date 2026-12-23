@@ -1,0 +1,56 @@
+# 复制本文件后，先修改模型路径、服务名称和本次评测标识。
+# 如需指定下载根目录，取消下一行注释并填写绝对路径。
+# download_dir: /mnt/ag_data
+ENV:
+  WM_SGLANG_START_TIMEOUT: 1200
+
+model: ${MODELS_DIR}/Qwen/Qwen3.8-27B
+model_name: Qwen3.8-27B
+run_key: qwen3.8-27b-example
+purpose: experiment
+output_dir: ${RUNTIME_DIR}/outputs/eval
+on_unavailable: fail
+
+recording:
+  save_trajectories: true   # 仿真动作、观测状态和模型回复
+  save_videos: false       # 每局单独保存 MP4
+  save_logs: true          # 节点、工作进程日志和问答原始响应
+
+serving:
+  backend: sglang  # 可改为 vllm，使用下方对应的原生参数
+  serve_mode: auto  # 仿真按卡分组提供服务，纯问答共用一个服务
+  # 使用已有服务时设置 model: null、serve_mode: none，并填写实际地址。
+  # base_url: http://127.0.0.1:8000/v1
+  gpus: auto  # 使用可见显卡，也可显式列出 [0, 1, 2, 3]
+  tp: 1  # 每份模型使用的显卡数
+  mem_fraction: 0.60
+  enable_thinking: false  # null 表示沿用模型默认行为
+  backend_args:
+    sglang:
+      dtype: bfloat16
+      context_length: 16384
+      max_running_requests: 8
+    vllm: [--dtype, bfloat16, --max-model-len, "16384"]
+
+distributed:
+  workers_per_node: 1
+  stagger_seconds: 1
+  min_free_gpu_mb: 8192
+  resume: true
+  node_timeout: 600  # 等待其他节点的最长秒数
+  poll_interval: 1  # 检查节点状态的间隔秒数
+  # attempt_id: first  # 默认自动生成。如手动指定，每次重启必须改为新值。
+
+# 按顺序执行。下方示例：先从简化版中排除 500 局 RoboTwin 与 Plus 抽样清单，再单独添加每任务 1 局的 RoboTwin。
+tasks:
+  - collection: open-lite
+    exclude: [full500, sampled56]
+    overrides:
+      timeout: 86400
+  - task: robotwin
+    protocol: nanoastra
+    config: paused
+    all: true
+    episodes: 1  # 50 个任务各 1 局 = 50 局（可调 1–20；与 nanoAstra 论文对齐用 10）
+    timeout: 86400
+    on_unavailable: skip  # 仅在各节点都确认该项不可用时跳过

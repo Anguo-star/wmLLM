@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>wmLLM · Real2Sim 抓取精度复验</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1120;--panel:#111c31;--deep:#0c162a;--line:#293e59;--fg:#eff6ff;--muted:#adc0d8;--blue:#5cd1ff;--green:#50dfb6;--gold:#ffd37c;--rose:#ffad9d;--purple:#c3b1ff}
+*{box-sizing:border-box;min-width:0}html{scroll-padding-top:14px}body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.7 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif;font-variant-numeric:tabular-nums}
+main,header,footer{width:min(1150px,93%);margin:auto}header,nav,.row,.spread,.filters{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header,.spread{justify-content:space-between}
+header{padding:18px 0;border-bottom:1px solid var(--line)}header strong{font-size:19px}header i{color:var(--blue);margin-right:8px;font-style:normal}nav{gap:21px}a,summary{color:var(--blue);text-underline-offset:4px}nav a{color:var(--muted);text-decoration:none}nav a:hover{color:var(--blue)}
+h1,h2,h3,p{margin:0}h1{font-size:clamp(27px,3.15vw,43px);line-height:1.26;letter-spacing:-.04em;margin:7px 0 14px}h2{font-size:clamp(21px,2.2vw,28px);line-height:1.4;letter-spacing:-.03em;margin-bottom:6px}h2 span{font-size:16px;letter-spacing:.04em;vertical-align:3px;margin-right:12px;color:var(--blue)}h3{font-size:17px;line-height:1.45;margin-bottom:6px}
+.hero{padding-top:34px}.kicker{letter-spacing:.09em;color:var(--blue);font-weight:650;font-size:13px}
+p,li{color:var(--muted)}p+p{margin-top:7px}b,strong{color:var(--fg)}.small,small,figcaption,footer{color:var(--muted);font-size:13px}
+.blue{color:var(--blue)}.green{color:var(--green)}.gold{color:var(--gold)}.rose{color:var(--rose)}.muted{color:var(--muted)}
+section{margin:36px 0}.grid{display:grid;gap:14px;grid-template-columns:repeat(2,minmax(0,1fr));margin:15px 0}.three{grid-template-columns:repeat(3,minmax(0,1fr))}.split{grid-template-columns:1.1fr 1fr}
+.card,details{border:1px solid var(--line);border-radius:14px;background:var(--panel);padding:19px 21px}.card h3+div,.card h3+p,.mt{margin-top:9px}.card>p:last-child{margin-bottom:0}.stripe{border-top:3px solid var(--green)}.stripe:nth-child(2){border-color:var(--blue)}.stripe:nth-child(3){border-color:var(--gold)}
+.tag{font-size:12px;color:var(--muted);display:inline-block;border-radius:7px;padding:2px 8px;border:1px solid var(--line);background:var(--deep);white-space:nowrap}
+.num{font-size:30px;font-weight:700;line-height:1.3;display:inline-block;margin-right:5px}.numbers{background:var(--deep);border-radius:10px;display:flex;align-items:center;gap:20px;flex-wrap:wrap;padding:14px 16px;margin:12px 0}
+.note{border-left:3px solid var(--gold);padding:10px 15px;background:#282431;border-radius:0 9px 9px 0;margin:12px 0;color:#e6d9bf}
+
+button,select{color:inherit;border:1px solid #395673;border-radius:9px;background:var(--deep);padding:7px 12px;font:inherit;cursor:pointer}
+button:hover,select:hover,button.on{border-color:var(--blue);color:var(--blue)}button.on{background:#12354f}
+.pills{display:flex;gap:8px;flex-wrap:wrap}.lead{max-width:860px;font-size:16px}
+
+.num{display:block;margin:4px 0;font-size:34px}
+.split{grid-template-columns:1.35fr 1fr;align-items:start}.three{grid-template-columns:repeat(3,minmax(0,1fr))}
+figure{margin:0}.view{aspect-ratio:16/3;position:relative;overflow:hidden;border-radius:9px;background:var(--deep)}
+.view img{position:absolute;display:block;width:100%;left:0}
+.labels{display:grid;grid-template-columns:repeat(3,1fr);text-align:center;color:var(--muted);font-size:13px;padding:5px 0}
+#second{margin-top:12px}table{border-collapse:collapse;width:100%;font-size:14px;white-space:nowrap}th,td{padding:8px;text-align:right;border-bottom:1px solid var(--line)}th{color:var(--muted);font-weight:500}td:first-child,th:first-child{text-align:left}
+th:nth-child(3),#stats td:nth-child(3){background:#192c44}#grid th{background:transparent}
+.scroll{overflow:auto}table button{padding:2px 9px;color:var(--blue)}.current{background:#16314b}
+summary{cursor:pointer}details p{margin-top:10px}footer{padding:18px 0 35px;border-top:1px solid var(--line)}
+#verdict{font-size:17px;margin:10px 0}#verdict b{color:var(--gold)}
+#grid tr:hover{background:#192c44}.card h3+p{margin-top:5px}
+@media(max-width:910px){.split{grid-template-columns:1fr}.card{padding:15px}nav{gap:14px}}
+@media(max-width:640px){.hero{padding-top:22px}.lead{font-size:15px}.grid{grid-template-columns:1fr;gap:10px}
+.three .card{display:grid;grid-template-columns:1fr 1.8fr;grid-template-rows:auto auto;align-items:center;column-gap:8px}
+.three .num{grid-row:span 2;font-size:28px}section{margin:24px 0}header{font-size:13px}
+th,td{font-size:13px;padding:7px 5px}.card{padding:12px}.labels{font-size:12px}
+button,select{font-size:14px;padding:7px 9px}h2 span{margin-right:7px}h1{text-wrap:balance}.split .card{padding:11px}}
+</style></head>
+<body>
+<header><strong><i>◫</i> wmLLM　<span class="muted">Real2Sim</span></strong><nav><a href="#viewer">逐帧对照</a><a href="#grid">12 条记录</a><a href="#method">怎么核验</a></nav></header>
+<main>
+<div class="hero">
+<div class="kicker">FINEART　/　抓取精度复验　·　2026.12.15</div>
+<h1>能夹住骰子了，放得准吗？</h1>
+<p class="lead">36782 的两根夹指同时夹住了骰子，旧控制器却把小开度当成推扫。修复后，按历史估高回放，三种节拍都能搬运，只有一种能入箱。其余三条骰子记录仍然抓空。<b>真实毫米精度尚未验证。</b></p>
+<div class="grid three">
+<div class="card stripe"><b class="num green">7 / 12</b><strong>每 6 帧回放，三帧一致</strong><p class="small">历史估高，修复前为 6 条</p></div>
+<div class="card stripe"><b class="num blue">6 / 12</b><strong>三种节拍都能复现搬运</strong><p class="small">历史估高，统一桌高为 4 条</p></div>
+<div class="card stripe"><b class="num gold">6 / 11</b><strong>改变桌高后判定翻转</strong><p class="small">历史估高，另 1 条只验了降低</p></div>
+</div></div>
+<section id="viewer">
+<div class="spread"><h2><span>01</span>同一段动作，换一组几何参数</h2>
+<div class="row"><select id="pick" aria-label="记录"></select><select id="mode" aria-label="基准桌高"><option value="0">统一桌高</option><option value="1">历史估高</option></select></div></div>
+<div class="grid split">
+<div class="card">
+<figure>
+<h3 id="title"></h3>
+<div class="view"><img id="real" src="../media/real2sim/transfer_scale.jpg" alt="实拍腕部相机的抓前、搬运、松手画面"></div>
+<figcaption class="labels" id="labels"></figcaption>
+<h3 id="second"></h3>
+<div class="view"><img id="sim" alt="同一搬运帧的三次仿真，按支撑面从低到高排列"></div>
+<figcaption class="labels" id="labels2"></figcaption>
+</figure>
+<div class="scroll mt"><table><thead><tr><th>基准桌高</th><th>每 6 帧</th><th>每 3 帧</th><th>逐帧</th></tr></thead><tbody id="rates"></tbody></table></div>
+</div>
+<div class="card">
+<h3>三组几何参数的对照</h3>
+<div class="scroll"><table id="stats"><thead><tr><th>与基准比较</th><th>低 10 mm</th><th>基准</th><th>高 10 mm</th></tr></thead><tbody id="detail"></tbody></table></div>
+<p id="verdict"></p>
+<p id="clearance" class="small"></p><p class="small" id="why"></p>
+</div>
+</div>
+<div class="note">按实录时间每 6 帧发一次动作，另用每 3 帧和逐帧复验。轮廓差比较两套模型，留出误差比较模型和实拍。两者都不能换算成真机毫米误差。</div>
+<details>
+<summary>36782 为什么有两次没入箱？</summary>
+<p>历史估高下，外尺寸和动作保持不变。箱壁按模板取 16 毫米时，两次失败都能看到骰子停在同一侧箱沿。只改变壁厚，判定就变了。</p>
+<div class="scroll"><table><thead><tr><th>模型壁厚</th><th>每 6 帧</th><th>每 3 帧</th><th>逐帧</th></tr></thead>
+<tbody><tr><td>16 mm · 默认</td><td>箱底</td><td class="gold">箱沿</td><td class="gold">箱沿</td></tr>
+<tr><td>8 mm · 试验</td><td>箱底</td><td>箱底</td><td>箱底</td></tr>
+<tr><td>4 mm · 试验</td><td>箱底</td><td>箱底</td><td>箱底</td></tr></tbody></table></div>
+<p>实拍中箱内还有其他骰子，当前模型没有还原。实际壁厚、底厚和骰子质量都缺少实测值。主结果保留模板参数，试验仅说明这些参数值得测量。</p>
+</details>
+</section>
+<section id="grid">
+<div class="spread"><h2><span>02</span>哪些记录会改变判定</h2><button id="csv">下载明细 CSV</button></div>
+<p id="totals"></p>
+<div class="card mt">
+<div class="scroll"><table><thead><tr><th>选择记录</th><th>任务</th><th>抓前平均差较大值</th><th>三帧一致 · 低 / 原 / 高</th><th>入箱 · 低 / 原 / 高</th><th>判定变化</th></tr></thead><tbody id="rows"></tbody></table></div>
+<p class="small mt">✓ 表示一致或入箱，× 表示不一致或未入箱。横线表示初始夹指会低于桌面，已拦截该次回放。若三次都失败，结果相同也无法说明模型准确。</p>
+</div></section>
+<section id="method">
+<h2><span>03</span>这次能验证什么</h2>
+<div class="grid">
+<div class="card"><h3>先看物体是否跟手</h3><p>12 条都来自上次复验，都是实拍成功搬运的片段。人工核对同一只手接近时空手、搬运时持物、松手后空手。模拟端读取这三个精确帧的辅助抓持状态。三个都对才算一致。</p><p>本批缺少真机抓空的负例、同帧实测三维位置和独立终态标签，12 条均未通过严格验收。入箱一栏只记录模拟器判定，接触力、首次接触时刻和最终落点还没有独立真值。</p></div>
+<div class="card"><h3>再看几何是否唯一</h3><p>前三帧拟合，后两帧只检查。以前三帧相机光心的平均位置为中心缩放目标，桌面和箱子等量升降。保持机械臂、动作、节拍和质量不变。±10 毫米是敏感性实验，未用来挑选更容易成功的配置。</p><p>每帧沿 24 个方向比较轮廓边界，再按帧平均。图中只在搬运帧渲染以便观察。像素指标来自带畸变的解析投影。</p></div>
+</div>
+<details><summary>要给真实动作判分，还缺什么</summary>
+<p>先量每个工位的支撑面、物体长宽高、相机相对机械臂的位姿及采样时间偏差。堆叠场景要把下方的支撑物也建进去。收集带尺度的物体轨迹和抓空、滑落、落偏等失败片段，分开校准与验收。</p>
+<p>在未参与校准的工位上，分别报告位置、姿态、夹持和落点误差。误差要小于任务允许的装配或抓取余量。证据齐备前，这批模型只用于排查问题。</p></details>
+</section></main>
+<footer>wmLLM　·　FineART Recovery　/　12 条带物回放，两个桌高来源。重复回放始终按同一条记录统计。</footer>
+<script>
+const data=[[{"id":8213,"arm":"left","task":96,"f":[1425,1467,1520],"z":-27.8,"gap":0.0,"s":[[0,0,3.61,10.715,0.365,0.795],[0,0,3.513,10.82,0.0,0.0],[1,0,3.517,11.005,0.412,0.891]],"rates":[[0,0],[1,0],[1,0]]},
+{"id":8487,"arm":"right","task":96,"f":[1485,1563,1652],"z":-27.8,"gap":0.0,"s":[[1,0,1.307,3.425,0.153,0.31],[1,0,1.243,3.425,0.0,0.0],[1,1,1.207,3.44,0.171,0.351]],"rates":[[1,0],[1,0],[1,0]]},
+{"id":8490,"arm":"right","task":96,"f":[492,540,596],"z":-27.8,"gap":0.0,"s":[[0,0,2.86,6.79,0.387,0.525],[0,0,2.793,6.86,0.0,0.0],[1,1,2.783,6.945,0.45,0.612]],"rates":[[0,0],[0,0],[0,0]]},
+{"id":8667,"arm":"left","task":96,"f":[294,330,374],"z":-27.8,"gap":0.0,"s":[[1,0,4.07,9.675,0.126,1.045],[1,0,4.027,9.005,0.0,0.0],[1,0,3.987,8.25,0.139,1.173]],"rates":[[1,0],[1,0],[1,0]]},
+{"id":19914,"arm":"right","task":104,"f":[735,789,854],"z":-27.8,"gap":19.07,"s":[[0,0,3.263,2.425,0.116,0.338],[0,0,3.2,2.315,0.0,0.0],[0,0,3.153,2.21,0.127,0.374]],"rates":[[0,0],[0,0],[0,0]]},
+{"id":19926,"arm":"right","task":104,"f":[324,372,434],"z":-27.8,"gap":0.0,"s":[[0,0,3.78,3.845,0.139,0.213],[1,1,3.68,3.87,0.0,0.0],[1,1,3.583,3.905,0.154,0.24]],"rates":[[1,1],[1,1],[1,1]]},
+{"id":19960,"arm":"left","task":104,"f":[2676,2712,2753],"z":-27.8,"gap":0.0,"s":[[0,0,1.997,3.24,0.378,0.912],[0,0,1.77,2.445,0.0,0.0],[null,null,1.597,1.67,0.478,1.15]],"rates":[[0,0],[0,0],[0,0]]},
+{"id":20086,"arm":"left","task":104,"f":[2265,2319,2387],"z":-27.8,"gap":0.0,"s":[[1,1,7.42,7.27,0.275,0.228],[1,1,7.42,7.3,0.0,0.0],[1,1,7.437,7.335,0.317,0.264]],"rates":[[1,1],[1,1],[1,1]]},
+{"id":36766,"arm":"left","task":26,"f":[801,837,887],"z":-27.8,"gap":4.99,"s":[[0,0,1.957,5.41,0.767,1.971],[0,0,1.55,3.53,0.0,0.0],[0,0,1.693,2.12,0.888,2.305]],"rates":[[0,0],[0,0],[0,0]]},
+{"id":36782,"arm":"right","task":26,"f":[4254,4308,4376],"z":-27.8,"gap":0.0,"s":[[0,0,3.247,5.43,0.107,0.272],[0,0,3.243,5.35,0.0,0.0],[1,0,3.25,5.3,0.121,0.312]],"rates":[[0,0],[0,0],[0,0]]},
+{"id":36795,"arm":"left","task":26,"f":[1017,1077,1163],"z":-27.8,"gap":7.16,"s":[[0,0,3.117,2.45,0.276,0.264],[0,0,2.957,2.325,0.0,0.0],[0,0,2.82,2.24,0.319,0.307]],"rates":[[0,0],[0,0],[0,0]]},
+{"id":36817,"arm":"right","task":26,"f":[2781,2847,2945],"z":-27.8,"gap":30.82,"s":[[0,0,1.72,3.4,0.083,0.34],[0,0,1.69,3.11,0.0,0.0],[0,0,1.667,2.795,0.093,0.381]],"rates":[[0,0],[0,0],[0,0]]}],[{"id":8213,"arm":"left","task":96,"f":[1425,1467,1520],"z":-19.5,"gap":0.0,"s":[[0,0,3.533,10.8,0.403,0.874],[1,0,3.49,10.975,0.0,0.0],[0,0,3.66,11.3,0.457,0.986]],"rates":[[1,0],[1,0],[1,0]]},
+{"id":8487,"arm":"right","task":96,"f":[1485,1563,1652],"z":-19.4,"gap":0.0,"s":[[1,0,1.263,3.39,0.168,0.344],[1,1,1.207,3.4,0.0,0.0],[1,1,1.193,3.445,0.19,0.393]],"rates":[[1,1],[1,1],[1,1]]},
+{"id":8490,"arm":"right","task":96,"f":[492,540,596],"z":-19.6,"gap":0.0,"s":[[0,0,2.817,6.715,0.438,0.595],[1,1,2.773,6.8,0.0,0.0],[0,0,2.83,7.075,0.515,0.702]],"rates":[[1,1],[0,0],[0,0]]},
+{"id":8667,"arm":"left","task":96,"f":[294,330,374],"z":-4.9,"gap":0.0,"s":[[1,0,3.98,8.405,0.16,1.387],[0,0,3.927,7.815,0.0,0.0],[1,1,3.897,7.605,0.178,1.592]],"rates":[[0,0],[1,1],[1,0]]},
+{"id":19914,"arm":"right","task":104,"f":[735,789,854],"z":-33.6,"gap":23.86,"s":[[0,0,3.297,2.425,0.111,0.32],[0,0,3.24,2.315,0.0,0.0],[0,0,3.187,2.205,0.121,0.352]],"rates":[[0,0],[0,0],[0,0]]},
+{"id":19926,"arm":"right","task":104,"f":[324,372,434],"z":-10.0,"gap":0.0,"s":[[1,1,3.603,3.825,0.168,0.265],[1,1,3.493,3.86,0.0,0.0],[0,0,3.377,3.92,0.188,0.301]],"rates":[[1,1],[1,1],[1,1]]},
+{"id":19960,"arm":"left","task":104,"f":[2676,2712,2753],"z":-20.8,"gap":0.0,"s":[[0,0,1.857,2.88,0.443,1.069],[1,0,1.62,1.975,0.0,0.0],[null,null,1.477,1.375,0.574,1.376]],"rates":[[1,0],[1,0],[1,0]]},
+{"id":20086,"arm":"left","task":104,"f":[2265,2319,2387],"z":-29.4,"gap":0.0,"s":[[1,1,7.417,7.285,0.269,0.223],[1,1,7.41,7.32,0.0,0.0],[1,1,7.43,7.355,0.31,0.257]],"rates":[[1,1],[1,1],[1,1]]},
+{"id":36766,"arm":"left","task":26,"f":[801,837,887],"z":-40.1,"gap":15.81,"s":[[0,0,2.583,7.265,0.65,1.651],[0,0,2.053,5.63,0.0,0.0],[0,0,1.66,3.835,0.743,1.903]],"rates":[[0,0],[0,0],[0,0]]},
+{"id":36782,"arm":"right","task":26,"f":[4254,4308,4376],"z":-26.1,"gap":0.0,"s":[[0,0,3.237,5.515,0.109,0.278],[1,1,3.23,5.44,0.0,0.0],[1,0,3.247,5.39,0.124,0.319]],"rates":[[1,1],[1,0],[1,0]]},
+{"id":36795,"arm":"left","task":26,"f":[1017,1077,1163],"z":-38.0,"gap":14.72,"s":[[0,0,3.25,2.54,0.24,0.228],[0,0,3.11,2.44,0.0,0.0],[0,0,2.977,2.34,0.275,0.263]],"rates":[[0,0],[0,0],[0,0]]},
+{"id":36817,"arm":"right","task":26,"f":[2781,2847,2945],"z":-11.9,"gap":16.62,"s":[[0,0,1.677,2.895,0.099,0.408],[0,0,1.65,2.565,0.0,0.0],[0,0,1.64,2.21,0.112,0.461]],"rates":[[0,0],[0,0],[0,0]]}]]
+const $=id=>document.getElementById(id)
+const task={96:'按颜色分拣',104:'按尺寸分拣',26:'抓放骰子'}
+const group=()=>data[Number($('mode').value)]
+const yes=(x,ok,bad)=>x==null?'<span class="muted">—</span>':x?'<b class="green">'+ok+'</b>':'<span class="rose">'+bad+'</span>'
+const delta=(r,i)=>r.s.some(s=>s[i]!=null&&s[i]!==r.s[1][i])
+const complete=r=>r.s.every(s=>s[0]!=null)
+const flag=r=>[delta(r,0)?'抓持':'',delta(r,1)?'入箱':''].filter(Boolean).join('、')||(complete(r)?'相同':'仅单向')
+const maxDrift=r=>Math.max(...r.s.map(s=>s[4]))
+const show=x=>x.toFixed(2)
+$('real').onerror=()=>{$('title').textContent='未加载实拍画面'}
+$('sim').src=$('real').src
+$('pick').innerHTML=data[0].map((r,i)=>'<option value="'+i+'">'+r.id+' · '+task[r.task]+'</option>').join('')
+function update(){
+ const rows=group(),i=Number($('pick').value),r=rows[i],mode=Number($('mode').value)
+ $('rates').innerHTML=['三帧一致','仿真入箱'].map((t,k)=>'<tr><td>'+t+'</td>'+r.rates.map(v=>'<td>'+yes(v[k],'是','否')+'</td>').join('')+'</tr>').join('')
+ $('why').textContent=r.id===36782?(mode?'第 4278 帧，滑块指令为 4.25 毫米，双侧同时接触。改用环境默认节拍时未能入箱。':'同一条记录改用统一桌高，夹指先后碰到目标，没有形成有效对夹。'):r.id===19914?'实拍是堆叠场景，模型缺少下方的支撑物。':''
+ $('title').textContent='实拍 · '+(r.arm==='left'?'左':'右')+'腕　'+r.id
+ $('real').style.top=-300*i+'%'
+ $('sim').style.top=-100*(3*i+mode+1)+'%'
+ $('second').textContent='仿真 · 同为第 '+r.f[1]+' 帧'
+ $('labels').innerHTML=['抓前','搬运','松手后'].map((t,j)=>'<span>'+t+' · '+r.f[j]+'</span>').join('')
+ $('labels2').innerHTML=['低 10 mm','基准','高 10 mm'].map((t,j)=>'<span>'+(r.s[j][0]==null?'已拦截':t)+'</span>').join('')
+ const fields=[['桌高 mm',(s,j)=>(r.z+(j-1)*10).toFixed(1)],['抓前轮廓差 px',s=>show(s[4])],['留出轮廓差 px',s=>show(s[5])],['留出误差 px',s=>show(s[3])],['三帧一致',s=>yes(s[0],'是','否')],['仿真入箱',s=>yes(s[1],'是','否')]]
+ $('detail').innerHTML=fields.map(([k,fn])=>'<tr><td>'+k+'</td>'+r.s.map((s,j)=>'<td>'+fn(s,j)+'</td>').join('')+'</tr>').join('')
+ $('verdict').innerHTML=delta(r,0)||delta(r,1)?'<b>'+flag(r)+'判定改变了。</b>':complete(r)?'三次判定相同。':'有一组会穿入桌面，未回放。'
+ $('clearance').textContent='按真机关节读数逐帧检查，'+(r.gap>0?'指尖与固定在初始位置的目标至少还差 '+show(r.gap)+' 毫米。':'间隙下限为零，接触仍需另验。')+'这是模型内的检查。'
+ const full=rows.filter(complete),flips=full.filter(r=>delta(r,0)||delta(r,1))
+ $('totals').textContent=(mode?'历史估高':'统一桌高')+'下，有 '+full.length+' 条能双向复验，其中 '+flips.length+' 条的抓持或入箱判定发生变化。'
+ const signs=(r,n)=>r.s.map(s=>yes(s[n],'✓','×')).join('　')
+ $('rows').innerHTML=rows.map((v,j)=>'<tr class="'+(i===j?'current':'')+'"><td><button data-row="'+j+'">'+v.id+'</button></td><td>'+task[v.task]+'</td><td>'+show(maxDrift(v))+' px</td><td>'+signs(v,0)+'</td><td>'+signs(v,1)+'</td><td>'+flag(v)+'</td></tr>').join('')
+}
+$('pick').value=data[0].findIndex(r=>r.id===36782)
+$('mode').value='1'
+$('rows').onclick=e=>{if(e.target.dataset.row!=null){$('pick').value=e.target.dataset.row;update();$('viewer').scrollIntoView()}}
+$('pick').onchange=$('mode').onchange=update
+$('csv').onclick=()=>{
+ const csv=[['记录','桌高来源','抓前帧','搬运帧','松手帧','基准桌高_mm','偏移_mm','三帧一致','仿真入箱','拟合误差_px','留出误差_px','拟合帧轮廓差_px','留出帧轮廓差_px','基准间隙下限_mm','可执行','基准每3帧一致','基准每3帧入箱','基准逐帧一致','基准逐帧入箱']]
+ data.forEach((rs,m)=>rs.forEach(r=>r.s.forEach((s,i)=>csv.push([r.id,m?'历史':'统一',...r.f,r.z,(i-1)*10,...s,r.gap,Number(s[0]!=null),...r.rates.slice(1).flat()]))))
+ const a=document.createElement('a')
+ a.download='real2sim_precision.csv'
+ a.href=URL.createObjectURL(new Blob(['\ufeff'+csv.map(row=>row.join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'}))
+ a.click()
+ setTimeout(()=>URL.revokeObjectURL(a.href),1000)
+}
+update()
+</script>
+</body>
+</html>

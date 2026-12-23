@@ -96,10 +96,10 @@ def recipe_html(plan,names):
 
 
 def main():
-    page=(ROOT/'reports/world_model_predictor_survey.html').read_text()
+    page=(ROOT/'docs/assets/archive/world_model_predictor_survey.html').read_text()
     plan=json.loads((ROOT/'tools/data/predictor_plan.json').read_text())
-    review=json.loads((ROOT/'reports/predictor-data-review.json').read_text())
-    additions=json.loads((ROOT/'reports/catalog_additions.json').read_text())
+    review=json.loads((ROOT/'docs/assets/archive/predictor-data-review.json').read_text())
+    additions=json.loads((ROOT/'docs/assets/archive/catalog_additions.json').read_text())
     match=re.search(r'<script id="catalog-json" type="application/json">(.*?)</script>',page,re.S)
     catalog=json.loads(match[1]);by_id={x['id']:x for x in catalog};new_ids=set()
     for addition in additions:
@@ -159,7 +159,7 @@ def main():
         page=page.replace("['capacityStatus',", "['trainingRole', '新版训练用途'],\n      ['predictorS1Percent', 'S1 默认采样百分比'],\n      ['capacityStatus',",1)
     page=page.replace('<h4>数据规模与首批下载容量</h4>','<h4>数据规模与既有文件选择容量</h4>')
     page=page.replace('本节只做可审计的汇总，','本节沿用既有下载规划与核验口径，不代表新版训练比例或本地已到手数据；只做可审计的汇总，') if '不代表新版训练比例或本地已到手数据' not in page else page
-    (ROOT/'reports/world_model_predictor_survey.html').write_text(page)
+    (ROOT/'docs/assets/archive/world_model_predictor_survey.html').write_text(page)
     print(f'Rendered {len(catalog)} catalog entries; {len(active)} S1 sources; {len(review["reviews"])} evidence decisions.')
 
 

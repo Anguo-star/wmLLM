@@ -18,10 +18,11 @@ from wmllm.protocols.robot_profile import ARMS
 from wmllm.protocols.robot_system_prompt import prompt_revision
 
 ROOT = Path(__file__).resolve().parents[2]
-RECIPE = "configs/training/sft/spar/qwen4_35b.yaml"
+RECIPE = "configs/training/sft/spar/local_test_debug.yaml"
 PROMPT_FILES = {
     "模板": "configs/protocols/action/eef_primitives_v1/system.template.txt",
     "本体": "configs/protocols/robots/agibot.yaml",
+    "全本体": "configs/protocols/robots/spar.yaml",
     "原语": "configs/protocols/action/eef_primitives_v1/actions.yaml",
     "任务": "configs/protocols/action/eef_primitives_v1/tasks.yaml",
 }

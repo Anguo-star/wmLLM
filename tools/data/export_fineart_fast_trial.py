@@ -12,7 +12,7 @@ import re
 from string import Template
 
 
-CONTRACT = Path(__file__).resolve().parents[2] / 'configs/data_preparation/fineart/joint_delta_fast_trial_v0'
+CONTRACT = Path(__file__).resolve().parents[2] / 'configs/data/fineart/joint_delta_fast_trial_v0'
 
 
 def contract_file(contract, relative_path, previous_name):

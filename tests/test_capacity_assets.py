@@ -8,7 +8,7 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-REPORTS = ROOT / 'reports/data-capacity'
+REPORTS = ROOT / 'docs/assets/data-capacity'
 
 
 def test_published_report_matches_manifest_and_all_inventories():
@@ -49,7 +49,7 @@ def test_published_report_matches_manifest_and_all_inventories():
 
 
 def test_html_embedded_assets_match_maintained_source():
-    page = (ROOT/'reports/world_model_predictor_survey.html').read_text()
+    page = (ROOT/'docs/assets/archive/world_model_predictor_survey.html').read_text()
     for attr,path in [('capacity-baseline-json',REPORTS/'capacity_report.json'),('catalog-json',None)]:
         value = re.search(r'<script id="'+attr+r'" type="application/json">(.*?)</script>',page,re.S)[1]
         parsed = json.loads(value)

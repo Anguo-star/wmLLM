@@ -51,6 +51,7 @@
 - [抓取阶段的标注与复验](../../docs/simulation.html#piper-agent)用同一批任务和参考轨迹。模型决定闭爪和提起方式。训练集导出自然语言与带模拟记录的两种标注，验证集只保存证据。
 - 将 `train.jsonl` 和 `validation.jsonl` 分开交给调用方。跨机时把批次目录中的 `<sha256>.json` 放在同版本环境的 `$WM_RUNTIME/assets/inspatio/batches/`。保留原场景 YAML。若希望同时保留不同配置，请新建 YAML 并同步修改 `scene_ref` 中的文件名。资产和物理引擎在工作进程内复用。
 - `create_env("inspatio_mujoco")` 返回常驻子进程。用 `reset(task)` 复位，`step(action)` 推进。模型的 `ActionBatch` 使用末端增量，先解逆运动学并限速。纯等待推进一个控制步。
+- [全程入篮](../../docs/rl.html#piper-episode)可用 `from wmllm.env.inspatio.skills import skill`，复位后调用 `env.step(skill("left"))`。每次只执行一个技能，依据新观测继续选择。左右手接近、夹紧、搬运、松爪和归位由上游 RGB-D 控制器分段执行。选错手或跳步会终止，单个回合不能混用技能与关节或末端指令。见[单卡训练与复测脚本](../../examples/real2sim/run_inspatio_episode.py)。
 - 原生 `ActionChunk.from_vectors` 每行依次为左右臂各自的关节弧度和夹爪开度（毫米）。也可用 `from_arm_targets(..., space=ActionSpace.JOINT_POS)` 按臂指定 `qpos` 和 `carriage_mm`。关节动作一行一个控制步，分块时只返回块末观测。
 - 最后一块使用 `metadata={"done": True}`，文本动作使用 `progress="done"`。手动结束可调用 `finalize()`。上游判分继续模拟一秒，批量任务成功时再复核一秒的落稳情况。返回的图像仍是执行结束时的画面。重复读取 `privileged_state()` 只返回缓存。最后调用 `close()`。
 - `upstream_success` 保留原判分。`task_success` 另要求抬升、松爪与双臂归位。物理精度与落点差异见[独立复核](../../docs/simulation.html#piper-accuracy)。

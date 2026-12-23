@@ -5,7 +5,6 @@ ENV:
   TRAIN_PRECISION: bf16
   WM_SGLANG_START_TIMEOUT: 1800  # 两种推理后端首次启动和后续换权的超时（秒）。
   NGRAM_EMBEDDING_CPU_OFFLOAD: 1  # 冻结 PLE 的 n-gram 查找表，驻留 CPU。
-  MODEL_PARALLEL_ORDER: tp_cp_ep_pp_dp  # 每节点 8 卡，专家通信留在节点内。
   TORCHDYNAMO_DISABLE: 1  # 避免 GDN 与 Transformer Engine 的追踪冲突。
   prepared_data_dir: ${DATA_DIR}/processed/llm_wm/sft_arrow
   rebuild_dataset: false  # Reuse matching completed datasets; build missing ones.
@@ -66,13 +65,18 @@ mtp_num_layers: 0  # 与 Transformers SFT 对齐，仅训练主预测头。
 bf16: true
 
 # Parallelism and activation recomputation
-tensor_model_parallel_size: 2
-expert_model_parallel_size: 8
-expert_tensor_parallel_size: 1
+parallel:
+  tp: 2    # 张量并行度
+  pp: 1    # 流水线阶段数
+  vpp: 1   # 每个流水线阶段的虚拟分段数，启用时 pp 须大于 1
+  cp: 1    # 上下文并行
+  ep: 8    # 专家并行度
+  etp: 1   # 每个专家内部的张量并行度
+  tp_sp: true  # 在 TP 组内启用序列并行
+  order: tp_cp_ep_pp_dp
+
 moe_grouped_gemm: true
 moe_aux_loss_coeff: 0.001
-pipeline_model_parallel_size: 1
-sequence_parallel: true
 linear_decoupled_in_proj: true
 recompute_granularity: full
 recompute_method: uniform
@@ -111,7 +115,22 @@ evaluation:
   before_train: true
   reuse_service: true  # 评测后释放显存，下轮复用进程并加载当前 checkpoint。
   interval: ${save_interval}  # 与保存同步。
-  tasks: [mmmu, erqa, cv_bench]  # CV-Bench 分别报告 2D 和 3D
+  purpose: experiment
+  on_unavailable: fail
+  tasks:
+    - task: mmmu
+      protocol: validation
+      all: true  # 900 题
+    - task: erqa
+      protocol: official
+      all: true  # 400 题
+    - task: cv-bench
+      protocol: test
+      all: true  # 2,638 题（分别报告 2D / 3D / 综合）
+  recording:
+    save_trajectories: false
+    save_videos: false
+    save_logs: true
   data_dir: ${DATA_DIR}/vqa_benchmarks
   backend: sglang  # 可用 EVAL_BACKEND=vllm 切换。
   # ERQA 原图的视觉 token 可超过训练长度 8192，评测使用 16384。
@@ -143,4 +162,8 @@ evaluation:
       enable_prefix_caching: false
       disable_flashinfer_autotune: true
       enforce_eager: true
-  concurrency: auto  # 按推理 DP 副本总数计算；可填整数覆盖
+  distributed:
+    stagger_seconds: 1
+    min_free_gpu_mb: 8192
+    node_timeout: 600
+    poll_interval: 1

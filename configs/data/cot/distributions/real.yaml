@@ -1,0 +1,16 @@
+# 每条原始轨迹最多一个窗口。任务族按标题预选，实际分工、接触和结果需看图复核。
+# 避开校准方案中的整项留出（水果、学习用品、挂工具、盘线）。
+seed: 20261221
+families:
+  刚体取放:
+    target: 15
+    tasks: [Pick & Place Dice, Place canned beverage on shelf, Pick & Place Toothbrushes]
+  双臂协作:
+    target: 15
+    tasks: [wrap mug, Unpack boxes, Unpack backpack]
+  精细接触:
+    target: 15
+    tasks: [Insert USB, Insert battery, Screw lightbulb]
+  柔性操作:
+    target: 15
+    tasks: [Fold microfiber towels, Roll towel, Fold laundry]

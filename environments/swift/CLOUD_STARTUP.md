@@ -58,6 +58,18 @@ Swift 根据权重识别模型类型和模板。代码层不硬编码任何数�
 
 Swift 按名称区分来源。FineART 同时用于训练和验证时，标识分别为 `fineart_train` 和 `fineart_val`。只替换训练路径用 `--DATASET_PATH.train.fineart=/new/train`，只限制验证条数用 `--DATASET_SAMPLES.validation.fineart=1920`。命令行按 `name` 选择数据源。
 
+### V9 云侧训练
+
+Qwen3.8-27B 沿用 V9 的云侧入口，自动使用平台分配的节点和卡。复用旧任务时，清除旧的模型、输出目录、全局批量和累积步数覆盖项，让 YAML 生效。
+
+```text
+--TRAIN_CONFIG=configs/training/sft/fast_action/v9_qwen3_8_27b_fsdp2_bf16_action_transitions_honey_vqa_num_loss.yaml
+```
+
+BF16 全参 FSDP2，每卡 1 条，训练 3,000 步。配方的 `max_global_batch_size: 192` 取不超过 192 的最大整批。每次微批量等于数据并行进程数乘以单卡批量，累积步数等于 192 除以微批量向下取整。微批量超过上限时启动会报错。实际批量见启动日志和 `wm_launch.json`，批量变小时同样步数会看到更少样本。显式传入 `--GLOBAL_BATCH_SIZE` 或 `--GRADIENT_ACCUMULATION_STEPS` 可替换该上限策略。使用 `global_batch_size` 的其他配方仍要求严格整除。
+
+FineART、HY-UMI、Honey 按样本数 60% / 20% / 20% 混合，动作 Num Loss 权重 0.3。首次更新前会启动 SGLang 做 VQA 评测，每节点卡数需能被评测 TP 4 整除，并挂载 `${DATA_DIR}/vqa_benchmarks`。
+
 ### 混合训练数据
 
 27B 全参 FP8 混合训练可直接选用 FineART + Honey VQA 配方。

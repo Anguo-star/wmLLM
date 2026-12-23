@@ -1,0 +1,17 @@
+# Linux / CPython 3.10. Freeze the resolved wheel set after host acceptance.
+numpy==1.26.4
+robosuite==1.4.0
+mujoco==3.3.2
+torch>=2.6,<3
+bddl==1.0.1
+gym==0.26.2
+opencv-python==4.11.0.86
+Pillow
+PyYAML
+easydict
+future
+matplotlib
+h5py
+cloudpickle
+numba
+scipy

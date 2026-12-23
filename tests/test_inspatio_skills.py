@@ -99,6 +99,46 @@ def test_skip_blocked_without_moving_and_reset_discards_queued_motion():
     assert engine.pending is None and not engine.loose
 
 
+def test_audited_physics_is_required_for_positive_and_negative_examples():
+    from examples.real2sim.run_inspatio_episode import consistent
+
+    check = {"success": False, "reward": 0, "safe": True, "penetration_mm": 2.0}
+    assert consistent(False, 0, True, 2, check)
+    assert not consistent(False, 0, False, 0, check)
+    assert not consistent(False, 0, True, 2.001, check)
+    for change in ({"success": True}, {"reward": -0.2}, {"safe": False}, {"penetration_mm": 2.001}):
+        assert not consistent(False, 0, True, 0, check | change)
+
+
+def test_exploration_preserves_grasp_probability_and_gradients():
+    torch = pytest.importorskip("torch")
+    from examples.real2sim.run_inspatio_episode import exploration_logits
+    from wmllm.env.inspatio.skills import SKILLS
+
+    strong, weak = SKILLS.index("grasp"), SKILLS.index("loose")
+    logits = torch.arange(len(SKILLS), 0, -1, dtype=torch.float32)[None, :].requires_grad_()
+    base = exploration_logits(logits, 1).softmax(-1)
+    mixed = exploration_logits(logits, 5).softmax(-1)
+    others = [i for i in range(len(SKILLS)) if i not in (strong, weak)]
+    torch.testing.assert_close(mixed[:, others], base[:, others])
+    assert base[0, weak] < mixed[0, weak] < mixed[0, strong]
+    (mixed[0, strong].log() - mixed[0, weak].log()).backward()
+    assert logits.grad[0, strong] > 0 and logits.grad[0, weak] < 0
+
+
+def test_a_miss_never_earns_credit_for_beating_an_invalid_command():
+    from examples.real2sim.run_inspatio_episode import advantages
+
+    miss = {"reward": 0, "verified": True, "success": False}
+    error = {**miss, "reward": -0.2}
+    win = {**miss, "reward": 1, "success": True}
+    suspect = {**win, "verified": False}
+    assert advantages([miss, miss, error, error]) == [0] * 4
+    assert advantages([suspect, error, miss, miss]) == [0] * 4
+    assert advantages([win] * 4) == [0] * 4
+    assert advantages([win, suspect, error, miss]) == pytest.approx([11 / 15, 0, -7 / 15, -4 / 15])
+
+
 def test_early_drop_during_merged_carry_never_sends_queued_release():
     engine, w, log = setup_episode()
     w.placement = (0, 0)

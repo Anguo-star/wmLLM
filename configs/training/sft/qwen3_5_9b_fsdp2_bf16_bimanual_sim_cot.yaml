@@ -34,6 +34,9 @@ datasets:
 
 stopping_strategy: first_exhausted
 
+parallel:
+  sp_size: 1
+
 fsdp:
   fsdp_version: 2
   auto_wrap_policy: TRANSFORMER_BASED_WRAP
@@ -55,7 +58,6 @@ add_non_thinking_prefix: true
 max_length: 8192
 packing: false
 padding_free: false
-sequence_parallel_size: 1
 
 per_device_train_batch_size: 1
 per_device_eval_batch_size: 1

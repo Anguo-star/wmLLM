@@ -150,6 +150,33 @@ nav{gap:3px}nav a{padding:5px}.panel{padding:13px}.review{grid-template-columns:
 #system-prompt pre{white-space:pre-wrap;overflow-wrap:anywhere}
 #system-prompt details summary{font-size:15px;margin-bottom:0}
 #system-prompt details[open] summary{margin-bottom:12px}
+.guide .counts :is(td,th):nth-child(n+2){text-align:right;white-space:nowrap}
+.guide .counts td:first-child code{display:block;color:var(--muted);font-size:12px}
+.guide .counts tfoot{font-weight:700;color:var(--c)}
+.guide .mix-pair{display:grid;grid-template-columns:1fr 1fr;gap:24px}
+.guide .mix-pair table{min-width:0}
+.guide .mix-pair h3{margin-top:10px}
+.guide .mix-pair td:first-child{overflow-wrap:anywhere}
+@media(max-width:780px){.guide .mix-pair{grid-template-columns:1fr;gap:0}}
+@media(max-width:700px){
+ #downloads .counts,#downloads .counts tbody,#downloads .counts tfoot{display:block;min-width:0}
+ #downloads .counts thead{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+ #downloads .counts tr{display:grid;grid-template-columns:15% 25% 30% 30%;border-bottom:1px solid var(--line);padding:10px 0}
+ #downloads .counts td{border:0;padding:0;font-size:13px}
+ #downloads .counts td:first-child{grid-column:1/-1;color:var(--a);font-weight:600;margin-bottom:5px}
+ #downloads .counts td:first-child code{display:inline-block;margin-left:8px}
+ #downloads .counts td:nth-child(2){text-align:left}
+ #downloads .counts td::before{display:block;color:var(--muted);font-size:11px}
+ #downloads .counts td:nth-child(2)::before{content:"分片"}
+ #downloads .counts td:nth-child(3)::before{content:"打包行"}
+ #downloads .counts td:nth-child(4)::before{content:"源文档"}
+ #downloads .counts td:nth-child(5)::before{content:"有效窗口"}
+ #reproduce pre{white-space:pre-wrap}
+}
+@media(max-width:520px){
+ .guide .mix-pair td,.guide .mix-pair th{font-size:13px}
+ .guide .mix-pair td:first-child code{font-size:11px}
+}
 #mix .mix-strip{display:flex;overflow:hidden;border-radius:6px;margin:4px 0 12px;background:#253551}
 #mix .mix-strip span{height:13px}
 #mix .mix-strip span:nth-child(1),#mix .mix-key b:nth-child(1)::before{background:#67ceff}
@@ -367,9 +394,9 @@ nav{gap:3px}nav a{padding:5px}.panel{padding:13px}.review{grid-template-columns:
   <a href="experiments.html">实验记录</a>
 </nav></div></header>
 <main class="wrap">
-<div class="row lead"><div><div class="blue label">SPAR-CPT-RoboDesk　/　AgiBot 双臂三视角</div>
+<div class="row lead"><div><div class="blue label">SPAR-CPT-RoboDesk　/　6 个来源 · 11 种本体</div>
 <h1>SFT 训练与样本审核</h1>
-<p class="sub">从一段真机轨迹看懂四类训练任务，核对数据配比，再用八卡实测选择模型与并行配置。</p></div></div>
+<p class="sub">从一段 AgiBot 轨迹看懂四种读法，或直接查看<a href="#mix">六源配比</a>与<a href="#recipe">单机八卡配方</a>。</p></div></div>
 <div id="toc" role="navigation" aria-label="本页目录">
   <div><a class="primary" href="#examples"><b>01</b>真实样本</a>
     <p><a href="#overview">脉络<span class="extra">图</span></a><a class="review-link" id="review-link" href="#review" hidden><span class="extra">逐轮</span>审核</a><a href="#system-prompt">提示<span class="extra">词</span></a><a href="#labels">标签</a></p></div>
@@ -382,7 +409,7 @@ nav{gap:3px}nav a{padding:5px}.panel{padding:13px}.review{grid-template-columns:
 </div>
 <noscript><p class="inset">可以查看全部样本、展开训练原文并筛选测速结果。逐轮评分和导出审核记录需要启用 JavaScript。</p></noscript>
 <section class="chapter" id="samples" aria-labelledby="samples-heading">
-<div class="chapter-head"><b>01</b><h2 id="samples-heading">训练数据长什么样</h2><small>每轮观测包含任务、三张相机图和双臂实测状态</small><a class="back" href="#toc">目录 ↑</a></div>
+<div class="chapter-head"><b>01</b><h2 id="samples-heading">训练数据长什么样</h2><small>AgiBot 示例 · 每轮观察三张图和双臂实测状态</small><a class="back" href="#toc">目录 ↑</a></div>
 <figure id="overview" aria-labelledby="flow-heading">
   <figcaption class="flow-intro">
     <h2 id="flow-heading">右手收笔 · 4 轮记录，9 条样本</h2>
@@ -2374,7 +2401,7 @@ CURRENT STATE: {"left":{"position_cm":[48.0,-21.7,-33.0],"rpy_deg":[-167.87663,4
 <div class="body" id="system-prompt">
 <p>第一条样本的四种读法共用本体配置和动作规则。任务决定模型读哪些历史、预测几步、回答动作还是状态。最下方另列一个转轴增强窗口，可以对照头部相机的轴向变化。</p>
 <p>相机顺序和夹爪最大开度由本体配置校验，头部相机的投影方向来自每个源文档。腕相机随夹爪移动。6 个自由度描述末端控制量，源数据没有提供关节数和精确可达范围。</p>
-<p>已核对 5 个分片共 251,707 轮的本体配置和相机描述。下方 46 条审核样本相比原内嵌模板，每条多用 178–257 个输入 token。图片、User 消息、Assistant 答案和监督文本不变。<a href="#reproduce">查看模板验证结果</a></p>
+<p>五片试训共核对 251,707 轮的本体配置和相机描述。下方 46 条审核样本相比原内嵌模板，每条多用 178–257 个输入 token。图片、User 消息、Assistant 答案和监督文本不变。<a href="#reproduce">查看模板验证结果</a></p>
 <!-- spar-systems -->
 <details open><summary>多轮控制　<small>行 17 · 文档 2</small></summary><div class="body"><pre>## ROBOT
 dualarm3cam_agibot has left and right arms. Control each arm through a 6-DoF end-effector pose and one gripper.
@@ -2560,11 +2587,11 @@ Each step has "left" and "right" command arrays. Use ["wait"] for an idle arm. D
 <p>点击下方文件名可直接看原文。生成器位于 <code>wmllm/protocols/robot_system_prompt.py</code>。</p>
 <!-- spar-prompts -->
 <details><summary>模板　<code>configs/protocols/action/eef_primitives_v1/system.template.txt</code></summary><div class="body"><pre>## ROBOT
-{embodiment} has {arms} arms. Control each arm through a {pose_dof}-DoF end-effector pose and one gripper.
+{embodiment} has {arms}. Control {control_arm} through a {pose_dof}-DoF end-effector pose and one gripper.
 
 ## FRAME AND STATE
 {frame} {reference_point}
-Each arm reports position_cm [x,y,z] in cm, rpy_deg [roll,pitch,yaw] in degrees about fixed XYZ axes (Rz Ry Rx), and measured_opening.
+{state_arm} reports position_cm [x,y,z] in cm, rpy_deg [roll,pitch,yaw] in degrees about fixed XYZ axes (Rz Ry Rx), and measured_opening.
 measured_opening is measured width divided by {max_width_cm:g} cm (0 closed, 1 open). It may lag a command.
 {feedback}
 
@@ -2604,6 +2631,75 @@ cameras:
   - {name: right_wrist, type: moving}
 camera_rules: Wrist views move with their grippers. Do not apply the head camera projection to wrist views.
 </pre></div></details>
+<details><summary>全本体　<code>configs/protocols/robots/spar.yaml</code></summary><div class="body"><pre># Shared-base robots use the physical defaults in agibot.yaml.
+defaults:
+  single_base:
+    arms: [arm]
+    frame: The arm uses its own fixed base frame with +z up.
+    camera_rules: All views are fixed. Use each camera's own projection.
+  parallel_bases:
+    frame: The left and right arms each use their own fixed base frame with +z up. The axes have identical orientations. Do not assume the origins coincide.
+    camera_rules: All views are fixed. Use each camera's own projection.
+
+embodiments:
+  dualarm3cam_let: {}
+  robocoin_piper: {}
+  robocoin_realman: {}
+  dualarm3cam_robomind_agilex: {}
+  dualarm3cam_galaxea: {}
+  robomind_agilex: {}
+  oxe_droid:
+    frame_kind: single_base
+    cameras:
+      - {name: ext1, type: fixed}
+      - {name: ext2, type: fixed}
+      - {name: wrist, type: moving}
+    camera_rules: The wrist camera moves with the gripper. Use each exterior camera's own projection.
+  robomind_franka_3rgb:
+    frame_kind: single_base
+    cameras:
+      - &amp;head {name: head, type: fixed}
+      - &amp;left {name: ext_left, type: fixed}
+      - &amp;right {name: ext_right, type: fixed}
+  robomind_franka_1rgb:
+    frame_kind: single_base
+    cameras: [*head]
+  robomind_franka_dual:
+    frame_kind: parallel_bases
+    cameras: [*head, {name: top, type: fixed}, *left, *right]
+
+sources:
+  agibotworld-beta:
+    dualarm3cam_agibot: &amp;standard [subtask_multiturn, rot_multiturn, idm]
+  let-base:
+    dualarm3cam_let: *standard
+  robocoin:
+    robocoin_piper: *standard
+    robocoin_realman: *standard
+    dualarm3cam_robomind_agilex: *standard
+    dualarm3cam_galaxea: *standard
+    dualarm3cam_agibot: *standard
+  galaxea-open-world:
+    dualarm3cam_galaxea: *standard
+  droid:
+    oxe_droid: [subtask_multiturn, rot_multiturn, idm, grounding_2d3d]
+  robomind-v1.2:
+    robomind_franka_3rgb: *standard
+    robomind_agilex: *standard
+    robomind_franka_1rgb: *standard
+    robomind_franka_dual: *standard
+
+quality:
+  rotation:
+    robocoin:
+      dualarm3cam_agibot: {max_deg: 75, suspect_deg: 30, max_translation_cm: 2.0}
+  audited_rotation_artifact:
+    chunk_0028_agibotworld-beta__dualarm3cam_agibot: [[1061, 1]]
+    chunk_0155_droid__oxe_droid: [[1321, 0]]
+    chunk_0175_droid__oxe_droid: [[1609, 1]]
+    chunk_0177_droid__oxe_droid: [[751, 0]]
+    chunk_0185_droid__oxe_droid: [[877, 3]]
+</pre></div></details>
 <details><summary>原语　<code>configs/protocols/action/eef_primitives_v1/actions.yaml</code></summary><div class="body"><pre>primitives:
   move: 'move &lt;x|y|z&gt; &lt;signed cm&gt;: translate from the measured position along a fixed frame axis.'
   rotate: 'rotate &lt;roll|pitch|yaw&gt; &lt;signed degrees&gt;: apply roll about fixed x, pitch about y and yaw about z in written order around the end-effector point. Do not add to measured Euler angles.'
@@ -2619,6 +2715,21 @@ responses:
     Each step has "left" and "right" command arrays. Use ["wait"] for an idle arm. Do not report success or emit done.
   state: &gt;-
     Return only JSON with "left" and "right", each containing position_cm, rpy_deg and measured_opening.
+single:
+  execution: |-
+    Combine the arm's motion into one target per step.
+    A gripper command in the same step acts during motion. To close after arrival, use a separate step.
+    Steps run sequentially from the latest measurements. On failure skip remaining steps and reobserve.
+  responses:
+    action: |-
+      Return only JSON with "progress" (brief motion description) and "steps" (an array of length {steps}).
+      Each step has one "arm" command array. Use ["wait"] for an idle arm. Do not report success or emit done.
+    state: &gt;-
+      Return only JSON with "arm" containing position_cm, rpy_deg and measured_opening.
+    grounding_2d3d: &gt;-
+      Return only JSON with "current_point_2d", "target_point_2d" and "action".
+      Each point is an [x, y] pair of integers in [0, 1000] inclusive.
+      The action contains only "steps", an array of length 1 with one "arm" command array in its step.
 </pre></div></details>
 <details><summary>任务　<code>configs/protocols/action/eef_primitives_v1/tasks.yaml</code></summary><div class="body"><pre>control:
   include_task: true
@@ -2643,12 +2754,18 @@ idm:
   steps: 1
   history: The first image set is BEFORE, the second AFTER. CURRENT STATE describes BEFORE only.
   instruction: Infer the command between these observations from the image change and initial measurements.
+grounding_2d3d:
+  include_task: true
+  output: grounding_2d3d
+  steps: 1
+  history: Only the current state and one exterior image are given.
+  instruction: Locate the current and target gripper points in the image and choose the next step for the task.
 </pre></div></details>
 <!-- /spar-prompts -->
 <a class="back" href="#toc">回到目录 ↑</a></div></details>
 <details class="guide"><summary>动作标签与夹爪开合　<small>原生四步规划和实测开度如何处理</small></summary><div class="body" id="labels">
 <h3>1　原生规划只有起点，后面三步如何转换</h3>
-<p><strong>SPAR 的做法。</strong> <a href="https://github.com/manyuan97/spar/blob/main/spar/data_engine/robodesk.py#L1081-L1127">生成器</a>从连续专家动作中取一段，输入起点图、状态与任务，一次回答整个增量列表。论文讨论 3–4 步。检查的 49 片中 121,116 条原生规划全部是四步。保留原生欧拉角增量和宽度增量就能直接监督，不需要在问答里写中间状态。</p>
+<p><strong>SPAR 的做法。</strong> <a href="https://github.com/manyuan97/spar/blob/main/spar/data_engine/robodesk.py#L1081-L1127">生成器</a>从连续专家动作中取一段，输入起点图、状态与任务，一次回答整个增量列表。论文讨论 3–4 步。专项检查的 49 片 AgiBotWorld 数据中 121,116 条原生规划全部是四步。保留原生欧拉角增量和宽度增量就能直接监督，不需要在问答里写中间状态。</p>
 <p><strong>wmLLM 的做法。</strong> 把动作转成固定轴旋转和绝对开度时，后续每步都用对应的实测起点。只拿第一帧累加会混入控制误差。<a href="#sample-01-future_action">当前三步样本</a>由连续实测控制窗生成，后续图像和状态仅供离线算标签，模型只看起点。</p>
 <div class="scroll"><table><thead><tr><th>同一分片内的比对</th><th>原生规划数</th><th>处理</th></tr></thead><tbody>
 <tr><td>三图内容、起始状态、四步动作及任务文字均有唯一匹配</td><td>32,559</td><td>可复用对应控制窗。需要四步时在未来动作流设 <code>horizon: 4</code>，避免再加一份相同标签</td></tr>
@@ -2658,7 +2775,7 @@ idm:
 <p>只有同一控制段内连续、未屏蔽的四步参与比对。精确匹配仅用来判断覆盖，不构造跨文档轨迹，不充当 episode ID。当前训练仍用三步，不额外加权匹配命中的记录。</p>
 <h3>2　夹爪为什么还没到位</h3>
 <p><strong>SPAR 的做法。</strong> <a href="https://github.com/manyuan97/spar/blob/main/spar/data_engine/robodesk.py#L143-L192">开合事件检测</a>用两个阈值抑制抖动，并将指令时刻回溯到运动起始附近。<a href="https://github.com/manyuan97/spar/blob/main/spar/data_engine/robodesk.py#L417-L444">标签生成</a>用当前宽度算出到开或合目标的增量。<a href="https://github.com/manyuan97/spar/blob/main/spar/data_engine/robodesk.py#L1035-L1080">原生 IDM</a>用动作前后图和起始状态学习这条指令。<a href="#sample-01">看真实开度变化</a>。</p>
-<p>有后继观测的 355,268 次非零指令全都指向开或合端点。下一次观测中 99.63% 与目标相差超过 5 mm。在后面还可再观察一轮且中间没有新指令的 290,268 次中，270,687 次偏差缩小超过 5 mm，185,629 次进入目标 ±5 mm。相反，没有新指令的相邻观测也有 413,309 次开度变化超过 5 mm。以上按单侧夹爪计次。现象符合时序偏差或接触限制，不能由两帧确定原因。</p>
+<p>在这 49 片中，有后继观测的 355,268 次非零指令全都指向开或合端点。下一次观测中 99.63% 与目标相差超过 5 mm。在后面还可再观察一轮且中间没有新指令的 290,268 次中，270,687 次偏差缩小超过 5 mm，185,629 次进入目标 ±5 mm。相反，没有新指令的相邻观测也有 413,309 次开度变化超过 5 mm。以上按单侧夹爪计次。现象符合时序偏差或接触限制，不能由两帧确定原因。</p>
 <ul><li><strong>动作与规划</strong>　保留开合指令。零增量不发新指令，不能用后继实测覆盖目标。</li>
 <li><strong>下一状态</strong>　只学下一次实测开度和位姿。不能把指令端点、抓稳或失败当作实测标签。</li>
 <li><strong>逆动力学</strong>　沿用原生 IDM，派生的同窗 IDM 暂不混入。后续分开发令后未到位、无新指令仍在移动和普通样本，比较加入上一条指令能否减少歧义。5 mm 仅用于统计，按该阈值删除会丢掉绝大部分开合指令。</li></ul>
@@ -2673,8 +2790,30 @@ PYTHONPATH=.:../nanoAstra ../../wm_runtime/envs/swift-py311/bin/python -m tools.
 </section>
 <section class="chapter" id="prepare" aria-labelledby="prepare-heading">
 <div class="chapter-head"><b>02</b><h2 id="prepare-heading">数据如何准备</h2><small>从原始分片还原对话，转换动作并核对实测值</small><a class="back" href="#toc">目录 ↑</a></div>
-<details class="guide"><summary>数据来源与下载清单　<small>已有五路数据与待补充的视觉问答数据</small></summary><div class="body" id="downloads">
-<p>机器人样本来自 SPAR-CPT-RoboDesk。训练时从 AgiBot 的五个分片读取普通多轮控制、转轴增强控制、逆动力学和未来动作，再混入 Honey VQA。详见<a href="#mix">训练配比</a>和<a href="#recipe">当前配置</a>。</p>
+<details class="guide"><summary>数据来源与下载清单　<small>211 / 211 片就绪 · 六来源与本体分布</small></summary><div class="body" id="downloads">
+<p><strong>211/211 个分片已完成对话还原和动作转换。</strong> SPAR-CPT-RoboDesk 的 6 个来源、11 种本体组成 13 组。五项机器人任务共有 <strong>8,149,809 个有效窗口</strong>，可与 Honey VQA 在线混读。<a href="#recipe">选择训练配方</a></p>
+<h3>哪些数据会进入训练</h3>
+<p>每个打包行可包含多份源文档。一个控制段能派生多个任务和重叠窗口，窗口数用于估算可抽取的样本数。训练比例另见<a href="#mix">六源配比</a>。</p>
+<div class="scroll" role="region" aria-label="按来源与本体汇总">
+<table class="counts"><thead><tr><th scope="col">来源与本体</th><th scope="col">分片</th><th scope="col">打包行</th><th scope="col">源文档</th><th scope="col">有效窗口</th></tr></thead>
+<tbody>
+<tr><td>AgiBotWorld<code>dualarm3cam_agibot</code></td><td>90</td><td>262,991</td><td>1,249,785</td><td>3,889,487</td></tr>
+<tr><td>RoboCOIN<code>robocoin_piper</code></td><td>13</td><td>33,226</td><td>156,568</td><td>482,426</td></tr>
+<tr><td>RoboCOIN<code>robocoin_realman</code></td><td>10</td><td>27,652</td><td>131,158</td><td>399,785</td></tr>
+<tr><td>RoboCOIN<code>dualarm3cam_robomind_agilex</code></td><td>6</td><td>15,336</td><td>71,021</td><td>227,143</td></tr>
+<tr><td>RoboCOIN<code>dualarm3cam_galaxea</code></td><td>4</td><td>13,669</td><td>55,313</td><td>215,528</td></tr>
+<tr><td>RoboCOIN<code>dualarm3cam_agibot</code></td><td>4</td><td>7,723</td><td>42,098</td><td>80,280</td></tr>
+<tr><td>DROID<code>oxe_droid</code></td><td>39</td><td>70,591</td><td>456,624</td><td>1,227,761</td></tr>
+<tr><td>Galaxea Open World<code>dualarm3cam_galaxea</code></td><td>13</td><td>45,632</td><td>192,612</td><td>697,690</td></tr>
+<tr><td>RoboMIND<code>robomind_franka_3rgb</code></td><td>13</td><td>15,699</td><td>105,366</td><td>250,996</td></tr>
+<tr><td>RoboMIND<code>robomind_agilex</code></td><td>6</td><td>18,696</td><td>85,896</td><td>275,560</td></tr>
+<tr><td>RoboMIND<code>robomind_franka_1rgb</code></td><td>4</td><td>2,285</td><td>29,400</td><td>58,296</td></tr>
+<tr><td>RoboMIND<code>robomind_franka_dual</code></td><td>2</td><td>2,500</td><td>11,234</td><td>29,710</td></tr>
+<tr><td>LET<code>dualarm3cam_let</code></td><td>7</td><td>21,715</td><td>97,863</td><td>315,147</td></tr>
+</tbody>
+<tfoot><tr><td>合计</td><td>211</td><td>537,715</td><td>2,684,938</td><td>8,149,809</td></tr></tfoot></table></div>
+<p class="note">AgiBot 和 Galaxea 的本体标识各出现在两个来源中。全量配方同时指定 <code>source</code> 和 <code>embodiment</code>，分别读取对应分片。Honey VQA 单独加载。</p>
+<h3>可选的视觉问答数据</h3>
 <p>下表是补齐<a href="#vqa">视觉语言任务</a>的候选来源。首批先各取一个训练分片，确认图像、标注和使用条件后再扩量。目录相对 <code>${DATA_DIR}</code>，新增来源建议放在 <code>vqa_train/</code> 下，与评测集分开。下表未接入当前 YAML。</p>
 <div class="scroll"><table><thead><tr><th>顺序</th><th>来源和建议目录</th><th>需要下载</th><th>接入前抽查</th></tr></thead><tbody>
 <tr><td>首批 1</td><td><a href="https://huggingface.co/datasets/Tianli/robovqa/tree/main/tfrecord/train">RoboVQA</a><br><code>vqa_train/robovqa/</code></td><td><code>tfrecord/train/</code> 下的训练文件，共 175 片。保留每道题引用的多帧画面</td><td>按<a href="https://robovqa.github.io/">任务类型</a>核对帧序与提问时刻。预测题输入不能包含用于验真的后续帧</td></tr>
@@ -2686,36 +2825,43 @@ PYTHONPATH=.:../nanoAstra ../../wm_runtime/envs/swift-py311/bin/python -m tools.
 </tbody></table></div>
 <p class="inset"><strong>暂缓重复下载。</strong> 继续使用已有 Honey 的通用问答、计数和 OCR。新增数据保留原图及问答，记录来源、版本和划分。先按原视频或图像与评测集去重，再用目标模型在线编码，统计有效样本数、超长率和实际 token 占比，最后调整<a href="#mix">混合权重</a>。不需要为试训下载整套 LLaVA-OneVision 或重新下载原始机器人视频。</p>
 <a class="back" href="#toc">回到目录 ↑</a></div></details>
-<details class="guide"><summary>批量还原　<small>源端解码一次 · 目标模型在线编码 · 支持分片续跑</small></summary><div class="body" id="restore">
+<details class="guide"><summary>批量还原　<small>211 / 211 片 · 复用原图与分片续跑</small></summary><div class="body" id="restore">
 <p><strong>SPAR 下载包已经分词。</strong> 每个打包行由 Qwen3.5-9B 编码为 16,384 个位置，可能包含多条对话。先按文档边界拆开，核对 31 / 32 监督标记与图片顺序。换训练模型时复用还原结果，重新生成对应的输入、图像 token 和监督标签。</p>
 <div class="scroll"><table><thead><tr><th>位置</th><th>保存内容</th><th>何时使用</th></tr></thead><tbody>
 <tr><td><code>data/SPAR-CPT-RoboDesk/shards/</code></td><td>源 token、掩码、元数据和 JPEG 容器</td><td>还原时用源词表解码。训练时仍从这里读图</td></tr>
 <tr><td><code>data/SPAR-SFT-RoboDesk/dialogues/</code></td><td>按任务保存源消息、监督字符起点、结束符标记和图片偏移</td><td>保留原始动作标签与规划任务，便于复查和增加本体适配</td></tr>
 <tr><td><code>data/SPAR-SFT-RoboDesk/shards/</code></td><td>已适配的 Fast 原语、实测状态、图片引用和拒绝记录</td><td>训练时选择窗口与任务，生成 messages + images</td></tr>
 </tbody></table></div>
-<p>上面两个处理结果都不保存目标模型的 token ID。原始问答不直接交给训练器。源解码器必须与下载包匹配，目标端使用 Swift 支持的多模态模型及其处理器。本体、相机、夹爪和动作协议仍需逐平台核验。当前 Fast 只支持已核验的 AgiBot，未适配本体只还原源对话。</p>
-<p class="inset"><strong>已验证 49 个 AgiBot 分片。</strong> 0000–0048 共 144,441 个打包行，还原 686,367 条源对话和 8,380,584 个图像引用。首次复用 7 片并新增 42 片，再次检查时 49 份源对话和 49 份动作索引均通过校验并跳过。<a href="#validation">查看拼接与训练检查结果</a>。</p>
-<h3>下载期间检查，下载完成后批量运行</h3>
+<p>源词表只用于解码原始包。还原的 2,684,938 份文档包括普通多轮 1,109,387 份、转轴多轮 278,182 份、原生 IDM 782,776 份、多步规划 460,707 份和定位 53,886 份。训练时由目标模型的 Swift 模板重建输入和监督标签。</p>
+<p class="inset"><strong>两套产物各 211 片。</strong> 源对话约 18 GiB，训练索引约 9.3 GiB。两者只保存图片引用，请保留原始 JPEG 容器和 <code>all_full/row_sources.json</code>。复查时 <code>dialogues.skipped</code> 和 <code>shards.skipped</code> 均为 211，无需重复转换。</p>
+<h3>检查完整性与断点续跑</h3>
 <p>从仓库根目录调用批量还原脚本（<code>tools/data/restore_spar.py</code>）。默认输出与下载目录并列。每个进程处理一个分片，默认最多 16 个进程。下方用 32 个进程举例，可按共享盘负载调整。</p>
 <pre><code class="language-bash">export PYTHONPATH=.:../nanoAstra OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
 py=../../wm_runtime/envs/swift-py311/bin/python
 src=../../data/SPAR-CPT-RoboDesk
 tok=../../models/Qwen/Qwen3.5-9B/tokenizer.json
 # 只检查分片和已有产物
-"$py" -m tools.data.restore_spar --source "$src" --tokenizer "$tok" --plan
+"$py" -m tools.data.restore_spar --source "$src" --tokenizer "$tok" --mode both --plan
 # 仅验证指定分片
-"$py" -m tools.data.restore_spar --source "$src" --tokenizer "$tok" --chunks 0 6 13 20 27 --workers 5
+"$py" -m tools.data.restore_spar --source "$src" --tokenizer "$tok" --chunks 0 6 13 20 27 --workers 5 --plan
 # 全量处理或断点续跑
 "$py" -m tools.data.restore_spar --source "$src" --tokenizer "$tok" --workers 32</code></pre>
 <p>默认同时生成两种结果。只需源对话可选 <code>--mode dialogues</code>，只做已支持的动作转换可选 <code>--mode fast</code>。<code>pending</code> 表示源文件未齐，<code>busy</code> 表示有其他进程在写，<code>unsupported</code> 表示当前没有本体适配。<code>error</code> 会带上原因并使进程返回非零状态。</p>
-<p><strong>续跑以完整分片为单位。</strong> 每种结果单独校验。源文件大小和修改时间、解码词表摘要、行数与输出文件 SHA-256 均匹配才跳过。写完数据文件后最后发布 <code>summary.json</code>。中断时已完成的分片不变，未完成的分片下次从头处理。若重新定义物理转换规则，请用新输出目录保存新版本。训练只读取 YAML 列出的分片。</p>
+<p><strong>续跑以完整分片为单位。</strong> 每种结果单独校验。源文件大小和修改时间、解码词表摘要、行数与输出文件 SHA-256 均匹配才跳过。写完数据文件后最后发布 <code>summary.json</code>。中断时已完成的分片不变，未完成的分片下次从头处理。若重新定义物理转换规则，请用新输出目录保存新版本。全量配方按来源和本体查索引，五片试训只读固定清单。</p>
 <h3>换模型是否需要重转</h3>
-<p>同一份索引已在 Qwen3.5-9B 和 Qwen4-35B-A3B 上各核验 600 条样本，另外各屏蔽一条历史回答。以首条四轮样本为例，Qwen3.5 模板包含空思考前缀和尾部换行，得到 3,359 个输入 token、457 个监督 token。Qwen4 得到 3,364 个输入 token、437 个监督 token。样本问答和 12 张图片相同。更换模型后要重新检查结束符、图像占位、长度与混合比例。</p>
+<p>五片试训的索引已在 Qwen3.5-9B 和 Qwen4-35B-A3B 上各核验 600 条样本，另外各屏蔽一条历史回答。以首条四轮样本为例，Qwen3.5 模板包含空思考前缀和尾部换行，得到 3,359 个输入 token、457 个监督 token。Qwen4 得到 3,364 个输入 token、437 个监督 token。样本问答和 12 张图片相同。更换模型后要重新检查结束符、图像占位、长度与混合比例。</p>
 <a class="back" href="#toc">回到目录 ↑</a></div></details>
-<details class="guide"><summary>动作协议转换　<small>四类任务的读法、坐标与夹爪开度</small></summary><div class="body" id="conversion">
-<p><strong>首训审核进度</strong>　尚未训练。固定训练清单为 <code>../../data/SPAR-SFT-RoboDesk/shards</code> 下的 0000、0006、0013、0020、0027，均来自 AgiBot。五片共 14,699 行，251,707 轮通过转换，检查 815,721 个图像引用。12,363 个缺中间实测起点的原生规划文档隔离。目标姿态回算最大差 0.10081° 以内。普通控制 57,493 个训练窗，增强控制 14,611 个窗。下文首片口径单独保留。</p>
+<details class="guide"><summary>动作协议转换　<small>单臂、双臂与 DROID 定位</small></summary><div class="body" id="conversion">
+<p>每组按<a href="#system-prompt">本体协议</a>校验可控手、相机顺序和夹爪宽度。位姿沿用源记录的末端参考点，平移用厘米，绕固定轴的旋转用度，开度按最大宽度归一化。</p>
+<h3>先确认动作属于哪只手、哪个基座</h3>
+<ul>
+<li><strong>共用基座的双臂</strong>用 <code>left</code> 和 <code>right</code> 分别写指令，闲置侧写 <code>wait</code>。头部相机沿用文档中的投影，腕相机随夹爪移动。转轴增强沿用变换后的坐标和投影。</li>
+<li><strong>单臂</strong>的 DROID 和 Franka 仅使用 <code>arm</code>，相对本臂固定基座表达状态和动作。Franka 按配置读取一路或三路固定视角。</li>
+<li><strong>平行基座</strong>的双臂 Franka 使用四路固定视角。两臂各有自己的基座，轴向相同、原点可能不同。逐臂计算位姿变化，不能直接用两侧坐标相减推断手间距离。</li>
+</ul>
+<p class="inset"><strong>DROID 定位</strong>　常规观测按 <code>ext1</code>、<code>ext2</code>、<code>wrist</code> 排列。定位题只读指定外部相机的一张图，配合任务和当前状态。<code>ext1</code> 有 53,883 条，<code>ext2</code> 有 3 条。按该相机投影回答当前和目标夹爪点，两个点均用 0–1000 的整数坐标 [x, y]，再给出单步动作。输入不含目标点或后续画面。</p>
 <h3>同一个窗口如何出题</h3>
-<p>设 I 是按顺序排列的主相机、左腕和右腕三图，S 是同轮机器人实测姿态和开度，A 是该轮的命令标签。T 是任务。把连续记录按时间排列，得到 <code>(I0,S0,A0), (I1,S1,A1), (I2,S2,A2)</code>。读法如下。</p>
+<p>以 AgiBot 首片为例。设 I 是按顺序排列的主相机、左腕和右腕三图，S 是同轮机器人实测姿态和开度，A 是该轮的命令标签。T 是任务。把连续记录按时间排列，得到 <code>(I0,S0,A0), (I1,S1,A1), (I2,S2,A2)</code>。读法如下。</p>
 <div class="scroll"><table>
 <thead>
 <tr>
@@ -2768,7 +2914,7 @@ tok=../../models/Qwen/Qwen3.5-9B/tokenizer.json
 <li>wmLLM 按书写顺序绕固定任务轴旋转。求 <code>R(r + Δr) R(r)ᵀ</code>，按 XYZ 固定轴分解，发送带符号的度数。</li>
 <li>当起点 yaw 为 90°，SPAR 的 roll 增加 10°对应固定 Y 轴转 10°。直接写成固定 X 轴转 10°会偏约 14.13°。</li>
 </ul>
-<p>用同窗存在下一轮实测的 39,241 个非零旋转手次核对，比较命令目标与下一轮姿态的 SO(3) 夹角。</p>
+<p>在首片中，用同窗存在下一轮实测的 39,241 个非零旋转手次核对，比较命令目标与下一轮姿态的 SO(3) 夹角。</p>
 <div class="scroll"><table>
 <thead>
 <tr>
@@ -2805,26 +2951,28 @@ tok=../../models/Qwen/Qwen3.5-9B/tokenizer.json
 <li>保留 measured_opening、源 delta 和转换后 step。开度变化非零时按实测宽度加增量再除以上限，零增量省略夹爪指令。首片非零宽度变化最小为 2.7 cm，没给其他本体预设死区。7,144 个有后继开度的非零变化中，7,120 个首个后继与目标差超过 5 mm。有两次后继且中间无新命令的 5,861 次中，5,479 次偏差又缩小超过 5 mm。保留完整过渡，禁止仅凭偏差推断受阻或成功。</li>
 <li>每文档以源 <code>-1</code> 结束，31/32 标识原监督范围。转写后重新编码。来源屏蔽的回答只作历史，去掉窗尾无监督回答。下一轮动作被屏蔽时，其有效实测读数仍可作状态目标。源指令、图序、字段或掩码不明确时拒绝，损坏的分片不发布。</li>
 <li>追踪键为分片名、行号、文档号、源轮号。文档间绝不拼接。出现无效动作或后继位姿与指令目标相差超过 10 cm 或 30° 时切断。阈值是保守的切段启发式，无法证明同一 episode 或排除掉帧。源包缺可靠 episode ID，读取器仅接受 train。独立评测使用其他隔离来源，图像哈希只能检出完全重复。</li>
-<li>Gemini Carbon Medium 和 Codex 交叉复核后补了抽样隔离、后继掩码、末轮哨兵检查和同窗派生。同样的前后画面可能对应不同意图，尤其在接触和卡住时。IDM 监督的是命令标签，不能当成实际位移或唯一解。</li>
-<li>使用源记录的末端点，输入为固定轴 RPY 度数。未获工具轴映射时不生成虚构的 approach / finger axis。源相机方向原样保留，包括转轴增强后的投影。当前配置只接入 <code>dualarm3cam_agibot</code>。未知本体、宽度冲突和相机顺序不符的文档在转换时隔离。发布索引中 211 片均为 part-0000。其他平台仍需逐配置标定、验收与物理回放。</li>
+<li>同样的前后画面可能对应不同意图，尤其在接触和卡住时。IDM 监督的是命令标签，不能当成实际位移或唯一解。</li>
 </ul>
-<h3>跨本体适配与验收</h3>
-<h3>数据与提示词</h3>
-<ol>
-<li>按<a href="https://github.com/manyuan97/spar/blob/main/spar/training/packed_reader.py">源读取器</a>用 <code>-1</code> 切文档，保留末轮结束符的监督标记，核对 <code>task_types</code>、<code>images_info</code> 和 31/32 掩码。原 Qwen3.5 解码，保存来源、分片、行、文档、轮、手、图像偏移与原监督范围。JPEG 先按引用复用。禁止把打包邻居当作历史。</li>
-<li>记录任务、子目标来源、机型、轴系、TCP、工具局部轴、宽度上限、相机顺序和标定证据。保持源坐标与任务坐标的显式变换。先按原始 episode 分组再派生任务。找不到可靠 ID 时先仅作训练，评测用外部隔离集。重复图像与近重复聚类只作风险筛查。</li>
-<li>System 共享动作语法，按平台填写真实可控手、姿态定义、单位、基座、参考点、夹爪、图像方向和执行规则。区分手持设备和固定基座。固定相机给出投影所用姿态或有效区域，腕相机注明适用姿态。虚拟转轴增强同步更新相机说明和状态，避免二次旋转。无证据的方向、限制或传感器留空。单臂先另设模板和解析测试，不虚构另一只手。</li>
-<li>修订旧模板中“只保留上一轮且无图”的文字。User 每轮按顺序附图、当前任务、实测状态和真实可用回执，记录已下发指令与实测开度的区别。示范推导出的目标不冒充控制器遥测。禁止总轮数、未来帧、事后结论或隐藏判分状态进入策略输入。</li>
-<li>Assistant 延用 <code>progress + steps</code>。优先使用当时可得的子任务，缺失时使用可核对的短运动描述，禁止编造结果。一个源控制目标对应一个 step，同步双手、同手动作合成，合爪可与移动并行。到位再合爪需要两个有依据的 step。失败后跳过剩余步并重观察，<code>done</code> 只请求停止。实际执行能力以目标控制器为准。</li>
-<li>由目标模型的处理器在线编码，逐轮核对图像顺序、监督范围和 EOS。仅监督允许训练的回答。机器人样本超长时严格报错，调整切窗长度后重新核验。首轮关闭 packing，后续必须验证跨文档不可见。不要复用源 token 索引作为新标签。</li>
-</ol>
-<h3>物理量和验收</h3>
-<p>令 <code>R(r) = Rz(yaw) Ry(pitch) Rx(roll)</code>。先用实际起点构造源目标 <code>R(r + Δr)</code>。若任务系相对源系旋转为 B、工具轴变换为 C、工具局部参考点偏移为 d，则起点和终点都应用 <code>R' = B R C</code>、<code>p' = B (p + R d) + b</code>。输出平移为两点之差，旋转为 <code>R'目标 (R'当前)ᵀ</code>，分解后按 roll、pitch、yaw 顺序左乘，单位度。固定 C 在相对旋转里可消去，计算 approach、finger axis 仍需 C。参考点不明时保留原定义并隔离，禁止套用 FineART 指尖偏移。</p>
-<p>非零夹爪变化使用 <code>(w_measured + Δw) / w_max</code>，确认开闭极性、宽度单位和量化容差。接近端点时统一 open/close，保留可靠的中间值。零增量不发新命令。越界、奇异、无意的双 wait、未知工具轴或不符合现有动作约束（<code>tools/data/action_events.py</code>）的样本进入拒绝清单，统计各来源和阶段损失，不能静默裁剪。</p>
-<p><strong>首批验收建议</strong>　每个拟接入的双臂配置先抽 100 窗，覆盖旋转、换手、接触、松手和静止。对准入样本要求图像、掩码和解析无错。用实际 Fast 解析器回算，逐步核对命令目标，初始容差设为 1 mm、0.2°、归一化开度 0.01。另做单轴正负、腕相机姿态、同步与分步合爪的可视化或仿真回放。数学往返通过后仍需检查实测轨迹。源执行和新控制器的时序无法等价时降为辅助任务。</p>
+<details><summary>更换控制器时如何核对坐标与动作</summary><div class="body">
+<p>令 <code>R(r) = Rz(yaw) Ry(pitch) Rx(roll)</code>，从实测起点构造源目标 <code>R(r + Δr)</code>。若任务系相对源系旋转为 B、工具轴变换为 C、工具局部参考点偏移为 d，则起点和终点都应用 <code>R' = B R C</code>、<code>p' = B (p + R d) + b</code>。输出平移为两点之差，旋转为 <code>R'目标 (R'当前)ᵀ</code>。固定 C 在相对旋转里可消去，计算工具方向仍需 C。没有标定依据时保留原参考点。</p>
+<p>回放时分别检查单轴正负、相机顺序、移动中合爪和到位后合爪。非零夹爪变化使用 <code>(w_measured + Δw) / w_max</code>。动作与夹爪写在同一步时同时执行，分步执行要有各步的实测依据。不能用下一次观测替代开合目标，也不能用格式转换误差推断真机精度。</p>
+</div></details>
 <a class="back" href="#toc">回到目录 ↑</a></div></details>
-<details class="guide"><summary>数据验收　<small>49 片 AgiBot · 六种机器人样本 · 双卡两步检查</small></summary><div class="body" id="validation">
-<p><strong>2026-12-22　六种机器人样本均通过 Qwen4 模板和组批检查。</strong> 这次检查固定使用 0000–0048。<a href="#mix">正式配方</a>仍选择其中五片，默认混合前四种机器人任务和 Honey VQA。<a href="#examples">打开真实样本</a>查看图片和逐轮消息。</p>
+<details class="guide"><summary>数据验收　<small>13 组全量检查 · 两种模型模板抽检</small></summary><div class="body" id="validation">
+<p><strong>211 片均有完整的对话和训练索引。</strong> 转换通过 9,409,383 轮，共检查 30,340,611 个图像引用。13 组的平移和归一化开度最大回算误差均为 0，最大旋转误差约 0.10655°，未发现位姿断点。回算比较的是转换前后的命令目标。</p>
+<h3>哪些记录没有进入训练</h3>
+<p>所有排除项都有记录。原文保留在 <code>dialogues/</code>，可按分片、行号和文档号对照 <code>shards/</code> 下的 <code>rejected.jsonl</code>。整份文档隔离和单轮剔除分开计数。</p>
+<div class="scroll"><table><thead><tr><th>范围</th><th>隔离量</th><th>原因与处理</th></tr></thead><tbody>
+<tr><td>原生 waypoint</td><td>460,707 份文档</td><td>缺少中间实测状态。未来动作从普通控制段的连续三轮派生，模型只看起点。</td></tr>
+<tr><td>RoboCOIN · AgiBot</td><td>5,001 份文档</td><td>2,128 份旋转超过 75°，另有 2,873 份旋转至少 30° 且平移不超过 2 cm。该规则只用于这一组。</td></tr>
+<tr><td>审计确认的旋转异常</td><td>5 份文档</td><td>AgiBotWorld 分片 0028 有 1 份，DROID 有 4 份。按分片、行和文档编号精确隔离。</td></tr>
+<tr><td>LET</td><td>2 轮</td><td>单轮旋转超过 90°。切断所在控制段，禁止跨过该轮派生窗口。</td></tr>
+</tbody></table></div>
+<h3>模板、图像与监督范围</h3>
+<p>Qwen3.5-9B 和 Qwen4-35B-A3B 各核验了 79 路视图。每组检查普通控制、转轴控制、原生 IDM、三步预测、下一状态和同窗 IDM，再单独检查 DROID 定位。下一状态和同窗 IDM 仅用于核验，<a href="#mix">全量训练</a>启用 53 路机器人流和 1 路 Honey VQA。</p>
+<p>两种模板的 DROID <code>ext2</code> 样本均通过 3/3。跨本体组批核对图像顺序、回答边界和补齐掩码。每路 64 条的机器人校准抽样中，最长样本来自四视角 Franka 双臂控制，9B 为 3,993 token，35B 为 3,998 token，均低于 8,192。抽检长度不代表全库上限。</p>
+<details><summary>AgiBotWorld 子集专项检查　<small>0000–0048 · 49 片 · Qwen4</small></summary><div class="body">
+<p>以下为 49 片专项抽检时的记录。五片试训的混读结果见<a href="#mix">训练配比</a>，全量分组统计见<a href="#downloads">来源清单</a>。</p>
 <div class="scroll"><table><thead><tr><th>任务</th><th>模型看到的内容</th><th>模型学习的回答</th><th>49 片可用窗口</th><th>抽检最长 token</th></tr></thead><tbody>
 <tr><td>多轮控制</td><td>每轮加入三张图、任务和实测状态，最多四轮</td><td>逐轮输出单步动作</td><td>564,851</td><td>3,454</td></tr>
 <tr><td>转轴增强</td><td>与多轮控制相同，沿用源数据变换后的坐标和相机说明</td><td>变换后坐标系中的单步动作</td><td>144,640</td><td>3,465</td></tr>
@@ -2838,20 +2986,21 @@ tok=../../models/Qwen/Qwen3.5-9B/tokenizer.json
 <ol>
 <li><strong>逐条对齐。</strong> 292,664 条普通控制、74,807 条转轴控制和 197,780 条原生 IDM 文档共 2,474,632 轮。按分片、打包行和文档编号回查原始状态、动作、监督开关、相机顺序及 8,017,236 个图像引用。切窗未跨文档，四轮控制保留尾部短窗。全部动作重新解析后，旋转重建最大误差 0.107°，该值衡量格式转换误差。</li>
 <li><strong>模板和组批。</strong> 六种任务各取 196 条，覆盖全部 49 片，检查片首和较长文档的首尾窗口。共 1,176 次单条组批及 1,175 次相邻两条组批，核对 7,596 个图像引用和 2,140 个有效回答。图像顺序、有效回答与结束符均一致，补齐位置不计损失。另屏蔽一轮历史回答检查掩码。表中长度是抽检最大值，扩展到新本体需重新测量。</li>
-<li><strong>按正式权重混读。</strong> 临时扩到 49 片，抽 1,052 条，跳过 28 条超过 8,192 token 的 Honey 问答。有效的 1,024 条中，多轮控制 119、转轴增强 31、原生 IDM 100、三步预测 56、Honey 718。机器人占展开 token 的 <strong>33.94%</strong>，占监督 token 的 <strong>9.33%</strong>。用两条一组复核 512 批，统计与逐条编码一致。</li>
+<li><strong>按五片试训权重混读。</strong> 临时扩到 49 片，抽 1,052 条，跳过 28 条超过 8,192 token 的 Honey 问答。有效的 1,024 条中，多轮控制 119、转轴增强 31、原生 IDM 100、三步预测 56、Honey 718。机器人占展开 token 的 <strong>33.94%</strong>，占监督 token 的 <strong>9.33%</strong>。用两条一组复核 512 批，统计与逐条编码一致。</li>
 <li><strong>双卡训练检查。</strong> 用相同词表、视觉处理器和随机初始化的缩小版 Qwen4 MoE（约 1.30 亿参数）走正式 SFT 入口。临时给六种机器人任务和 Honey 等权，BF16、FSDP2、全局 batch 8，完成两步前向、反向及优化器更新。未保存权重。双卡试验验证训练流程。实际模型的显存和吞吐见<a href="#speed">八卡测速</a>，断点恢复与训练效果另行验证。</li>
 </ol>
 <h3>需要保留的边界</h3>
 <p class="inset"><strong>指令和下一帧开度要分开。</strong> 普通和转轴控制中，有后继观测的非零夹爪指令共 355,268 次，353,969 次（99.63%）在下一帧与目标相差超过 5 mm。继续观察一轮且中间未再下开合指令的 290,268 次中，270,687 次（93.25%）偏差缩小超过 5 mm。动作任务使用指令，状态任务使用实测开度。单帧开度差不足以判断抓持失败。</p>
-<p><strong>隔离与缺项。</strong> 121,116 条原生多步规划缺少中间实测起点，原文留在 <code>dialogues.jsonl</code>，隔离原因记在 <code>rejected.jsonl</code>。49 片均未见 2D–3D 定位任务，当前没有对应训练转换器。其他本体和独立轨迹级评测划分尚待验证。</p>
+<p>这 49 片中有 121,116 条原生多步规划缺少中间实测起点，未包含 2D–3D 定位题。定位数据来自 DROID。源包缺少可靠的轨迹级划分，独立评测需使用隔离来源。</p>
+</div></details>
 <a class="back" href="#toc">回到目录 ↑</a></div></details>
 </section>
 <section class="chapter" id="training" aria-labelledby="training-heading">
 <div class="chapter-head"><b>03</b><h2 id="training-heading">模型如何训练</h2><small>先看训练目标，再核对数据配比和启动配置</small><a class="back" href="#toc">目录 ↑</a></div>
 <details class="guide"><summary>训练方案　<small>多任务 SFT、推理 SFT 与闭环验收</small></summary><div class="body" id="plan">
-<p>当前配方从<a href="#validation">通过验收的 49 个分片</a>中选用 5 个。可先查看<a href="#examples">四类真实样本</a>，再对照<a href="#conversion">动作转换规则</a>。八卡测速用于选择配置，正式 35B 训练和新一轮闭环评测尚未启动。下文未注明实测或出处的预算和比例均为首轮建议。</p>
+<p><a href="#recipe">三款云侧 v1 配方</a>覆盖<a href="#downloads">全部 211 个分片</a>，在相同的有效样本预算下比较 9B、27B 和 35B-A3B。本地调试只读五片 AgiBotWorld 和 Honey VQA。八卡短测可用于选择起始批量，长训稳定性与闭环效果仍需实测。</p>
 <p><strong>主问题</strong>　给模型同样的任务、当前画面和动作接口，先学过多轮真机互动，再用同一份自标数据微调，关闭 Think 后能否更好地把物体搬到目的地、放稳并自行纠错？</p>
-<p><strong>执行顺序</strong>　先用<a href="#mix">单份 SPAR 混合配方</a>做具身多任务 SFT，接着用自标数据与教师交互轨迹做推理 SFT，最后用在线 RL 学习失败恢复与停止判断。首轮只运行一份混合配方。</p>
+<p><strong>执行顺序</strong>　先按目标模型选择<a href="#mix">六源混合配方</a>做具身多任务 SFT，接着用自标数据与教师交互轨迹做推理 SFT，最后用在线 RL 学习失败恢复与停止判断。</p>
 <h3>SPAR 的四类任务与训练阶段</h3>
 <p><a href="https://arxiv.org/html/2612.22941v1#S3">论文 §3.1–3.2</a> 报告监督阶段使用标准逐 token 交叉熵，未报告额外 Num Loss，RL 另有策略梯度。<a href="https://github.com/manyuan97/spar/blob/main/spar/data_engine/robodesk.py">数据构造代码</a>和<a href="https://github.com/manyuan97/spar/blob/main/spar/training/sft_tokens.py">监督掩码实现</a>区分以下维度。</p>
 <div class="scroll"><table>
@@ -2883,14 +3032,14 @@ tok=../../models/Qwen/Qwen3.5-9B/tokenizer.json
 <p><a href="https://huggingface.co/datasets/manyuan97/SPAR-CPT-RoboDesk">SPAR 公开数据卡</a>及本地 README 给出 306,202 条实机轨迹、2,684,938 个派生样本、537,715 行打包数据，展开约 8.68B token，其中监督约 1.52B。多任务共享图像，重分词还会改变预算。</p>
 <p><a href="https://arxiv.org/html/2612.22941v1#S5.T8">论文表 8</a>中，同一广覆盖 Co-SFT 配方下，RoboTwin 从 Base 初始化的 28% 提升至先做具身训练的 46%。这是投入小试的依据。论文联合训练约 44–48B token，每步约 35% 机器人和 65% VLM，并在后期增加相近双臂平台。只训练公开机器人包无法复现整套配方，也无法由表 8 分离短 CoT、IDM 或损失的贡献。</p>
 <h3>从动作到推理</h3>
-<p><strong>第一阶段</strong> 保留多轮问答、三步规划、逆动力学和通用问答。下一状态可直接作为助手答案，无需让模型续写下一轮用户输入。现有标签只证明末端姿态和夹爪开度，不能据此断言物体已抓稳。带标定的空间题、通用推理题和原生 Think 尚未加入这一版。</p>
+<p><strong>第一阶段</strong>　将普通控制、转轴增强、原生 IDM、三步预测和 DROID 定位与 Honey VQA 混合。下一状态可用于独立对照，现有标签只证明末端姿态和夹爪开度，不能据此断言物体已抓稳。</p>
 <p><strong>第二阶段</strong> 用当时可见的线索、短计划和同一动作构造 Fast 与 Think 配对样本。事后才确认的结果用于下一轮复核或独立状态题。教师给出的判断需与环境回放核对。两种回答共享动作解析器。</p>
 <h3>多轮 SFT 的损失与评测</h3>
-<p>本地使用<a href="https://huggingface.co/Qwen/Qwen4-35B-A3B">已完成后训练的 Qwen4-35B-A3B</a>。<a href="https://github.com/manyuan97/spar/blob/main/spar/data_engine/cpt_packer.py">SPAR 的打包器</a>为助手回答和结束符标注监督位置。转换时按原始监督标记保留有效轮次，用本地模板重建标签，避免让模型续写用户状态或整条轨迹。预测下一状态也按独立问答来做，实际观测只出现在该任务的目标中。</p>
+<p>本地支持 Qwen3.5-9B 和<a href="https://huggingface.co/Qwen/Qwen4-35B-A3B"> Qwen4-35B-A3B</a>。<a href="https://github.com/manyuan97/spar/blob/main/spar/data_engine/cpt_packer.py">SPAR 的打包器</a>为助手回答和结束符标注监督位置。转换时按原始监督标记保留有效轮次，用本地模板重建标签，避免让模型续写用户状态或整条轨迹。预测下一状态也按独立问答来做，实际观测只出现在该任务的目标中。</p>
 <p><strong>格式保持需要验证。</strong> 全参微调仍可能改变回答习惯。用相同的留出问题比较微调前后动作 JSON 可解析率、回答越过结束符的比例、普通问答误输出动作的比例和通用 VQA 表现。核对训练标签只能说明监督范围正确，无法替代模型生成测试。</p>
 <p>首轮采用逐 token 交叉熵（CE），只监督有效的助手回答，按来源统计监督 token 数。暂不开 Num Loss。现有数字提取器（<code>wmllm/loss/num_loss_targets.py</code>）只针对动作字段，接入多轮数据前还需逐轮验证提取范围和 loss mask，排除被忽略的历史轮。后续若比较数字损失，固定训练数据、有效监督量和 CE 归一化方式，分开报告方向错误率、平移绝对误差、旋转误差、开合时机与闭环成功率。</p>
 <h3>多任务 SFT 试训与扩量</h3>
-<p>多轮控制、转轴增强、原生 IDM、派生三步预测和 Honey VQA 同时训练。先检查模板、监督掩码、整轮保留率、显存、吞吐和数据流耗尽时间。首轮固定五个分片，按展开 token 和有效监督 token 分别记录来源。后续逐源核验机器人配置，再加入新本体和带标定的空间定位样本。</p>
+<p>五片试训用于复核 AgiBot 样本。六源训练按来源记录展开 token 和有效监督 token，检查模板、掩码、完整轮次、显存、吞吐和各流容量。用下列对照检查模型是否依赖图像、任务与历史。</p>
 <div class="scroll"><table>
 <thead>
 <tr>
@@ -2916,8 +3065,8 @@ tok=../../models/Qwen/Qwen3.5-9B/tokenizer.json
 <td>原 waypoint 可能仅给初态，后续增量相对各自实测。缺中间状态时不把累加猜测当真值。接触前缩短执行另做控制器对照</td>
 </tr>
 <tr>
-<td>定位（待接入）</td>
-<td>校准图、像素约定、任务系 → 对应空间量。图像裁剪缩放同步变换标签</td>
+<td>DROID 定位</td>
+<td>单张外部图、任务和实测状态 → 当前点、目标点和单步动作。裁剪图像时同步变换坐标</td>
 <td>将坐标轴变换后再回投，检查手别、符号和视角顺序</td>
 </tr>
 <tr>
@@ -2964,57 +3113,86 @@ tok=../../models/Qwen/Qwen3.5-9B/tokenizer.json
 <p><strong>Think 开关</strong>　只有可靠动作前标签才做双模式。先以轨迹为单位 50% 保留、50% 关闭，固定种子，两个版本共享同一动作 JSON，重建历史前缀、模板和 loss mask。先验证 Qwen4 的训练与推理前缀一致。再单测按接触、遮挡、异常切换。Fast 单独评测。随机关闭只训练两种回答形式，自主触发需另设策略和成本评测。</p>
 <h3>开跑顺序与验收</h3>
 <ol>
-<li><strong>下载期间</strong>　完成各配置审计、拒绝清单和首批可回放窗口。</li>
+<li><strong>训练前</strong>　核对分片清单、隔离记录和各流容量。</li>
 <li><strong>首轮可训练版本</strong>　核验模板与监督掩码后，按同一份混合配方做多任务 SFT。自标动作数据未齐可先跑隔离的开源 SFT 验证分支。每次留存数据版本、拒绝理由、分组键、有效监督量、模板哈希、训练耗时和断点。单独检查移动时合爪与到位后合爪、受阻、按压和失败恢复。</li>
 <li><strong>是否扩大</strong>　主指标仍为固定 100 局环境成功率，关闭 Think、同任务同种子配对。按任务整体重采样，报告差值、95% 区间及新增和失去的成功局，同时监控原 3,938 道 VQA、解析率、时延。只改善过程指标时做定位实验。主指标有正向迹象时用未参与选型的新种子复验。通过复验再扩大多任务 SFT 和推理 SFT，最后用在线 RL 研究失败恢复、停止与思考成本。</li>
 </ol>
 <a class="back" href="#toc">回到目录 ↑</a></div></details>
-<details class="guide"><summary>训练配比　<small>SPAR 多任务 SFT · 一份配置 · 五路采样</small></summary><div class="body" id="mix">
-<p><strong>Qwen4-35B-A3B 只跑一份混合配方。</strong> 打开 <a href="#recipe">完整训练 YAML</a>，在 <code>datasets.train</code> 里增删数据源、修改各任务的 <code>weight</code>。沿用 <code>scripts/train/run_sft.sh</code> 启动。</p>
-<p class="inset"><strong>每轮只学助手的回答和结束符。</strong> 用 Qwen4 的聊天模板重新编码对话。系统指令、用户消息、图像和输入状态只提供上下文，标为 <code>loss=false</code> 的回答也跳过。多轮控制在每个有效轮次输出一份动作 JSON 和 <code>&lt;|im_end|&gt;</code>，下一轮观测由环境提供。三步预测把三步写进同一个回答。</p>
+<details class="guide"><summary>训练配比　<small>六来源 · 五任务 · 54 路采样</small></summary><div class="body" id="mix">
+<p><strong>机器人约占 35% 的展开 token，Honey VQA 约占 65%。</strong> 三份<a href="#recipe">全量配方</a>共用一套权重。按 <a href="https://github.com/manyuan97/spar/blob/main/examples/train/stage1_cpt/run_cpt.sh">SPAR 第一阶段的初始比例</a>分配预算，本地用 Honey VQA 补充视觉语言数据。</p>
+<div class="mix-strip" aria-hidden="true"><span style="width:35%"></span><span style="width:65%"></span></div>
+<div class="mix-key"><b>机器人 35%</b><b>Honey VQA 65%</b></div>
+<p><strong>为什么 YAML 写 30.4 和 69.6？</strong> Swift 每次抽一条，机器人样本平均更长。用目标 token 占比除以每次抽样的平均 token 数，再把结果换算为百分比，得到机器人和问答的抽样权重。按抽检长度估算，三份配方的机器人 token 占比与目标相差不到 0.1 个百分点。单批次会波动。</p>
+<p><strong>SPAR 如何配比？</strong> 官方<a href="https://github.com/manyuan97/spar/blob/main/spar/training/cpt_dataset.py">第一阶段读取器</a>用 <code>eef_ratio</code> 分配两类等长训练样本。可通过 <code>EEF_SELECTION</code> 选择六来源均衡预设，默认不指定。<a href="https://github.com/manyuan97/spar/blob/main/spar/data_engine/robodesk.py">数据构造程序</a>生成各类任务，公开读取器按打包行采样，没有单独配置五项任务的权重。</p>
+<p><strong>wmLLM 如何配比？</strong> 还原对话并重新切窗后，三步预测约占可用窗口的 57%。为保留原有任务分布，<code>tasks</code> 直接填写各任务占全部机器人样本的目标百分比，合计 100。<code>sources</code> 单独控制 13 个来源与本体组合的抽样份额。</p>
+<p>展开长度包括图像、系统提示和对话上下文。训练时从还原的文本和动作索引在线选窗，按原顺序读取 JPEG，交给目标模型模板编码。原始分片和图像容器保持不变。交叉熵只覆盖有效助手回答及其模板标记，跳过 <code>loss=false</code> 的历史回答。</p>
+<div class="mix-pair">
+<section><h3>来源占机器人展开 token 的比例</h3>
+<table class="counts"><thead><tr><th>来源</th><th>本体组</th><th>token 占比</th></tr></thead><tbody>
+<tr><td>AgiBotWorld</td><td>1</td><td>30%</td></tr>
+<tr><td>RoboCOIN</td><td>5</td><td>20%</td></tr>
+<tr><td>DROID</td><td>1</td><td>18%</td></tr>
+<tr><td>Galaxea Open World</td><td>1</td><td>12%</td></tr>
+<tr><td>RoboMIND</td><td>4</td><td>12%</td></tr>
+<tr><td>LET</td><td>1</td><td>8%</td></tr>
+</tbody></table>
+<p class="note">采用<a href="https://huggingface.co/datasets/manyuan97/SPAR-CPT-RoboDesk">公开数据包</a>的六来源均衡预设，将打包行占比作为本地 token 目标。RoboCOIN 和 RoboMIND 各自按本体的<a href="#downloads">打包行数</a>分配来源内预算。</p></section>
+<section><h3>任务占机器人抽样次数的比例</h3>
+<table class="counts"><thead><tr><th>任务</th><th>有效窗口</th><th>抽样占比</th></tr></thead><tbody>
+<tr><td>多轮控制<code>control</code></td><td>2,135,933</td><td>41.4%</td></tr>
+<tr><td>转轴增强<code>rotation</code></td><td>535,852</td><td>10.4%</td></tr>
+<tr><td>原生逆动力学<code>idm</code></td><td>782,182</td><td>29.1%</td></tr>
+<tr><td>三步预测<code>future_action</code></td><td>4,641,956</td><td>17.1%</td></tr>
+<tr><td>定位与动作<code>grounding_2d3d</code></td><td>53,886</td><td>2.0%</td></tr>
+</tbody></table>
+<p class="note">五项目标参考公开包的文档数。定位仅由 DROID 提供。每 1,000 条机器人样本中，预计有 201 条来自 DROID，其中 20 条用于定位，181 条分给其他任务。下一状态和同窗 IDM 仅供对照。</p></section>
+</div>
+<h3>开训时能读到哪些数据</h3>
+<p>Honey VQA 全局打乱。SPAR 在每个来源和本体中轮流读取分片，片内随机选起点，再按顺序循环读取。多轮控制和三步预测共用控制文档，各自独立选择起点。这样保留了窗口内的先后顺序。具体操作指令、抓取与松爪等阶段没有等额配额。</p>
+<p class="inset"><strong>离线回放前 60,125 个机器人窗口</strong>，约等于全局批量 192 的首千步。种子 42 覆盖全部 211 个分片和 53 路机器人数据。10,306 个三步预测窗口里，184 个与同期多轮控制来自同一文档，约占 1.8%。按分片、原始行号和文档序号判断重合，无法据此推算独立轨迹数。</p>
+<h3>576,000 条有效样本会用尽数据吗</h3>
+<p class="inset"><strong>3,000 步 × 192 条预计使用约 18 万个机器人窗口。</strong> 计入跳过的问答，总抽样约 59.3 万次。最早可能用尽的是 LET 的原生 IDM，预计抽取约 4,230 次，占 27,943 个窗口的约 15%。</p>
+<p>53 路共有 8,149,809 个可用窗口。所有分片都参与抽样，各路覆盖率不同。任一子流用尽，当前轮混读就会结束，其他任务不会接替它的份额。</p>
+<p>校准时机器人每路抽取 64 条，全部有效。Honey VQA 抽取 1,024 条，采用 981 条，跳过 43 条。跳过项按零 token 计入每抽平均长度。</p>
+<details><summary>如何调整权重与复核分布</summary><div class="body">
+<p>调整 <code>tasks</code> 时，直接修改目标占比，无需手算本体内的权重。各项填正数，删除任务后会按剩余比例归一化。读取器先给来源受限的任务分配份额，再按各组的剩余份额分配通用任务。如果没有支持定位的来源，或定位目标超过可提供的份额，预检会报错。</p>
+<p>普通控制与转轴增强分别配置为 <code>control</code> 和 <code>rotation</code>，两者都按控制视图读取。每窗最多四轮。三步预测设置 <code>horizon: 3</code>。改动组别、窗口或模板后应重新分层抽检，确认校准文件逐一覆盖所有流，再用 <a href="#reproduce">check_spar_mix</a> 核对。</p>
+</div></details>
+<details><summary>五片试训对照　<small>Qwen4-35B-A3B · 仅 AgiBotWorld 与 Honey VQA</small></summary><div class="body">
+<p><code>local_test_debug.yaml</code> 固定使用 0000、0006、0013、0020、0027。共 14,699 行，251,707 轮通过转换，检查 815,721 个图像引用。隔离 12,363 份缺中间实测起点的规划文档，目标姿态回算最大差在 0.10081° 以内。五片均无定位题。</p>
 <h3>每 100 个展开 token，目标有 35 个来自机器人</h3>
-<div class="mix-strip" aria-hidden="true"><span style="width:18.56%"></span><span style="width:4.66%"></span><span style="width:7.96%"></span><span style="width:3.82%"></span><span style="width:65%"></span></div>
-<div class="mix-key"><b>多轮控制 18.56%</b><b>转轴增强 4.66%</b><b>原生 IDM 7.96%</b><b>三步预测 3.82%</b><b>Honey VQA 65%</b></div>
-<p>上图是按平均长度折算的目标。<strong>Swift 每次抽一条样本</strong>，长对话与单步控制的图像数不同，直接按 35∶65 抽样会改变 token 分布。当前机器人占全部抽样的 29.07%。</p>
-<div class="scroll"><table><thead><tr><th>训练流</th><th>样本从哪里来</th><th>五片可用样本</th><th>YAML 权重</th><th>抽检有效条数</th><th>实测 token 占比</th></tr></thead>
+<div class="mix-strip" aria-hidden="true"><span style="width:18.6%"></span><span style="width:4.7%"></span><span style="width:8.0%"></span><span style="width:3.8%"></span><span style="width:65%"></span></div>
+<div class="mix-key"><b>多轮控制 18.6%</b><b>转轴增强 4.7%</b><b>原生 IDM 8.0%</b><b>三步预测 3.8%</b><b>Honey VQA 65%</b></div>
+<p>上图是按平均长度折算的目标。<strong>Swift 每次抽一条样本</strong>，长对话与单步控制的图像数不同，直接按 35∶65 抽样会改变 token 分布。五片试训的机器人抽样占比为 29.1%。</p>
+<div class="scroll"><table><thead><tr><th>训练流</th><th>样本从哪里来</th><th>五片可用样本</th><th>混合抽样占比</th><th>抽检有效条数</th><th>实测 token 占比</th></tr></thead>
 <tbody>
-<tr><td>多轮控制</td><td>普通控制文档，每窗最多 4 轮</td><td>57,493</td><td>12.2561</td><td>62</td><td>16.98%</td></tr>
-<tr><td>转轴增强</td><td>SPAR 已变换坐标轴的多轮文档</td><td>14,611</td><td>3.0733</td><td>16</td><td>4.65%</td></tr>
-<tr><td>原生 IDM</td><td>独立文档，前后图与起点状态</td><td>20,200</td><td>8.6479</td><td>44</td><td>7.52%</td></tr>
-<tr><td>三步预测</td><td>从普通控制窗提取连续三步</td><td>124,859</td><td>5.0897</td><td>29</td><td>3.99%</td></tr>
-<tr><td>Honey VQA</td><td>本地通用视觉问答，单独加载</td><td>另一个数据集</td><td>70.9330</td><td>361</td><td>66.86%</td></tr>
+<tr><td>多轮控制</td><td>普通控制文档，每窗最多 4 轮</td><td>57,493</td><td>12.3%</td><td>63</td><td>17.21%</td></tr>
+<tr><td>转轴增强</td><td>SPAR 已变换坐标轴的多轮文档</td><td>14,611</td><td>3.1%</td><td>8</td><td>2.33%</td></tr>
+<tr><td>原生 IDM</td><td>独立文档，前后图与起点状态</td><td>20,200</td><td>8.6%</td><td>43</td><td>7.31%</td></tr>
+<tr><td>三步预测</td><td>从普通控制窗提取连续三步</td><td>124,859</td><td>5.1%</td><td>26</td><td>3.57%</td></tr>
+<tr><td>Honey VQA</td><td>本地通用视觉问答，单独加载</td><td>另一个数据集</td><td>70.9%</td><td>372</td><td>69.58%</td></tr>
 </tbody></table></div>
-<p class="inset"><strong>正式五片配方混读 512 条。</strong> 固定种子 42，Swift 共抽取 524 条，跳过 12 条超长 Honey 对话。机器人占展开 token 的 <strong>33.14%</strong>（322,246 / 972,288），占监督 token 的 <strong>8.88%</strong>（23,844 / 268,630）。图像、系统提示和用户消息占用上下文，只有有效助手回答计算 CE。单次抽检会有波动。</p>
-<h3>哪些配比来自 SPAR</h3>
-<p><strong>数据来源。</strong> SPAR 的 <code>balanced_6src_norepeat</code> 按原始 16K 打包行分配 AgiBot 30%、RoboCOIN 20%、DROID 18%、Galaxea 12%、RoboMIND 12%、LET 8%。当前只读 AgiBot 的 0000、0006、0013、0020、0027，机器人部分全部来自这五片。其他平台在核对本体与相机后逐源接入。这里没有重放官方的 <code>rows.npy</code>。</p>
-<p><strong>任务分布。</strong> 以公开包的普通多轮、转轴多轮、IDM、规划文档数为参考，四项在机器人样本中约占 42.17%、10.57%、29.75%、17.51%。官方没有给这四个任务规定独立抽样权重。原始规划文档缺少中间实测姿态，已隔离 12,363 条，改用连续控制窗教三步预测。五片没有 2D–3D 定位样本。<a href="#overview">图中的下一状态和同窗 IDM</a> 供审核，默认不参与训练。</p>
-<p><strong>视觉语言任务。</strong> 本地暂用 Honey 覆盖整个 65% 预算。SPAR 原配方中通用 VQA 仅占总预算的 9.75%。<a href="#vqa">核对来源与缺项</a>。正式配方的上下文为 8K，多轮最多四轮。</p>
-<h3>怎样调整分布</h3>
-<ol>
-<li><strong>调一项。</strong> 修改该条目的正数 <code>weight</code>，启动器自动归一化。将 IDM 从 8.6479 改为 17.2958，IDM 相对其余各项的抽样频率翻倍。关闭某项时移除该条目。若移除定义 YAML 锚点的首项，把共享定义移到首个保留项。</li>
-<li><strong>加任务或来源。</strong> 复制一条普通控制配置，换独立的 <code>name</code>，将 <code>options.view</code> 改为 <code>next_state</code> 或 <code>transition_idm</code>。增加本体时指定对应的已转换分片清单。<code>path</code> 指索引，<code>shards_root</code> 指原图。每种任务轮流读取清单里的分片，缺片报错，新下载分片不会自动混入。</li>
-<li><strong>调一组。</strong> 保持组内任务比例时将这一组的权重同乘一个系数。若目标按 token 给出，先按样本比例计算每组的平均有效长度，再用目标份额除以该长度，按组内比例分给各条目。多源接入时也可这样把六源行比例换成近似的 token 预算。</li>
-</ol>
+<p class="inset"><strong>五片试训混读 512 条。</strong> 固定种子 42，Swift 共抽取 524 条，跳过 12 条超长 Honey 对话。机器人占展开 token 的 <strong>30.42%</strong>（297,321 / 977,267），占监督 token 的 <strong>7.87%</strong>（21,681 / 275,345）。图像、系统提示和用户消息占用上下文，只有有效助手回答计算 CE。单次抽检会有波动。</p>
+<p>五片配方参考全包中普通多轮、转轴多轮、IDM、规划的文档数，机器人内四项抽样占比约为 42.2%、10.6%、29.7%、17.5%。三步预测来自连续控制段。</p>
 <p>校准时各机器人任务每片随机取 40 个可用文档，每个文档抽一个窗口。普通控制、转轴、原生 IDM、三步的平均长度分别为 2,719.61、2,725.53、1,652.41、1,346.50。Honey 的 256 次抽样中有 9 条超长，按零贡献计，每次抽样平均 1,645.55 个有效 token。换模板、分片或窗口大小后重新抽检。</p>
-<h3>开跑前检查</h3>
-<p>预检可加 <code>--batch-size 2</code> 来验证两条不同长度的样本拼成一批后，图片、监督标签和补齐位置是否正确。该选项只影响预检，正式每卡批量保持为 1。</p>
-<p>每个下载完整的分片只离线解包、校验和转换一次。训练时按窗口拼消息、读取原始 JPEG。当前使用 BF16、FSDP2、全局 batch 128、320 步、默认 CE 及模型的路由辅助项，关闭 Think、Num Loss 和 packing。保留 <code>first_exhausted</code>，任一数据流用尽即结束当前混合流。</p>
-<p>预计约 4.2 万次抽样可得到 40,960 条有效样本。按当前权重，机器人中最先耗尽的原生 IDM 可支撑约 23.36 万次总抽样。这个估算依据五片合计窗口数，不保证分布式吞吐或每个进程的实际消费量。不同窗口设置缺少对应统计时，预览省略容量。</p>
-<pre><code class="language-bash">config=configs/training/sft/spar/qwen4_35b.yaml
+<p>按五片试训权重估算，原生 IDM 最早耗尽，约可支持 23.4 万次总抽样。以下 512 条混读示例只用于五片对照。全量配方的小批混读可能遗漏低概率任务，不能直接用来校准 54 路。</p>
+<pre><code class="language-bash">config=configs/training/sft/spar/local_test_debug.yaml
 py=../../wm_runtime/envs/swift-fp8-py312/bin/python
 export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 OMP_NUM_THREADS=2
 export PYTHONPATH=.:../ms-swift-qwen4:../nanoAstra
 "$py" -m tools.data.check_spar_mix "$config" --plan
-NPROC_PER_NODE=8 bash scripts/train/run_sft.sh --dry-run --TRAIN_CONFIG="$config"
+NPROC_PER_NODE=8 bash scripts/train/run_sft.sh --dry-run --TRAIN_CONFIG="$config" --parallel.ep=8
+mkdir -p .wm_runtime
 "$py" -m tools.data.check_spar_mix "$config" --samples 512 --batch-size 2 &gt; .wm_runtime/spar_mix_512.json
 # 只改权重后，可复用上次的每流长度估算新分布
 "$py" -m tools.data.check_spar_mix "$config" --plan --calibration .wm_runtime/spar_mix_512.json</code></pre>
+</div></details>
 <a class="back" href="#toc">回到目录 ↑</a></div></details>
 <details class="guide"><summary>VQA 配方　<small>SPAR 论文、公开数据与本地缺项</small></summary><div class="body" id="vqa">
-<p><strong>五片数据已经可以混读，35B 单机显存限制见<a href="#speed">八卡测速</a>。扩大训练前，优先补多帧具身问答、三维深度关系和带坐标的指点数据。</strong> 下载中的 <a href="https://huggingface.co/datasets/manyuan97/SPAR-CPT-RoboDesk">RoboDesk</a> 有真机动作和标定定位题，另一个 <a href="https://huggingface.co/collections/manyuan97/spar">CoSFT-Sim 包</a> 只有仿真轨迹。两者均未附论文的完整视觉语言混合数据。</p>
+<p><strong>六源配方使用 Honey VQA 覆盖视觉问答预算。</strong> 已下载的 <a href="https://huggingface.co/datasets/manyuan97/SPAR-CPT-RoboDesk">RoboDesk</a> 有真机动作和标定定位题，另一个 <a href="https://huggingface.co/collections/manyuan97/spar">CoSFT-Sim 包</a> 只有仿真轨迹。两者均未附论文的完整视觉语言混合数据。</p>
 <p>按 <a href="https://arxiv.org/html/2612.22941v1#S2.SS3">SPAR §2.3 图 3</a> 的第一阶段初始配比折算。表中总预算按 35% 机器人加 65% 视觉语言计算。<a href="https://arxiv.org/html/2612.22941v1#A3">附录 C</a> 给出代表性来源，未列出可逐项重放的全量采样清单。</p>
 <div class="scroll"><table><thead><tr><th>任务</th><th>占视觉语言部分</th><th>占总预算</th><th>本地可用与建议</th></tr></thead><tbody>
-<tr><td>真机轨迹</td><td>—</td><td>35%</td><td>现有 AgiBot 可试训。其他本体逐一核对单位和相机</td></tr>
+<tr><td>真机轨迹</td><td>—</td><td>35%</td><td>六来源均已接入，包含 DROID 定位与动作</td></tr>
 <tr><td>具身推理、可操作性</td><td>40%</td><td>26%</td><td>先检查 <a href="https://robovqa.github.io/">RoboVQA</a> 训练集的多帧操作、结果判断与规划题，再评估 EgoPlan-IT</td></tr>
 <tr><td>三维空间与计数</td><td>30%</td><td>19.5%</td><td>Honey 有 TallyQA、CLEVR 和 SpatialSense。优先补 <a href="https://github.com/VINHYU/OpenSpatial">OpenSpatial</a> 的相对深度和距离题</td></tr>
 <tr><td>二维指点与定位</td><td>15%</td><td>9.75%</td><td>优先核对 <a href="https://huggingface.co/datasets/allenai/pixmo-points">PixMo-Points</a> 原图和点坐标，其次是 RefCOCOg。图片与标签要一并校验</td></tr>
@@ -3022,15 +3200,32 @@ NPROC_PER_NODE=8 bash scripts/train/run_sft.sh --dry-run --TRAIN_CONFIG="$config
 </tbody></table></div>
 <p><strong>本地抽查。</strong> Honey 已有 TallyQA 69,863 行、CLEVR 127,798 行、SpatialSense 8,819 行。<code>General/pixmo_point_train</code> 的 5,700 个助手回答中仅 66 个命中坐标或框的文本模式，仍需逐条验证。CaPtain 的 8,519 条问答记录引用 <code>images/qa_sim</code> 和 <code>images/qa_general</code>，当前本地均缺图。补图前先排除与评测重合的任务、种子和画面。</p>
 <p><strong>训练时如何混合。</strong> <a href="https://github.com/manyuan97/spar/blob/main/examples/train/stage1_cpt/run_cpt.sh">SPAR 启动脚本</a> 分开读机器人与视觉语言索引，后段可调至 40∶60。<a href="https://github.com/manyuan97/spar/blob/main/examples/data_engine/README.md">开源示例</a> 用 LLaVA-OneVision-1.5 演示拼装，不必为此下载完整 85M 数据。后续推理微调阶段论文使用 84–92% 机器人、8–16% 辅助数据，辅助部分再分为指点与可操作性 35%、具身空间推理 35%、通用视觉与 OCR/STEM 24%、纯文本 6%。</p>
-<p class="inset"><a href="#recipe">本地配置</a>用 Honey 全库混抽来试通流程。当前 70.933% 是抽到 Honey 样本的概率。展开后接近 65% 只说明总量相近，尚未实现上表四类视觉问答的分层比例。新数据先验训练划分和格式，再按本地模板测量长度并配置权重。</p>
+<p class="inset"><a href="#recipe">本地配方</a>按展开 token 给 Honey VQA 分配 65%，尚未按上表细分问答任务。DROID 定位计入机器人部分。新增问答来源时，先检查训练划分和格式，再按本地模板测量长度并配置权重。</p>
 <a class="back" href="#toc">回到目录 ↑</a></div></details>
-<details class="guide"><summary>训练 YAML　<small>Qwen4-35B-A3B · BF16 · 五片试训</small></summary><div class="body" id="recipe">
-<div class="row"><code>configs/training/sft/spar/qwen4_35b.yaml</code><div class="group"><button id="copy-yaml" hidden>复制 YAML</button><button id="save-yaml" hidden>下载 YAML</button></div></div>
-<p class="inset"><strong>单机八卡请先看<a href="#model-speed">显存实测</a>。</strong> 下方 YAML 保留全局批量 128。H800 80 GB × 8 上，35B-A3B 在这个批量下显存不足。单机测试把全局批量改为 32，启用 <code>PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True</code>，完成了 8 步，显存仍接近上限。正式训练前需在目标集群验证长样本和保存检查点。</p>
+<details class="guide"><summary>训练 YAML　<small>云侧 v1 三款模型 · 本地五片调试</small></summary><div class="body" id="recipe">
+<h3>云侧 v1 · 全量六来源</h3>
+<p>三款模型都用 FSDP2 和 BF16，每卡一次处理 1 条，序列上限 8,192。全局批量上限 192，训练 3,000 步，预热 100 步，每 500 步保存一次，保留最近三个断点。<a href="#reproduce">复制预检和启动命令</a></p>
+<div class="scroll"><table><thead><tr><th>模型</th><th>训练配置</th><th>训后推理</th></tr></thead><tbody>
+<tr><td>Qwen3.5-9B</td><td><code>configs/training/sft/spar/v1_qwen3_5_9b_fsdp2_bf16_spar_honey_vqa.yaml</code></td><td>TP 1</td></tr>
+<tr><td>Qwen3.8-27B</td><td><code>configs/training/sft/spar/v1_qwen3_8_27b_fsdp2_bf16_spar_honey_vqa.yaml</code></td><td>TP 4</td></tr>
+<tr><td>Qwen4-35B-A3B</td><td><code>configs/training/sft/spar/v1_qwen4_35b_a3b_fsdp2_ep_bf16_spar_honey_vqa.yaml</code></td><td>TP 4</td></tr>
+</tbody></table></div>
+<p><strong>35B-A3B 默认 FSDP2 + EP=16。</strong> 每节点 8 卡，2、4、6 节点分别组成 1、2、3 个专家并行组，组间同步专家梯度。三个规模都可达到全局批量 192，梯度分别累积 12、6、4 次。9B 和 27B 用 FlashAttention，35B-A3B 用 SDPA，冻结注意力索引器与驻留 CPU 的 n-gram 嵌入表。</p>
+<p class="inset"><strong>单机八卡</strong>　35B-A3B 需加 <code>--parallel.ep=8</code>，设为 1 可关闭专家并行。参考<a href="#speed">八卡短测</a>，9B 建议先试批量 128，27B 和 35B-A3B 先试 32。为保持 576,000 条预算，步数分别改为 4,500 和 18,000。长样本、保存和恢复的显存峰值仍需实测。</p>
+<h3>训练结束后评测八项 · 2,500 局仿真与 3,938 道问答</h3>
+<p>训练期间不做周期评测。训练进程退出后，SGLang 加载最终导出的权重，关闭思考，按以下顺序执行。任务不可用时直接报错，保留轨迹和日志，不保存视频。</p>
+<ul>
+<li>RoboTwin 使用 <code>nanoastra</code> 协议与 <code>paused</code> 配置，50 个任务各运行 10 局，共 500 局。</li>
+<li>原版 LIBERO 依次运行 <code>libero_spatial</code>、<code>libero_object</code>、<code>libero_goal</code>、<code>libero_10</code>。每套 10 个任务，每个任务 50 局，四套共 2,000 局。</li>
+<li>ERQA 官方集 400 题，CV-Bench 测试集 2,638 题，MMMU 验证集 900 题。</li>
+</ul>
+<p class="note">LIBERO 原生 7-DoF 协议要求输出七维 <code>action</code> 数组。SPAR 训练回答使用动作原语 <code>steps</code>，需在实际权重上验证指令遵循、动作解析率和执行成功率。计划通过预检仅说明调度配置有效。</p>
+<h3>本地调试 · AgiBotWorld 五片与 Honey VQA</h3>
+<div class="row"><code>configs/training/sft/spar/local_test_debug.yaml</code><div class="group"><button id="copy-yaml" hidden>复制 YAML</button><button id="save-yaml" hidden>下载 YAML</button></div></div>
+<p class="inset"><strong>复制和下载仅对应本地调试。</strong> 批量上限 32，共 20 步，关闭续训和评测，使用 TensorBoard。单机八卡同样需要覆盖 EP 为 8。</p>
 <p class="note" id="yaml-note" role="status">以下为页面生成时的文件原文。修改仓库里的 YAML 后重新导出本页即可同步。可直接选中代码复制。</p>
 <!-- spar-recipe -->
-<pre id="recipe-yaml"># SPAR 多任务 SFT。仅启用五个已转换的 AgiBot 分片，目标为机器人 35% / Honey 65% 展开 token。
-# 用标准 SFT 的正数 weight 调整样本概率。增删来源或任务就增删列表项，预览和校准见 docs/sft.html#mix。
+<pre id="recipe-yaml"># 本地调试使用五个 AgiBotWorld 分片和 Honey VQA，目标展开 token 占比为 35% / 65%。
 ENV:
   TRAIN_BACKEND: swift
   WM_SWIFT_PROFILE: fp8
@@ -3040,7 +3235,7 @@ ENV:
 
 loss: default
 model: ${MODELS_DIR}/Qwen/Qwen4-35B-A3B
-output_dir: ${RUNTIME_DIR}/outputs/spar_sft_qwen4_35b_a3b_agibot5_pilot
+output_dir: ${RUNTIME_DIR}/outputs/local_test_spar_debug
 resume: false
 streaming: true
 strict: true
@@ -3049,57 +3244,43 @@ split_dataset_ratio: 0
 stopping_strategy: first_exhausted
 datasets:
   read_workers: 8
-  # 每个来源的任务独立记录。索引路径、原图根目录、冻结清单各定义一次。
-  # 四项相对权重参考 SPAR 全包文档数 1109387 / 278182 / 782776 / 460707。
-  # 转换后各流平均有效 token / 抽为 2719.61 / 2725.525 / 1652.41 / 1346.495 / 1645.551。
   train:
-    - name: spar_agibotworld_beta_control
-      type: &amp;spar wmllm.dataset.spar:SparSource
-      path: &amp;compiled ${DATA_DIR}/SPAR-SFT-RoboDesk/shards
-      weight: 12.2561
+    - name: spar
+      type: spar
+      path: ${DATA_DIR}/SPAR-SFT-RoboDesk/shards
+      weight: 29.1
       options:
-        shards_root: &amp;frames ${DATA_DIR}/SPAR-CPT-RoboDesk/shards
-        interleave_shards: &amp;agibot
+        shards_root: ${DATA_DIR}/SPAR-CPT-RoboDesk/shards
+        interleave_shards:
           - chunk_0000_agibotworld-beta__dualarm3cam_agibot
           - chunk_0006_agibotworld-beta__dualarm3cam_agibot
           - chunk_0013_agibotworld-beta__dualarm3cam_agibot
           - chunk_0020_agibotworld-beta__dualarm3cam_agibot
           - chunk_0027_agibotworld-beta__dualarm3cam_agibot
-        view: control
         max_turns: 4
-    - name: spar_agibotworld_beta_rotation
-      type: *spar
-      path: *compiled
-      weight: 3.0733
-      options:
-        shards_root: *frames
-        interleave_shards: *agibot
-        view: control
-        rotation: true
-        max_turns: 4
-    - name: spar_agibotworld_beta_idm
-      type: *spar
-      path: *compiled
-      weight: 8.6479
-      options:
-        shards_root: *frames
-        interleave_shards: *agibot
-        view: idm
-    # 缺中间实测的 waypoint 已隔离。三步预测从普通控制窗派生。
-    - name: spar_agibotworld_beta_future_action
-      type: *spar
-      path: *compiled
-      weight: 5.0897
-      options:
-        shards_root: *frames
-        interleave_shards: *agibot
-        view: future_action
         horizon: 3
+        tasks:
+          control: 42.2
+          rotation: 10.6
+          idm: 29.7
+          future_action: 17.5
     - name: honey_vqa
+      type: honey_vqa
       path: ${DATA_DIR}/HoneyDataV2/Honey-Data-V2
-      weight: 70.9330
+      weight: 70.9
       options:
         global_shuffle: true
+
+parallel:
+  ep: 16      # 专家并行。单机八卡设 8，设 1 关闭。
+  sp_size: 1  # Swift 序列并行。启用 EP 时须为 1。
+  # 以下维度设为 1 表示关闭。当前 Swift 后端不支持调大，启用需用 Megatron 配方。
+  tp: 1       # 张量并行
+  pp: 1       # 流水线阶段数
+  vpp: 1      # 每个流水线阶段的虚拟分段数
+  cp: 1       # 上下文并行
+  etp: 1      # 专家内部张量并行
+  # DP 按总卡数除以 sp_size 自动计算。
 
 fsdp:
   fsdp_version: 2
@@ -3123,43 +3304,41 @@ freeze_parameters_regex: '\.self_attn\.indexer\.|\.ple_embedding\.ngram_embeddin
 torch_dtype: bfloat16
 bf16: true
 attn_impl: sdpa
-external_plugins: ["${CODE_DIR}/wmllm/trainer/backends/swift/padded_grouped_mm.py"]
-experts_impl: padded_grouped_mm
 router_aux_loss_coef: 0.001
 enable_thinking: false
 add_non_thinking_prefix: true
 max_length: 8192
 packing: false
 padding_free: false
-sequence_parallel_size: 1
 
 per_device_train_batch_size: 1
-global_batch_size: 128
+max_global_batch_size: 32
 group_by_length: true
-max_steps: 320
+max_steps: 20
 learning_rate: 1.0e-5
 lr_scheduler_type: cosine
-warmup_ratio: 0.05
+warmup_steps: 2
 weight_decay: 0.1
 optim: adamw_torch_fused
 logging_interval: 1
 eval_strategy: "no"
-evaluation:
-  enabled: false
 save_strategy: steps
-save_interval: 80
-save_total_limit: 3
+save_interval: 10
+save_total_limit: 2
 dataloader_num_workers: 1
 dataset_num_proc: 4
 seed: 42
 report_to: [tensorboard]
-run_name: spar_sft_qwen4_35b_a3b_agibot5_pilot
+run_name: local_test_spar_debug
+
+evaluation:
+  enabled: false
 </pre>
 <!-- /spar-recipe -->
-<h3>从仓库根目录验证入口</h3>
-<pre>config=configs/training/sft/spar/qwen4_35b.yaml
-../../wm_runtime/envs/swift-py311/bin/python -m tools.data.check_spar_mix "$config" --plan
-NPROC_PER_NODE=8 bash scripts/train/run_sft.sh --dry-run --TRAIN_CONFIG="$config"</pre>
+<h3>从仓库根目录复核五片试训入口</h3>
+<pre>config=configs/training/sft/spar/local_test_debug.yaml
+PYTHONPATH=.:../nanoAstra ../../wm_runtime/envs/swift-py311/bin/python -m tools.data.check_spar_mix "$config" --plan
+NPROC_PER_NODE=8 bash scripts/train/run_sft.sh --dry-run --TRAIN_CONFIG="$config" --parallel.ep=8</pre>
 <p>第一条命令核对数据与权重，第二条展开启动参数。两项都不加载模型权重。<a href="#mix">查看混合读取与组批检查</a>。</p>
 <a class="back" href="#toc">回到目录 ↑</a></div></details>
 </section>
@@ -3306,6 +3485,46 @@ NPROC_PER_NODE=8 bash scripts/train/run_sft.sh --dry-run --TRAIN_CONFIG="$config
 </section>
 </div></section>
 <details class="guide"><summary>复现命令　<small>分片审计、读取配置与页面更新</small></summary><div class="body" id="reproduce">
+<h3>云侧 v1 全量六源预检</h3>
+<p>从仓库根目录执行。下面检查三份配置的分片、权重和容量，再以双机每节点八卡为例展开 Swift 命令与训后评测计划。回环地址仅供预检。</p>
+<pre><code class="language-bash">(
+  set -e
+  export PYTHONPATH=.:../nanoAstra
+  py=../../wm_runtime/envs/swift-py311/bin/python
+  for config in configs/training/sft/spar/v1_*.yaml; do
+    "$py" -m tools.data.check_spar_mix "$config" --plan
+    NNODES=2 NODE_RANK=0 MASTER_ADDR=127.0.0.1 NPROC_PER_NODE=8 \
+      bash scripts/train/run_sft.sh --dry-run --TRAIN_CONFIG="$config"
+  done
+)</code></pre>
+<p>每份计划应有 54 路，机器人共 8,149,809 个窗口。预算默认按批量上限计算，可用 <code>--global-batch-size</code> 指定实际值。校准 JSON 以 <code>来源/本体/任务</code> 和 <code>honey_vqa</code> 为键，需覆盖所有流。例如已有 27B 的校准文件，可在对应命令后加 <code>--calibration "$cal_dir/cal_canonical_qwen3_8_27b.json"</code>。</p>
+<h3>启动训练 · 选择一个模型</h3>
+<p>云侧使用各节点可读的模型、图像、训练索引与 Honey VQA 目录。按平台分配设置节点数、节点序号和主节点地址。将下面的 <code>config</code> 换成<a href="#recipe">对应模型的 v1 配置</a>。各模型自动从独立输出目录续训。旧的平铺配方与两条目配方抽样顺序不同，续跑旧实验请保留原配置。</p>
+<pre><code class="language-bash">config=configs/training/sft/spar/v1_qwen4_35b_a3b_fsdp2_ep_bf16_spar_honey_vqa.yaml
+NPROC_PER_NODE=8 bash scripts/train/run_sft.sh --TRAIN_CONFIG="$config"</code></pre>
+<details><summary>单机八卡 · 保持总样本预算的保守设置</summary><div class="body">
+<p>下列命令分别适用于 9B、27B 和 35B-A3B，按模型选用一条。可先添加 <code>--dry-run</code> 核对参数。</p>
+<pre><code class="language-bash">NPROC_PER_NODE=8 bash scripts/train/run_sft.sh \
+  --TRAIN_CONFIG=configs/training/sft/spar/v1_qwen3_5_9b_fsdp2_bf16_spar_honey_vqa.yaml \
+  --MAX_GLOBAL_BATCH_SIZE=128 --MAX_STEPS=4500 --WARMUP_STEPS=150 --SAVE_INTERVAL=750
+
+NPROC_PER_NODE=8 bash scripts/train/run_sft.sh \
+  --TRAIN_CONFIG=configs/training/sft/spar/v1_qwen3_8_27b_fsdp2_bf16_spar_honey_vqa.yaml \
+  --MAX_GLOBAL_BATCH_SIZE=32 --MAX_STEPS=18000 --WARMUP_STEPS=600 --SAVE_INTERVAL=3000
+
+PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True NPROC_PER_NODE=8 bash scripts/train/run_sft.sh \
+  --TRAIN_CONFIG=configs/training/sft/spar/v1_qwen4_35b_a3b_fsdp2_ep_bf16_spar_honey_vqa.yaml \
+  --parallel.ep=8 --MAX_GLOBAL_BATCH_SIZE=32 \
+  --MAX_STEPS=18000 --WARMUP_STEPS=600 --SAVE_INTERVAL=3000</code></pre>
+</div></details>
+<details><summary>可选 · 使用真实模板检查混读和组批</summary><div class="body">
+<p>用 27B 模板抽取 128 条有效样本，每两条组成一批，逐条核对机器人子流、图片顺序、监督标签与补齐位置。五片调试命令见<a href="#mix">配比对照</a>。</p>
+<pre><code class="language-bash">export PYTHONPATH=.:../ms-swift-qwen4:../nanoAstra
+export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 OMP_NUM_THREADS=2
+../../wm_runtime/envs/swift-fp8-py312/bin/python -m tools.data.check_spar_mix \
+  configs/training/sft/spar/v1_qwen3_8_27b_fsdp2_bf16_spar_honey_vqa.yaml --samples 128 --batch-size 2</code></pre>
+</div></details>
+<h3>单片复查与页面样本</h3>
 <p><a href="#plan">完整训练方案</a> · 转换器（<code>tools/data/build_spar_fast.py</code>） · 训练读取器（<code>wmllm/dataset/spar.py</code>） · 模板核验（<code>tools/data/check_spar_template.py</code>）</p>
 <p><strong>首片复现</strong>　以下单片命令用于独立核查。批量运行请用<a href="#restore">分片还原工具</a>。源 Qwen3.5 负责解包，Qwen4 的 Swift 模板负责重新编码。原始 JPEG 留在下载目录。只生成训练索引和试验样本，没有更新模型权重。首片输出位于仓库本地忽略目录 <code>.wm_runtime/spar_pilot_20261222/</code>，保留对原始 bin 的依赖。</p>
 <h3>首片审计</h3>
@@ -3322,7 +3541,7 @@ NPROC_PER_NODE=8 bash scripts/train/run_sft.sh --dry-run --TRAIN_CONFIG="$config
 <tr>
 <td>2,943 行的文档边界、图像占位数、源监督 token 总数</td>
 <td>全部通过。5,784 个普通控制窗、1,703 个旋转增强窗、4,030 个 IDM、2,467 个规划样本。两类控制合计 46,372 轮</td>
-<td>保留源文档边界。该片无定位样本，定位转换待别的分片核验</td>
+<td>保留源文档边界。该片无定位样本，定位题见 <a href="#conversion">DROID 转换规则</a></td>
 </tr>
 <tr>
 <td>非零 RPY 增量，按手次统计</td>
@@ -3343,7 +3562,8 @@ NPROC_PER_NODE=8 bash scripts/train/run_sft.sh --dry-run --TRAIN_CONFIG="$config
 </table></div>
 <p>首行首窗左爪有一段实际读数，单位 cm。7.9 时标签为 −7.9，下一轮为 6.8 且增量 0，再下一轮为 0.1。应在第一轮发 <code>gripper close</code>，第二轮保留读数、无新夹爪指令。若把第二轮改写成 <code>gripper 0.85</code>，就可能打断前一次合爪。这个例子也说明，预测下一次观测与预测最终稳定结果需要分开训练。</p>
 <p>复现时从仓库根目录运行，依赖 numpy、scipy、Pillow、tokenizers。使用已完整写入的分片，审计不会更改下载目录。</p>
-<pre><code class="language-bash">shard=../../data/SPAR-CPT-RoboDesk/shards/chunk_0000_agibotworld-beta__dualarm3cam_agibot
+<pre><code class="language-bash">export PYTHONPATH=.:../nanoAstra
+shard=../../data/SPAR-CPT-RoboDesk/shards/chunk_0000_agibotworld-beta__dualarm3cam_agibot
 tok=../../models/Qwen/Qwen3.5-9B/tokenizer.json
 python_bin=../../wm_runtime/envs/swift-py311/bin/python
 &quot;$python_bin&quot; tools/data/audit_spar_packs.py &quot;$shard&quot; &quot;$tok&quot; --rows 0
@@ -3352,7 +3572,7 @@ python_bin=../../wm_runtime/envs/swift-py311/bin/python
 </code></pre>
 <h3>转换与读取</h3>
 <p>仓库根目录执行，依赖兄弟目录 nanoAstra。输出给新目录。每片完成后才写 summary.json，已存在的分片目录不会覆盖。默认只抽 64 行，训练读取器默认拒绝抽样产物。</p>
-<pre><code class="language-bash">export PYTHONPATH=.:../nanoAstra
+<pre><code class="language-bash">export PYTHONPATH=.:../ms-swift-qwen4:../nanoAstra
 export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=2
 export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1
 src=../../data/SPAR-CPT-RoboDesk/shards
@@ -3366,12 +3586,13 @@ py=../../wm_runtime/envs/swift-py311/bin/python
 ../../wm_runtime/envs/swift-fp8-py312/bin/python -m tools.data.check_spar_template \
   --data ../../data/SPAR-SFT-RoboDesk/shards --shards-root &quot;$src&quot; --model ../../models/Qwen/Qwen4-35B-A3B --samples 20
 </code></pre>
-<p>首片共 2,943 行。5,784 个普通控制窗、1,703 个转轴控制窗和 4,030 个原生 IDM 文档，合计 50,402 轮通过解析，解码核对 163,296 个图像引用。2,467 个原生 waypoint 文档仅提供初态，无法可靠复原后续每一步实测起点，记录在 rejected.jsonl。由连续控制窗另行派生未来动作。该片没有 2D–3D 定位样本，当前不支持定位转换。</p>
+<p>首片共 2,943 行。5,784 个普通控制窗、1,703 个转轴控制窗和 4,030 个原生 IDM 文档，合计 50,402 轮通过解析，解码核对 163,296 个图像引用。2,467 个原生 waypoint 文档仅提供初态，无法可靠复原后续每一步实测起点，记录在 rejected.jsonl。由连续控制窗另行派生未来动作。该片没有 2D–3D 定位样本。</p>
 <p>模板复核使用实际流式读取器与 Qwen4 训练模板。上方命令默认检查输入目录内所有完成分片。首次对 5 个分片的普通控制、转轴控制、未来动作、下一状态、原生 IDM、同窗 IDM 分别各取前 20 条，比对监督 token 解码内容与图像数。另人工屏蔽一轮验证 loss=False 生效。600 条均通过，最长 3,418 token。该抽样未覆盖全部长样本。</p>
-<p>实际训练使用<a href="#mix">同一份 SPAR 多任务 SFT 配方</a>，各节点需要能读取相同的索引和 JPEG。分片清单、坐标与相机配置和模板版本随训练记录一起保存。</p>
+<p>五片试训固定使用 AgiBotWorld 的 0000、0006、0013、0020、0027。页面图片和监督示例来自其中的 0000，<a href="#validation">全量验证</a>另按来源和本体分别抽检。</p>
 <h3>更新本页样本</h3>
 <p>审核页取 0000 的五个控制窗口及一个独立 IDM 例，按当前读取器生成 46 个样本，保留原始 JPEG 字节、消息顺序与所选模型模板的实际监督区间。审核意见仅存本地，可导出 JSON。需在仓库根目录使用本地 Swift 环境重新生成页面。配置变更后重新生成，页面与训练读取器共用同一模板。旧协议的审核意见保留，结论标为待核实。</p>
-<pre><code class="language-bash">HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 OMP_NUM_THREADS=2 \
+<pre><code class="language-bash">export PYTHONPATH=.:../ms-swift-qwen4:../nanoAstra
+HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 OMP_NUM_THREADS=2 \
   ../../wm_runtime/envs/swift-fp8-py312/bin/python -m tools.data.export_spar_review \
   --data ../../data/SPAR-SFT-RoboDesk/shards --chunks 0 6 13 20 27 --shards-root ../../data/SPAR-CPT-RoboDesk/shards \
   --model ../../models/Qwen/Qwen4-35B-A3B
@@ -3496,8 +3717,8 @@ $('case').onchange=e=>{ci=+e.target.value;at=0;render()};
 $('hide').onclick=()=>{blind=!blind;render()};
 const totals=data.counts;
 $('scope').innerHTML='<p>本页取自 '+esc(data.shard)+'。选择了单手合爪、双手同时操作、大角度转腕和转轴增强等情况。每个控制文档展示前四轮，原生 IDM 单列。行、文档与轮次均从 0 计数。窗口没有可靠的整局编号和逐帧时间戳，t 表示观测顺序。</p>'+
- '<p class="note gold">四个标签页对应 wmLLM 的训练任务。SPAR 原生 2D–3D 定位在这批分片中没有样本。仅有初态的原生多步文档已隔离，页面上的三步答案从连续控制窗生成。</p>'+
- '<h3 class="line">已转换的 '+data.reports.length+' 个分片</h3><table><thead><tr><th>分片</th><th>打包行</th><th>转换轮次</th><th>检查图像引用</th><th>隔离多步文档</th><th>最大角误差</th></tr></thead><tbody>'+
+ '<p class="note gold">四个标签页演示同一控制段的不同读法。当前示例取自 AgiBotWorld，定位题来自 DROID。仅有初态的原生多步文档已隔离，页面上的三步答案从连续控制窗生成。</p>'+
+ '<h3 class="line">页面抽检的 '+data.reports.length+' 个分片</h3><table><thead><tr><th>分片</th><th>打包行</th><th>转换轮次</th><th>检查图像引用</th><th>隔离多步文档</th><th>最大角误差</th></tr></thead><tbody>'+
  data.reports.map(r=>'<tr><td>'+esc(r.shard.slice(6,10))+'</td><td>'+fmt(r.stats.rows)+'</td><td>'+fmt(r.stats.accepted_turns)+'</td><td>'+fmt(r.stats.checked_jpegs)+'</td><td>'+fmt(r.rejected.missing_intermediate_states)+'</td><td>'+r.stats.max_deg.toFixed(4)+'°</td></tr>').join('')+'</tbody></table>'+
  '<p class="note">普通控制 '+fmt(totals['control/control'])+' 条，转轴增强控制 '+fmt(totals['rotation/control'])+' 条。相同图像被多种任务复用。监督区间来自 '+esc(data.model)+' 的 Swift 模板，关闭 Think。数据能读入不代表物理任务已成功。</p>'+
  '<p class="note">仓库路径　<code>tools/data/export_spar_review.py</code>　·　<a href="#conversion">读取与复现</a>　·　<a href="#plan">训练方案</a></p>';
@@ -3522,7 +3743,7 @@ $('copy-yaml').onclick=async()=>{
 $('save-yaml').onclick=()=>{
  const a=document.createElement('a');
  const url=URL.createObjectURL(new Blob([yamlText.textContent],{type:'text/yaml;charset=utf-8'}));
- a.download='qwen4_35b.yaml';
+ a.download='local_test_debug.yaml';
  a.href=url;
  a.click();
  setTimeout(()=>URL.revokeObjectURL(url),30000);

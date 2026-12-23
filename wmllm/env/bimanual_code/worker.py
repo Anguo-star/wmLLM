@@ -9,8 +9,8 @@ Supports both:
 
 from __future__ import annotations
 
-import base64
 import sys
+from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
@@ -25,17 +25,26 @@ from wmllm.api.causal import (
     compile_skill_chain_to_ee_delta_payload,
     extract_sim_probes,
 )
-from wmllm.api.types import ActionBatch, ActionChunk, CameraFrame, Observation, StepOutcome, TaskSpec
+from wmllm.api.types import (
+    ActionBatch,
+    ActionChunk,
+    CameraFrame,
+    Observation,
+    StepOutcome,
+    TaskSpec,
+)
 from wmllm.env.rpc.client import deserialize_action
 from wmllm.env.rpc.server import StdioJsonRpcServer, isolate_stdout_for_rpc
 from wmllm.reward.causal_trace import compute_response_scores
 
 from .engine import CAMERA_ORDER, HeadlessTrossenEngine
+from .judges import DRAWER_TERMINAL_V1, DrawerJudgeState
 from .scenarios import (
     ScenarioInstance,
     build_recovery_skills_from_world_state,
     build_scenario_instance,
     evaluate_scenario_goal,
+    get_scenario_adapter,
 )
 
 
@@ -57,6 +66,7 @@ class BimanualCodeWorkerBackend:
         self._track_orientation: bool = True
         self._table_z_m: float = 0.0
         self._snapshots: dict[str, dict[str, Any]] = {}
+        self._judge: DrawerJudgeState | None = None
         self._snap_seq: int = 0
         self._last_info: dict[str, Any] = {}
 
@@ -66,6 +76,12 @@ class BimanualCodeWorkerBackend:
         if task.env_name == "fineart_replay" or "q14_start" in kw:
             raise ValueError("Recorded scenes require create_env('fineart_replay')")
         scenario_name = str(kw.get("scenario_name") or kw.get("task_name") or "handover_reorient")
+        judge = kw.get("judge_ref")
+        if judge is not None:
+            if judge != DRAWER_TERMINAL_V1.ref or scenario_name != "hold_and_pull" or kw.get("causal_trace_eval"):
+                raise ValueError("Unsupported judge or scenario")
+            if type(task.seed) is not int or type(kw.get("seed")) is not int or task.seed != kw["seed"]:
+                raise ValueError("TaskSpec.seed must match init_kwargs.seed")
         self._seed = int(kw.get("seed", task.seed))
         render_init = bool(kw.get("render_init", True))
         self._render_steps = bool(kw.get("render_steps", False))
@@ -112,6 +128,8 @@ class BimanualCodeWorkerBackend:
             self._controller_mode = "pose_6dof" if track_ori else "xyz_nullspace"
             self._track_orientation = track_ori
             self._engine.set_arm_states(raw_arms_0, track_orientation=track_ori)
+        if judge is not None:
+            self._judge = DrawerJudgeState(self._engine.cabinet_xy_m(), judge)
         ok, prog, extra = evaluate_scenario_goal(self._engine, self._instance)
         self._last_info = {
             "task_success": ok,
@@ -143,6 +161,8 @@ class BimanualCodeWorkerBackend:
         if self._engine is None or self._instance is None:
             raise RuntimeError("Call reset() before step()")
 
+        if self._judge and self._judge.finalized:
+            raise RuntimeError("Episode already finalized")
         skill_dict = None
         if isinstance(action, ActionChunk) and isinstance(action.metadata.get("skill"), dict):
             skill_dict = action.metadata["skill"]
@@ -154,17 +174,17 @@ class BimanualCodeWorkerBackend:
 
         batch = action.batch if isinstance(action, ActionChunk) else action
         sim_out: dict[str, Any] | None = None
-        if batch is not None and (self._causal_trace_eval or "<sim>" in batch.reasoning or batch.reasoning.strip().startswith("{")):
+        if not self._judge and batch is not None and (self._causal_trace_eval or "<sim>" in batch.reasoning or batch.reasoning.strip().startswith("{")):
             probes_list: list[dict[str, Any]] = []
             trace_dict: dict[str, Any] | None = None
             cleaned_r = batch.reasoning.strip()
             if self._reward_style != "outcome_only":
                 if "<sim>" in cleaned_r:
                     probes_list = [p.to_dict() for p in extract_sim_probes(cleaned_r, strict=False)]
-                elif cleaned_r.startswith("{") or cleaned_r.startswith("```"):
+                elif cleaned_r.startswith(("{", "```")):
                     try:
                         trace_dict = CausalTrace.from_json(cleaned_r).to_dict()
-                    except Exception:
+                    except Exception:  # noqa: BLE001 - tolerate invalid optional model traces
                         trace_dict = None
             act_dict = batch.to_dict()
             act_dict["__kind__"] = "ActionBatch"
@@ -257,23 +277,53 @@ class BimanualCodeWorkerBackend:
         return StepOutcome(
             observation=self._engine.observation(render=self._render_steps),
             executed_steps=executed_steps,
-            terminated=ok,
+            terminated=ok and self._judge is None,
             truncated=False,
-            success=ok,
+            success=ok and self._judge is None,
             execution_error=exec_err,
             feedback=feedback,
             info=dict(self._last_info),
         )
 
     def privileged_state(self) -> dict[str, Any]:
+        if self._judge is not None:
+            data = self._engine.data
+            return dict(
+                self._last_info,
+                time=float(data.time),
+                origin_xy_m=self._judge.origin_xy_m,
+                qpos=data.qpos.tolist(),
+                qvel=data.qvel.tolist(),
+                ctrl=data.ctrl.tolist(),
+                task_success=self._judge.task_success,
+            )
         return dict(self._last_info)
+
+    def rpc_finalize(self) -> dict[str, Any]:
+        if self._judge is None or self._engine is None:
+            raise RuntimeError("No terminal judge configured")
+        result = self._judge.finalize(self._engine)
+        result["time_s"] = float(self._engine.data.time)
+        self._last_info["world_state"] = self._engine.build_world_state().to_dict()
+        return result
+
+    def rpc_physical_state_summary(self) -> dict[str, Any]:
+        from wmllm.api.forks import TROSSEN_PROFILE
+
+        if self._engine is None or self._instance is None or self._judge is not None:
+            raise RuntimeError("Expected an ordinary Trossen scenario")
+        return {
+            "state_hash_profile": TROSSEN_PROFILE,
+            "state_hash": self._engine.state_hash(),
+            "task_success": bool(evaluate_scenario_goal(self._engine, self._instance)[0]),
+        }
 
     def rpc_snapshot(self, **_kwargs: Any) -> dict[str, Any]:
         if self._engine is None:
             raise RuntimeError("Engine not initialized")
         self._snap_seq += 1
         sid = f"mj_snap_{self._snap_seq}"
-        self._snapshots[sid] = self._engine.snapshot()
+        self._snapshots[sid] = {"engine": self._engine.snapshot(), "judge": deepcopy(self._judge)}
         return {"snapshot_id": sid}
 
     def rpc_restore(self, *, snapshot_id: str, **_kwargs: Any) -> dict[str, Any]:
@@ -281,7 +331,8 @@ class BimanualCodeWorkerBackend:
             raise RuntimeError("Engine not initialized")
         sid = str(snapshot_id)
         snap = self._snapshots.pop(sid)
-        self._engine.restore(snap)
+        self._engine.restore(snap["engine"])
+        self._judge = snap["judge"]
         ok, prog, extra = evaluate_scenario_goal(self._engine, self._instance)
         self._last_info = {
             "task_success": ok,
@@ -290,7 +341,7 @@ class BimanualCodeWorkerBackend:
             "world_state": self._engine.build_world_state().to_dict(),
             **extra,
         }
-        return {"restored": True, "privileged_state": dict(self._last_info)}
+        return {"restored": True, "privileged_state": self.privileged_state()}
 
     @staticmethod
     def _apply_initial_arm_override(
@@ -563,6 +614,8 @@ class BimanualCodeWorkerBackend:
         render_outcomes: bool = False,
         render_width: int = 640,
         render_height: int = 360,
+        continuation: dict[str, Any] | None = None,
+        label_profile: str = "legacy",
         **_kwargs: Any,
     ) -> dict[str, Any]:
         """Return initial state, optional $t=0$ / checkpoint / perturbation 4-camera frames, nominal rollout, and counterfactuals."""
@@ -573,6 +626,29 @@ class BimanualCodeWorkerBackend:
             render_width=int(render_width),
             render_height=int(render_height),
         )
+
+        def step_labels(skill, result):
+            if label_profile == "legacy":
+                return {}
+            from wmllm.api.physical_facts import FACTS_VERSION
+
+            if label_profile != FACTS_VERSION:
+                raise ValueError(f"Unknown label_profile {label_profile!r}")
+            stage = skill.kind
+            if stage == "simultaneous" and skill.left and skill.right and skill.left.kind == skill.right.kind:
+                stage = skill.left.kind
+            adapter = get_scenario_adapter(inst.scenario_name)
+            facts = eng.physical_facts(dict(adapter.bin_targets) if adapter else None)
+            labels = facts.to_dict()
+            if result.failure_code:
+                labels["stage_goal_met"] = False
+            elif stage == "grasp" and skill.arm and skill.target in facts.objects:
+                labels["stage_goal_met"] = facts.objects[skill.target].held_by == skill.arm
+            elif adapter and adapter.stage_goal_fn:
+                labels["stage_goal_met"] = adapter.stage_goal_fn(stage, facts)
+            # Leave unmeasured stages absent on adapters without a stage judge.
+            return {"stage_id": stage, "physical_facts": labels}
+
         def outcome_frames() -> list[dict[str, str]]:
             if not render_outcomes:
                 return []
@@ -584,7 +660,7 @@ class BimanualCodeWorkerBackend:
         try:
             init_obs = eng.observation(render=render_init)
             s0 = eng.build_world_state().to_dict()
-            snap0 = eng.snapshot()
+            snap0 = eng.snapshot() if continuation is None else eng.canonical_snapshot()
 
             # 1) Nominal trajectory rollout (with optional sparse checkpoint & settled perturbation rendering!)
             nominal_trace: list[dict[str, Any]] = []
@@ -624,6 +700,7 @@ class BimanualCodeWorkerBackend:
                         "after_state": res.world_state.to_dict(),
                         "outcome_category": res.outcome_category,
                         "failure_code": res.failure_code,
+                        **step_labels(sk, res),
                     }
                 )
                 if idx == inst.perturbation_step_idx:
@@ -663,8 +740,9 @@ class BimanualCodeWorkerBackend:
                         position_unit="cm",
                         orientation_fn=eng.make_6dof_orientation_fn(),
                     )
-                    from wmllm.api.protocol import FineARTEeDeltaProtocol
                     import json as _json
+
+                    from wmllm.api.protocol import FineARTEeDeltaProtocol
 
                     rec_batch = FineARTEeDeltaProtocol(position_unit="cm").parse_response(
                         _json.dumps(rec_ee_payload, ensure_ascii=False)
@@ -701,8 +779,9 @@ class BimanualCodeWorkerBackend:
             nom_ok, nom_prog, _ = evaluate_scenario_goal(eng, inst)
 
             # Also verify nominal & checkpoint pure-ee_delta physical execution from their exact starting snapshots!
-            from wmllm.api.protocol import FineARTEeDeltaProtocol
             import json as _json
+
+            from wmllm.api.protocol import FineARTEeDeltaProtocol
 
             proto_cm = FineARTEeDeltaProtocol(position_unit="cm")
             eng.restore(snap0)
@@ -713,7 +792,9 @@ class BimanualCodeWorkerBackend:
                 orientation_fn=eng.make_6dof_orientation_fn(),
             )
             nom_batch = proto_cm.parse_response(_json.dumps(nom_ee_payload, ensure_ascii=False))
+            nom_ee_start_hash = eng.state_hash()
             nom_exec_n, nom_exec_err = eng.execute_ee_delta_batch(nom_batch)
+            nom_ee_end_hash = eng.state_hash()
             nom_ee_ok, nom_ee_prog, _ = evaluate_scenario_goal(eng, inst)
             if nom_exec_err is not None:
                 nom_ee_ok = False
@@ -758,6 +839,7 @@ class BimanualCodeWorkerBackend:
                             "outcome_category": r_cf.outcome_category,
                             "failure_code": r_cf.failure_code,
                             "failure_detail": r_cf.failure_detail,
+                            **step_labels(sk, r_cf),
                         }
                     )
                 cf_ok, cf_prog, _ = evaluate_scenario_goal(eng, inst)
@@ -770,7 +852,11 @@ class BimanualCodeWorkerBackend:
                     orientation_fn=eng.make_6dof_orientation_fn(),
                 )
                 cf_batch = proto_cm.parse_response(_json.dumps(cf_ee_payload, ensure_ascii=False))
+                cf_ee_start_hash = eng.state_hash()
+                if cf_ee_start_hash != nom_ee_start_hash:
+                    raise RuntimeError("EE counterfactual start_state_mismatch")
                 cf_ee_steps, cf_ee_err = eng.execute_ee_delta_batch(cf_batch)
+                cf_ee_end_hash = eng.state_hash()
                 cf_ee_ok, cf_ee_prog, _ = evaluate_scenario_goal(eng, inst)
                 if cf_ee_err is not None:
                     cf_ee_ok = False
@@ -792,11 +878,19 @@ class BimanualCodeWorkerBackend:
                         "ee_delta_progress": cf_ee_prog,
                         "ee_delta_error": cf_ee_err,
                         "ee_delta_after_state": cf_ee_after_state,
+                        "start_state_hash": cf_ee_start_hash,
+                        "end_state_hash": cf_ee_end_hash,
                         "ee_delta_frames_after": outcome_frames(),
                     }
                 )
 
+            extra = {}
+            if continuation is not None:
+                from .continuation import run_continuations
+
+                extra["continuation"] = run_continuations(eng, inst, snap0, continuation)
             return {
+                **extra,
                 "scenario_name": inst.scenario_name,
                 "seed": inst.seed,
                 "instruction": inst.instruction,
@@ -822,6 +916,8 @@ class BimanualCodeWorkerBackend:
                     "ee_delta_executed_steps": nom_exec_n,
                     "ee_delta_progress": nom_ee_prog,
                     "ee_delta_after_state": nom_ee_after_state,
+                    "start_state_hash": nom_ee_start_hash,
+                    "end_state_hash": nom_ee_end_hash,
                     "ee_delta_frames_after": nom_ee_frames,
                 },
                 "checkpoint": checkpoint_payload,
@@ -835,6 +931,7 @@ class BimanualCodeWorkerBackend:
         if self._engine is not None:
             self._engine.close()
             self._engine = None
+        self._judge = None
         self._snapshots.clear()
 
 

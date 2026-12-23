@@ -10,6 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools/data"))
 from action_events import (
     ARMS,
     TRAVEL_MM,
+    align_grippers,
     aperture,
     candidate,
     decisions,
@@ -48,6 +49,48 @@ class ActionEventsTest(unittest.TestCase):
                 for cmd in s["left"]
             )
         )
+
+    def test_stroke_before_lift(self):
+        t = np.arange(101)
+        hand = self.poses["left"]
+        hand[:, 0, 3] = np.minimum(t, 15) * 0.0005
+        hand[:, 2, 3] = np.maximum(t - 15, 0) * 0.003
+        for widths, target in [([1, 0.05, 0], "close"), ([0, 0.95, 1], "open")]:
+            with self.subTest(target=target):
+                self.grip["left"] = np.interp(t, [0, 10, 50], widths) * TRAVEL_MM
+                args = (self.poses, self.grip, 0, 50, (0, 50))
+                old = encode(*args)
+                aligned = encode(*args, align=True)
+                self.assertEqual(old["knots"], [15, 50])
+                self.assertEqual(old["steps"][1]["left"].pop(), "gripper " + target)
+                old["steps"][0]["left"].append("gripper " + target)
+                self.assertEqual(aligned, old)
+
+    def test_keep_ambiguous_strokes(self):
+        for reason in ("approach", "rebound", "previous event", "standalone", "hold"):
+            with self.subTest(reason=reason):
+                self.poses["left"][:, 0, 3] = 0
+                self.grip["left"] = np.where(np.arange(101) < 10, TRAVEL_MM, 0)
+                event = (0, 50)
+                steps = [
+                    {"left": ["wait"], "right": ["move x +1.0"]},
+                    {"left": ["move z +10.0", "gripper close"], "right": ["wait"]},
+                ]
+                if reason == "approach":
+                    self.poses["left"][10:, 0, 3] = 0.10
+                elif reason == "rebound":
+                    self.grip["left"][16:21] = TRAVEL_MM
+                elif reason == "previous event":
+                    event = (20, 50)
+                elif reason == "standalone":
+                    steps[1]["left"] = ["gripper close"]
+                else:
+                    self.grip["left"][:35] = TRAVEL_MM
+                knots = [40 if reason == "hold" else 15, 50]
+                self.assertFalse(
+                    align_grippers(steps, knots, self.poses, self.grip, 0, event)
+                )
+                self.assertEqual(steps[1]["left"][-1], "gripper close")
 
     def test_no_padding_no_empty_reply(self):
         self.assertIsNone(encode(self.poses, self.grip, 0, 100))

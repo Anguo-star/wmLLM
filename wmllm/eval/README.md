@@ -1,5 +1,16 @@
 # `wmllm/eval/` · 客观定量评测模块
 
+## 启动评测与推理服务
+
+统一评测入口为 [scripts/eval/run_eval.sh](../../scripts/eval/run_eval.sh)。在仓库根目录预览[评测配置](../../configs/eval/README.md)，或连接已有服务运行收录组。
+
+```bash
+bash scripts/eval/run_eval.sh --EVAL_CONFIG=configs/eval/base/qwen3_8_27b.yaml --dry-run
+bash scripts/eval/run_eval.sh --BASE_URL=http://127.0.0.1:30189/v1 --MODEL=demo --COLLECTION=open-lite --dry-run
+```
+
+独立启服用 `python -m wmllm.serving --MODEL_DIR=/checkpoint --MODEL=demo --TP=4`。默认持续运行。传入 `--READY_FILE=/tmp/endpoint` 可在就绪后读取两行内容，依次为 URL 和模型名。追加 `-- 命令 参数…` 时，子命令可读取 `WM_SERVER_URL` 和 `WM_SERVER_MODEL`，退出后服务自动关闭。
+
 ## RoboTwin 的 ALOHA 标定对照
 
 nanoAstra `5a99fb7` 为腕部相机临时复制机器人配置。当前 RoboTwin 规划器按配置路径中的 `aloha-agilex` 选择基座偏航标定。下面的[入口](../../scripts/eval/run_robotwin_calibrated.py)仅给子进程指定带此名称的临时目录，调用原评测脚本并检查各局结果。仅用于此组合下的 ALOHA 诊断。

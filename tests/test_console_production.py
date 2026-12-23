@@ -5,11 +5,11 @@ from pathlib import Path
 
 import pytest
 
-from examples.real2sim.console import bank
-from examples.real2sim.console.production import Production, recipe
-from examples.real2sim.console.stations import TROSSEN
-from tools.data.native_pipeline import _plan
+from apps.console.production import Production, recipe
 from wmllm.api.types import TaskSpec
+from wmllm.dataset.cot.pipeline import _plan
+from wmllm.workflow.native import bank
+from wmllm.workflow.native.stations import TROSSEN
 
 
 @pytest.fixture
@@ -151,7 +151,7 @@ def test_models_per_stage_are_independent(jobs, tmp_path):
 
 
 def test_history_only_allows_completed_local_questions(jobs, tmp_path):
-    from tools.data.native_posthoc import preview
+    from wmllm.dataset.cot.posthoc import preview
 
     path = tmp_path / "batch" / "q"
     path.mkdir(parents=True)
@@ -205,7 +205,7 @@ def test_history_only_allows_completed_local_questions(jobs, tmp_path):
 
 
 def test_console_candidates_do_not_label_or_skip_old_drafts(jobs, tmp_path):
-    from tools.data.native_pipeline import run
+    from wmllm.dataset.cot.pipeline import run
 
     options = {
         "source": "simulate",
@@ -235,7 +235,7 @@ def test_console_candidates_do_not_label_or_skip_old_drafts(jobs, tmp_path):
 
 
 def test_cot_ui_only_reads_indexed_actions(tmp_path, monkeypatch):
-    from examples.real2sim.console.cot import published
+    from apps.console.cot import published
 
     monkeypatch.setenv("WM_COT_DATA", str(tmp_path))
     assert published() == {}
@@ -282,3 +282,300 @@ def test_cot_ui_only_reads_indexed_actions(tmp_path, monkeypatch):
     index.write_text(json.dumps(dict(row, path="episodes/external/cot_actions.jsonl")))
     with pytest.raises(ValueError):
         published("sim/v2", 3)
+
+
+def test_error_intervention_is_distinct_from_scheduled_comparison(jobs, tmp_path):
+    cat = jobs.catalog
+    model = {
+        "model": "api",
+        "name": "local-test",
+        "endpoint": "http://localhost:8000/v1",
+    }
+    options = {
+        "question": cat["bank"]["items"][0]["id"],
+        "source": "collect",
+        "rounds": 3,
+        "actor": "correction",
+        "models": {"collect": {"model": "codex:m"}, "teacher": model},
+    }
+    plan = jobs.plan(options)
+    first = plan["steps"][0]
+    assert (
+        first["teacher"] == "local-test"
+        and first["teacher_endpoint"] == model["endpoint"]
+    )
+    assert (
+        first["actor"] == "student"
+        and first["handoff_on_error"]
+        and "handoff_after" not in first
+    )
+    assert "--handoff-on-error" in next(iter(_plan(plan, tmp_path, True)))[2]
+    timed = jobs.plan(dict(options, actor="handoff", handoff_after=2))["steps"][0]
+    assert timed["handoff_after"] == 2 and "handoff_on_error" not in timed
+    for invalid in (
+        {"actor": "student"},
+        {"handoff_after": 1},
+        {"rounds": 1},
+        {"source": "simulate"},
+        {"actor": "handoff", "handoff_after": 3},
+        {"models": {"collect": model, "teacher": model}},
+    ):
+        with pytest.raises(ValueError):
+            jobs.plan(dict(options, **invalid))
+
+
+def test_different_switch_conditions_are_rejected_before_collection(tmp_path):
+    from wmllm.dataset.cot.pipeline import run
+
+    spec = {
+        "id": "source",
+        "op": "collect",
+        "model": "a",
+        "teacher": "b",
+        "actor": "student",
+        "rounds": 4,
+        "scene": ["test"],
+        "handoff_on_error": True,
+        "handoff_after": 1,
+    }
+    with pytest.raises(ValueError, match="不能同时"):
+        run({"steps": [spec]}, tmp_path / "trial", allow_models=True)
+    assert not (tmp_path / "trial").exists()
+
+
+def test_saved_failure_uses_one_model_and_binds_the_original_problem(jobs, tmp_path):
+    from wmllm.dataset.cot.correction import episode_id
+
+    q = jobs.catalog["bank"]["items"][0]
+    data = {
+        "source": "collect",
+        "question": q["id"],
+        "rounds": 1,
+        "models": {"collect": {"model": "codex:m"}},
+    }
+    first = jobs.plan(data)["steps"][0]
+    assert "actor" not in first and "teacher" not in first
+    root = tmp_path / "old"
+    (root / "source").mkdir(parents=True)
+    (root / "run.json").write_text(
+        json.dumps(
+            {"steps": [{"op": "collect", "id": "source", "status": "completed"}]}
+        )
+    )
+    src = root / "source/online.jsonl"
+    row = {
+        "question_id": q["id"],
+        "layout_id": q["scene"],
+        "task": q["instruction"],
+        "turn": 1,
+        "model": "codex:m",
+        "execution": "serial",
+        "mode": "autonomous",
+        "decision": {"action": "[]"},
+        "feedback": {"error": "blocked", "ticks": 0},
+    }
+
+    def publish():
+        src.write_text(json.dumps(dict(row, episode_id=episode_id([row]))) + "\n")
+
+    publish()
+    (record,) = jobs.failed_trials()
+    options = {
+        "source": "correct",
+        "failure": record["id"],
+        "rounds": 1,
+        "models": data["models"],
+    }
+    step = jobs.plan(options)["steps"][0]
+    assert step["correct_from"] == str(src)
+    assert step["model"] == row["model"]
+    assert step["parent_episode_id"] == record["episode"] and step["failure_turn"] == 1
+    assert "actor" not in step and "teacher" not in step
+    with pytest.raises(ValueError):
+        jobs.plan(dict(options, question="other"))
+    with pytest.raises(ValueError):
+        jobs.plan(dict(options, failure="../../data"))
+    with pytest.raises(ValueError):
+        list(_plan(jobs.plan(options), tmp_path, False))
+    row["feedback"] = {"error": None, "ticks": 1, "warning": "contact"}
+    publish()
+    assert not list(jobs.failed_trials())
+    with pytest.raises(ValueError):
+        jobs.plan(options)
+    row["result"] = {"source": "仿真检查", "label": "失败"}
+    publish()
+    assert next(jobs.failed_trials())["reason"] == "goal_failed"
+    src.write_text(src.read_text().replace("codex:m", "other"))
+    assert not list(jobs.failed_trials())
+
+
+def test_pure_actions_produce_posthoc_questions_without_a_model(
+    jobs, tmp_path, monkeypatch
+):
+    from wmllm.dataset.cot import collect
+    from wmllm.dataset.cot.pipeline import run
+    from wmllm.workflow.native import episode
+
+    q = jobs.catalog["bank"]["items"][0]
+    commands = ['[{"left":[null,null,null,null,null,null,25]}]']
+    args = {"source": "execute", "question": q["id"], "commands": commands}
+    with pytest.raises(ValueError):
+        jobs.plan(dict(args, model="codex:m"))
+    with pytest.raises(ValueError):
+        jobs.plan(dict(args, commands=["run"]))
+    plan = jobs.plan(args)
+    assert [s["op"] for s in plan["steps"]] == ["execute", "prepare", "preview"]
+    assert not any("model" in s for s in plan["steps"])
+    monkeypatch.setattr(episode, "scenes", lambda _: jobs.tasks)
+    monkeypatch.setattr(collect, "provider", lambda _: pytest.fail("called model"))
+
+    def fake(task, goal, model, emit, checkpoint, *, stride, actions):
+        import base64
+        import io
+
+        from PIL import Image
+
+        assert model is None and actions == commands and goal == q["instruction"]
+
+        def shot(step):
+            buf = io.BytesIO()
+            Image.new("RGB", (4, 4), (step, 0, 0)).save(buf, format="JPEG")
+            emit(
+                "frame",
+                step=step,
+                images={"front": base64.b64encode(buf.getvalue()).decode()},
+            )
+
+        shot(0)
+        emit("turn", number=1)
+        emit("action", name=actions[0])
+        shot(1)
+        emit("feedback", step=1, actual={}, ticks=1, error=None)
+
+    monkeypatch.setattr(episode, "run", fake)
+    dest = tmp_path / "out"
+    run(plan, dest)
+    row = json.loads((dest / "source/trajectory.jsonl").read_text())
+    assert row["executed"] and row["action"] == commands[0]
+    assert not (
+        set(row) & {"decision", "actor", "model", "expectation", "retrospective"}
+    )
+    assert (dest / "questions/decide.jsonl").read_bytes() == b""
+    assert (dest / "questions/predict.jsonl").read_bytes() == b""
+    assert (dest / "candidates/candidates.jsonl").read_bytes()
+
+
+def test_trajectory_picker_only_exposes_local_complete_files(
+    jobs, tmp_path, monkeypatch
+):
+    root = tmp_path / "collection"
+    monkeypatch.setenv("WM_TRAJECTORIES", str(root))
+    recording = root / "first"
+    recording.mkdir(parents=True)
+    source = recording / "trajectory.jsonl"
+    source.touch()
+    (root / "alias").symlink_to(recording, target_is_directory=True)
+    (root / "unfinished").mkdir()
+    stage, preview = jobs.plan({"source": "trajectory", "dataset": "first"})["steps"]
+    assert stage == {"id": "questions", "op": "prepare", "trajectory": [str(source)]}
+    assert preview["selection"] == "flagged"
+    for value in ("alias", "../first", "unfinished", str(recording)):
+        with pytest.raises(ValueError):
+            jobs.plan({"source": "trajectory", "dataset": value})
+
+
+def test_automatic_coverage_counts_distinct_executed_layouts(jobs, tmp_path):
+    from wmllm.dataset.cot.distribution import coverage, published_tasks
+
+    question = next(iter(jobs.catalog["forks"]))
+    args = {"source": "automatic", "question": question, "count": 2, "start_seed": 123}
+    plan = jobs.plan(args)
+    assert [s["op"] for s in plan["steps"]] == ["automatic", "prepare", "preview"]
+    assert plan["steps"][0]["start_seed"] == 123
+    for change in [
+        {"count": 0},
+        {"count": 21},
+        {"start_seed": 2**32 - 1},
+        {"models": {"collect": {"model": "codex:m"}}},
+    ]:
+        with pytest.raises(ValueError):
+            jobs.plan(dict(args, **change))
+    unsupported = next(
+        q for q in jobs.catalog["bank"]["items"] if q["id"] not in jobs.catalog["forks"]
+    )
+    with pytest.raises(ValueError, match="参考"):
+        jobs.plan(dict(args, question=unsupported["id"]))
+
+    for name, op, status in [
+        ("one", "automatic", "completed"),
+        ("two", "automatic", "completed"),
+        ("old", "simulate", "completed"),
+        ("unfinished", "automatic", "running"),
+    ]:
+        folder = tmp_path / name / "source"
+        folder.mkdir(parents=True)
+        manifest = {"steps": [{"id": "source", "op": op, "status": status}]}
+        (folder.parent / "run.json").write_text(json.dumps(manifest))
+        (folder / "trajectory.jsonl").write_text("{}\n")
+        summary = {
+            "scenario": "dual_bin_sort",
+            "episodes": [
+                {
+                    "layout_id": status + op,
+                    "seed": 61000,
+                    "executed": 2,
+                    "task_success": False,
+                },
+                {"layout_id": "none", "seed": 61001, "executed": 0},
+                {"seed": 61002, "executed": 2},
+            ],
+        }
+        (folder / "summary.json").write_text(json.dumps(summary))
+    report = coverage(tmp_path)
+    row = next(r for r in report["tasks"] if r["task"] == "dual_bin_sort")
+    assert (row["collected"], row["remaining"], row["next_seed"]) == (1, 11, 61002)
+    assert report["skipped"] == 2
+    published = published_tasks(
+        {"v1": [{"task": "a", "actions": 10}, {"task": "a", "actions": 2}]}
+    )
+    assert published[0] == {
+        "dataset": "v1",
+        "episodes": 2,
+        "actions": 12,
+        "tasks": [("a", 2)],
+    }
+
+
+def test_comparison_recipe_and_replay_are_local(jobs, tmp_path):
+    question = next(iter(jobs.catalog["forks"]))
+    change = {"turn": 1, "point": 1, "axis": "opening", "arm": "left", "offsets": [5]}
+    args = {
+        "source": "compare",
+        "question": question,
+        "change": change,
+        "commands": [[{"left": [None] * 6 + [25]}]],
+    }
+    assert [step["op"] for step in jobs.plan(args)["steps"]] == [
+        "compare",
+        "prepare",
+        "preview",
+    ]
+    with pytest.raises(ValueError):
+        jobs.plan(dict(args, change=dict(change, offsets=[0])))
+    for name in ("../other", "..", "/tmp", ""):
+        with pytest.raises(ValueError):
+            jobs.comparison(name, 1, "")
+    folder = tmp_path / "record" / "source"
+    folder.mkdir(parents=True)
+    (folder.parent / "run.json").write_text(
+        json.dumps(
+            {"steps": [{"op": "compare", "id": "source", "status": "completed"}]}
+        )
+    )
+    (folder / "frame.jpg").write_bytes(b"image")
+    frame = {"images": {"left": "frame.jpg"}, "actual": {}}
+    row = {"before": frame, "after": frame, "turn": 2, "offset": 5, "feedback": {}}
+    (folder / "trajectory.jsonl").write_text(json.dumps(row))
+    assert jobs.comparison("record", 2, "left")["baseline"] is False
+    with pytest.raises(ValueError):
+        jobs.comparison("record", 3, "left")

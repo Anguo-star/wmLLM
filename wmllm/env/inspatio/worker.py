@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import io
 import math
+from copy import copy, deepcopy
 from dataclasses import replace
 
 import numpy as np
@@ -59,6 +60,8 @@ class PiperWorker:
     name = NAME
 
     def __init__(self, *, on_tick=None, placement=None, high_rate=False):
+        self._snapshots = {}
+        self._snap_seq = 0
         self.high_rate = high_rate
         self.placement = placement
         self.on_tick = on_tick
@@ -110,6 +113,7 @@ class PiperWorker:
         self.scene_ref = (ref, batch)
 
     def reset(self, task):
+        self._snapshots.clear()
         self.obs = self.result = None
         opts = dict(task.init_kwargs)
         ref = opts.get("scene_ref")
@@ -176,13 +180,13 @@ class PiperWorker:
             tuple(q),
         )
 
-    def _observe(self):
-        obs = self.obs
+    def _observe(self, obs=None):
+        obs = self.obs if obs is None else obs
         return Observation(
             step_index=obs.step,
             timestamp_s=obs.sim_time_s,
             frames=tuple(_frame(obs, name) for name in self.views),
-            arms={side: self._arm(side) for side in self.sides},
+            arms={side: self._arm(side, obs) for side in self.sides},
             control={
                 "robot": "PiPER",
                 "control_hz": self.hz,
@@ -506,6 +510,90 @@ class PiperWorker:
                 "settled": not settle or stable >= 2,
             },
         )
+
+    def rpc_raw_observation(self):
+        from wmllm.env.rpc.client import serialize_observation
+
+        return serialize_observation(self._observe(self.env._make_obs()))
+
+    def _episode_state(self):
+        # Mutable backend fields, including all lift, safety and budget trackers.
+        env = self.env
+        fields = {
+            k: v
+            for k, v in vars(env).items()
+            if isinstance(v, (bool, int, float, np.generic))
+            or k in ("_violations", "_violation_steps", "_pad_kinetic_active", "_cmd_q")
+        }
+        return {
+            "fields": fields,
+            "grip": env._fidelity._grip_state,
+            "rng": env._rng.bit_generator.state,
+            "command": self.command,
+            "result": self.result,
+            "max_steps": self.max_steps,
+            "judge": self.judge,
+        }
+
+    def rpc_physical_state(self):
+        from wmllm.eval.benchmarks.track_b.replay import physical_record
+
+        b = self.env._bundle
+        d = b.data
+        return physical_record(
+            **self._episode_state(),
+            time=d.time,
+            qpos=d.qpos,
+            qvel=d.qvel,
+            act=d.act,
+            ctrl=d.ctrl,
+            warmstart=d.qacc_warmstart,
+            friction=b.model.geom_friction,
+            integration={
+                name: getattr(d, name)
+                for name in (
+                    "qfrc_applied",
+                    "xfrc_applied",
+                    "eq_active",
+                    "mocap_pos",
+                    "mocap_quat",
+                    "userdata",
+                    "plugin_state",
+                )
+                if hasattr(d, name)
+            },
+            free_quaternions=[b.item_qadr + 3, b.bin_qadr + 3],
+        )
+
+    def rpc_snapshot(self):
+        if self.obs is None or self.skill_mode or self.placement is not None:
+            raise RuntimeError("Expected an active PiPER EEF episode")
+        b = self.env._bundle
+        self._snap_seq += 1
+        key = f"piper_{self._snap_seq}"
+        # MjData.__copy__ copies the entire integration state and derived render buffers.
+        self._snapshots[key] = (
+            copy(b.data),
+            b.model.geom_friction.copy(),
+            deepcopy(self._episode_state()),
+        )
+        return {"snapshot_id": key}
+
+    def rpc_restore(self, snapshot_id, drop=False):
+        data, friction, state = self._snapshots[snapshot_id]
+        state = deepcopy(state)
+        env = self.env
+        env._bundle.data = copy(data)
+        env._bundle.model.geom_friction[:] = friction
+        vars(env).update(state["fields"])
+        env._fidelity._grip_state = state["grip"]
+        env._rng.bit_generator.state = state["rng"]
+        self.command, self.result = state["command"], state["result"]
+        self.max_steps, self.judge = state["max_steps"], state["judge"]
+        self.obs = env._make_obs()
+        if drop:
+            del self._snapshots[snapshot_id]
+        return {"restored": True, "privileged_state": self.privileged_state()}
 
     def rpc_finalize(self):
         if self.obs is None:

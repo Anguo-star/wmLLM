@@ -62,7 +62,9 @@ add_non_thinking_prefix: true
 max_length: 8192
 packing: false
 padding_free: false
-sequence_parallel_size: 1  # 每组共同处理一条序列的卡数。1 表示关闭序列并行。
+parallel:
+  sp_size: 1
+
 
 # 启动器按作业分配的卡数和单卡 batch 自动计算梯度累积。
 per_device_train_batch_size: 2
@@ -96,7 +98,22 @@ evaluation:
   before_train: false
   reuse_service: true
   interval: 1000
-  tasks: [mmmu, erqa, cv_bench]
+  purpose: experiment
+  on_unavailable: fail
+  tasks:
+    - task: mmmu
+      protocol: validation
+      all: true  # 900 题
+    - task: erqa
+      protocol: official
+      all: true  # 400 题
+    - task: cv-bench
+      protocol: test
+      all: true  # 2,638 题（分别报告 2D / 3D / 综合）
+  recording:
+    save_trajectories: false
+    save_videos: false
+    save_logs: true
   data_dir: ${DATA_DIR}/vqa_benchmarks
   backend: sglang
   backend_args:
@@ -108,4 +125,8 @@ evaluation:
       dtype: bfloat16
       max_model_len: 16384
       additional_config: {gdn_prefill_backend: triton}
-  concurrency: auto
+  distributed:
+    stagger_seconds: 1
+    min_free_gpu_mb: 8192
+    node_timeout: 600
+    poll_interval: 1

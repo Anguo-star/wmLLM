@@ -5,9 +5,9 @@
 <details>
 <summary>查建模分布与两批复验</summary>
 
-- [场景规划](../../reports/real2sim_scene_plan.html) · 151 个任务的真实分布与八类操作的建模顺序
-- [首批 20 条](../../reports/real2sim_batch_01.html) · [复跑方法](batch_01/README.md)
-- [扩展 32 条](../../reports/real2sim_transfer.html) · [其中 12 条带物体复验](../../reports/real2sim_stability.html) · [复跑方法](transfer/README.md)
+- [场景规划](../../docs/assets/archive/real2sim_scene_plan.html) · 151 个任务的真实分布与八类操作的建模顺序
+- [首批 20 条](../../docs/assets/archive/real2sim_batch_01.html) · [复跑方法](batch_01/README.md)
+- [扩展 32 条](../../docs/assets/archive/real2sim_transfer.html) · [其中 12 条带物体复验](../../docs/assets/archive/real2sim_stability.html) · [复跑方法](transfer/README.md)
 
 </details>
 
@@ -41,9 +41,9 @@ echo "$OUT/start/task.jsonl"
 
 ## 看一次完整回放
 
-打开[真机与仿真逐步对照](../../reports/real2sim_ep08691.html)，可离线切换顶视、右腕、校正前后、执行时钟、位置扰动和属性变体。页面里有建模过程、目录分工和原始动作。
+打开[真机与仿真逐步对照](../../docs/assets/archive/real2sim_ep08691.html)，可离线切换顶视、右腕、校正前后、执行时钟、位置扰动和属性变体。页面里有建模过程、目录分工和原始动作。
 
-**换数据源或机械臂，先用 [sample](#切换真机数据与机械臂)。** 关节和末端回放已验证四种数据。完整的抓放、定位与判分流程用第 8691 段演示，另有两批带物回放用于排查误差。该例[末端航点通过，夹爪和画面仍需核实](../../reports/real2sim_ep08691_audit.md)。使用辅助搬运，请勿用它给真机策略排名。
+**换数据源或机械臂，先用 [sample](#切换真机数据与机械臂)。** 关节和末端回放已验证四种数据。完整的抓放、定位与判分流程用第 8691 段演示，另有两批带物回放用于排查误差。该例[末端航点通过，夹爪和画面仍需核实](../../docs/assets/archive/real2sim_ep08691_audit.md)。使用辅助搬运，请勿用它给真机策略排名。
 
 ```bash
 OUT=$(mktemp -d)
@@ -137,7 +137,7 @@ cat "$OUT/start/localization.json"
 - **拒绝条件**　视角中没有完整候选、候选不唯一、投影平均宽度小于 20 像素、轮廓平均偏差超过宽度的 10% 等情况会舍弃该视角。多个有效视角按投影宽度平方加权。若中心偏离融合值超过短边的四分之一、对称等价后的角度偏离超过 20°，或没有可靠视角，则停止生成。几何筛选门槛不保证真机精度。
 - **输出**　`localization.json` 记录模型版本、输入像素哈希、逐视角依据和位姿。`task.jsonl` 只含重置所需配置和来源摘要。离线生成一次，后续 `env.reset(task)`、`env.step(action)` 不读取照片，不做定位。默认不渲染。
 
-在[抓空对照](../../reports/real2sim_ep08691.html#initial)中查看同一初态的五组结果。完整重建另存 `first_task.jsonl`、`first_audit.json` 和 `refined_actions.json`。补帧只影响离线回放，未改变策略接口和物理判分。
+在[抓空对照](../../docs/assets/archive/real2sim_ep08691.html#initial)中查看同一初态的五组结果。完整重建另存 `first_task.jsonl`、`first_audit.json` 和 `refined_actions.json`。补帧只影响离线回放，未改变策略接口和物理判分。
 
 ## 直接运行已有环境
 

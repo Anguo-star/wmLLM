@@ -1,0 +1,214 @@
+# 按展开 token 估算，SPAR 约占 35%，Honey VQA 约占 65%。
+# weight 按样本抽取。机器人样本平均更长，抽取 30.4% 即可接近目标。
+ENV:
+  TRAIN_BACKEND: swift
+  WM_SWIFT_PROFILE: fp8
+  TRAIN_PRECISION: bf16
+  WM_SGLANG_START_TIMEOUT: 1800
+  NGRAM_EMBEDDING_CPU_OFFLOAD: 1
+  HF_DATASETS_CACHE: ${DATA_DIR}/processed/llm_wm/sft_arrow/hf_cache
+
+loss: default
+model: ${MODELS_DIR}/Qwen/Qwen4-35B-A3B
+output_dir: ${RUNTIME_DIR}/outputs/v1_qwen4_35b_a3b_fsdp2_ep_bf16_spar_honey_vqa
+resume: auto
+streaming: true
+strict: true
+dataset_shuffle: false
+split_dataset_ratio: 0
+stopping_strategy: first_exhausted
+datasets:
+  read_workers: 8
+  train:
+    - name: spar
+      type: spar
+      path: ${DATA_DIR}/SPAR-SFT-RoboDesk/shards
+      weight: 30.4
+      options:
+        shards_root: ${DATA_DIR}/SPAR-CPT-RoboDesk/shards
+        max_turns: 4
+        horizon: 3
+        # 各任务占全部机器人样本的目标百分比，合计 100。定位份额由 DROID 提供。
+        tasks:
+          control: 41.4
+          rotation: 10.4
+          idm: 29.1
+          future_action: 17.1
+          grounding_2d3d: 2.0
+
+        # 下列本体权重合计 100，六个来源的 token 目标依次为 30%、20%、18%、12%、12%、8%。
+        sources:
+          agibotworld-beta:
+            dualarm3cam_agibot: 27.5
+          robocoin:
+            robocoin_piper: 6.8
+            robocoin_realman: 5.6
+            dualarm3cam_robomind_agilex: 3.1
+            dualarm3cam_galaxea: 2.8
+            dualarm3cam_agibot: 1.6
+          droid:
+            oxe_droid: 20.1
+          galaxea-open-world:
+            dualarm3cam_galaxea: 11.6
+          robomind-v1.2:
+            robomind_agilex: 5.7
+            robomind_franka_3rgb: 5.3
+            robomind_franka_dual: 0.7
+            robomind_franka_1rgb: 1.3
+          let-base:
+            dualarm3cam_let: 7.9
+    - name: honey_vqa
+      type: honey_vqa
+      path: ${DATA_DIR}/HoneyDataV2/Honey-Data-V2
+      weight: 69.6
+      options:
+        global_shuffle: true
+
+parallel:
+  ep: 16      # 专家并行。单机八卡设 8，设 1 关闭。
+  sp_size: 1  # Swift 序列并行。启用 EP 时须为 1。
+  # 以下维度设为 1 表示关闭。当前 Swift 后端不支持调大，启用需用 Megatron 配方。
+  tp: 1       # 张量并行
+  pp: 1       # 流水线阶段数
+  vpp: 1      # 每个流水线阶段的虚拟分段数
+  cp: 1       # 上下文并行
+  etp: 1      # 专家内部张量并行
+  # DP 按总卡数除以 sp_size 自动计算。
+
+fsdp:
+  fsdp_version: 2
+  auto_wrap_policy: TRANSFORMER_BASED_WRAP
+  reshard_after_forward: true
+  activation_checkpointing: true
+  cpu_offload: false
+  cpu_ram_efficient_loading: true
+  state_dict_type: SHARDED_STATE_DICT
+
+accelerator_config:
+  dispatch_batches: false
+  gradient_accumulation_kwargs:
+    sync_each_batch: true
+
+gradient_checkpointing: false
+tuner_type: full
+freeze_vit: false
+freeze_aligner: false
+freeze_parameters_regex: '\.self_attn\.indexer\.|\.ple_embedding\.ngram_embedding\.weight$'
+torch_dtype: bfloat16
+bf16: true
+attn_impl: sdpa
+router_aux_loss_coef: 0.001
+enable_thinking: false
+add_non_thinking_prefix: true
+max_length: 8192
+packing: false
+padding_free: false
+
+per_device_train_batch_size: 1
+max_global_batch_size: 192
+group_by_length: true
+max_steps: 3000
+learning_rate: 1.0e-5
+lr_scheduler_type: cosine
+warmup_steps: 100
+weight_decay: 0.1
+optim: adamw_torch_fused
+logging_interval: 1
+eval_strategy: "no"
+save_strategy: steps
+save_interval: 500
+save_total_limit: 3
+dataloader_num_workers: 1
+dataset_num_proc: 4
+seed: 42
+report_to: [swanlab]
+swanlab_project: wmLLM
+swanlab_exp_name: v1_qwen4_35b_a3b_fsdp2_ep_bf16_spar_honey_vqa
+run_name: v1_qwen4_35b_a3b_fsdp2_ep_bf16_spar_honey_vqa
+
+evaluation:
+  enabled: true
+  interval: after_train
+  before_train: false
+  purpose: experiment
+  on_unavailable: fail
+  backend: sglang
+  enable_thinking: false
+
+  tasks:
+    - task: robotwin
+      protocol: nanoastra
+      config: paused
+      all: true
+      episodes: 10  # 50 任务 × 10 局 = 500 局（可调 1–20；与 nanoAstra 论文同批种子）
+      timeout: 86400
+    - task: libero
+      protocol: libero_spatial
+      all: true
+      episodes: 50  # 10 任务 × 50 初态 = 500 局
+      seed: 42
+      budget_profile: openvla-oft
+      timeout: 86400
+    - task: libero
+      protocol: libero_object
+      all: true
+      episodes: 50  # 10 任务 × 50 初态 = 500 局
+      seed: 42
+      budget_profile: openvla-oft
+      timeout: 86400
+    - task: libero
+      protocol: libero_goal
+      all: true
+      episodes: 50  # 10 任务 × 50 初态 = 500 局
+      seed: 42
+      budget_profile: openvla-oft
+      timeout: 86400
+    - task: libero
+      protocol: libero_10
+      all: true
+      episodes: 50  # 10 任务 × 50 初态 = 500 局
+      seed: 42
+      budget_profile: openvla-oft
+      timeout: 86400
+    - task: erqa
+      protocol: official
+      all: true  # 400 题
+    - task: cv-bench
+      protocol: test
+      all: true  # 2,638 题（分别报告 2D / 3D / 综合）
+    - task: mmmu
+      protocol: validation
+      all: true  # 900 题
+
+  recording:
+    save_trajectories: true
+    save_videos: false
+    save_logs: true
+
+  distributed:
+    stagger_seconds: 1
+    min_free_gpu_mb: 8192
+    node_timeout: 600
+    poll_interval: 1
+
+  after_train:
+    ENV:
+      WM_SGLANG_START_TIMEOUT: 1800
+    serving:
+      backend: sglang
+      serve_mode: tp_pool
+      gpus: auto
+      tp: 4
+      mem_fraction: 0.60
+      enable_thinking: false
+      backend_args:
+        sglang:
+          dtype: bfloat16
+          context_length: 16384
+          max_running_requests: 8
+          trust_remote_code: true
+          reasoning_parser: qwen4
+          default_chat_template_kwargs: {reasoning_effort: 'off'}
+          ple_offload_embedding: false
+          disable_decode_cuda_graph: true
+          disable_prefill_cuda_graph: true

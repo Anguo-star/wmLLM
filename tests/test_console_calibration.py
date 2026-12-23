@@ -9,9 +9,9 @@ import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
 
-from examples.real2sim.console import calibration as cal
 from wmllm.api.protocol import compose_arm_step
 from wmllm.api.types import ArmState
+from wmllm.workflow.native import calibration as cal
 
 
 def camera():
@@ -281,7 +281,7 @@ def test_monitor_distinguishes_missing_frozen_and_changed_cameras(worker):
 
 
 def test_custom_layout_does_not_substitute_a_camera_or_send_excluded_images():
-    from examples.real2sim.console import cameras, episode
+    from wmllm.workflow.native import cameras, episode
 
     slots = {"head": "fixed", "右手": None, "ceiling": "fixed", "missing": None}
     streams = {

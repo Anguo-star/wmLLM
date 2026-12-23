@@ -328,5 +328,5 @@
   ],
   "dataset_downloaded": false,
   "new_training_rows_generated": 0,
-  "verification_report": "reports/experiments/fineart_geometry_check.json"
+  "verification_report": "docs/assets/experiments/fineart_geometry_check.json"
 }

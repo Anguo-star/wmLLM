@@ -2,11 +2,13 @@
 
 import argparse
 import copy
+import json
 from itertools import groupby
 from pathlib import Path
 
 from wmllm.dataset import DatasetSpec
-from wmllm.dataset.spar import VIEWS, compact
+from wmllm.dataset.spar import VIEWS, compact, shard_index, summary_paths
+from wmllm.protocols.robot_profile import source_embodiment_policy
 
 
 def load_train_template(model, *, model_type=None, template_type=None, max_length=8192,
@@ -84,12 +86,41 @@ def check_batch(template, rows):
             raise ValueError(f"Unexpected extra {field}")
 
 
+def template_specs(data, shards_root, *, source=None, embodiment=None, allow_sample=False):
+    """Use the training reader's indexed selection for filtered checks."""
+    if source is None and embodiment is None:
+        selections = [(None, None)]
+    else:
+        entries = shard_index(Path(shards_root).parent)["shards"]
+        selections = sorted({(e["source"], e["embodiment_tag"]) for e in entries
+                             if (source is None or e["source"] == source)
+                             and (embodiment is None or e["embodiment_tag"] == embodiment)})
+        if not selections:
+            raise ValueError("No indexed SPAR source/embodiment matches")
+    for src, tag in selections:
+        if src is None:
+            grounding = any(json.loads(p.read_text())["segments"].get("grounding_2d3d")
+                            for p in summary_paths(data))
+        else:
+            grounding = "grounding_2d3d" in source_embodiment_policy(src, tag)
+        for name in (*VIEWS, "rotation"):
+            if name == "grounding_2d3d" and not grounding:
+                continue
+            options = {"shards_root": shards_root, "view": "control" if name == "rotation" else name,
+                       "rotation": name == "rotation", "allow_sample": allow_sample,
+                       "source": src, "embodiment": tag}
+            label = name if len(selections) == 1 else f"{src}_{tag}_{name}"
+            yield DatasetSpec(name=label, type="spar", path=str(data), options=options)
+
+
 def main():
     from wmllm.dataset.materialize import materialize
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data", required=True)
     parser.add_argument("--shards-root", required=True)
+    parser.add_argument("--source")
+    parser.add_argument("--embodiment")
     parser.add_argument("--model", required=True, type=Path)
     parser.add_argument("--model-type")
     parser.add_argument("--template")
@@ -103,14 +134,13 @@ def main():
                                    template_type=args.template, max_length=args.max_length)
     report = {}
     masked = False
-    for name in (*VIEWS, "rotation"):
-        options = {"shards_root": args.shards_root, "view": "control" if name == "rotation" else name,
-                       "rotation": name == "rotation", "allow_sample": args.allow_sample}
-        spec = DatasetSpec(name=name, type="wmllm.dataset.spar:SparSource", path=args.data, options=options)
+    for spec in template_specs(args.data, args.shards_root, source=args.source,
+                               embodiment=args.embodiment, allow_sample=args.allow_sample):
+        name = spec.name
         data = materialize(spec, streaming=True, limit=args.samples)
         sizes = []
         for row in data:
-            if not masked and name == "control" and len(row["messages"]) >= 5:
+            if not masked and spec.options["view"] == "control" and len(row["messages"]) >= 5:
                 altered = copy.deepcopy(row)
                 altered["messages"][2]["loss"] = False
                 checked_spans(template, altered)

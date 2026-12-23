@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>wmLLM · Real2Sim 首批真机回放</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1120;--panel:#111c31;--deep:#0c162a;--line:#293e59;--fg:#eff6ff;--muted:#adc0d8;--blue:#5cd1ff;--green:#50dfb6;--gold:#ffd37c;--rose:#ffad9d;--purple:#c3b1ff}
+*{box-sizing:border-box;min-width:0}html{scroll-padding-top:14px}body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.7 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif;font-variant-numeric:tabular-nums}
+main,header,footer{width:min(1150px,93%);margin:auto}header,nav,.row,.spread,.filters{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header,.spread{justify-content:space-between}
+header{padding:18px 0;border-bottom:1px solid var(--line)}header strong{font-size:19px}header i{color:var(--blue);margin-right:8px;font-style:normal}nav{gap:21px}a,summary{color:var(--blue);text-underline-offset:4px}nav a{color:var(--muted);text-decoration:none}nav a:hover{color:var(--blue)}
+h1,h2,h3,p{margin:0}h1{font-size:clamp(27px,3.15vw,43px);line-height:1.26;letter-spacing:-.04em;margin:7px 0 14px}h2{font-size:clamp(21px,2.2vw,28px);line-height:1.4;letter-spacing:-.03em;margin-bottom:6px}h2 span{font-size:16px;letter-spacing:.04em;vertical-align:3px;margin-right:12px;color:var(--blue)}h3{font-size:17px;line-height:1.45;margin-bottom:6px}
+.hero{padding-top:34px}.kicker{letter-spacing:.09em;color:var(--blue);font-weight:650;font-size:13px}
+p,li{color:var(--muted)}p+p{margin-top:7px}b,strong{color:var(--fg)}.small,small,figcaption,footer{color:var(--muted);font-size:13px}
+.blue{color:var(--blue)}.green{color:var(--green)}.gold{color:var(--gold)}.rose{color:var(--rose)}.muted{color:var(--muted)}
+section{margin:36px 0}.grid{display:grid;gap:14px;grid-template-columns:repeat(2,minmax(0,1fr));margin:15px 0}.three{grid-template-columns:repeat(3,minmax(0,1fr))}.split{grid-template-columns:1.1fr 1fr}
+.card,details{border:1px solid var(--line);border-radius:14px;background:var(--panel);padding:19px 21px}.card h3+div,.card h3+p,.mt{margin-top:9px}.card>p:last-child{margin-bottom:0}.stripe{border-top:3px solid var(--green)}.stripe:nth-child(2){border-color:var(--blue)}.stripe:nth-child(3){border-color:var(--gold)}
+.tag{font-size:12px;color:var(--muted);display:inline-block;border-radius:7px;padding:2px 8px;border:1px solid var(--line);background:var(--deep);white-space:nowrap}
+.num{font-size:30px;font-weight:700;line-height:1.3;display:inline-block;margin-right:5px}.numbers{background:var(--deep);border-radius:10px;display:flex;align-items:center;gap:20px;flex-wrap:wrap;padding:14px 16px;margin:12px 0}
+.note{border-left:3px solid var(--gold);padding:10px 15px;background:#282431;border-radius:0 9px 9px 0;margin:12px 0;color:#e6d9bf}
+
+button,select{color:inherit;border:1px solid #395673;border-radius:9px;background:var(--deep);padding:7px 12px;font:inherit;cursor:pointer}
+button:hover,select:hover,button.on{border-color:var(--blue);color:var(--blue)}button.on{background:#12354f}
+.pills{display:flex;gap:8px;flex-wrap:wrap}.lead{max-width:860px;font-size:16px}
+.four{grid-template-columns:repeat(4,1fr)}.four .card{padding:14px 18px}.num{display:block;font-size:34px}
+figure{margin:12px 0 10px}.shots{overflow:hidden;position:relative;aspect-ratio:1056/396;border-radius:9px;background:#080e18}
+.shots img{width:100%;position:absolute;display:block}.shots span{position:absolute;left:6px;top:6px;font-size:12px;border-radius:5px;background:#070e1dd9;padding:1px 7px}
+.shots #sim{top:calc(50% + 6px);color:var(--green)}
+figcaption{margin-top:7px}.under{margin-top:13px}.sub{color:var(--muted);font-size:14px}
+th,td{text-align:left;padding:9px 11px;border-bottom:1px solid var(--line);font-size:14px;white-space:nowrap}table{border-collapse:collapse;width:100%}th{font-weight:500;color:var(--muted)}
+td:last-child{width:43%;white-space:normal;min-width:200px}table button{padding:1px 10px;color:var(--blue)}
+.scroll{overflow:auto;margin:12px 0}.tiny td:last-child{min-width:0;width:auto;white-space:nowrap}.tiny th,.tiny td{padding:7px 10px}
+#result{font-size:16px}#compare{margin-top:16px}.cells{display:flex;gap:8px 22px;flex-wrap:wrap;color:var(--muted);font-size:13px}.cells b{font-size:16px}
+#checks{padding-top:9px;border-top:1px solid var(--line);margin-top:12px}
+.bar{display:flex;gap:3px;height:9px;border-radius:5px;overflow:hidden;margin:8px 0}
+.bar i{background:var(--blue)}.bar i+i{background:var(--green)}.bar i+i+i{background:var(--gold)}
+details{margin-top:12px}summary{cursor:pointer}details p{margin-top:9px}footer{padding:15px 0 36px}code{overflow-wrap:anywhere;font-size:13px}
+@media(max-width:800px){.grid{grid-template-columns:1fr}.four{grid-template-columns:1fr 1fr}.card,details{padding:12px}.four .card{padding:12px}.num{font-size:clamp(18px,5.5vw,27px);margin-right:0}nav{gap:12px;font-size:14px}.pills{gap:5px}button,select{font-size:14px;padding:6px 8px}section{margin:24px 0}.shots span{padding:0 4px;font-size:10px}#compare{padding:9px}.grid{gap:8px}.small{font-size:12px}}
+#fixed{position:absolute;inset:50% 0 0;overflow:hidden}#version{font-size:13px;padding:4px 10px}
+h1{text-wrap:balance}.tiny th{color:var(--muted)}
+</style>
+</head>
+<body>
+<header><strong><i>◫</i> wmLLM　<span class="muted">Real2Sim</span></strong><nav><a href="#viewer">看回放</a><a href="#list">逐条核对</a><a href="#next">看改动</a></nav></header>
+<main>
+<div class="hero">
+<div class="kicker">FINEART　/　第一批　·　黄块入灰箱　/　2026.12.15</div>
+<h1>同一批黄块入箱，修正后有多准？</h1>
+<p class="lead">7 条带物轨迹中，5 条在两种节拍下都能入箱。加上末端跟踪要求，只有 8180、8185、8508 在三种采样间隔下都达标。仍需核实夹爪、真实落点和双臂接触。</p>
+<div class="grid four">
+<div class="card"><b class="num blue">2 → 5</b>实录节拍成功<p class="small">同样 7 条，默认节拍从 1 条增至 5 条</p></div>
+<div class="card"><b class="num green">3 → 0</b>结束时还夹着黄块<p class="small">8069、8648 松开了，释放高度仍超限</p></div>
+<div class="card"><b class="num blue">193 → 100</b>双臂干涉帧数<p class="small">用原始关节逐帧核对，5 条降至 4 条</p></div>
+<div class="card"><b class="num gold">待验证</b>真机接触与落点<p class="small">全批用于诊断，尚未加入训练</p></div>
+</div></div>
+<section id="viewer">
+<div class="spread"><h2><span>01</span>同一段动作，真机和仿真对照看</h2><select id="pick" aria-label="选择轨迹"></select></div>
+<div class="pills under" id="shortcuts"><button data-id="8185">8185　松开了</button><button data-id="8256">8256　挪箱复验</button><button data-id="8445">8445　跟踪超限</button><button data-id="8648">8648　高位释放</button><button data-id="8393">8393　双臂干涉</button></div>
+<article class="card" id="compare" aria-live="polite">
+<div class="spread"><h3 id="title"></h3><b id="verdict"></b></div>
+<div class="spread"><div class="sub" id="prior"></div><button id="version">看修正前的画面</button></div><figure><div class="shots"><img src="../media/real2sim/batch_01.jpg" alt="所选轨迹的腕部视角"><div id="fixed"><img src="../media/real2sim/batch_01_calibrated.jpg" alt="更新后的仿真回放"></div><span>真机</span><span id="sim">仿真</span></div><figcaption id="caption"></figcaption></figure>
+<p id="result"></p><div id="checks"></div>
+</article>
+<p class="small under">上排从左至右展示抓取前、搬运附近和松爪附近。交接片段最后一张切换到接收臂。下排由 MuJoCo 离线渲染，只还原目标和灰箱。实拍取邻近帧，最多相差两帧。无下排的记录只做空场检查。切换仅改变仿真画面，下方数值始终为修正后。</p>
+</section>
+<section>
+<h2><span>02</span>入箱以后，再查跟踪误差</h2>
+<p>按实录时钟，分别每 6 帧、3 帧和逐帧发送动作。三列均为末端位置 P95，单位毫米。黄色数字超过 2 毫米。下面 7 条的角度 P95 均未超过 1.5°。</p>
+<div class="card under"><div class="scroll"><table class="tiny"><thead><tr><th>轨迹</th><th>原来 → 现在</th><th>每 6 帧</th><th>每 3 帧</th><th>逐帧</th><th>滑块 P95</th><th>箱位微调</th></tr></thead><tbody id="detail"></tbody></table></div>
+<p class="small">入箱结果对比使用实录节拍。滑块取每 6 帧回放的数值，单位毫米。箱位分别沿 X、Y 正负移动 10 毫米。5 条成功轨迹的 20 次挪箱复验全部成功。姿态与尺寸变化仍需单独验证。</p></div>
+<div class="grid">
+<div class="card"><h3>42 次改变动作，9 次从成功变成失败</h3><p>每条轨迹在抓取和松爪前各存一次状态。从同一状态分别将 X 位移减 30 毫米、加 30 毫米，或让滑块多开 6 毫米。后面的相对指令保持不变。</p>
+<div class="bar"><i style="flex:33"></i><i style="flex:9;background:var(--gold)"></i></div>
+<div class="spread small"><span class="blue">33 次不变</span><span class="gold">9 次成功变失败</span></div></div>
+<div class="card"><h3>轮廓更贴合，夹爪仍有偏差</h3><p>留作检查的 13 张抓取前腕图，轮廓误差中位数从 7.27 降至 4.40 像素。7 条记录的滑块 P95 中位数从 7.42 降至 6.63 毫米。8445 仍有 8.68 毫米。</p><p>等待和只走一半的 14 次对照全部判负。14 次分支基准复跑与原判分一致。</p></div>
+</div>
+<p class="note">以上结果只描述仿真。5 条入箱不等于 5 条都能用于奖励。真实物体在抓取、滑落和放置时的三维轨迹仍缺独立测量。P95 表示 95% 的采样点误差不超过这个值。</p>
+</section>
+<section id="list">
+<div class="spread"><h2><span>03</span>20 条记录逐条查</h2><div class="row"><select id="filter" aria-label="筛选进度"><option value="all">全部 20 条</option><option value="loaded">已建场景 7 条</option><option value="collision">双臂干涉 4 条</option><option value="other">其余 9 条</option></select><button id="csv">导出明细 CSV</button></div></div>
+<p>点击编号查看画面。17 条完成空场动作回放，16 条同时满足跟踪和无干涉要求。8431 在动作回放中未报错，但直接代入关节时仍有 2 帧干涉。带物回放从最后一张拟合帧开始，多留 18 帧观察松爪后的结果。</p>
+<div class="scroll"><table><thead><tr><th>轨迹</th><th>主动作</th><th>桌面</th><th>空场 P95</th><th>带物 P95</th><th>当前进度</th><th>观察</th></tr></thead><tbody id="rows"></tbody></table></div>
+<p class="small">两列 P95 均为末端位置误差，单位毫米。取左臂、右臂、两臂合并三项的最大值。空场用完整标注区间，带物用较短的操作段，两列不能直接相减。横线表示没有完成对应试验。</p>
+</section>
+<section id="next">
+<h2><span>04</span>这次修了什么，还差什么</h2>
+<div class="grid three">
+<div class="card stripe"><h3>指尖和松爪</h3><p>原来的指垫向前多伸约 12.4 毫米。改用配套的三段夹指、前臂、腕部和相机碰撞体。盒状物体松爪时一起检查指令、实际净开口和接触，保留高位释放与箱底接触要求。</p></div>
+<div class="card stripe"><h3>桌高与箱位</h3><p>用同一记录里更早的抓取估计桌高。固定相机中心，根据桌面远端两角校正投影方向，再从箱口四角估计中心。8445 的轮廓更接近长宽比 3∶1。所有尺寸与箱位都仍是估计值。</p></div>
+<div class="card stripe"><h3>控制节拍</h3><p>短周期动作补偿关节阻尼造成的滞后。其余条件不变时，逐帧回放最差位置 P95 从 14.74 降到 4.69 毫米。8445 仍超限，8256 在每 3 帧发送动作时也超限。</p></div></div>
+<details><summary>不渲染，能跑多快？</summary>
+<p>本机 CPU 按默认节拍把每个带物场景重复执行 5 次，仿真时间与实际耗时之比为 10.2～16.8 倍。7 条记录整段与逐步执行的终态和判分均一致。试验没有挂接原始数据集，不含模型推理、图像渲染和进程通信。</p>
+<p>以 8185 为例，22 步模拟 6.35 秒，耗时中位数 0.57 秒。同一场景更换初态的耗时中位数为 1.78 毫秒。每次启动新进程、换机器或增加渲染都会影响速度。</p></details>
+<details><summary>交接、分布与精度边界</summary>
+<p>20 条训练侧记录保持不变。按实拍粗分为 7 左、6 右、7 交接。7 个单物场景均为木纹桌，成功的 5 条里有 4 条用右臂。下一批应补左臂、绿桌和灰桌。</p>
+<p>8148 的原有干涉已消失。8130、8393、8431、8460 仍有干涉。先核对双臂安装位置、指尖几何和同步，不自动移动基座消除重叠。</p>
+<p>仅换腕部会和旧前臂碰撞体重叠约 20 毫米，静止时也会推偏关节。两段一起校正后，20 条逐帧检查均无同臂自碰撞。空场完成数从 15 增至 17，完成的轨迹中位置 P95 最大为 0.38 毫米。末端对照复用相同的正运动学定义，不代表绝对坐标精度。</p>
+<p>台面取更早一次夹爪闭合中指尖最低点。箱位投影校正只用于离线估计，渲染仍沿用标称相机。轮廓误差按 24 个方向的边缘偏差计算，检查帧来自同一记录。仅还原黄块和灰箱，略去已有箱内物和邻近物体，采用辅助抓持。没有独立真机分支验证。</p>
+</details>
+</section>
+<footer>wmLLM　/　FineART #96　·　Scale AI 与 Hugging Face LeRobot　·　实拍帧经抽取与缩放　·　<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a></footer>
+</main>
+<script>
+const data = [
+{"id":8069,"arm":"左臂","scene":"木纹台面","window":"1566–1754","note":"长块，灰箱里已有物体","offset":0,"result":"真实和模拟都已松开。仿真中黄块落到箱底，但释放过高，按原规则判负。","status":"高位释放","frames":[[1606,1691,1771],[1606,1690,1772]],"empty":[0.1311,0.0836,0.1253],"loaded":[0.6101,0.1231,7.7063],"fit":[2.64,4.02],"sensitivity":[0,0,0,0],"normal":false,"success":false,"branches":[[0,0,0],[0,0,0]],"q":false,"index":0,"prior":[false,false,11.2133],"cadence":[0.6101,1.3722,0.5976]},
+{"id":8130,"arm":"左递右","scene":"木纹台面","window":"2769–3041","note":"方块，左臂递给右臂","offset":2,"result":"直接代入关节读数也出现干涉。需核对双臂基座、夹爪几何和同步。","status":"双臂干涉","frames":[[2849,2889,3059],[]],"collision":[18,7.37,2961,["left_carriage_left","right_carriage_right"]],"empty":null},
+{"id":8148,"arm":"左递右","scene":"灰色台面","window":"1476–1724","note":"方块紧邻红块，双臂交接","offset":3,"result":"原模型的 18 帧干涉已消失，尚未验证双臂交接中的物体运动。","status":"待建交接","frames":[[1526,1566,1741],[]],"empty":[0.2271,0.1109,0.2192]},
+{"id":8153,"arm":"左臂","scene":"灰色台面","window":"327–479","note":"带凹槽的薄件，夹爪闭合很小","offset":4,"result":"空场可重放。需要对应形状的碰撞体和独立抓取验证。","status":"补形状或观测","frames":[[357,397,497],[]],"empty":[0.2037,0.12,0.5024]},
+{"id":8166,"arm":"左递右","scene":"木纹台面","window":"2757–3005","note":"长块，需要两臂交接和松爪顺序判分","offset":5,"result":"空场可重放。先补交接状态、两臂接触和先后松爪的判定。","status":"待建交接","frames":[[2832,2872,3022],[]],"empty":[0.1454,0.0817,0.3164]},
+{"id":8180,"arm":"右臂","scene":"木纹台面","window":"3333–3557","note":"长块，灰箱里已有物体","offset":6,"result":"原先高位释放判负，修正后两种节拍都成功。滑块 P95 仍有 7.34 毫米。","status":"入箱且跟踪达标","frames":[[3413,3498,3573],[3413,3497,3575]],"empty":[0.1907,0.0827,0.2209],"loaded":[0.3488,0.1143,7.3427],"fit":[4.4,6.5],"sensitivity":[1,1,1,1],"normal":true,"success":true,"branches":[[0,1,1],[1,1,1]],"q":true,"index":1,"prior":[false,false,7.4224],"cadence":[0.3488,1.6568,0.9797]},
+{"id":8185,"arm":"左臂","scene":"木纹台面","window":"690–842","note":"方块，附近有同色干扰物","offset":8,"result":"原先松爪后仍夹持。现在滑块不到 24 毫米就能正常释放，黄块落到箱底。","status":"入箱且跟踪达标","frames":[[730,795,860],[730,796,860]],"empty":[0.1634,0.0767,0.2919],"loaded":[0.8828,0.113,3.7013],"fit":[2.47,3.61],"sensitivity":[1,1,1,1],"normal":true,"success":true,"branches":[[1,1,0],[1,1,1]],"q":true,"index":2,"prior":[false,false,7.0377],"cadence":[0.8828,1.1905,0.6375]},
+{"id":8256,"arm":"右臂","scene":"木纹台面","window":"1023–1202","note":"长块紧贴箱边，先核对近侧箱壁","offset":10,"result":"初版只在实录节拍成功。修正后默认节拍和四次挪箱都成功，但每 3 帧执行时位置 P95 达 2.93 毫米。","status":"入箱但误差超限","frames":[[1088,1153,1218],[1088,1154,1220]],"empty":[0.376,0.1358,0.7595],"loaded":[0.6243,0.1189,5.01],"fit":[10.97,9.84],"sensitivity":[1,1,1,1],"normal":true,"success":true,"branches":[[0,1,0],[0,1,1]],"q":false,"index":3,"prior":[true,false,8.5245],"cadence":[0.6243,2.926,1.5287]},
+{"id":8335,"arm":"左臂","scene":"绿色台面","window":"1104–1343","note":"圆柱端面，紧靠同色凹件","offset":12,"result":"空场可重放。需要对应形状的碰撞体和独立抓取验证。","status":"补形状或观测","frames":[[1214,1254,1359],[]],"empty":[0.3154,0.1009,0.2795]},
+{"id":8369,"arm":"左臂","scene":"木纹台面","window":"1533–1700","note":"有凸点的积木，不能直接当实心长方体","offset":13,"result":"空场可重放。需要对应形状的碰撞体和独立抓取验证。","status":"补形状或观测","frames":[[1583,1623,1718],[]],"empty":[0.2026,0.0805,0.3105]},
+{"id":8379,"arm":"左递右","scene":"绿色台面","window":"1491–1874","note":"红黄块相邻，交接时手腕遮挡","offset":14,"result":"前臂与腕部的自碰撞已消除，空场末端位置 P95 为 0.23 毫米。交接时有遮挡，需另验物体位置。","status":"待建交接","frames":[[1671,1711,1891],[]],"empty":[0.2299,0.087,0.2598]},
+{"id":8393,"arm":"左递右","scene":"木纹台面","window":"1950–2201","note":"圆柱端面，交接时两爪贴近","offset":15,"result":"直接代入关节读数也出现干涉。需核对双臂基座、夹爪几何和同步。","status":"双臂干涉","frames":[[1990,2030,2215],[]],"collision":[62,13.004,2064,["left_carriage_left","right_carriage_right"]],"empty":null},
+{"id":8421,"arm":"左臂","scene":"灰色台面","window":"1011–1154","note":"凹槽薄件，夹爪几乎合拢","offset":16,"result":"空场可重放。需要对应形状的碰撞体和独立抓取验证。","status":"补形状或观测","frames":[[1031,1071,1171],[]],"empty":[0.2446,0.1047,0.5128]},
+{"id":8431,"arm":"右递左","scene":"木纹台面","window":"1827–2189","note":"圆柱，右臂递给左臂","offset":17,"result":"动作回放能跑完，逐帧代入真机关节后仍有两帧干涉，继续隔离。","status":"双臂干涉","frames":[[2017,2057,2207],[]],"collision":[2,0.465,2125,["left_carriage_left","right_carriage_right"]],"empty":[0.2149,0.1049,0.3758]},
+{"id":8442,"arm":"右臂","scene":"木纹台面","window":"1110–1313","note":"弧形缺口，夹爪穿过凹处","offset":18,"result":"空场可重放。需要对应形状的碰撞体和独立抓取验证。","status":"补形状或观测","frames":[[1130,1170,1330],[]],"empty":[0.1801,0.0715,0.3118]},
+{"id":8444,"arm":"右臂","scene":"绿色台面","window":"1554–1676","note":"开头已贴近目标，重新张爪，缺少干净的抓前轮廓","offset":19,"result":"空场可重放。先补齐首次触碰前的清晰轮廓。","status":"补形状或观测","frames":[[1584,1624,1694],[]],"empty":[0.1497,0.0942,0.2877]},
+{"id":8445,"arm":"右臂","scene":"木纹台面","window":"975–1088","note":"长块，只有一帧完整轮廓用于拟合","offset":20,"result":"抓前轮廓更接近 3∶1 长块。空场位置 P95 仅 0.22 毫米，带物后升至 3.42 毫米。第 1079 帧附近夹爪和黄块的几何重叠接近 5 毫米。","status":"入箱但误差超限","frames":[[995,1050,1105],[995,1049,1106]],"empty":[0.2199,0.0694,0.3751],"loaded":[3.4198,0.6253,8.6778],"fit":[10.64],"sensitivity":[1,1,1,1],"normal":true,"success":true,"branches":[[0,1,1],[1,0,1]],"q":false,"index":4,"prior":[false,false,18.3941],"cadence":[3.4198,3.8305,4.694]},
+{"id":8460,"arm":"左递右","scene":"绿色台面","window":"603–857","note":"多块紧挨，双臂交接","offset":22,"result":"直接代入关节读数也出现干涉。需核对双臂基座、夹爪几何和同步。","status":"双臂干涉","frames":[[688,728,873],[]],"collision":[18,1.875,782,["left_carriage_right","right_carriage_left"]],"empty":null},
+{"id":8508,"arm":"右臂","scene":"木纹台面","window":"1215–1457","note":"长块，窄边朝前的灰箱里已有物体","offset":23,"result":"两种节拍和四次箱位微调均成功。实拍箱内已有黄块，简化场景仍省略了它。","status":"入箱且跟踪达标","frames":[[1320,1400,1475],[1320,1398,1475]],"empty":[0.3032,0.1072,0.642],"loaded":[0.5856,0.1339,2.4577],"fit":[3.33,3.54],"sensitivity":[1,1,1,1],"normal":true,"success":true,"branches":[[1,0,0],[1,1,1]],"q":true,"index":5,"prior":[true,true,5.898],"cadence":[0.5856,1.8704,0.8683]},
+{"id":8648,"arm":"左臂","scene":"木纹台面","window":"1122–1352","note":"长块，右侧靠近红块","offset":25,"result":"原先抓空，现在能抓取和释放，但松爪过高，末态没有接触箱底。","status":"高位释放","frames":[[1187,1287,1372],[1187,1289,1370]],"empty":[0.1506,0.0849,0.1719],"loaded":[0.6349,0.1157,6.6298],"fit":[8.74,8.61],"sensitivity":[0,0,0,0],"normal":false,"success":false,"branches":[[0,0,0],[0,0,0]],"q":false,"index":6,"prior":[false,false,1.7715],"cadence":[0.6349,1.3589,0.6374]}
+]
+const $=id=>document.getElementById(id)
+const fmt=v=>v==null?'—':v.toFixed(2)
+const trial=v=>v?'成功':'失败'
+const tone=r=>r.q?'green':r.loaded?'gold':r.collision?'rose':'muted'
+$('pick').innerHTML=data.map(r=>'<option value="'+r.id+'">'+r.id+' · '+r.arm+'</option>').join('')
+function select(id){
+ const r=data.find(x=>x.id===Number(id))
+ $('pick').value=id
+ document.querySelectorAll('#shortcuts button').forEach(b=>b.classList.toggle('on',b.dataset.id==id))
+ $('title').textContent=r.id+'　'+r.arm+' · '+r.note
+ $('verdict').className=tone(r)
+ $('verdict').textContent=r.status
+ const panel=document.querySelector('.shots')
+ panel.style.aspectRatio='1056/'+(r.loaded?396:198)
+ panel.querySelector('img').style.top=-100*r.offset/(r.loaded?2:1)+'%'
+ $('sim').hidden=$('fixed').hidden=$('version').hidden=!r.loaded
+ $('fixed').querySelector('img').style.top=-100*(r.index||0)+'%'
+ $('sim').textContent='修正后'
+ $('version').textContent='看修正前的画面'
+ $('prior').textContent=r.loaded?'实录节拍　'+trial(r.prior[0])+' → '+trial(r.success)+'　·　默认节拍　'+trial(r.prior[1])+' → '+trial(r.normal):''
+ $('version').onclick=()=>{
+   $('fixed').hidden=!$('fixed').hidden
+   $('sim').textContent=$('fixed').hidden?'修正前':'修正后'
+   $('version').textContent=$('fixed').hidden?'看修正后的画面':'看修正前的画面'
+ }
+ $('caption').textContent='实拍帧 '+r.frames[0].join(' / ')+(r.loaded?'　·　仿真对应帧 '+r.frames[1].join(' / '):'　·　标注区间 '+r.window)
+ $('result').textContent=r.result
+ let cells=r.loaded?[['末端 P95',fmt(r.loaded[0])+' mm'],['角度 P95',fmt(r.loaded[1])+'°'],['滑块 P95',fmt(r.loaded[2])+' mm'],['留帧轮廓',r.fit.join(' / ')+' px'],['箱位微调',r.sensitivity.reduce((x,y)=>x+y,0)+' / 4 成功']]:r.collision?[['干涉帧数',r.collision[0]],['最大几何重叠',r.collision[1]+' mm'],['对应帧',r.collision[2]]]:[['空场末端 P95',fmt(r.empty[0])+' mm'],['角度 P95',fmt(r.empty[1])+'°'],['滑块 P95',fmt(r.empty[2])+' mm']]
+ $('checks').innerHTML='<div class="cells">'+cells.map(([k,v])=>'<span>'+k+'　<b>'+v+'</b></span>').join('')+'</div>'+(r.loaded?'<p class="small under">按 X 减 30、X 加 30、滑块多开 6 毫米的顺序　·　抓取前 '+r.branches[0].map(trial).join(' / ')+'　·　松爪前 '+r.branches[1].map(trial).join(' / ')+'</p>':'')
+}
+function rows(){
+ const group=$('filter').value
+ $('rows').innerHTML=data.filter(r=>group==='all'||group===(r.loaded?'loaded':r.collision?'collision':'other')).map(r=>'<tr><td><button data-id="'+r.id+'">'+r.id+'</button></td><td>'+r.arm+'</td><td>'+r.scene.slice(0,2)+'</td><td>'+fmt(r.empty?.[0])+'</td><td>'+fmt(r.loaded?.[0])+'</td><td class="'+tone(r)+'">'+r.status+'</td><td>'+r.note+'</td></tr>').join('')
+}
+$('pick').onchange=e=>select(e.target.value)
+$('filter').onchange=rows
+document.addEventListener('click',e=>{if(e.target.dataset.id){select(e.target.dataset.id);$('viewer').scrollIntoView()}})
+$('csv').onclick=()=>{
+ const records=[['轨迹','原窗口','主动作','桌面','空场位置P95_mm','带物位置P95_mm','带物角度P95_deg','滑块P95_mm','实录入箱','默认入箱','干涉帧数','每3帧P95_mm','逐帧P95_mm','原实录结果','原默认结果','状态','结论'],...data.map(r=>[r.id,r.window,r.arm,r.scene,r.empty?.[0],r.loaded?.[0],r.loaded?.[1],r.loaded?.[2],r.success,r.normal,r.collision?.[0],r.cadence?.[1],r.cadence?.[2],r.prior?.[0],r.prior?.[1],r.status,r.result])]
+ const a=document.createElement('a')
+ a.href=URL.createObjectURL(new Blob(['\ufeff'+records.map(row=>row.join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'}))
+ a.download='fineart_batch_01_calibrated.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)
+}
+$('detail').innerHTML=data.filter(r=>r.loaded).map(r=>'<tr><td><button data-id="'+r.id+'">'+r.id+'</button></td><td>'+trial(r.prior[0])+' → '+trial(r.success)+'</td>'+r.cadence.map(x=>'<td class="'+(x>2?'gold':'')+'">'+fmt(x)+'</td>').join('')+'<td>'+fmt(r.loaded[2])+'</td><td>'+r.sensitivity.reduce((x,y)=>x+y,0)+' / 4 成功</td></tr>').join('')
+select(8185);rows()
+</script>
+</body>
+</html>

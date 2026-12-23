@@ -1,0 +1,23 @@
+# 只统计参考策略采集的不同布局。改数量不会启动采集。
+# 用独立种子范围试采，正式导出前仍须和验证、测试布局逐一去重。
+# 更换抽样、任务映射或判定口径时，更新版本并另起基线。
+protocol: pilot-1
+start_seed: 61000
+tasks:
+  dual_bin_sort: 12
+  obstacle_deconfliction: 12
+  hold_and_pull: 12
+  handover_reorient: 12
+  simultaneous_lift: 12
+
+# 每类按种子排序。只从训练候选取配对起点，验证与封存永不进入蒸馏题单。
+split: {train_candidate: 8, validation: 2, sealed: 2}
+online_per_task: 4
+comparison_per_task: 2
+profiles:
+  dual_bin_sort: {robot: Trossen, object: 色块}
+  obstacle_deconfliction: {robot: Trossen, object: 色块}
+  hold_and_pull: {robot: Trossen, object: 抽屉}
+  handover_reorient: {robot: Trossen, object: 插杆}
+  simultaneous_lift: {robot: Trossen, object: 平衡杆}
+capabilities: [状态描述, 动作选择, 事前预判, 事后复核, 识错, 自主恢复, 主动探索]

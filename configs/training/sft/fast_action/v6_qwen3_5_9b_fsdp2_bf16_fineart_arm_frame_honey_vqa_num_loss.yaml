@@ -40,6 +40,9 @@ datasets:
 
 stopping_strategy: first_exhausted
 
+parallel:
+  sp_size: 1
+
 # FSDP2 原生配置
 fsdp:
   fsdp_version: 2
@@ -63,7 +66,6 @@ add_non_thinking_prefix: true
 max_length: 8192
 packing: false
 padding_free: false
-sequence_parallel_size: 1  # 每组共同处理一条序列的卡数。1 表示关闭序列并行。
 
 # 启动器按作业分配的卡数和单卡 batch 自动计算梯度累积。
 per_device_train_batch_size: 1
@@ -97,7 +99,22 @@ evaluation:
   before_train: true
   reuse_service: true  # 评测后释放显存，下轮复用进程并加载当前 checkpoint。
   interval: ${save_interval}  # 生成评测与保存同步，验证 loss 仍按 eval_interval
-  tasks: [mmmu, erqa, cv_bench]  # CV-Bench 分别报告 2D 和 3D
+  purpose: experiment
+  on_unavailable: fail
+  tasks:
+    - task: mmmu
+      protocol: validation
+      all: true  # 900 题
+    - task: erqa
+      protocol: official
+      all: true  # 400 题
+    - task: cv-bench
+      protocol: test
+      all: true  # 2,638 题（分别报告 2D / 3D / 综合）
+  recording:
+    save_trajectories: false
+    save_videos: false
+    save_logs: true
   data_dir: ${DATA_DIR}/vqa_benchmarks
   backend: sglang
   # ERQA 原图的视觉 token 可超过训练长度 8192，评测使用 16384。
@@ -110,4 +127,8 @@ evaluation:
       dtype: bfloat16
       max_model_len: 16384
       additional_config: {gdn_prefill_backend: triton}  # 当前 H800 离线环境的 GDN 内核
-  concurrency: auto  # 按推理 DP 副本总数计算；可填整数覆盖
+  distributed:
+    stagger_seconds: 1
+    min_free_gpu_mb: 8192
+    node_timeout: 600
+    poll_interval: 1

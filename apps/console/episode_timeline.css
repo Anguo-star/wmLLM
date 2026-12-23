@@ -1,0 +1,27 @@
+#factory.timelineOpen{width:min(1320px,96vw)}
+#timelinePane{--future:#ffbb75;--target:#6ee4b3;--visible:#83c8ff}
+.et-controls{display:flex;align-items:end;flex-wrap:wrap;gap:12px}
+.et-controls label{flex:1 1 240px}
+.et-controls .chip{min-height:38px;color:var(--visible);background:#122942}
+.et-controls .chip[data-status=pass]{color:var(--target);background:#103831}
+.et-controls .chip[data-status=fail]{color:#ffaaaa;background:#422530}
+.et-controls .chip:is([data-status=warn],[data-status=insufficient_data]){color:var(--future);background:#392b20}
+.et-graph{overflow:auto;max-height:31vh;scrollbar-color:#416182 #0b1625}
+.et-rail{width:max-content;min-width:100%;padding:5px 0}
+.et-lane{display:flex;gap:8px;align-items:center;padding:5px 0;border-bottom:1px solid var(--line)}
+.et-lane b{display:block;position:sticky;left:0;background:var(--bg);padding:4px 8px;max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:112px}
+.et-lane button[aria-pressed=true]{background:#214362;border-color:var(--visible);color:white}
+.et-lane small{padding-right:12px}
+.et-detail{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;align-items:start;margin-top:15px}
+.et-detail>*{--edge:var(--visible);background:#0c1f33;border:1px solid var(--line);border-top:3px solid var(--edge);border-radius:12px;padding:15px;overflow-wrap:anywhere}
+.et-detail section+section{--edge:var(--target);background:#0e2629}
+.et-detail details{margin:0;--edge:var(--future);background:#282326}
+.et-detail summary,.et-detail h3{color:var(--edge);font-weight:650;font-size:15px;margin:0}
+.et-detail summary{cursor:pointer}
+.et-detail h4{color:var(--dim);margin:12px 0 3px;font-weight:500}
+.et-detail pre{padding:0;margin:0;white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.6 var(--mono)}
+.et-detail strong{color:var(--target);display:inline-block;margin-top:12px}
+.et-frames{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(130px,100%),1fr));gap:6px}
+.et-frames img{width:100%;border-radius:7px}
+@media(max-width:980px){.et-detail{grid-template-columns:repeat(2,minmax(0,1fr))}.et-detail details{grid-column:1/-1}}
+@media(max-width:620px){.et-detail{grid-template-columns:minmax(0,1fr)}.et-controls{gap:8px}.et-lane b{min-width:84px;font-size:12px}}

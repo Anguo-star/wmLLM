@@ -85,6 +85,28 @@ class BimanualCodeEnvBackend(_MujocoRpcBackend):
     name = "bimanual_code"
     worker_module = "wmllm.env.bimanual_code.worker"
 
+    _terminal_judge = False
+
+    def reset(self, task):
+        self._terminal_judge = False
+        judged = (task.init_kwargs or {}).get("judge_ref") is not None
+        if judged and type(task.seed) is not int:
+            raise ValueError("TaskSpec.seed must be an integer")
+        observation = super().reset(task)
+        self._terminal_judge = judged
+        return observation
+
+    @property
+    def finalize(self):
+        # EnvGuard and AsyncEpisodeDriver probe this optional capability at
+        # runtime. Ordinary RL rollouts must retain their parse-error path.
+        return self._finalize if self._terminal_judge else None
+
+    def _finalize(self) -> dict[str, Any]:
+        result = self._call("finalize", {})
+        self._last_privileged = self._call("privileged_state", {})["privileged_state"]
+        return result
+
     def eval_trace(
         self,
         scenario_name: str,
@@ -144,6 +166,10 @@ class BimanualCodeEnvBackend(_MujocoRpcBackend):
             },
         )
 
+    def physical_state_summary(self) -> dict[str, Any]:
+        """Request a read-only dynamics digest for opt-in native replay checks."""
+        return self._call("physical_state_summary", {})
+
     def inspect_scenario(
         self,
         scenario_name: str,
@@ -155,6 +181,8 @@ class BimanualCodeEnvBackend(_MujocoRpcBackend):
         render_perturbation: bool = False,
         render_width: int = 640,
         render_height: int = 360,
+        continuation: dict[str, Any] | None = None,
+        label_profile: str = "legacy",
     ) -> dict[str, Any]:
         """Inspect initial state, $t=0$ 4-camera frames, nominal rollout, optional checkpoint, and counterfactuals."""
         return self._call(
@@ -168,6 +196,8 @@ class BimanualCodeEnvBackend(_MujocoRpcBackend):
                 "render_perturbation": bool(render_perturbation),
                 "render_width": int(render_width),
                 "render_height": int(render_height),
+                **({"continuation": continuation} if continuation is not None else {}),
+                **({"label_profile": label_profile} if label_profile != "legacy" else {}),
             },
         )
 

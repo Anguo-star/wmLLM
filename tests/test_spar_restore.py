@@ -74,7 +74,8 @@ def test_incomplete_busy_and_plan(shard):
     args, entry, folder = shard
     args.plan = True
     assert restore.process(args, entry)["dialogues"] == "ready"
-    assert not (args.output / "dialogues").exists()
+    assert not args.output.exists()
+    (args.output / ".locks").mkdir(parents=True)
     with (args.output / ".locks" / (folder.name + ".lock")).open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         assert restore.process(args, entry) == {"input": "busy"}
@@ -111,3 +112,68 @@ def test_reject_assistant_media_before_computing_text_offsets(monkeypatch):
     monkeypatch.setattr(restore, "source_messages", unexpected_reply)
     with pytest.raises(ValueError, match="image in assistant"):
         restore.restore_document({}, ("idm", "", [], None, None), TinyDecoder())
+
+
+def test_plan_rejects_traversal_and_symlink_escape(shard, tmp_path):
+    args, entry, folder = shard
+    args.plan = True
+    with pytest.raises(ValueError, match="Unsafe"):
+        restore.process(args, dict(entry, chunk_id="../escape"))
+    args.output.mkdir()
+    locks = args.output / ".locks"
+    locks.symlink_to(tmp_path, target_is_directory=True)
+    with pytest.raises(ValueError, match="symlink"):
+        restore.process(args, entry)
+    locks.unlink()
+    locks.mkdir()
+    (locks / (folder.name + ".lock")).symlink_to(tmp_path / "outside")
+    with pytest.raises(ValueError, match="symlink"):
+        restore.process(args, entry)
+    assert not (tmp_path / "outside").exists()
+    images = folder / "part-0000_frames.bin"
+    images.rename(tmp_path / "outside")
+    images.symlink_to(tmp_path / "outside")
+    with pytest.raises(ValueError, match="symlink"):
+        restore.process(args, entry)
+
+
+def test_legacy_completed_shards_and_conversion_signature(tmp_path):
+    from wmllm.protocols.robot_profile import conversion_signature
+
+    identity = {"rows": 1}
+    entry = {"source": "agibotworld-beta", "embodiment_tag": "dualarm3cam_agibot"}
+    skipped = []
+    for i in range(91):
+        name = f"chunk_{i:04d}_agibotworld-beta__dualarm3cam_agibot"
+        folder = tmp_path / name
+        folder.mkdir()
+        hashes = {}
+        for filename in restore.fast_files(entry["source"], entry["embodiment_tag"]):
+            assert filename != "grounding_2d3d.jsonl"
+            file = folder / filename
+            file.write_bytes(b"payload")
+            hashes[filename] = restore.digest(file)
+        report = {"format": "spar-fast-v1", "shard": name, "total_rows": 1, "input": identity,
+                  "stats": {"rows": 1}, "sha256": hashes}
+        marker = folder / "summary.json"
+        marker.write_text(json.dumps(report))
+        if restore.complete(folder, "shards", identity, entry):
+            skipped.append(i)
+        if i == 28:
+            report.update(source=entry["source"], embodiment=entry["embodiment_tag"])
+            report["conversion"] = conversion_signature(report["source"], report["embodiment"], name)
+            marker.write_text(json.dumps(report))
+            assert restore.complete(folder, "shards", identity, entry)
+            marker.write_text(json.dumps(dict(report, conversion="stale")))
+            assert not restore.complete(folder, "shards", identity, entry)
+    assert skipped == [i for i in range(90) if i != 28]
+    assert "grounding_2d3d.jsonl" in restore.fast_files("droid", "oxe_droid")
+
+
+def test_fast_plan_joint_admission(shard):
+    args, entry, _ = shard
+    args.plan = True
+    args.mode = "fast"
+    for source, status in (("droid", "ready"), ("robocoin", "unsupported")):
+        assert restore.process(args, dict(entry, source=source, embodiment_tag="oxe_droid")) == {"shards": status}
+    assert not args.output.exists()

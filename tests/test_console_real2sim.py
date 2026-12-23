@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from examples.real2sim.console import recordings as ui
+from apps.console import recordings as ui
 from wmllm.api.types import TaskSpec
 from wmllm.env.kinematics import bind, make_model
 from wmllm.real2sim import discover_mujoco_python

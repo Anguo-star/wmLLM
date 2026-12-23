@@ -8,7 +8,7 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
-PLAN = ROOT / 'reports/nanoastra_fineart_semantic_world_model_roadmap.html'
+PLAN = ROOT / 'docs/assets/archive/nanoastra_fineart_semantic_world_model_roadmap.html'
 
 
 def run():
@@ -78,7 +78,7 @@ def run():
         assert json.loads(slow.split('</think>', 1)[1]) == response
         assert '不作为训练标签' in page.locator('#slow-example').inner_text()
         evidence = [json.loads(line) for line in
-                    (ROOT / 'reports/experiments/fineart_step_evidence.jsonl').read_text().splitlines()]
+                    (ROOT / 'docs/assets/experiments/fineart_step_evidence.jsonl').read_text().splitlines()]
         assert len(evidence) == 3
         page.locator('#step-evidence summary').click()
         page.wait_for_function('Array.from(document.querySelectorAll("#step-evidence img")).every(img => img.naturalWidth === 640)')

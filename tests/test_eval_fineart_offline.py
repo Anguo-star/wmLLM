@@ -14,12 +14,13 @@ from typing import Any
 
 import pytest
 
-from tools.data.export_fineart_rlvr_manifest import compute_file_sha256, main as export_main
+import wmllm.eval as wm_eval
+from tools.data.export_fineart_rlvr_manifest import compute_file_sha256
+from tools.data.export_fineart_rlvr_manifest import main as export_main
 from wmllm.api.protocol import partial_format_score
 from wmllm.api.types import CameraFrame, ThinkMode
 from wmllm.dataset.fineart_fast import FineARTFastDataset
 from wmllm.env.offline_fineart import task_spec_from_fineart_row
-import wmllm.eval as wm_eval
 from wmllm.eval import (
     FineARTOfflineEvaluator,
     MockPolicyClient,
@@ -339,10 +340,10 @@ def test_openai_client_streaming_retry_and_fallback(tmp_path: Path) -> None:
     call_counter = {"count": 0}
 
     class _StubHandler(http.server.BaseHTTPRequestHandler):
-        def log_message(self, format: str, *args: object) -> None:  # noqa: A002
+        def log_message(self, format: str, *args: object) -> None:
             return None
 
-        def do_POST(self) -> None:  # noqa: N802
+        def do_POST(self) -> None:
             length = int(self.headers.get("Content-Length", "0"))
             payload = json.loads(self.rfile.read(length).decode("utf-8"))
             received_payloads.append(payload)
@@ -374,7 +375,7 @@ def test_openai_client_streaming_retry_and_fallback(tmp_path: Path) -> None:
                 for idx, chunk in enumerate(chunks):
                     if idx == 0:
                         time.sleep(0.01)
-                    self.wfile.write(f"data: {json.dumps(chunk)}\n\n".encode("utf-8"))
+                    self.wfile.write(f"data: {json.dumps(chunk)}\n\n".encode())
                     self.wfile.flush()
                 self.wfile.write(b"data: [DONE]\n\n")
                 self.wfile.flush()
@@ -538,15 +539,20 @@ def test_task_balanced_manifest_export_and_cli_entrypoints(tmp_path: Path) -> No
             str(repo_root / "scripts" / "eval" / "run_eval.sh"),
             "--dry-run",
             "--MODEL_DIR=/tmp/fake_qwen",
+            "--SERVER_ARG=--port=30201",
+            "--SERVER_ARG=--served-model-name=test-model",
             f"--MANIFEST={val_manifest}",
             f"--OUT_DIR={tmp_path / 'dry_out'}",
         ],
+        cwd=tmp_path,
         check=True,
         capture_output=True,
         text=True,
     )
     assert "sglang.launch_server" in dry_proc.stdout
+    assert not (tmp_path / "dry_out").exists()
     assert "wmllm.eval fineart-offline" in dry_proc.stdout
+    assert "WM_SERVER_URL=http://127.0.0.1:30201/v1 WM_SERVER_MODEL=test-model" in dry_proc.stdout
 
 
 def test_evaluate_fineart_offline_pure_objective_metrics_and_html(tmp_path: Path) -> None:

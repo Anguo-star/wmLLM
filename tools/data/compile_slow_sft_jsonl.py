@@ -38,6 +38,14 @@ from wmllm.api import (
     format_sim_probe,
     render_causal_response,
 )
+from wmllm.api.physical_facts import (
+    FACTS_PROMPT,
+    FACTS_VERSION,
+    LABEL_PROFILES,
+    PhysicalFacts,
+    placement_failure,
+    resolve_outcome,
+)
 
 DESCRIBE_SYSTEM_PROMPT = (
     "Protocol: world_state_v1 (Current Scene & Manipulation State Description)\n"
@@ -110,7 +118,7 @@ def _summarize_net_delta(
     raw_json = json.dumps(act_payload, ensure_ascii=False, separators=(",", ":"))
     try:
         batch = proto.parse_response(raw_json, think_mode=ThinkMode.FAST)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         steps = act_payload.get("steps") or []
         return len(steps), f"emit {len(steps)}-step action sequence"
 
@@ -231,6 +239,37 @@ def _build_slow_act_think(
     return "\n".join(lines)
 
 
+_COMMAND_KEYS = {"kind", "arm", "to_arm", "target", "pos_cm", "part", "axis", "delta_cm", "left", "right", "steps"}
+_LABEL_KEYS = {
+    "failure_code",
+    "expected_failure_code",
+    "failure_reason",
+    "intent_achieved",
+    "outcome_category",
+    "after_state",
+    "images_after",
+    "physical_facts",
+    "stage_goal_met",
+    "continuation_success",
+    "recovery_result",
+    "recovery_success",
+    "termination_reason",
+    "task_success",
+    "transition",
+    "feedback",
+}
+
+
+def _public_action(value, *, strict):
+    """Select command fields only, even when a producer attached privileged annotations."""
+    if isinstance(value, list):
+        return [_public_action(item, strict=strict) for item in value]
+    if isinstance(value, dict):
+        keys = _COMMAND_KEYS if strict else value.keys() - _LABEL_KEYS
+        return {key: _public_action(item, strict=strict) for key, item in value.items() if key in keys}
+    return value
+
+
 def compile_world_state_records(
     inputs: list[Path],
     out_dir: Path,
@@ -239,7 +278,12 @@ def compile_world_state_records(
     cot_style: str = "both",
     val_ratio: float = 0.2,
     position_unit: str = "cm",
+    label_profile: str = "legacy",
+    blind_gate_policy: Path | None = None,
+    formal_release: bool = False,
 ) -> dict[str, Any]:
+    if label_profile not in LABEL_PROFILES:
+        raise ValueError(f"Unsupported label_profile {label_profile!r}")
     if cot_style not in {"free", "sim", "both"}:
         raise ValueError(f"Unsupported cot_style: {cot_style!r}")
 
@@ -268,6 +312,7 @@ def compile_world_state_records(
     val_groups: set[str] = set()
     counts: Counter[str] = Counter()
     dropped_pseudo = 0
+    gate_train, gate_val = [], []
 
     for rec in records:
         sid = str(rec["sample_id"])
@@ -281,6 +326,31 @@ def compile_world_state_records(
         aft_set = set(aft_imgs) - set(bef_imgs)
         branch_type = str(rec.get("branch_type") or "nominal")
         trans = rec.get("transition") or {}
+        labels = {}
+        facts = rec.get("physical_facts", trans.get("physical_facts"))
+        if label_profile == FACTS_VERSION and facts is not None:
+            observed = PhysicalFacts.from_dict(facts)
+            labels["physical_facts"] = observed.to_dict()
+            stage = rec.get("stage_id") or trans.get("stage_id")
+            if stage:
+                labels["stage_id"] = stage
+            if (
+                stage in ("place", "release") and observed.stage_goal_met is False
+                and len(observed.objects) == 1 and not trans.get("failure_code")
+                and trans.get("outcome_category") not in ("collision_or_knocked", "slipped_or_dropped", "wrong_target")
+            ):
+                code = placement_failure(next(iter(observed.objects.values())))
+                if code:
+                    trans = dict(trans, failure_code=code)
+            trans = dict(
+                trans,
+                outcome_category=resolve_outcome(
+                    trans.get("failure_code"), stage=stage, measured_outcome=trans.get("outcome_category"), facts=facts
+                ),
+            )
+        prompt_suffix = FACTS_PROMPT if labels else ""
+        strict = label_profile == FACTS_VERSION
+        failure_label = {} if strict and "failure_code" not in trans else {"failure_code": trans.get("failure_code")}
         meaningful = bool((trans.get("phase_transition") or {}).get("is_meaningful_decision_point", True))
         arms_bef = _coerce_arms(rec.get("arms_before"))
         task_text = str(rec.get("task") or "")
@@ -312,11 +382,12 @@ def compile_world_state_records(
             cmp_imgs = bef_imgs + aft_imgs
             cmp_q = {
                 "task": task_text,
-                "executed_action": rec.get("action_payload") or rec.get("candidate_skills"),
+                "executed_action": _public_action(rec.get("action_payload") or rec.get("candidate_skills"), strict=strict),
             }
             cmp_ans = {
+                **labels,
                 "outcome_category": trans.get("outcome_category", "progressed"),
-                "failure_code": trans.get("failure_code"),
+                **failure_label,
                 "intent_achieved": trans.get("intent_achieved", True),
                 "after_state": rec["after_state"],
                 "phase_transition": trans.get("phase_transition"),
@@ -328,7 +399,7 @@ def compile_world_state_records(
                     "task_type": "compare",
                     "visual_domain": rec.get("visual_domain", "real"),
                     "messages": [
-                        {"role": "system", "content": COMPARE_SYSTEM_PROMPT},
+                        {"role": "system", "content": COMPARE_SYSTEM_PROMPT + prompt_suffix},
                         {"role": "user", "content": _img_placeholders(cmp_imgs) + "\n\n" + json.dumps(cmp_q, ensure_ascii=False)},
                         {"role": "assistant", "content": json.dumps(cmp_ans, ensure_ascii=False, separators=(",", ":"))},
                     ],
@@ -338,38 +409,46 @@ def compile_world_state_records(
             counts["compare"] += 1
 
         # 3) PREDICT (before + candidate action/skills -> outcome & after_state; ZERO after frames!)
-        if "predict" in tasks and bef_imgs and (rec.get("candidate_skills") or rec.get("action_payload")):
-            if meaningful or branch_type == "counterfactual":
-                pred_q = {
-                    "task": task_text,
-                    "arms_cm": {a: arms_bef[a].to_payload_dict("cm") for a in ("left", "right")},
-                }
-                if rec.get("candidate_skills"):
-                    pred_q["candidate_skills"] = rec["candidate_skills"]
-                else:
-                    pred_q["candidate_action"] = rec["action_payload"]
-                pred_ans = {
-                    "outcome_category": trans.get("outcome_category", "progressed"),
-                    "failure_code": trans.get("failure_code"),
-                    "after_state": rec["after_state"],
-                }
-                pred_row = {
-                    "sample_id": f"{sid}_predict",
-                    "scene_id": group_key,
-                    "fork_group_id": rec.get("fork_group_id"),
-                    "branch_type": branch_type,
-                    "task_type": "predict",
-                    "visual_domain": rec.get("visual_domain", "real"),
-                    "messages": [
-                        {"role": "system", "content": PREDICT_SYSTEM_PROMPT},
-                        {"role": "user", "content": _img_placeholders(bef_imgs) + "\n\n" + json.dumps(pred_q, ensure_ascii=False)},
-                        {"role": "assistant", "content": json.dumps(pred_ans, ensure_ascii=False, separators=(",", ":"))},
-                    ],
-                    "images": bef_imgs,
-                }
-                assert aft_set.isdisjoint(pred_row["images"]), f"Future frame leaked into PREDICT {sid}"
-                target_list.append(pred_row)
-                counts["predict"] += 1
+        if (
+            "predict" in tasks and bef_imgs and (rec.get("candidate_skills") or rec.get("action_payload"))
+            and (meaningful or branch_type == "counterfactual")
+        ):
+            pred_q = {
+                "task": task_text,
+                "arms_cm": {a: arms_bef[a].to_payload_dict("cm") for a in ("left", "right")},
+            }
+            if rec.get("candidate_skills"):
+                pred_q["candidate_skills"] = _public_action(rec["candidate_skills"], strict=strict)
+            else:
+                pred_q["candidate_action"] = _public_action(rec["action_payload"], strict=strict)
+            pred_ans = {
+                **labels,
+                "outcome_category": trans.get("outcome_category", "progressed"),
+                **failure_label,
+                "after_state": rec["after_state"],
+            }
+            pred_row = {
+                "sample_id": f"{sid}_predict",
+                "scene_id": group_key,
+                "fork_group_id": rec.get("fork_group_id"),
+                "branch_type": branch_type,
+                "task_type": "predict",
+                "visual_domain": rec.get("visual_domain", "real"),
+                "messages": [
+                    {"role": "system", "content": PREDICT_SYSTEM_PROMPT + prompt_suffix},
+                    {"role": "user", "content": _img_placeholders(bef_imgs) + "\n\n" + json.dumps(pred_q, ensure_ascii=False)},
+                    {"role": "assistant", "content": json.dumps(pred_ans, ensure_ascii=False, separators=(",", ":"))},
+                ],
+                "images": bef_imgs,
+            }
+            assert aft_set.isdisjoint(pred_row["images"]), f"Future frame leaked into PREDICT {sid}"
+            if formal_release or blind_gate_policy is not None:
+                # Preserve grouping metadata outside the exported chat. The legacy
+                # "progressed" default must never supply a missing ground truth.
+                gate_rows = gate_val if is_val else gate_train
+                gate_rows.append({**rec, **pred_row, "transition": trans, "ground_truth": trans})
+            target_list.append(pred_row)
+            counts["predict"] += 1
 
         # 4) SLOW ACT (nominal/meaningful ONLY — counterfactual bad actions NEVER enter ACT labels!)
         if "slow_act" in tasks and bef_imgs and rec.get("action_payload"):
@@ -427,6 +506,13 @@ def compile_world_state_records(
 
     out_dir = out_dir.resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
+    if formal_release or blind_gate_policy is not None:
+        from wmllm.eval.blind_shortcut import BlindShortcutGate
+
+        BlindShortcutGate(blind_gate_policy).check(
+            gate_train or gate_val, out_dir, validation=gate_val if gate_train and gate_val else None,
+            formal_release=formal_release,
+        )
     (out_dir / "train_sft.jsonl").write_text(
         "\n".join(json.dumps(r, ensure_ascii=False) for r in train_rows) + ("\n" if train_rows else ""),
         encoding="utf-8",
@@ -458,6 +544,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--cot-style", choices=("free", "sim", "both"), default="both")
     ap.add_argument("--val-ratio", type=float, default=0.2)
     ap.add_argument("--position-unit", choices=("cm", "mm"), default="cm")
+    ap.add_argument("--formal-release", action="store_true")
+    ap.add_argument("--blind-gate-policy", type=Path)
+    ap.add_argument("--label-profile", choices=LABEL_PROFILES, default="legacy")
     args = ap.parse_args(argv)
 
     task_tuple = tuple(t.strip() for t in args.tasks.split(",") if t.strip())
@@ -468,6 +557,9 @@ def main(argv: list[str] | None = None) -> int:
         cot_style=args.cot_style,
         val_ratio=args.val_ratio,
         position_unit=args.position_unit,
+        label_profile=args.label_profile,
+        formal_release=args.formal_release,
+        blind_gate_policy=args.blind_gate_policy,
     )
     print(json.dumps(audit, indent=2, ensure_ascii=False))
     return 0

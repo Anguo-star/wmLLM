@@ -140,7 +140,62 @@ def _motion(before, after):
     return out
 
 
-def encode(poses, grip, start, stop, event=None):
+def align_grippers(steps, knots, poses, grip, start, event):
+    """Move existing commands to the measured stroke without changing the path."""
+    if not event:
+        return {}
+    begin, end = event
+    old = knots.index(end - start)
+    if old == 0:
+        return {}
+
+    frames = [start] + [start + k for k in knots]
+    moves = {}
+    for arm in ARMS:
+        command = steps[old][arm][-1]
+        if not command.startswith("gripper "):
+            continue
+        # The final peak can drift into the lift. Find the main stroke instead.
+        width = grip[arm]
+        change = width[end] - width[start]
+        if abs(change) < 0.1 * TRAVEL_MM:
+            continue
+        progress = (width[start : end + 1] - width[start]) / change
+        mid = start + np.flatnonzero(progress >= 0.5)[0]
+        new = next(i for i in range(old + 1) if frames[i + 1] >= mid)
+        lo, hi = frames[new : new + 2]
+        # Stay inside this event. Skip long holds and repeated crossings.
+        if lo < begin or mid - lo > 30 or np.any(progress[mid - start :] < 0.5):
+            continue
+        stroke = (width[hi] - width[lo]) / change
+        if stroke < 0.5 or stroke <= (width[end] - width[frames[old]]) / change:
+            continue
+        # Do not shift onto a reach, or onto a step with a different target.
+        xyz = poses[arm][lo : mid + 1, :3, 3]
+        if np.linalg.norm(xyz - xyz[0], axis=1).max() > 0.012:
+            continue
+        if abs(width[hi] - width[start]) < 0.1 * TRAVEL_MM:
+            continue
+        before, reached = width[[begin, hi]] / TRAVEL_MM
+        if aperture(before, reached) == command.split()[-1]:
+            moves[arm] = new
+
+    # Keep standalone gripper steps intact so no step becomes empty.
+    if all(
+        steps[old][a] == ["wait"] or (a in moves and len(steps[old][a]) == 1)
+        for a in ARMS
+    ):
+        return {}
+    for arm, new in moves.items():
+        command = steps[old][arm].pop()
+        if not steps[old][arm]:
+            steps[old][arm] = ["wait"]
+        items = steps[new][arm]
+        steps[new][arm] = [command] if items == ["wait"] else [*items, command]
+    return moves
+
+
+def encode(poses, grip, start, stop, event=None, *, align=False):
     """Encode relative motions. Hold a quiet arm until its net change is significant."""
     if not 0 <= start < stop or (event and not start <= event[0] < event[1] <= stop):
         raise ValueError("Invalid action window or gripper interval")
@@ -168,6 +223,8 @@ def encode(poses, grip, start, stop, event=None):
             steps.append(step)
     if not steps or (event and not hands):
         return
+    if align:
+        align_grippers(steps, knots, poses, grip, start, event)
     return {"knots": knots, "steps": steps, "hands": hands}
 
 

@@ -16,6 +16,8 @@ import numpy as np
 from PIL import Image
 from scipy.spatial.transform import Rotation
 
+from wmllm.protocols.robot_profile import source_part_keys
+
 
 def documents(tokens, types, meta, tokenizer):
     """Yield source text, media and aligned token/mask spans including the EOS sentinel."""
@@ -68,8 +70,9 @@ def check_next_pose(directory):
                 for current, following in itertools.pairwise(turns):
                     if following["index"] != current["index"] + 1:
                         raise ValueError("Discontinuous turn indices")
-                    for side in ("left", "right"):
-                        delta = [current["delta"][side + "_arm"][k] for k in axes]
+                    for side in current["state"]:
+                        pose, _ = source_part_keys(side)
+                        delta = [current["delta"][pose][k] for k in axes]
                         if not any(delta):
                             continue
                         written = [0.0] * 3
@@ -142,7 +145,7 @@ def check_labels(shard, compiled, dialogues):
                     for state, task, actions, matches in plans.get(key, ()):
                         segment = turns[i:i + len(actions)]
                         if (len(segment) != len(actions) or not all(t["supervise"] for t in segment)
-                                or normalized(state, width) != turn["state"]
+                                or normalized(state, width, tuple(turn["state"])) != turn["state"]
                                 or actions != [t["delta"] for t in segment]):
                             continue
                         matches["motion"] += 1
@@ -160,9 +163,9 @@ def check_labels(shard, compiled, dialogues):
 
 def _check_opening(turns, i, width, counts):
     """Count each arm separately. A later measurement is usable only without an intervening command."""
-    for side in ("left", "right"):
-        gripper = side + "_gripper"
-        before, after = turns[i], turns[i + 1]
+    before, after = turns[i], turns[i + 1]
+    for side in before["state"]:
+        _, gripper = source_part_keys(side)
         initial = before["state"][side]["measured_opening"] * width
         observed = after["state"][side]["measured_opening"] * width
         delta = before["delta"][gripper]["width"]

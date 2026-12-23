@@ -31,8 +31,28 @@ export HF_ENDPOINT=https://hf-mirror.com/
 # REPO_ID="nvidia/Cosmos3-DROID"
 # LOCAL_DIR="/opt/huawei/explorer-env/dataset/wm_share/data/nvidia/Cosmos3-DROID"
 
+# 未下载完整
 REPO_ID="tencent/Hy-Embodied-0.5-VLA-Data"
 LOCAL_DIR="/opt/huawei/explorer-env/dataset/ag_data/data/tencent/Hy-Embodied-0.5-VLA-Data"
+
+
+# REPO_ID="Haodong082399/Fast-RUA-SFT-Action"
+# LOCAL_DIR="/opt/huawei/explorer-env/dataset/ag_data/data/Fast-RUA-SFT-Action"
+
+# REPO_ID="zhide730/Fast-RUA-SFT-Action-Reasoning"
+# LOCAL_DIR="/opt/huawei/explorer-env/dataset/ag_data/data/Fast-RUA-SFT-Action-Reasoning"
+
+# REPO_ID="Candlest/Robot-Use-Agent-SFTData"
+# LOCAL_DIR="/opt/huawei/explorer-env/dataset/ag_data/data/Robot-Use-Agent-SFTData"
+
+# REPO_ID="YijiaFan/CaPtain-SFT-Data"
+# LOCAL_DIR="/opt/huawei/explorer-env/dataset/ag_data/data/CaPtain-SFT-Data"
+
+# REPO_ID="manyuan97/SPAR-CoSFT-Sim"
+# LOCAL_DIR="/opt/huawei/explorer-env/dataset/ag_data/data/SPAR-CoSFT-Sim"
+
+# REPO_ID="manyuan97/SPAR-CPT-RoboDesk"
+# LOCAL_DIR="/opt/huawei/explorer-env/dataset/ag_data/data/SPAR-CPT-RoboDesk"
 
 REPO_TYPE="dataset"
 # REPO_TYPE="model"

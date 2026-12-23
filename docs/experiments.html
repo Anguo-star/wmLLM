@@ -150,23 +150,23 @@ nav a{flex:none}
 .chapter-title{font-size:clamp(25px,3vw,34px);margin:5px 0 9px}
 .shortcuts{display:flex;gap:8px 18px;flex-wrap:wrap;margin:14px 0 19px}
 .shortcuts a,.credits{font-size:13px}.shortcuts a{text-decoration:none;font-weight:600}.shortcuts a:hover{text-decoration:underline}
-#overview .metrics>div,#overview .box:not(.film){padding:14px 17px;background:#0e192d;border-radius:11px;border:1px solid var(--line)}
-#overview .metrics b{font:700 24px/1.35 var(--mono)}#overview .metrics p{font-size:14px;font-weight:600}
-#overview small{color:var(--soft);font-size:13px;display:block}#overview .sky{color:var(--a)}#overview .mint{color:var(--c)}#overview .amber{color:var(--gold)}#overview .red{color:var(--red)}
+#replay-log .metrics>div,#replay-log .box:not(.film){padding:14px 17px;background:#0e192d;border-radius:11px;border:1px solid var(--line)}
+#replay-log .metrics b{font:700 24px/1.35 var(--mono)}#replay-log .metrics p{font-size:14px;font-weight:600}
+#replay-log small{color:var(--soft);font-size:13px;display:block}#replay-log .sky{color:var(--a)}#replay-log .mint{color:var(--c)}#replay-log .amber{color:var(--gold)}#replay-log .red{color:var(--red)}
 .replay h2{font-size:19px}.replay .between,.player,.replay figcaption{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .replay .between,.replay figcaption{justify-content:space-between;margin-top:9px;font-size:14px}.replay .between b{color:var(--muted);font-weight:500}
-.frames,#overview .cards,#overview .filter,#overview .todo li{display:grid;gap:12px;grid-template-columns:repeat(3,1fr)}
+.frames,#replay-log .cards,#replay-log .filter,#replay-log .todo li{display:grid;gap:12px;grid-template-columns:repeat(3,1fr)}
 .replay figcaption{font-size:13px;margin-bottom:5px;color:var(--muted)}.replay figcaption b{color:var(--text)}
 .replay .photo{aspect-ratio:16/9;background-size:500% 2000%;background-color:#070d18;border-radius:8px;box-shadow:inset 0 0 0 1px #ffffff15}
 .player{margin:12px 0;font:13px var(--mono);color:var(--muted)}
 .player input{flex:1;accent-color:var(--a);cursor:pointer}.player button{padding:6px 12px;border:1px solid #385476;border-radius:7px;background:#13273d;color:var(--a);font-family:inherit}
 .player button:hover{border-color:var(--a)}.player output{min-width:145px;text-align:center}
 .verdict{font-size:14px;margin-bottom:6px}.verdict b{color:var(--gold)}.verdict p{display:inline;color:var(--muted);margin-left:12px}
-#overview .flow{grid-template-columns:repeat(4,1fr);gap:12px}#overview .cards,#overview .filter{margin-top:12px}
-#overview .filter{grid-template-columns:1fr 1fr}#overview h3{margin:6px 0 8px;font-size:16px}
-#overview .bar{display:grid;align-items:center;grid-template-columns:150px 1fr 24px;gap:11px;margin:9px 0;font-size:14px}
-#overview .track{height:7px;background:var(--line);border-radius:6px;overflow:hidden}#overview .track i{display:block;height:100%;background:var(--a)}
-#overview .todo{padding:0;margin:0}#overview .todo li{grid-template-columns:.65fr 1fr 1fr;list-style:none;color:var(--muted);font-size:14px;padding:13px 0;border-bottom:1px solid var(--line)}
+#replay-log .flow{grid-template-columns:repeat(4,1fr);gap:12px}#replay-log .cards,#replay-log .filter{margin-top:12px}
+#replay-log .filter{grid-template-columns:1fr 1fr}#replay-log h3{margin:6px 0 8px;font-size:16px}
+#replay-log .bar{display:grid;align-items:center;grid-template-columns:150px 1fr 24px;gap:11px;margin:9px 0;font-size:14px}
+#replay-log .track{height:7px;background:var(--line);border-radius:6px;overflow:hidden}#replay-log .track i{display:block;height:100%;background:var(--a)}
+#replay-log .todo{padding:0;margin:0}#replay-log .todo li{grid-template-columns:.65fr 1fr 1fr;list-style:none;color:var(--muted);font-size:14px;padding:13px 0;border-bottom:1px solid var(--line)}
 .credits{margin-top:16px;color:var(--soft)}.credits a{color:inherit}
 .reference{overflow-wrap:anywhere}.reference :is(p,li){font-size:14px;color:var(--muted)}
 .reference .tablebox,.reference .codebox,.reference ul,.reference ol{margin:12px 0 15px}
@@ -181,19 +181,19 @@ nav a{flex:none}
  #chapters{justify-content:space-between}#chapters a{padding:6px 10px}
 
 
- #overview .flow{grid-template-columns:repeat(2,1fr)}#overview .cards,#overview .filter,#overview .todo li{grid-template-columns:1fr}
+ #replay-log .flow{grid-template-columns:repeat(2,1fr)}#replay-log .cards,#replay-log .filter,#replay-log .todo li{grid-template-columns:1fr}
  .replay figcaption{gap:2px;flex-direction:column;align-items:flex-start}.replay .jump{display:none}
  #benchmarks :is(td,th){font-size:12px;padding:8px}
 }
 @media(max-width:600px){
  #chapters a{padding:6px;font-size:13px}
- .shortcuts{gap:6px 12px}.replay h2{font-size:17px}#overview .metrics>div{padding:10px}#overview .metrics b{font-size:19px}#overview .metrics p{font-size:13px}
- #overview .flow{grid-template-columns:1fr}#overview small{font-size:12px}
+ .shortcuts{gap:6px 12px}.replay h2{font-size:17px}#replay-log .metrics>div{padding:10px}#replay-log .metrics b{font-size:19px}#replay-log .metrics p{font-size:13px}
+ #replay-log .flow{grid-template-columns:1fr}#replay-log small{font-size:12px}
  .frames{gap:7px;grid-template-columns:1fr 1fr}.frames figure:first-child{grid-column:1/-1}.frames figure:first-child .photo{aspect-ratio:16/9}
  .replay figcaption{flex-direction:row;font-size:12px;min-height:21px}.replay .choice{gap:4px}.replay .choice button{padding:6px;font-size:12px}
  .player{gap:6px}.player button{padding:6px}.player output{min-width:auto;font-size:11px}
  .verdict p{display:block;margin-left:0}.reference summary{font-size:14px}#benchmarks td{padding:3px 0;font-size:13px}
- #benchmarks tr[hidden]{display:none!important}#overview .bar{font-size:12px;grid-template-columns:122px 1fr 18px}
+ #benchmarks tr[hidden]{display:none!important}#replay-log .bar{font-size:12px;grid-template-columns:122px 1fr 18px}
 }
 @media(max-width:360px){#chapters a{font-size:12px;padding:6px 3px}.replay figcaption{flex-direction:column;align-items:start}.player output{width:100%}}
 .brand small{display:inline}.chapter-bar,.pane-end{display:flex;justify-content:space-between;flex-wrap:wrap;gap:7px 14px;align-items:center}
@@ -208,7 +208,7 @@ a:hover{color:white}.reference pre{white-space:pre-wrap;overflow-wrap:anywhere}
 #results .tablebox td:first-child,#results .tablebox td:nth-child(6){min-width:0}
 @media(min-width:970px){#benchmarks td:nth-child(6){white-space:nowrap}}
 @media(max-width:880px){.top>.wrap{position:relative}.top .logjump{position:absolute;right:0;top:8px;font-size:12px;padding:4px 9px}.chapter-bar{font-size:12px}.top #chapters{width:100%}.top #chapters a{padding-inline:7px}}
-@media(max-width:490px){.top #chapters a{padding:6px 4px;font-size:12px}.brand small{padding-left:9px;margin-left:0}.top .logjump{font-size:11.5px}.chapter-title{font-size:22px}.pane-end{font-size:13px}#overview .metrics>div{padding:10px 8px}.replay .photo{min-height:2px}}
+@media(max-width:490px){.top #chapters a{padding:6px 4px;font-size:12px}.brand small{padding-left:9px;margin-left:0}.top .logjump{font-size:11.5px}.chapter-title{font-size:22px}.pane-end{font-size:13px}#replay-log .metrics>div{padding:10px 8px}.replay .photo{min-height:2px}}
 @media print{main>[hidden]{display:block!important}.top,button.copy,.logjump,.chapter-bar,.pane-end{display:none}}
 .home-cover .intro{grid-template-columns:1.12fr 1fr;gap:38px}
 .home-cover .intro p{margin:12px 0 17px;max-width:34em}.home-cover h1{font-size:clamp(26px,3.1vw,40px)}
@@ -223,11 +223,11 @@ a:hover{color:white}.reference pre{white-space:pre-wrap;overflow-wrap:anywhere}
 .tile h3{font-size:18px;margin:1px 0 7px}.tile p{font-size:14px;color:#becfe5;margin-bottom:7px}.tile i{margin-left:auto;font-style:normal;color:var(--ink)}
 .tile div>span{color:var(--ink);font-size:12px}.num{color:var(--ink)}.tile:target{border-color:var(--ink)}
 .toolbar-nav{display:flex;align-items:center;flex-wrap:wrap;gap:8px 20px;margin-bottom:14px;font-size:14px}.toolbar-nav a{text-decoration:none}
-#overview .links{display:none}.credits{font-size:12px}.reference details{scroll-margin-top:10px}
+#replay-log .links{display:none}.credits{font-size:12px}.reference details{scroll-margin-top:10px}
 #chapters{flex:1;justify-content:center;gap:6px}.top #chapters a{padding:7px 14px}
 #chapters .active{background:#15334a}.logjump{flex:none}
 .top>.wrap{gap:13px}.reference .codebox{overflow:hidden}
-#overview .flow{gap:8px}.replay .photo{width:100%}
+#replay-log .flow{gap:8px}.replay .photo{width:100%}
 @media(max-width:970px){.top #chapters a{padding:6px 7px}.home-cover .intro{gap:22px}.top .brand small{display:none}}
 @media(max-width:880px){.home-cover .intro{grid-template-columns:1fr;gap:17px}.tiles{grid-template-columns:1fr}.home-cover .intro p{max-width:none}.top .brand small{display:inline}.top #chapters{justify-content:space-between;gap:0}.top>.wrap{gap:5px}.top .logjump{top:9px}.cover-shot{max-width:590px}.tile{padding:15px}.tile p{margin-bottom:5px}}
 @media(max-width:600px){.top #chapters a{padding:5px 6px;font-size:13px}.cover-shot{padding:7px}.cover-shot .spread{font-size:12px;margin:6px 1px 0}.coverpair span{font-size:10px}.tile{padding:13px 11px;gap:9px}.tile h3{font-size:16px}.tile p{font-size:13px}.tile i{font-size:13px}.tile div>span{font-size:11.5px}.toolbar-nav{font-size:13px;gap:6px 13px}.chapter-bar{margin-bottom:10px}.home-cover .kicker{letter-spacing:0}.directions h2{font-size:18px}.tiles{gap:9px}.home-cover .facts{gap:5px}.home-cover .pill{font-size:11px;padding:4px 6px}}
@@ -236,17 +236,17 @@ a:hover{color:white}.reference pre{white-space:pre-wrap;overflow-wrap:anywhere}
 .top #chapters{justify-content:flex-end}
 .top #chapters a{font-size:14px;padding:7px 17px}
 .top #chapters a.active{color:var(--a)}
-#overview .links{display:flex}
-#overview .links a{font-size:13px}
+#replay-log .links{display:flex}
+#replay-log .links a{font-size:13px}
 .chapter-bar{font-size:14px}
 .section-title .num{width:30px}
-#overview .metrics b{font-family:inherit}
-#overview .credits{color:var(--muted)}
+#replay-log .metrics b{font-family:inherit}
+#replay-log .credits{color:var(--muted)}
 .reference p+p{margin-top:8px}.reference pre{max-height:420px;white-space:pre-wrap}
 #results td{font-variant-numeric:tabular-nums}
 #benchmarks td:target,#benchmarks tr:target{background:#18394c}
 @media(max-width:880px){.top #chapters{justify-content:space-between}.top #chapters a{padding:5px 9px}.tiles{grid-template-columns:1fr}.home-cover .intro{grid-template-columns:1fr}.home-cover .cover-shot{max-width:none}}
-@media(max-width:600px){.top #chapters a{font-size:13px;padding:5px 7px}.home-cover h1{font-size:clamp(22px,6.25vw,30px)}.subtoc,.toolbar-nav{font-size:13px}.chapter-bar{font-size:12px}#overview .metrics p{font-size:13px}.reference table td:first-child{white-space:normal}}
+@media(max-width:600px){.top #chapters a{font-size:13px;padding:5px 7px}.home-cover h1{font-size:clamp(22px,6.25vw,30px)}.subtoc,.toolbar-nav{font-size:13px}.chapter-bar{font-size:12px}#replay-log .metrics p{font-size:13px}.reference table td:first-child{white-space:normal}}
 @media(max-width:420px){.top #chapters a{font-size:12px;padding:6px 3px}}
 @media(max-width:365px){.top #chapters a{font-size:11.5px;padding:6px 2px}.home-cover h1{font-size:21px}}
 @media(max-width:1080px){.top #chapters a{padding-inline:8px}}
@@ -280,6 +280,18 @@ a:hover{color:white}.reference pre{white-space:pre-wrap;overflow-wrap:anywhere}
 #audit-all:checked~.audit-strip img{width:100%}
 #audit-all:checked~.audit-strip .audit-photo:after{display:none}
 @media(max-width:740px){.audit-strip{grid-template-columns:1fr}.audit-strip figure{padding-left:14px;border-left:2px solid var(--ink)}.audit-sequence label{padding:5px 10px}}
+</style>
+<style>
+#rl-checks{margin:0 0 18px;scroll-margin-top:40px}
+#rl-checks .lead{margin:6px 0 16px}
+.trial-score{background:var(--deep);border-radius:10px;padding:16px 18px}
+.trial-score h3{color:var(--ink);margin-bottom:14px}
+.trial-score div{display:grid;grid-template-columns:6em 1fr 6em;align-items:center;gap:10px;margin:7px 0;color:var(--muted);font-size:14px}
+.trial-score b{text-align:right;color:var(--text);font:600 14px var(--mono)}
+.trial-score i{height:9px;border-radius:6px;background:linear-gradient(90deg,var(--ink) var(--score),#283952 var(--score))}
+.trial-score p{margin-top:14px}
+#run-notes{margin-bottom:18px}
+@media(max-width:550px){.trial-score{padding:13px}.trial-score h3{font-size:15px}.trial-score div{font-size:12px;gap:4px}.trial-score b{font-size:12px}#rl-checks{padding:13px}}
 #native-gap .timeline{padding:0}
 #native-gap .timeline li{margin:0}
 #native-gap .lead{margin-top:8px}
@@ -336,6 +348,7 @@ a:hover{color:white}.reference pre{white-space:pre-wrap;overflow-wrap:anywhere}
   <a href="benchmark.html">评测基准</a>
   <a href="experiments.html" class="active" aria-current="page">实验记录</a>
 </nav></div></header>
+
 <main>
 <article class="block reference" id="results">
 <div class="report-head">
@@ -444,7 +457,7 @@ a:hover{color:white}.reference pre{white-space:pre-wrap;overflow-wrap:anywhere}
 <tr>
 <td>抓住后搬运与放置</td>
 <td>40 局有明确平面目标的任务中，V9、V10 都是 0/40。抓持期间向目标靠近超过 10 毫米的从 10 局降至 3 局。</td>
-<td><strong>V11 优先验证。</strong> 同一任务配对“仍在途中，继续搬”和“已经到位，可以松爪”的连续示范。</td>
+<td><strong>V11 首跑补上一轮图像。P1 单独验证配对采样。</strong> 同一任务配对“仍在途中，继续搬”和“已经到位，可以松爪”的连续示范。</td>
 </tr>
 <tr>
 <td>按压时的夹爪状态</td>
@@ -458,7 +471,7 @@ a:hover{color:white}.reference pre{white-space:pre-wrap;overflow-wrap:anywhere}
 </tr>
 </tbody>
 </table></div>
-<p><strong>如何验收 V11</strong>　以 V9 为基线，先看 1,000 步趋势，再按 3,000 步的同场任务成功率判断。若仅过程指标改善，记录对应能力变化，暂不认定整体进步。<a href="#results-v11-%E5%80%99%E9%80%89%E6%96%B9%E6%A1%88">查看候选样本与验证方案</a></p>
+<p><strong>如何验收 V11</strong>　以 V9 为基线，先看 1,000 步趋势，再按 3,000 步的同场任务成功率判断。若仅过程指标改善，记录对应能力变化，暂不认定整体进步。<a href="#results-v11-%E5%8E%86%E5%8F%B2%E5%9B%BE%E5%83%8F">查看 V11 数据、训练配置与评测</a></p>
 <h3 id="results-各版改动">各版改动</h3>
 <p>V1–V7 主要用 Qwen3.5-9B 做放杯和固定输入诊断。V8 起增加 50 项任务，表中 V8–V10 比较 Qwen4 的末步结果。</p>
 <div class="tablebox"><table>
@@ -1401,9 +1414,130 @@ a:hover{color:white}.reference pre{white-space:pre-wrap;overflow-wrap:anywhere}
 <p><strong>原始 9B 与 V8</strong>　原始权重的 100 局中，4 局成功，92 局达到 45 轮上限，4 局连续 4 轮未能解析回复，按 nanoAstra 规则提前结束并计入失败。V8 相比原始权重，动作执行通过率从 40.2% 变为 83.1%，成功率从 4% 变为 5%。V8 新增 5 局成功、失去 4 局。只看两边均无专家回放警告的 90 局，原始权重成功 4 局，V8 成功 3 局。在 <code>pairs.csv</code> 按 <code>raw_q35</code> → <code>v8_q35_3000</code> 查找逐局增失。</p>
 <p><strong>模型选择</strong>　同为 V8、3,000 步。Qwen4 相对 Qwen3.5 新增 7 局成功、失去 1 局。剔除任一方有警告的场景后，Qwen4 成功 10/90，Qwen3.5 为 3/90。Qwen4 的持续抓持多 13 局，动作执行通过率却低 23.6 个百分点。后续数据对照优先沿用 Qwen4。两份训练配方不同，差异不能只归因于模型代际。</p>
 <p><strong>版本选择</strong>　同为 Qwen4、3,000 步。V9 相对 V8 保留 9 局成功、新增 3 局、失去 2 局。成功率差为 +1 个百分点，按任务重采样的 95% 区间为 −3 至 +5 个百分点，共同无警告的 90 局各成功 10 局。V9 动作执行通过率高 21.0 个百分点，持续抓持少 9 局。40 局有平面目标的场景里，结束时比起点接近目标超过 10 mm 的从 10 局降至 5 局。执行更顺，搬运与放置仍需改进。</p>
-</details><details id="results-v11-候选方案"><summary>V11 候选方案</summary>
-<p><strong>当前进度（2026-12-22）</strong>　V10 已完成 3,000 步，原始 Qwen3.5-9B 已补齐本地 100 局，结果见<a href="#results-%E8%AF%84%E6%B5%8B%E5%A4%8D%E7%8E%B0">评测快照</a> <code>verified-1400</code>。V11 目前只有候选配对索引，尚未核验画面、生成训练清单和配置，也未启动训练。</p>
-<p><strong>下一步</strong>　从 <code>$WM_RUNTIME/eval/runs/fast_action_paired100_20261219/training/v10-final/matched.csv</code> 只取 V9 的 <code>variant=transitions</code>，共 24,567 对。按数据源和任务分层抽样，用 <code>open_line</code> 和 <code>move_line</code> 回查 <code>$DATA_DIR/processed/llm_wm/{source}_transitions/train/train.jsonl</code>（行号从 1 开始），先看相邻画面确认抓持、移动和释放，再决定是否扩大筛选范围。</p>
+</details><details id="results-v11-历史图像"><summary>V11 历史图像</summary>
+<p><strong>V11 沿用 V9 的指令和动作，给有历史的 260,030 条训练样本补上上一轮起点的同视角图。</strong> 历史回答只作上下文，模型仍只学习当前回答。搬放配对采样留给独立对照。</p>
+<div class="tablebox"><table>
+<thead>
+<tr>
+<th>数据源</th>
+<th style="text-align:right">训练样本</th>
+<th style="text-align:right">其中含历史图</th>
+<th style="text-align:right">验证样本</th>
+<th style="text-align:right">采样占比</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>FineART</td>
+<td style="text-align:right">359,579</td>
+<td style="text-align:right">201,967</td>
+<td style="text-align:right">1,920</td>
+<td style="text-align:right">60%</td>
+</tr>
+<tr>
+<td>HY-UMI</td>
+<td style="text-align:right">129,472</td>
+<td style="text-align:right">58,063</td>
+<td style="text-align:right">1,920</td>
+<td style="text-align:right">20%</td>
+</tr>
+<tr>
+<td>Honey VQA</td>
+<td style="text-align:right">原训练集按需读取</td>
+<td style="text-align:right">—</td>
+<td style="text-align:right">—</td>
+<td style="text-align:right">20%</td>
+</tr>
+</tbody>
+</table></div>
+<p><a href="../configs/training/sft/fast_action/v11_qwen4_35b_a3b_fsdp2_ep_bf16_action_history_honey_vqa_num_loss.yaml">Qwen4-35B-A3B 训练配置</a>采用 BF16 和 FSDP2，每 16 卡组成一个专家并行组，每卡持有每层 16 个路由专家。每卡每次前后向处理 1 条样本，按总卡数计算梯度累积，使全局批量尽可能接近且不超过 192。总卡数须为 EP 的整数倍。单机八卡在启动命令后加 <code>--parallel.ep=8</code>。其他参数见<a href="../wmllm/trainer/README.md#%E8%AE%AD%E7%BB%83%E5%B9%B6%E8%A1%8C%E9%85%8D%E7%BD%AE">训练并行配置</a>。</p>
+<div class="codebox"><div class="spread">bash<button class="copy" data-target="results-code-0">复制命令</button></div><pre id="results-code-0"><code class="language-bash">bash scripts/train/run_sft.sh --TRAIN_CONFIG=configs/training/sft/fast_action/v11_qwen4_35b_a3b_fsdp2_ep_bf16_action_history_honey_vqa_num_loss.yaml
+</code></pre></div>
+<p><strong>训后评测</strong>　训练 3,000 步，每 100 步验证两源损失，每 500 步保存断点。结束后用最终权重跑 RoboTwin 全部 500 局、LIBERO Spatial 10 局、ERQA 400 题、CV-Bench 2,638 题和 MMMU 验证集 900 题。五项使用各自的标准输入。下文固定 100 局的历史图对照需要另跑。</p>
+<p><strong>选择 V9 作为基线的依据</strong></p>
+<p>下表来自 <code>verified-1400/summary.csv</code>，使用 Qwen4 各版末步在 50 项任务、每项 2 个固定种子下的配对结果。执行率按轮，抓持和成功按局，分母不同。</p>
+<div class="tablebox"><table>
+<thead>
+<tr>
+<th>版本</th>
+<th style="text-align:right">整轮通过</th>
+<th style="text-align:right">接触 / 100</th>
+<th style="text-align:right">抬升 / 100</th>
+<th style="text-align:right">持续抓持 / 100</th>
+<th style="text-align:right">抓持中靠近 &gt;10 mm / 40</th>
+<th style="text-align:right">实测再张开 / 60</th>
+<th style="text-align:right">成功 / 100</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>V8</td>
+<td style="text-align:right">2,444/4,110</td>
+<td style="text-align:right">96</td>
+<td style="text-align:right">41</td>
+<td style="text-align:right">39</td>
+<td style="text-align:right">13</td>
+<td style="text-align:right">14</td>
+<td style="text-align:right">11</td>
+</tr>
+<tr>
+<td>V9</td>
+<td style="text-align:right">3,317/4,122</td>
+<td style="text-align:right">94</td>
+<td style="text-align:right">35</td>
+<td style="text-align:right">30</td>
+<td style="text-align:right">10</td>
+<td style="text-align:right">17</td>
+<td style="text-align:right">12</td>
+</tr>
+<tr>
+<td>V10</td>
+<td style="text-align:right">3,428/4,272</td>
+<td style="text-align:right">88</td>
+<td style="text-align:right">30</td>
+<td style="text-align:right">23</td>
+<td style="text-align:right">3</td>
+<td style="text-align:right">20</td>
+<td style="text-align:right">7</td>
+</tr>
+</tbody>
+</table></div>
+<p>V7 的离线误差下降，闭环接近目标的表现却退步了。保留 V8 的分段思路，采用 V9 的慢开合、去回弹与实测历史。V10 增加了实测再开，却未改善抓后靠近。暂不沿用其全局时机校准，也没有证据认定历史缺图是唯一原因。</p>
+<div class="tablebox"><table>
+<thead>
+<tr>
+<th>对照</th>
+<th>唯一改变</th>
+<th>要回答的问题</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>H0 · V9</td>
+<td>历史文字，历史回答不监督</td>
+<td>复核已知基线</td>
+</tr>
+<tr>
+<td>H1 · V11 主跑</td>
+<td>已有上一轮的样本补对应时刻同视角图。无历史不补，历史回答继续关 loss</td>
+<td>看到物体是否随手移动，能否帮助决策</td>
+</tr>
+<tr>
+<td>P1 · 独立对照</td>
+<td>保持 H0 输入，只等量换入经核验的途中继续搬、到位后松手示范</td>
+<td>改变决策样本是否有用</td>
+</tr>
+<tr>
+<td>H1 + P1</td>
+<td>前两项单独验完后再组合</td>
+<td>两者是否互补</td>
+</tr>
+</tbody>
+</table></div>
+<p>FineART 按源视频时间戳取帧，HY-UMI 按源表的轨迹号和帧号核对。按 Qwen4 模板和各视角图像尺寸统计，动作样本最长 3,773 个 token，均在 8,192 上限内。<a href="../tools/data/README.md#v11-%E5%8E%86%E5%8F%B2%E5%9B%BE%E5%83%8F">数据生成与迁移说明</a>列出所需文件。对比时，两版权重都用兼容有图和无图历史的同一模板，分别切换历史图，区分训练与推理输入的影响。P1 已复核索引共 FineART 21,916 对、HY-UMI 2,651 对，覆盖 278 和 471 个不同任务文本，尚未核图。</p>
+<p>验收维持固定 100 局配对成功率。40 局中先看是否完成搬放、到位后物体是否留在目标处，同时防止持续抓持、按压任务与执行率退化。</p>
+<p><strong>抓后接管评测</strong>　在有明确平面目标的 40 局中，用同一参考策略抓取，保存物体、机器人与控制器状态，复核恢复后的传感器读数和画面。各模型从相同快照接管，只提供当时可见的历史。分别记录可恢复覆盖率、缺失原因、朝目标移动、到位释放、放稳和剩余任务完成率。无法可靠恢复时，单列固定输入下的动作评测。</p>
+<p><strong>P1 核图</strong>　从 <code>$WM_RUNTIME/eval/runs/fast_action_paired100_20261219/training/v10-final/matched.csv</code> 只取 V9 的 <code>variant=transitions</code>，共 24,567 对。按数据源和任务分层抽样，用 <code>open_line</code> 和 <code>move_line</code> 回查 <code>$DATA_DIR/processed/llm_wm/{source}_transitions/train/train.jsonl</code>（行号从 1 开始），先看相邻画面确认抓持、移动和释放，再决定是否扩大筛选范围。</p>
 <p><strong>问题</strong>　抓住之后，何时继续移动、何时松爪？V9 与 V10 末步在有明确平面目标的 40 局中都没有成功，单纯把张爪次数调高无法验证放置能力。</p>
 <p><strong>目标有没有说清</strong>　逐条核对 210 个原始分片的时间戳。FineART 的 359,579 条训练样本都能在当前观测时找到相同的子目标标注，角色为 <code>assistant</code>。其中 273,789 条符合“把物体放到指定位置”的英文句式。固定输入指令、物体短语和介词后，227,321 条所属的组仍有多种目的地。比如同一句 <code>Sort soda cans</code>、同样的红罐，有 69 条放进右侧透明箱，63 条放进左侧。图像仍可能提示应该选哪边。</p>
 <p><strong>只改指令会怎样</strong>　从 FineART 隔离验证集选出 33 对、66 条不同轨迹，覆盖 29 项任务。每对物体相同，目的地只改颜色或方位。按原指令、明确目标、换成另一方目标、重复原指令各生成一次。每条固定四张图、状态和上轮回复，所有用户轮次采用相同改写。此项使用贪心解码，未执行动作。</p>
@@ -1472,7 +1606,7 @@ a:hover{color:white}.reference pre{white-space:pre-wrap;overflow-wrap:anywhere}
 </tbody>
 </table></div>
 <p>FineART 训练中相同条件下有 84,790 手次，其中 1,740 次目标开度超过 0.8。HY-UMI 有 18,674 手次，其中 6,518 次超过 0.8。开度分布不同，不能把小幅松爪都判为失败。HY-UMI 中漏开和误开同时出现，说明在原数据上触发时机就有偏差。单轮命令匹配也不能确定物体是否已安全放下。</p>
-<p><strong>下一轮对照</strong>　沿用 V9 分段、Qwen4、训练步数、总批量和 60/20/20 混合比例，先补同一目标下“继续搬”和“到位后松爪”的连续示范。保持通用任务指令和动作格式不变，单独评估这一项。明确目的地的指令改写留作独立对照。</p>
+<p><strong>P1 配对对照</strong>　沿用 V9 分段、Qwen4、训练步数、总批量和 60/20/20 混合比例，先补同一目标下“继续搬”和“到位后松爪”的连续示范。保持通用任务指令和动作格式不变，单独评估这一项。明确目的地的指令改写留作独立对照。</p>
 <ol>
 <li><strong>从训练轨迹选窗。</strong> 先查 <code>matched.csv</code>。固定数据源、任务指令、手、相机组合与起始开度区间。上一轮仅一手指令低于 0.2，本轮该手实测也低于 0.2。一侧实测和目标开度均增加至少 0.2，另一侧无同手夹爪指令、净平移至少 4 cm。不同轨迹无放回配对，FineART 21,916 对、HY-UMI 2,651 对。V9 与 V10 行号完全一致，只作为定位索引。</li>
 <li><strong>查物体运动。</strong> 在索引定位的轨迹里回查相邻画面，确认先抓稳、随手移动、接近目标、松开后留在目标处。保留途中未到位的对照和真实失败重试。新窗口只用历史和当前画面作输入，后续画面只用于离线核验。无法确认物体状态的片段不标为成功抓放。用新窗口等量替换同源同任务的重复片段，保留验证轨迹隔离。</li>
@@ -2244,7 +2378,7 @@ a:hover{color:white}.reference pre{white-space:pre-wrap;overflow-wrap:anywhere}
 <p><strong>对照限制</strong>　V9 同时改变历史与部分动作标签，无法单独估计历史的贡献。复用 V8 的固定输入和同种子闭环，分开看动作执行、接触后抬升、需要松爪时能否再张开、最终成功。新验证 loss 覆盖两源同分段标签，与旧表分开比较。HY 拿杯与放杯中，双爪张开、同手累计移动至少 40 mm 后给出低开度目标的示范从 112 降到 103。叠加无历史和双手朝前的起姿后，明确合爪示范仍为 0。要检验起姿泛化，需要另加来自独立任务或布局的示范。</p>
 <p><strong>复核</strong>　复用已有数值缓存重建，9 项输入与 22 项输出的 SHA-256 校验均通过，未对所有复用图片逐张重算哈希。两源训练和验证按轨迹隔离。492,891 条逐条重放，两代模型各用 7,680 条常规样本和 288 条流式训练样本复核实图编码、历史掩码和数字监督，未见超长、历史误监督或数字错位。另有 852 次训练夹爪动作的末帧净开度变化不足 0.10，方向一致，保留实测记录。训练仍按 FineART、HY-UMI、Honey 的 60%、20%、20% 抽取。3,000 步按期望约需 345,600 和 115,200 条动作样本。</p>
 <p><strong>使用与复现</strong>　数据在 <code>$DATA_DIR/processed/llm_wm/{fineart_transitions,hy_umi_transitions}</code>。两源各有 <code>train/train.jsonl</code>、<code>test/validation.jsonl</code> 和 <code>audit/</code>。查看 <code>provenance.json</code>、<code>verification.json</code>、<code>train_metrics.json</code> 及 <code>*_repairs.jsonl</code> 可追溯来源和逐条处置。复用的图片仍依赖原数据树。复现从仓库根目录运行，指定空闲工作路径。</p>
-<div class="codebox"><div class="spread">bash<button class="copy" data-target="results-code-0">复制命令</button></div><pre id="results-code-0"><code class="language-bash">audit="$DATA_DIR/processed/llm_wm/fineart_transitions/audit"
+<div class="codebox"><div class="spread">bash<button class="copy" data-target="results-code-1">复制命令</button></div><pre id="results-code-1"><code class="language-bash">audit="$DATA_DIR/processed/llm_wm/fineart_transitions/audit"
 bash "$audit/reproduce.sh" /scratch/v9-rebuild
 </code></pre></div>
 <p><strong>训练配置</strong>　<a href="../configs/training/sft/fast_action/v9_qwen3_5_9b_fsdp2_bf16_action_transitions_honey_vqa_num_loss.yaml">Qwen3.5-9B</a> · <a href="../configs/training/sft/fast_action/v9_qwen4_35b_a3b_fsdp2_bf16_action_transitions_honey_vqa_num_loss.yaml">Qwen4-35B-A3B</a>。与 V1–V8 共用 <code>configs/training/sft/fast_action/</code> 目录。将 <code>TRAIN_CONFIG</code> 设为所选 YAML 相对仓库根目录的路径。已用六节点、每节点 8 卡的参数执行 <code>--dry-run</code>。单卡批量 1，梯度累积 4，输出目录与 V8 隔离。</p>
@@ -2501,7 +2635,7 @@ bash "$audit/reproduce.sh" /scratch/v9-rebuild
 </ul>
 <p>本地和云侧 LoRA 共用<a href="../configs/training/sft/fast_action/v7_qwen3_5_9b_lora_bf16_fineart_hy_umi_honey_vqa_num_loss.yaml">同一份 YAML</a>。单卡 batch 2，本地四卡累积 24 次，六节点各八卡累积 2 次。默认记录 TensorBoard，云侧可传 <code>LOG_BACKEND=swanlab</code>。两端都在第 1,000 步做完整 VQA，保留 5 个断点。</p>
 <p>六节点各八卡时，全量单卡 batch 1，梯度累积 4 次。若另跑一次全量训练以对齐 LoRA 的预热和衰减进度，可用以下参数。</p>
-<div class="codebox"><div class="spread">bash<button class="copy" data-target="results-code-1">复制命令</button></div><pre id="results-code-1"><code class="language-bash">--MAX_STEPS=1000 --WARMUP_STEPS=50 --EVAL_INTERVAL=200 --SAVE_INTERVAL=200 --SAVE_TOTAL_LIMIT=5 \
+<div class="codebox"><div class="spread">bash<button class="copy" data-target="results-code-2">复制命令</button></div><pre id="results-code-2"><code class="language-bash">--MAX_STEPS=1000 --WARMUP_STEPS=50 --EVAL_INTERVAL=200 --SAVE_INTERVAL=200 --SAVE_TOTAL_LIMIT=5 \
 --BENCHMARK_ENABLED=true --BENCHMARK_INTERVAL=1000 --VAL_BEFORE_TRAIN=false
 </code></pre></div>
 <p><strong>延长训练</strong>　全量第 2,000、3,000 步分别有 438、424 轮指令全部执行通过。两轮评测均为 0/10。首轮换指令的 100 组预测仍无一次在参考点 100 mm 内合爪。3,000 步在 60 个固定状态中有 46 次最大单步平移不足 5 mm，移除上一轮对话和回执后降到 13 次，近处合爪仍只有 1 次。</p>
@@ -2608,7 +2742,7 @@ bash "$audit/reproduce.sh" /scratch/v9-rebuild
 </ul>
 </details></details>
 <!-- end results -->
-<details id="other-experiments"><summary>附录 · 其他实验</summary>
+<details id="other-experiments"><summary>附录 · 其他实验与训练效率</summary>
 <details><summary>FineART 标注与历史核验</summary>
 <section class="panel" style="margin-bottom:18px" id="cot-audit" aria-labelledby="cot-audit-heading">
   <div class="spread"><h2 id="cot-audit-heading">FineART · 历史里有没有提前写答案？</h2><span class="pill c">已核对引用与时间</span></div>
@@ -2619,7 +2753,7 @@ bash "$audit/reproduce.sh" /scratch/v9-rebuild
     <div class="item b"><b class="val">15 段</b><p>结果确认晚于动作结束。确认前，下一步不能使用这条结果。</p></div>
     <div class="item gold"><b class="val">20 条轨迹</b><p>编号 0–9、11–20 未留复核员署名，无法确认是否逐条独立复核。</p></div>
   </div>
-  <details open><summary>第 2 号轨迹 · 推完烛台，为什么还要等 29 帧？</summary>
+  <details><summary>第 2 号轨迹 · 推完烛台，为什么还要等 29 帧？</summary>
     <div class="audit-sequence" role="group" aria-label="同一段真机记录，切换三帧的相机视角">
       <input id="audit-high" type="radio" name="audit-view" checked><label for="audit-high">俯视</label>
       <input id="audit-side" type="radio" name="audit-view"><label for="audit-side">左腕</label>
@@ -2658,7 +2792,7 @@ bash "$audit/reproduce.sh" /scratch/v9-rebuild
     <li class="c"><b>执行器 · 固定动作复测</b>48 组位姿试算，12 组双臂转腕。保持输入不变，只比较代码。预制技能和策略演示单列。</li>
   </ol>
   <div class="note gold"><b>36 局基线，17 局达标、8 局结束但未达标、11 局暂停。</b>　入篮和两种横放共 9 局，完整达标 0 局。平台不代替模型规划避障。<br><b>原标注横放，三者都没完成。</b>　你的第 6 局里，Qwen4 第一次逆解失败，随后两次格式错误。复测保留原图、蓝框和指令。Qwen4 这次格式正确，三次首点都没通过。Astra 有可达目标被误拒。Carbon 抬起约 146 毫米，后续也遇到漏解，未放下。不能把三局都归因于模型。</div>
-  <details open><summary>不运行控制器，直接看动作和判断</summary>
+  <details><summary>不运行控制器，直接看动作和判断</summary>
     <div class="tablebox"><table><thead><tr><th>输入</th><th>Astra 与 Carbon</th><th>Qwen4</th></tr></thead><tbody>
       <tr><td>左降 10、右升 20 毫米，同时开始</td><td>同一点，高度 225.5 和 243.97</td><td>分两点，误填成 −10 和 20</td></tr>
       <tr><td>三轴平移、先右后左、仅试算转腕、撤销、已满足就停</td><td>五题都符合</td><td>五题都符合</td></tr>
@@ -2730,7 +2864,7 @@ bash "$audit/reproduce.sh" /scratch/v9-rebuild
     <div class="note"><b>两段固定程序的区别。</b>　原版按 50 Hz 发指令，物理步长 4 毫秒。稳放按物高选抓点，保持夹爪俯仰角，先垂直提起，跨过篮沿再缓降。控制频率 250 Hz，物理步长 1 毫秒，接触求解参数 <code>impratio</code> 从 1 调到 5。速度上限、夹力上限和摩擦系数不变。两种模式同时改变了控制和仿真设置，成绩不能全归因于控制器。</div>
     <p><strong>验收规则</strong>　在通过原有安全、入篮、归位检查的基础上，要求搬运期间每个控制步都测到手指接触商品，执行松手，最大倾角 ≤ 10°、最终 ≤ 5°、距目标点 ≤ 15 毫米。阈值是本次仿真约定。面向画面，左右前区距篮心横向 22、向前 52 毫米，夹爪需要留出开合空间。</p>
     <p><strong>12 组公开起点组合</strong>　两件商品 × 左右起点 × 篮心、左前、右前。12 组通过，最大倾角 3.25°，落点误差 0.34–3.52 毫米。<strong>8 组额外扰动</strong>　起点横纵移动 14、13 毫米，旋转 25°，测试两个前区。8 组通过，最大倾角 3.39°，误差 0.34–3.69 毫米。逐物理步复查，商品接触的最大几何重叠约 0.95 毫米。这里测的是仿真内的放置误差，尚未验证真机或其他工位。</p>
-    <p><strong>复现实验</strong>　<code>placement.py</code> 和 <code>skills.py</code> 用于固定程序对照。交互操作台的动作接口见 <code>examples/real2sim/console/motion.py</code>，接触记录见 <code>wmllm/env/inspatio/trace.py</code>。</p>
+    <p><strong>复现实验</strong>　<code>placement.py</code> 和 <code>skills.py</code> 用于固定程序对照。交互操作台的动作接口见 <code>wmllm/workflow/native/motion.py</code>，接触记录见 <code>wmllm/env/inspatio/trace.py</code>。</p>
     <p><strong>自己验一遍</strong>　在仓库根目录使用 InSpatio 环境的 Python。下方命令检查四个公开起点，再把 <code>front_right</code> 换成 <code>center</code> 和 <code>front_left</code>，即可复测 12 组。结果写入指定目录，每个区域一份 JSON。离线复核还要求接触重叠不超过 2 毫米。</p>
     <div class="codebox"><div class="spread">复测右前区<button class="copy" data-target="placement-command">复制命令</button></div><pre id="placement-command"><code>python -m examples.real2sim.check_inspatio --placement front_right --out outputs/placement</code></pre></div>
   </details>
@@ -2746,10 +2880,10 @@ bash "$audit/reproduce.sh" /scratch/v9-rebuild
     <p><strong>采样间隔</strong>　上述历史实验每 20 毫秒或 4 毫秒采一次，短暂接触可能漏记。当前操作台在模型动作执行期间每 1 毫秒记录接触。点「物体碰容器上沿」可跳回第一次测到接触的画面。</p>
   </details>
   <details id="console-start"><summary>怎样自己试？先选场景，再给一句目标</summary>
-    <p><strong>云开发机 · 只有浏览器</strong>　在 JupyterLab 文件栏打开仓库里的 <code>examples/real2sim/console/操作台.ipynb</code>。选中代码格按 <b>Shift + Enter</b>，再点右上角「全屏」。画面和指令经 JupyterLab 传输，无需开放端口。内核重启后再运行一次即可。操作台固定复用 8768 端口。更新代码后再运行单元格，空闲时会自动升级并保留最近一局。正在运行或暂停的任务不会中断，结束后再运行单元格即可。</p>
+    <p><strong>云开发机 · 只有浏览器</strong>　在 JupyterLab 文件栏打开仓库里的 <code>操作台.ipynb</code>。选中代码格按 <b>Shift + Enter</b>，再点右上角「全屏」。画面和指令经 JupyterLab 传输，无需开放端口。内核重启后再运行一次即可。操作台固定复用 8768 端口。更新代码后再运行单元格，空闲时会自动升级并保留最近一局。正在运行或暂停的任务不会中断，结束后再运行单元格即可。</p>
     <p><strong>自己的电脑</strong>　Windows x64 和 Linux x64 共用一套 uv 配置。先安装 Git 和 uv，在仓库根目录运行下方命令。浏览器打开终端显示的本机地址。使用参考程序、云模型或已有 API 时，无需本地部署模型。</p>
     <div class="codebox"><div class="spread">准备环境、下载场景并启动<button class="copy" data-target="console-command">复制命令</button></div><pre id="console-command"><code>uv run --no-project --python 3.12 scripts/env/setup_inspatio_env.py --start</code></pre></div>
-    <p>Linux 使用 OSMesa，需系统提供该库。Windows 使用 GLFW，需要支持 OpenGL 的驱动。Linux 已新建环境实测，Windows 只完成依赖解析，尚未在真机上启动。首次运行需联网。已安装的机器可直接运行 <code>python -m examples.real2sim.console.server</code>。</p>
+    <p>Linux 使用 OSMesa，需系统提供该库。Windows 使用 GLFW，需要支持 OpenGL 的驱动。Linux 已新建环境实测，Windows 只完成依赖解析，尚未在真机上启动。首次运行需联网。已安装的机器可直接运行 <code>python -m apps.console.server</code>。</p>
     <p><strong>GPT / Gemini</strong>　选择已登录的型号，旁边的 Effort 只列该型号可用的推理档位。点「模型接入」查看 <a href="https://developers.openai.com/codex/auth/">Codex</a> 和 <a href="https://antigravity.google/docs/cli/reference/">Antigravity</a> 状态。调用云模型会发送任务、画面、读数和相关操作记录。</p>
     <p><strong>自定义 API</strong>　填兼容 OpenAI 的服务地址和模型名。例子是 <code>http://127.0.0.1:8000/v1</code> 与 <code>Qwen4-35B-A3B</code>。地址以运行仿真的电脑为准。需要密钥时，在启动服务前成对设置 <code>WM_VL_URL</code> 和 <code>WM_VL_KEY</code>，密钥不写入页面。</p>
     <div class="note"><b>先测原生操控</b>　模型自己选路径、朝向和开合，试算只检查逆解与时间预算。每次失败先看实际有没有动，再看下一轮是否改了失败的动作。每局可选 12、24 或 48 轮。本地模型每轮最多请求 4096 个输出 token，服务报告截断时整轮不执行。</div>
@@ -2835,11 +2969,47 @@ bash "$audit/reproduce.sh" /scratch/v9-rebuild
   </details>
 </section>
 </details>
+<details><summary>双臂 RL 验证</summary>
+<section class="panel" id="rl-checks" aria-labelledby="check-heading">
+  <div class="spread"><h2 id="check-heading">RL 验证 · 高分能说明什么？</h2><span class="pill c">2026.12.16</span></div>
+  <p class="lead">两组都只跑了验证集。先确认每题有解，再测不看变化、照搬动作能得多少分。<a href="rl.html#rl-data">切换任务画面与目标 ↗</a></p>
+  <div class="grid2">
+    <div class="trial-score a"><h3>Trossen · 换位置还能做对吗？</h3>
+      <div><span>参考程序</span><i aria-hidden="true" style="--score:100%"></i><b>250 / 250</b></div>
+      <div><span>每类背一题</span><i aria-hidden="true" style="--score:16.4%"></i><b>41 / 250</b></div>
+      <div><span>原地等待</span><i aria-hidden="true" style="--score:0%"></i><b>0 / 250</b></div>
+      <p>只按任务类型选动作，完全不看新画面，也能过 16.4%。其中拉抽屉最容易，过了 24/50。新策略要逐类和这个分数比。</p>
+    </div>
+    <div class="trial-score c"><h3>PiPER · 模型看了后续画面吗？</h3>
+      <div><span>已有适配器</span><i aria-hidden="true" style="--score:100%"></i><b>64 / 64</b></div>
+      <div><span>一直看首帧</span><i aria-hidden="true" style="--score:0%"></i><b>0 / 64</b></div>
+      <div><span>首帧加脚本</span><i aria-hidden="true" style="--score:100%"></i><b>64 / 64</b></div>
+      <p>同一模型反复看首帧，52 次搬运后跳过松手。简单脚本看哪侧较暗就用哪只手，后四步固定，64 题动作全与正常模型一致。</p>
+    </div>
+  </div>
+  <div class="note gold"><b>结论</b>　能验证单次规划、动作顺序和任务判分。PiPER 的底层控制器已经会规划路线，五步满分仍无法证明模型会探索。下一轮让同一初态对应不同目标，再加入执行中滑落或目标偏移，比较能否根据新画面补救。</div>
+  <details><summary>首轮训练、新起点复测和精度边界</summary>
+    <p><strong>首轮</strong>　Qwen3.5-9B 用 15 个 PiPER 起点做示范学习和 5 次策略更新。同一组 8 个验证起点，完整入篮从 7/8 到 8/8。<a href="rl.html#piper-episode">逐步看动作</a>。</p>
+    <p><strong>本轮</strong>　直接加载旧适配器，没有在新清单上训练。64 个新起点上用正常和半步长各跑一遍，正常画面下两次都成功。底层控制器仍使用实时传感器。冻结的只有语言模型看到的画面，夹爪状态和动作历史照常更新。没有测原始模型的分数。</p>
+    <p><strong>能信到哪一步</strong>　PiPER 用两种商品复核抓起、松手、入篮、归位和静置。判分稳定时，<a href="simulation.html#piper-batch">落点仍可能变化 143.4 毫米</a>。Trossen 用接触触发的辅助抓取，可检验先后顺序和双臂配合。两者都没有给出真机误差或成功率。</p>
+  </details>
+  <details><summary>起点查重、分布和奖励检查</summary>
+    <p><strong>旧数据</strong>　按任务、物体名和位置检查，旧版 v2 的 800 条训练记录只有 796 个不同布局，200 条验证记录有 198 个。两组还共用两个布局。只查种子会漏掉这类重复。</p>
+    <p class="sub">旧 RL 划分已删除。以下数字为历史对照，后续从头划分。</p>
+    <p><strong>Trossen</strong>　1,700 个候选中，2 个参考解未通过，44 个布局重复，154 个备用。入选的 1,500 个布局互不重复，与三份历史清单也没有相同布局。4,500 次故意做错都被拒绝。250 条验证提示和 1,000 张初始图重新生成后与缓存完全相同。</p>
+    <p><strong>PiPER</strong>　320 个起点做了 1,920 次检查。319 个通过，另留出 7 个保持分组对称。312 个保留起点中，检查到的最深接触穿入为 1.84 毫米，低于本批 2 毫米门槛。</p>
+    <p><strong>分布</strong>　题型比例和指定的分层条件一致。相比训练集，Trossen 各物体平面坐标均值最大差为验证 2.76 毫米、独立测试 4.83 毫米。只做分布统计，未用独立测试或范围外起点选策略。没有验证新商品、新工位或缺失相机。</p>
+    <p><strong>接入</strong>　AReaL 与 ms-swift 均读入了 1,000 条训练和 250 条验证任务。四份正式配置通过启动预检。另从五类训练任务中各取第一题，调用 ms-swift 结果奖励。五题的参考动作都得 1 分，等待得 0 分，格式错误得 −0.5 分。尚未用新批次跑多卡训练。<a download href="assets/experiments/rl_initial_v1.json">下载逐题结果与清单校验值</a></p>
+  </details>
+</section>
 </details>
-<div class="shortcuts"><a href="rl.html#sec-rlvr">了解训练与判分 →</a><a href="simulation.html#sec-accuracy">查仿真精度 →</a></div>
-</article><div class="pane-end"><a href="index.html">← 返回项目总览</a><a href="index.html">项目总览 →</a></div>
+<details id="run-notes"><summary>训练效率与验收原始记录</summary>
+  <p>同一批 40 条图文样本循环三次。四卡 BF16 下，FSDP2 平均每步 1.82 秒，Megatron 为 3.28 秒。只代表这次短测的并行设置。<a href="assets/experiments/qwen3_5_9b_fsdp2_megatron.md">并行配置、V7 LoRA 测速与云端日志</a> · <a href="assets/experiments/sft_train_eval_smoke.md">SFT 训练与评测验收</a></p>
+</details>
+</details>
+</article>
 </main>
-<footer class="spread"><span>wmLLM　/　实验迭代记录</span><a href="#top">回到顶部 ↑</a></footer>
+<footer class="spread"><span>wmLLM　/　实验记录</span><a href="#top">回到顶部 ↑</a></footer>
 <script>
 'use strict';
 document.querySelectorAll('button.copy').forEach(b=>b.addEventListener('click',async()=>{

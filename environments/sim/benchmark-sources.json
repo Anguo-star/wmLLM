@@ -1,0 +1,31 @@
+{
+  "original": {
+    "name": "libero",
+    "repository": "https://github.com/Lifelong-Robot-Learning/LIBERO.git",
+    "revision": "8f1084e3132a39270c3a13ebe37270a43ece2a01",
+    "local": "official_fastwam_libero_optional_idm/libero_src",
+    "tasks": "0c950df0a785aa55de968bb38ccd865d2017f71ddbe6f48cfd05ac0742b6d62d",
+    "python": "b8006670791acb2b3a1ce26af7aca0c54edbbf813dc0a4758b47545b4cac86c5",
+    "states": "a93bcc1ac0856d2a5fdce8c1582fd09753894804153be25a8fca13b57eb481f2",
+    "bddl": "b9d932693546d9a47c0514a3eb373f55518a49f01c929d7283ed0769f0241005"
+  },
+  "plus": {
+    "name": "libero-plus",
+    "repository": "https://github.com/sylvestf/LIBERO-plus.git",
+    "revision": "4976dc30028e805ff8094b55501d532c48fec182",
+    "local": "p0_fastwam_utility_20261211/external_benchmarks/LIBERO-plus",
+    "tasks": "41640d2f542169b400be7e94249e3b1f862e7500745dc318bab49b19576b31ac",
+    "python": "5f3d4a9a569a47537d54a9956d3215d4d6a4d93978ad0eae0e5747b536cca490",
+    "states": "30287e49df316d4ce502fcfd0d14efd0e7e45c9ab9d8379259f819cd43440c6c",
+    "bddl": "31d0ec0420747c993ddd5547f9d94ee07d0f5be2da95956fd6a43bdbd1539ab1",
+    "archive": "https://huggingface.co/datasets/Sylvest/LIBERO-plus/resolve/main/assets.zip",
+    "sha256": "96764a4bfbdaea98d4411598caeab235458318fe0f549611b93d1a323027b3cf"
+  },
+  "simpler": {
+    "name": "simpler",
+    "repository": "https://github.com/simpler-env/SimplerEnv.git",
+    "revision": "eddb5690749a1e34267807c0f7b5eede323918d7",
+    "submodule_revision": "ef7a4d4fdf4b69f2c2154db5b15b9ac8dfe10682",
+    "submodule": "ManiSkill2_real2sim"
+  }
+}

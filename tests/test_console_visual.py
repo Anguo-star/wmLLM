@@ -6,7 +6,7 @@ import cv2
 import numpy as np
 import pytest
 
-from examples.real2sim.console.visual import marker_image, measure
+from apps.console.visual import marker_image, measure
 
 
 def texture(seed=1):
@@ -112,7 +112,7 @@ def test_invalid_frames_regions_and_ids():
 def test_console_rejects_unusable_images_and_identifies_repeated_pixels():
     import base64
 
-    from examples.real2sim.console.server import image_measurement
+    from apps.console.server import image_measurement
 
     tag = image_measurement({"mode": "print", "marker_id": 6})["png"]
     data = {"mode": "marker", "before": tag, "after": tag}
@@ -130,7 +130,7 @@ def test_console_rejects_unusable_images_and_identifies_repeated_pixels():
 
 
 def test_validation_endpoint_accepts_only_measurements():
-    from examples.real2sim.console.server import fit_record
+    from apps.console.server import fit_record
 
     sample = {
         "axes": {"lift": "mm"},

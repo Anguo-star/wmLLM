@@ -10,7 +10,9 @@ import base64
 import importlib
 import io
 import os
+import random
 import sys
+from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
@@ -115,7 +117,8 @@ def _interactive_step(env, targets, commands, plans) -> float:
             ticks = max(ticks, len(pos))
         if "grip" in kinds:
             lo, hi = getattr(robot, side + "_gripper_scale")
-            target = (arm.carriage_mm / 1000 - lo) / (hi - lo)
+            absolute = next((c.value for c in commands[side] if c.unit == "target_01"), None)
+            target = absolute if absolute is not None else (arm.carriage_mm / 1000 - lo) / (hi - lo)
             if not 0 <= target <= 1:
                 raise ValueError(f"{side} 夹爪目标超出行程")
             start = getattr(robot, "get_" + side + "_gripper_val")()
@@ -239,7 +242,7 @@ class RoboTwinWorkerBackend:
             return
         try:
             self._task_env.close_env(clear_cache=clear_cache)
-        except Exception:
+        except Exception:  # noqa: BLE001, S110 - best-effort simulator cleanup
             pass
         self._task_env = None
 
@@ -337,6 +340,7 @@ class RoboTwinWorkerBackend:
 
         self._elapsed_s = 0.0
         self._interactive = task.init_kwargs.get("interactive") is True
+        self._takeover = self._interactive and task.init_kwargs.get("takeover") is True
         if self._interactive:
             # setup_demo resets this to the benchmark limit. Never extend it.
             task_env.step_lim = min(task_env.step_lim, step_lim)
@@ -346,16 +350,159 @@ class RoboTwinWorkerBackend:
         self._eval_success = not self._interactive and bool(task_env.check_success())
         return self._extract_observation()
 
+    def rpc_raw_observation(self):
+        """Fresh sensor pixels and joint readings. Never use rendered console overlays."""
+        from PIL import Image
+
+        from wmllm.env.rpc.client import serialize_observation
+
+        task = self._task_env
+        raw = task.get_obs()
+        frames, arms, limits = [], {}, {}
+        for name, key in zip(("overview", "left_wrist", "right_wrist"), _CAMERA_ORDER):
+            rgb = raw["observation"][key]["rgb"].copy()
+            buf = io.BytesIO()
+            Image.fromarray(rgb).save(buf, format="PNG")
+            frames.append(
+                CameraFrame(
+                    name,
+                    image_base64=base64.b64encode(buf.getvalue()).decode(),
+                    mime_type="image/png",
+                    width=rgb.shape[1],
+                    height=rgb.shape[0],
+                )
+            )
+        for side in ("left", "right"):
+            pose = raw["endpose"][side + "_endpose"]
+            q, carriage = _joint_readings(task.robot, side)
+            joint = getattr(task.robot, side + "_gripper")[0][0]
+            limits[side] = [1000 * float(x) for x in joint.get_limits()[0]]
+            arms[side] = ArmState(
+                tuple(1000 * float(x) for x in pose[:3]),
+                _wxyz_to_xyzw(pose[3:]),
+                carriage,
+                tuple(map(float, q)),
+            )
+        return serialize_observation(
+            Observation(
+                task.take_action_cnt,
+                tuple(frames),
+                arms,
+                self._elapsed_s,
+                extra={"joint_limits_mm": limits},
+            )
+        )
+
+    def _task_fields(self):
+        import numpy as np
+
+        def plain(v):
+            if isinstance(v, (tuple, list)):
+                return all(plain(x) for x in v)
+            if isinstance(v, dict):
+                return all(isinstance(k, str) and plain(x) for k, x in v.items())
+            return v is None or isinstance(v, (str, bool, int, float, np.number, np.bool_, np.ndarray))
+
+        return {
+            k: v
+            for k, v in vars(self._task_env).items()
+            if k not in ("now_obs", "left_joint_path", "right_joint_path") and plain(v)
+        }
+
+    def _drives(self):
+        robot = self._task_env.robot
+        return {
+            side: [
+                (j, j.get_drive_target().copy(), j.get_drive_velocity_target().copy())
+                for j in getattr(robot, side + "_entity").get_active_joints()
+            ]
+            for side in ("left", "right")
+        }
+
+    def rpc_physical_state(self):
+        from wmllm.eval.benchmarks.track_b.replay import physical_record
+
+        task = self._task_env
+        arms = {}
+        for side, drives in self._drives().items():
+            entity = getattr(task.robot, side + "_entity")
+            arms[side] = {
+                "qpos": entity.get_qpos(),
+                "qvel": entity.get_qvel(),
+                "drives": [(p, v) for _, p, v in drives],
+                "measured_mm": _joint_readings(task.robot, side)[1],
+                "target": getattr(task.robot, "get_" + side + "_gripper_val")(),
+            }
+        objects = []
+        for actor in task.scene.get_all_actors():
+            pose = actor.get_pose()
+            body = next(
+                (c for c in getattr(actor, "components", ()) if hasattr(c, "linear_velocity")), actor
+            )
+            objects.append(
+                {
+                    "name": actor.get_name(),
+                    "position": pose.p,
+                    "quaternion_wxyz": pose.q,
+                    "velocity": getattr(body, "linear_velocity", None),
+                    "angular_velocity": getattr(body, "angular_velocity", None),
+                }
+            )
+        if getattr(self, "_takeover", False):
+            # Keep contacts judge-only. Require opposing fingers, not a single touch.
+            touches = {}
+            for contact in task.scene.get_contacts():
+                a, b = (body.entity.name for body in contact.bodies)
+                for obj, finger in ((a, b), (b, a)):
+                    if finger in task.robot.gripper_name and contact.points:
+                        touches.setdefault(obj, set()).add(finger)
+            fingers = {
+                side: {joint.child_link.get_name() for joint, *_ in getattr(task.robot, side + "_gripper")}
+                | set(getattr(task.robot, side + "_fix_gripper_name"))
+                for side in ("left", "right")
+            }
+            for obj in objects:
+                contacts = touches.get(obj["name"], set())
+                obj["held"] = any(len(contacts & hand) >= 2 for hand in fingers.values())
+        # Doors and drawers are articulations, absent from get_all_actors().
+        for model in task.scene.get_all_articulations():
+            if model not in (task.robot.left_entity, task.robot.right_entity):
+                pose = model.get_root_pose()
+                objects.append(
+                    {
+                        "name": model.get_name(),
+                        "position": pose.p,
+                        "quaternion_wxyz": pose.q,
+                        "qpos": model.get_qpos(),
+                        "qvel": model.get_qvel(),
+                        "velocity": model.get_root_linear_velocity(),
+                        "angular_velocity": model.get_root_angular_velocity(),
+                    }
+                )
+        return physical_record(
+            arms=arms,
+            objects=objects,
+            elapsed_s=self._elapsed_s,
+            budget=task.step_lim - task.take_action_cnt,
+            success=self._eval_success,
+            task=self._task_fields(),
+        )
+
     def rpc_snapshot(self) -> dict[str, Any]:
         """Pack exact SAPIEN 3.0 PhysX + robot state in-memory for mental-sim lookahead."""
         if self._task_env is None:
             raise RuntimeError("Cannot snapshot RoboTwin before reset()")
+        import numpy as np
+
         physx_blob = self._task_env.scene.physx_system.pack()
         self._snap_seq += 1
         snap_id = f"snap_{self._snap_seq}"
         robot = getattr(self._task_env, "robot", None)
         self._snapshots[snap_id] = {
             "physx": physx_blob,
+            "task": deepcopy(self._task_fields()),
+            "drives": self._drives() if robot is not None else {},
+            "rng": (random.getstate(), np.random.get_state()),
             "elapsed_s": self._elapsed_s,
             "take_action_cnt": int(self._task_env.take_action_cnt),
             "eval_success": bool(self._eval_success),
@@ -383,8 +530,24 @@ class RoboTwinWorkerBackend:
                 robot.left_gripper_val = snap["left_gripper_val"]
             if snap["right_gripper_val"] is not None:
                 robot.right_gripper_val = snap["right_gripper_val"]
+        import numpy as np
+
+        for joints in snap["drives"].values():
+            for joint, target, velocity in joints:
+                joint.set_drive_target(target)
+                joint.set_drive_velocity_target(velocity)
+        for key in self._task_fields().keys() - snap["task"].keys():
+            delattr(self._task_env, key)
+        vars(self._task_env).update(deepcopy(snap["task"]))
+        random.setstate(snap["rng"][0])
+        np.random.set_state(snap["rng"][1])
         self._extract_observation()
-        return {"restored": True}
+        if not drop:
+            from wmllm.eval.benchmarks.track_b.replay import state_digest
+
+            if state_digest(self._task_fields()) != state_digest(snap["task"]):
+                raise RuntimeError("restore_state_mismatch")
+        return {"restored": True, "privileged_state": self.privileged_state()}
 
     def step(self, action: ActionBatch | ActionChunk) -> StepOutcome:
         import numpy as np
@@ -402,6 +565,9 @@ class RoboTwinWorkerBackend:
             ):
                 batch = action if isinstance(action, ActionBatch) else action.batch
                 assert batch is not None
+                if not self._interactive and any(c.unit == "target_01" for step in batch.steps
+                                                 for cmds in step.values() for c in cmds):
+                    raise ValueError("Normalized gripper targets require interactive mode")
                 curr_left = self._last_obs.arms["left"]
                 curr_right = self._last_obs.arms["right"]
                 for step_cmds in batch.steps:
@@ -487,7 +653,7 @@ class RoboTwinWorkerBackend:
                         if self._task_env.check_success():
                             self._eval_success = True
                             break
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - preserve worker errors in StepOutcome
             exec_error = f"{type(exc).__name__}: {exc}"
 
         if self._interactive and executed and isinstance(action, ActionChunk) and action.metadata.get("settle"):
@@ -499,7 +665,7 @@ class RoboTwinWorkerBackend:
                 scene.step()
             self._elapsed_s += count * dt
         obs = self._extract_observation()
-        if not self._interactive:
+        if not self._interactive or getattr(self, "_takeover", False):
             self._eval_success = self._eval_success or bool(self._task_env.check_success())
         step_cnt = int(self._task_env.take_action_cnt)
         step_lim = int(self._task_env.step_lim)
