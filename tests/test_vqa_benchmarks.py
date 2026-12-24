@@ -227,8 +227,8 @@ def test_benchmark_recipe_preserves_loss_and_cli_override(tmp_path):
     _, _, swift, _, sources = read_recipe(env, ROOT)
     assert extra == [] and sources["validation"] == loss
     assert "benchmark_interval" not in swift and "val_before_train" not in swift
-    assert env["BENCHMARK_INTERVAL"] == "250"
-    assert env["VAL_BEFORE_TRAIN"] == "true"
+    assert env["EVALUATION_INTERVAL"] == "250"
+    assert env["EVALUATION_BEFORE_TRAIN"] == "true"
     assert json.loads(env["WM_VQA_TASKS"]) == ["erqa"]
 
 
@@ -243,9 +243,9 @@ def test_optional_evaluation_block_and_schedule_override(tmp_path):
     _, _, swift, _, datasets = read_recipe(env, ROOT)
     assert "evaluation" not in swift
     assert datasets["validation"][0]["name"] == "fineart_fast"
-    assert env["BENCHMARK_ENABLED"] == "false"
-    assert env["VAL_BEFORE_TRAIN"] == "true"
-    assert env["BENCHMARK_INTERVAL"] == "200"
+    assert env["EVALUATION_ENABLED"] == "false"
+    assert env["EVALUATION_BEFORE_TRAIN"] == "true"
+    assert env["EVALUATION_INTERVAL"] == "200"
     assert env["WM_VQA_CONCURRENCY"] == "4"
     assert json.loads(env["WM_VQA_TASKS"]) == ["erqa"]
 
@@ -253,7 +253,7 @@ def test_optional_evaluation_block_and_schedule_override(tmp_path):
     _, extra = read_options(["--benchmark_interval=37"], override)
     read_recipe(override, ROOT)
     assert not extra
-    assert override["BENCHMARK_ENABLED"] == "true" and override["BENCHMARK_INTERVAL"] == "37"
+    assert override["EVALUATION_ENABLED"] == "true" and override["EVALUATION_INTERVAL"] == "37"
 
 
 @pytest.mark.parametrize(("cli", "expected"), [
@@ -266,7 +266,7 @@ def test_benchmark_interval_inherits_resolved_validation_interval(tmp_path, cli,
     env = {"TRAIN_CONFIG": str(recipe)}
     read_options(cli, env)
     read_recipe(env, ROOT)
-    assert env["BENCHMARK_INTERVAL"] == expected
+    assert env["EVALUATION_INTERVAL"] == expected
 
 
 @pytest.mark.parametrize(("backend", "flags", "dp"), [
@@ -302,8 +302,8 @@ def test_qwen4_recipes_use_all_gpus_for_benchmarks(backend):
         read_recipe(env, ROOT)
         configure_eval_parallelism(env)
         flags = json.loads(env["WM_EVAL_BACKEND_ARGS"])[backend]
-        assert env["BENCHMARK_ENABLED"] == env["WM_EVAL_REUSE_SERVICE"] == "true"
-        assert env["BENCHMARK_INTERVAL"] == "500"
+        assert env["EVALUATION_ENABLED"] == env["WM_EVAL_REUSE_SERVICE"] == "true"
+        assert env["EVALUATION_INTERVAL"] == "500"
         assert flags[flags.index("--data-parallel-size") + 1] == "2"
         assert json.loads(flags[flags.index("--default-chat-template-kwargs") + 1]) == {"reasoning_effort": "off"}
 
@@ -390,8 +390,8 @@ def test_transformers_benchmark_schedule(tmp_path, monkeypatch):
     from wmllm.trainer.backends.swift import transformers_eval_callback as benchmarks
 
     monkeypatch.setenv("WM_VQA_TASKS", '["erqa"]')
-    monkeypatch.setenv("BENCHMARK_INTERVAL", "2")
-    monkeypatch.setenv("VAL_BEFORE_TRAIN", "true")
+    monkeypatch.setenv("EVALUATION_INTERVAL", "2")
+    monkeypatch.setenv("EVALUATION_BEFORE_TRAIN", "true")
     args = SimpleNamespace(output_dir=tmp_path, save_steps=5, resume_from_checkpoint=None)
     pipeline = SimpleNamespace(model_dir=tmp_path / "base", max_length=8192, tuner_type="full")
     callback = benchmarks.TransformersEvalCallback(SimpleNamespace(args=args), pipeline)
@@ -679,7 +679,7 @@ def test_vllm_reloads_weights_before_waking_kv_cache(monkeypatch):
 
 
 FAST_ACTION = sorted((ROOT / "configs/training/sft/fast_action").glob("v*.yaml"))
-SPAR_RECIPES = sorted((ROOT / "configs/training/sft/spar").glob("v1_*.yaml"))
+SPAR_RECIPES = sorted((ROOT / "configs/training/sft/spar").glob("v*.yaml"))
 
 
 @pytest.mark.parametrize("path", [*FAST_ACTION, *SPAR_RECIPES], ids=lambda path: f"{path.parent.name}/{path.stem}")
@@ -702,22 +702,23 @@ def test_historical_sft_recipes_keep_vqa_and_validation(tmp_path, monkeypatch, p
     monkeypatch.setattr(sft, "create_dataset_source", Mock())
     _, backend, command, record = sft.build_launch(env, [], data, tmp_path)
     assert "WM_VQA_TASKS" not in env
-    assert env["VAL_BEFORE_TRAIN"] == str(config["before_train"]).lower()
-    assert env["BENCHMARK_ENABLED"] == str(config["enabled"]).lower()
+    assert env["EVALUATION_BEFORE_TRAIN"] == str(config["before_train"]).lower()
+    assert env["EVALUATION_ENABLED"] == str(config["enabled"]).lower()
     expected = str(config["interval"])
     for key in ("save_interval", "eval_interval"):
         if key in original:
             expected = expected.replace("${" + key + "}", str(original[key]))
-    assert env["BENCHMARK_INTERVAL"] == expected
+    assert env["EVALUATION_INTERVAL"] == expected
     callback = "transformers_eval_callback.py" if backend == "swift" else "sft_eval_callback.py"
     if config["enabled"]:
         plan = json.loads(env["WM_TRAIN_BENCHMARKS"])
-        if expected == "after_train":
+        if path.parent.name == "spar" or path.stem.startswith("v11_"):
+            assert expected == "0" and config["after_train"] is True
             assert not plan["periodic"] and len(plan["after_train"]["tasks"]) == 8
             assert "WM_AFTER_TRAIN_HANDOFF" in env
         else:
             assert [t["request"]["benchmark"] for t in plan["periodic"]] == ["mmmu", "erqa", "cv-bench"]
-            assert plan["after_train"] is None
+            assert [t["task"] for t in plan["after_train"]["tasks"]] == ["mmmu", "erqa", "cv-bench"]
     else:
         assert "WM_TRAIN_BENCHMARKS" not in env
     assert any(arg.endswith("/" + callback) for arg in command) == config["enabled"]
@@ -747,7 +748,7 @@ def test_legacy_string_vqa_tasks_still_supported(tmp_path):
     read_recipe(env, ROOT)
     assert "WM_TRAIN_BENCHMARKS" not in env
     assert json.loads(env["WM_VQA_TASKS"]) == ["mmmu", "erqa", "cv_bench"]
-    assert env["BENCHMARK_INTERVAL"] == "250"
+    assert env["EVALUATION_INTERVAL"] == "250"
 
 
 def test_switch_single_rank_contract(monkeypatch):

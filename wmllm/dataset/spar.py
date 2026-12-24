@@ -5,10 +5,12 @@ import json
 import math
 import random
 import re
+import unicodedata
 from bisect import bisect_right
 from collections import OrderedDict, deque
 from contextlib import contextmanager
 from fractions import Fraction
+from functools import lru_cache
 from itertools import accumulate, islice
 from pathlib import Path
 from threading import Lock
@@ -20,6 +22,8 @@ VIEWS = ("control", "future_action", "next_state", "idm", "transition_idm", "gro
 _SEQUENCE_VIEWS = ("control", "future_action", "next_state", "transition_idm")
 KIND_VIEWS = {"control": _SEQUENCE_VIEWS, "rotation": _SEQUENCE_VIEWS,
               "idm": ("idm",), "grounding_2d3d": ("grounding_2d3d",)}
+V3_FORMAT = "spar-fast-v3"
+V3_FILES = ("control.jsonl", "rotation.jsonl")
 
 
 def _kinds(source, embodiment):
@@ -86,7 +90,71 @@ def compact(value):
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
 
 
-def sample(doc, view, turns):
+def _normalized_goal(text):
+    return re.sub(r"[\W_]+", "", unicodedata.normalize("NFKC", text).casefold())
+
+
+def valid_subgoal(task, label):
+    return (isinstance(label, str) and 0 < len(label) <= 200 and label.isprintable()
+            and not any(token in label for token in ("<", ">", "`", "Subtask:", "Action plan:"))
+            and _normalized_goal(label) not in ("", _normalized_goal(task)))
+
+
+def _v3_template():
+    from wmllm.protocols.robot_system_prompt import PROTOCOL
+
+    return PROTOCOL / "fast_v3.txt"
+
+
+@lru_cache(maxsize=1)
+def _v3_response():
+    return _v3_template().read_text(encoding="utf-8").strip()
+
+
+def _revision(v3):
+    from wmllm.protocols.robot_system_prompt import prompt_revision
+
+    legacy = prompt_revision()
+    return hashlib.sha256(legacy.encode() + _v3_template().read_bytes()).hexdigest() if v3 else legacy
+
+
+def _measured_change(before, after, arms):
+    """Describe an observed transition in the robot frame, independent of the command."""
+    from wmllm.protocols.action_primitives import rotation, validate_state
+
+    if after["index"] != before["index"] + 1 or before["names"] != after["names"]:
+        raise ValueError("Mismatched adjacent SPAR observations")
+    validate_state(after["state"], arms)
+    descriptions = []
+    for arm in arms:
+        start, end = before["state"][arm], after["state"][arm]
+        delta = [b - a for a, b in zip(start["position_cm"], end["position_cm"], strict=True)]
+        axis = max(range(3), key=lambda i: abs(delta[i]))
+        changes = []
+        if abs(delta[axis]) >= 0.5 - 1e-8:
+            changes.append(("+" if delta[axis] > 0 else "-") + "xyz"[axis])
+        angle = (rotation(end["rpy_deg"]) * rotation(start["rpy_deg"]).inv()).magnitude()
+        if math.degrees(angle) >= 1 - 1e-8:
+            changes.append("rotating")
+        opening = end["measured_opening"] - start["measured_opening"]
+        if abs(opening) >= 0.01 - 1e-8:
+            changes.append("opening" if opening > 0 else "closing")
+        descriptions.append(arm + " " + (" ".join(changes) or "steady"))
+    return ", ".join(descriptions)
+
+
+def _v3_answer(segment, turn, arms, steps):
+    # Pair within the original continuous segment, including the edge of a four-turn window.
+    offset = turn["index"] - segment[0]["index"]
+    if not 0 <= offset < len(segment) or segment[offset] != turn:
+        raise ValueError("Mismatched V3 window")
+    change = None
+    if offset + 1 < len(segment):
+        change = _measured_change(turn, segment[offset + 1], arms)
+    return {"progress": turn["subgoal"], "expected_change": change, "steps": steps}
+
+
+def sample(doc, view, turns, *, v3=False):
     from wmllm.protocols.action_primitives import (
         grounding_points,
         motion,
@@ -112,17 +180,32 @@ def sample(doc, view, turns):
             raise ValueError("Expected one grounding observation")
         camera = turns[0]["names"][0]
     system = render_system_prompt(doc, view, horizon=len(turns), camera=camera)
-    messages = [{"role": "system", "content": system}]
     robot = robot_profiles()[doc["embodiment"]]
     arms = tuple(robot["arms"])
+    if v3:
+        # Keep the legacy prompt and its snapshot unchanged. Only replace the response schema.
+        header, sep, _ = system.rpartition("\n## RESPONSE\n")
+        if not sep or view not in ("control", "future_action"):
+            raise ValueError("V3 supervision requires control or future_action")
+        commands = 'one "arm" command array' if len(arms) == 1 else '"left" and "right" command arrays'
+        system = header + sep + _v3_response().format(
+            steps=1 if view == "control" else len(turns), commands=commands
+        )
+    messages = [{"role": "system", "content": system}]
     cameras = [camera] if camera else [c["name"] for c in robot["cameras"]]
     for turn in turns:
         validate_state(turn["state"], arms)
         parse_step(turn["step"], arms)
+    observations = turns if view == "control" else turns[:1]
+    if v3:
+        if any(t["index"] != turns[0]["index"] + i for i, t in enumerate(turns)):
+            raise ValueError("Non-adjacent SPAR history")
+        if any(not valid_subgoal(doc["task"], t.get("subgoal")) for t in observations):
+            raise ValueError("Invalid SPAR subgoal")
     if view == "idm":
         cameras = [f"{phase}:{name}" for phase in ("before", "after") for name in cameras]
     refs = []
-    for turn in (turns if view == "control" else turns[:1]):
+    for turn in observations:
         names = turn["names"]
         if names != cameras or len(turn["frames"]) != len(cameras):
             raise ValueError("Image order disagrees with robot profile")
@@ -142,7 +225,10 @@ def sample(doc, view, turns):
             if view == "future_action":
                 user += f"\nPredict {len(turns)} steps."
                 steps = [t["step"] for t in turns]
-            answer = {"progress": ", then ".join(map(motion, steps)) + ".", "steps": steps}
+            if v3:
+                answer = _v3_answer(doc["turns"], turn, arms, steps)
+            else:
+                answer = {"progress": ", then ".join(map(motion, steps)) + ".", "steps": steps}
         messages.append({"role": "user", "content": user})
         reply = {"role": "assistant", "content": compact(answer)}
         if not turn["supervise"]:
@@ -244,7 +330,7 @@ def _lines(filename, seed):
             yield line
 
 
-def _shard_rows(shard, view, max_turns, horizon, seed=None):
+def _shard_rows(shard, view, max_turns, horizon, seed=None, v3=False):
     from wmllm.protocols.action_primitives import strict_json
 
     filename, container, *_ = shard
@@ -264,7 +350,7 @@ def _shard_rows(shard, view, max_turns, horizon, seed=None):
         if doc["kind"] != kind:
             raise ValueError("Wrong SPAR kind for file")
         for chunk in windows(doc, view, max_turns, horizon):
-            messages, refs = sample(doc, view, chunk)
+            messages, refs = sample(doc, view, chunk, v3=v3)
             with _POOL.open(container) as images:
                 payload = [read_image(images, ref) for ref in refs]
             yield {"messages": messages, "images": payload}
@@ -272,14 +358,12 @@ def _shard_rows(shard, view, max_turns, horizon, seed=None):
         raise ValueError(f"SPAR segment count mismatch: {filename}")
 
 
-def records(shards, view, max_turns, horizon, limit, protocol_revision, interleave=False, seed=None):
-    from wmllm.protocols.robot_system_prompt import prompt_revision
-
-    if protocol_revision != prompt_revision():
+def records(shards, view, max_turns, horizon, limit, protocol_revision, interleave=False, seed=None, v3=False):
+    if protocol_revision != _revision(v3):
         raise ValueError("SPAR prompt configuration changed after dataset preparation")
 
     def generate():
-        streams = deque(_shard_rows(shard, view, max_turns, horizon, seed) for shard in shards)
+        streams = deque(_shard_rows(shard, view, max_turns, horizon, seed, v3) for shard in shards)
         while streams:
             row = next(streams[0], None)
             if row is None:
@@ -299,7 +383,7 @@ def _check_complete(folder, info, entry, kind, view):
     from wmllm.protocols.robot_profile import conversion_matches
 
     source, tag = entry["source"], entry["embodiment_tag"]
-    names = fast_files(source, tag)
+    names = V3_FILES if info["format"] == V3_FORMAT else fast_files(source, tag)
     if f"{kind}.jsonl" not in names:
         raise ValueError(f"Unsupported SPAR view {view} for {source}/{tag}")
     if (info["total_rows"] != entry["rows"] or info["stats"]["rows"] != entry["rows"]
@@ -397,7 +481,7 @@ class SparSource(BaseDatasetSource):
 
     def __init__(self, path, *, shards_root, view="control", rotation=False, max_turns=4,
                  horizon=3, split="train", seed=42, allow_sample=False, interleave_shards=None,
-                 source=None, embodiment=None, tasks=None, sources=None):
+                 source=None, embodiment=None, tasks=None, sources=None, v3_root=None):
         super().__init__(path, split=split, seed=seed)
         self.root = Path(shards_root)
         self.view = view
@@ -410,6 +494,7 @@ class SparSource(BaseDatasetSource):
         self.embodiment = embodiment
         self.tasks = tasks
         self.sources = sources
+        self.v3_root = Path(v3_root) if v3_root is not None else None
         if sources is not None and tasks is None:
             raise ValueError("SPAR sources require tasks")
         if tasks is not None:
@@ -428,13 +513,13 @@ class SparSource(BaseDatasetSource):
         if source is None and embodiment is not None:
             raise ValueError("embodiment requires source")
 
-    def _interleave_reports(self):
+    def _interleave_reports(self, root=None):
         names = self.interleave_shards
         if (not isinstance(names, list) or not names or
                 any(not isinstance(n, str) or not n.startswith("chunk_") or Path(n).name != n for n in names)
                 or len(set(names)) != len(names)):
             raise ValueError("interleave_shards must name distinct SPAR chunk directories")
-        return [safe_path(self.path, name, "summary.json") for name in names]
+        return [safe_path(root or self.path, name, "summary.json") for name in names]
 
     def _groups(self):
         from wmllm.protocols.action_primitives import strict_json
@@ -479,6 +564,7 @@ class SparSource(BaseDatasetSource):
                     view="control" if task == "rotation" else task, rotation=task == "rotation",
                     max_turns=self.max_turns, horizon=self.horizon, seed=self.seed, split=self.split,
                     allow_sample=self.allow_sample, interleave_shards=self.interleave_shards,
+                    v3_root=self.v3_root,
                 )
                 probability = float(shares[task])
                 streams.append(Substream(f"{prefix}/{task}", probability, reader))
@@ -487,6 +573,14 @@ class SparSource(BaseDatasetSource):
         if any(s.probability <= 0 for s in streams):
             raise ValueError("SPAR weights exceed sampling precision")
         return tuple(streams)
+
+    @property
+    def _v3(self):
+        return self.v3_root is not None and self.view in ("control", "future_action")
+
+    @property
+    def _root(self):
+        return self.v3_root if self._v3 else self.path
 
     def _inputs(self):
         from wmllm.protocols.action_primitives import strict_json
@@ -498,22 +592,29 @@ class SparSource(BaseDatasetSource):
         count = 0
         count_key = f"{kind}/{self.view}"
         selected = {}
+        root = self._root
         if self.source is not None:
             entries = shard_index(self.root.parent)["shards"]
             selected = {e["chunk_id"]: e for e in entries if e["source"] == self.source
                         and (self.embodiment is None or e["embodiment_tag"] == self.embodiment)}
             if not selected:
                 raise ValueError(f"No indexed SPAR shards for {self.source}/{self.embodiment}")
-            reports = [safe_path(self.path, name, "summary.json") for name in selected]
+            reports = [safe_path(root, name, "summary.json") for name in selected]
             random.Random(self.seed).shuffle(reports)
         elif self.interleave_shards is None:
-            reports = summary_paths(self.path)
+            reports = summary_paths(root)
         else:
-            reports = self._interleave_reports()
+            reports = self._interleave_reports(root)
         for report in reports:
             info = strict_json(report.read_bytes())
-            if info["shard"] != report.parent.name or info["format"] != "spar-fast-v1":
+            if info["shard"] != report.parent.name or info["format"] != (V3_FORMAT if self._v3 else "spar-fast-v1"):
                 raise ValueError(f"Invalid SPAR manifest {report}")
+            if self._v3:
+                parents = {"fast": self.path, "dialogue": safe_path(self.path.parent, "dialogues")}
+                for key, directory in parents.items():
+                    original = safe_path(directory, info["shard"], "summary.json")
+                    if info.get(f"{key}_manifest_sha256") != hashlib.sha256(original.read_bytes()).hexdigest():
+                        raise ValueError(f"Stale SPAR V3 input: {original}")
             if selected:
                 _check_complete(report.parent, info, selected[info["shard"]], kind, self.view)
             if not self.allow_sample and info["stats"]["rows"] != info["total_rows"]:
@@ -538,7 +639,7 @@ class SparSource(BaseDatasetSource):
                 item += (entry["source"], entry["embodiment_tag"], info["segments"][kind])
             files.append(item)
         if not files:
-            raise ValueError(f"No completed SPAR {kind} in {self.path}")
+            raise ValueError(f"No completed SPAR {kind} in {root}")
         return files, count
 
     def window_count(self):
@@ -562,11 +663,9 @@ class SparSource(BaseDatasetSource):
         if self.rotation and self.view == "idm":
             raise ValueError("IDM has its own source documents")
         if self.window_count() == 0:
-            raise ValueError(f"No usable SPAR {self.view} windows in {self.path}")
+            raise ValueError(f"No usable SPAR {self.view} windows in {self._root}")
 
     def generator_and_kwargs(self, limit=None):
-        from wmllm.protocols.robot_system_prompt import prompt_revision
-
         if self.tasks is not None:
             streams = self.substreams()
             return mixed_records, {
@@ -578,6 +677,7 @@ class SparSource(BaseDatasetSource):
         interleave = self.interleave_shards is not None or self.source is not None
         # Keep an explicit round-robin mix as one logical stream, including its global sample limit.
         return records, {"shards": tuple(files) if interleave else files, "interleave": interleave,
+                             **({"v3": True} if self._v3 else {}),
                              "view": self.view, "max_turns": self.max_turns, "horizon": self.horizon,
                              "seed": self.seed if self.source is not None else None,
-                             "limit": limit, "protocol_revision": prompt_revision()}
+                             "limit": limit, "protocol_revision": _revision(self._v3)}

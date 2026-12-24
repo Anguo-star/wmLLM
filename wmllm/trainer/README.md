@@ -122,50 +122,43 @@ Swift 流式训练将已消费批次的混采状态保存在 `trainer_state.json
 
 训练配置的 `evaluation.tasks` 与[独立评测的 `tasks`](../../configs/eval/README.md#用-tasks-选择评测集) 使用相同写法。用 `task` 选择评测集，`subtask` 选择其中的一个任务，`collection` 选择一组评测。默认协议、题量和局数见[评测配置表](../../configs/eval/README.md#用-tasks-选择评测集)。
 
-下面的例子每次保存时跑 ERQA，每 1000 步跑 CV-Bench，最后一步两项都跑。Swift 退出后，再用最终权重评测 RoboTwin 和 LIBERO。
+基准评测与验证集 loss 分开配置。下表列出已配置评测任务时的默认值。云端变量和命令行参数按 YAML 路径用下划线拼接。命令行高于环境变量，环境变量高于 YAML，省略或空的云端变量沿用 YAML，YAML 没写时使用默认值。
+
+| YAML 路径 | 云端变量或命令行参数名 | 默认值 | 作用 |
+|---|---|---|---|
+| `evaluation.enabled` | `evaluation_enabled` | `true` | 基准评测总开关 |
+| `evaluation.before_train` | `evaluation_before_train` | `false` | 第一次更新前评测当前权重 |
+| `evaluation.interval` | `evaluation_interval` | `0` | 训练中每 N 步评测，0 关闭 |
+| `evaluation.after_train` | `evaluation_after_train` | `true` | Swift 成功退出后用最终权重评测 |
+
+例如配置如下时，ERQA 在第 500、1000、1500 步等中间步骤执行。若训练共 3000 步，第 3000 步只走训后评测。将 `after_train` 设为 `false` 会跳过最后一步的基准评测。
 
 ```yaml
-save_interval: 500
 evaluation:
-  interval: ${save_interval}
+  before_train: false
+  interval: 500
+  after_train: true
   tasks:
     - task: erqa
     - task: cv-bench
       interval: 1000
-    - task: robotwin        # nanoastra，默认 full500
+    - task: robotwin
       when: after_train
-    - task: libero          # libero_spatial，10 个任务各 50 局
-      when: after_train
-  after_train:
+  after_train_options:
     serving: {backend: sglang, tp: 4, mem_fraction: 0.60}
-    distributed: {workers_per_node: 2}
 ```
 
-只在训后跑一次时，可用 `interval: after_train` 配合 `tasks`，也可以直接引用已有独立配置。下例用当前训练的最终权重、模型名、版本目录和评测标识替换文件中的相应值。路径相对仓库根目录，示例中的 TP4 需要每节点显卡数为 4 的倍数。
+- `interval` 可引用 `${save_interval}` 或 `${eval_interval}`。单项的正整数 `interval` 可覆盖全局周期。单项 `when: after_train` 限定为仅在训后执行，与单项 `interval` 互斥。整个收录组继承同一设置。
+- `evaluation.after_train_options.config` 可引用独立评测 YAML 替换训后任务列表，此时不能同时指定 `when: after_train`。启动器绑定本次最终权重、版本目录和评测标识。旧配置的 `interval: after_train` 等价于关闭中间周期，旧版 `after_train` 对象仍能读取。
+- 顶层 `eval_interval` 和 `datasets.validation` 控制 Swift 验证集 loss。仅设置 `evaluation_interval` 不会启动验证集 loss，也不会改变 `save_interval`。
 
-```yaml
-evaluation:
-  after_train:
-    config: configs/eval/base/qwen3_8_27b.yaml
+例如 SPAR V2 默认只测训后。只加一个参数即可查看训前、训后两轮计划。移除 `--dry-run` 后启动训练。
+
+```bash
+bash scripts/train/run_sft.sh --dry-run \
+  --TRAIN_CONFIG=configs/training/sft/spar/v2_qwen3_8_27b_fsdp2_bf16_spar_honey_vqa.yaml \
+  --evaluation_before_train=true
 ```
-
-**执行时机**
-
-| 设置 | 效果 |
-|---|---|
-| 全局 `interval: N` | 默认每 N 步和最后一步评测，N 为正整数。可引用 `${save_interval}` 或 `${eval_interval}`。 |
-| 全局 `interval: 0` 或省略 | 不安排全局周期。单项周期和训后任务仍然有效。 |
-| 全局 `interval: after_train` | 默认归入训后，单项可以用正整数周期覆盖。 |
-| 单项 `interval: M` 或 `when: after_train` | 二选一。整个收录组继承同一个设置。 |
-| `before_train: true` | 首次更新前增加基线评测，跳过训后任务。新模式默认为 `false`。 |
-
-每项都要有执行时机。内联训后任务和 `after_train.config` 互斥。若只想测基线，可以设 `before_train: true`、`interval: 0`。训练验证 loss 仍使用 `datasets.validation` 与 `eval_interval`，独立于这张表。
-
-在原训练命令后加 `--dry-run` 可查看 `[wm-eval]` 的协议、范围、题量或局数以及执行时机。命令行优先于同名环境变量，其次是 YAML。
-
-- `--BENCHMARK_ENABLED=false` 关闭基线、周期和训后评测。
-- `--BENCHMARK_INTERVAL=0` 关闭全局周期，保留基线、显式单项周期和显式训后任务。`--BENCHMARK_INTERVAL=after_train` 修改默认执行时机。
-- `--VAL_BEFORE_TRAIN=true|false` 单独控制基线。
 
 **资源和失败处理**
 
@@ -173,7 +166,7 @@ evaluation:
 - 同一步到期的任务只保存、导出和暂停一次。每节点启动一个本机推理服务和一个评测主管。默认 `reuse_service: true`，空闲时服务休眠。只做训后评测时，训练期间无需启动推理服务。
 - 周期仿真建议将 `backend_args.sglang.mem_fraction_static` 或 `backend_args.vllm.gpu_memory_utilization` 设为 0.60 或更低。用 `distributed.workers_per_node` 限制每节点进程数，也可设置 `stagger_seconds`、`min_free_gpu_mb`、`node_timeout` 和 `poll_interval`。
 - `round_timeout` 默认 7200 秒。服务或评测进程失败时，训练器清理进程、恢复训练，只上报已完成的有效分数。通信或训练状态恢复失败会终止训练。`on_unavailable` 默认 `fail`，设为 `skip` 可跳过预检确认不可用的评测集。
-- 内联训后任务继承 `purpose`、`download_dir`、`on_unavailable`、`enable_thinking`、`recording` 和 `distributed` 等共用设置。可以在 `after_train` 中覆盖，并用 `serving` 配置新的本地服务，`ENV` 设置额外环境变量。外部配置在启动训练前校验。训后评测需要加载最终权重，不能指向其他模型的现成服务。
+- 内联训后任务继承 `purpose`、`download_dir`、`on_unavailable`、`enable_thinking`、`recording` 和 `distributed` 等共用设置。可以在 `after_train_options` 中覆盖，并用 `serving` 配置新的本地服务，`ENV` 设置额外环境变量。外部配置在启动训练前校验。训后评测需要加载最终权重，不能指向其他模型的现成服务。
 
 **查看结果**
 
@@ -199,13 +192,10 @@ evaluation:
 未使用扩展字段和训后调度时，原有的 `tasks: [mmmu, erqa, cv_bench]` 保持原来的执行路径和指标。旧式 `datasets.validation.benchmarks` 只适用于此模式。切换到对象列表时请统一使用 `- task: ...`，并将 `cv_bench` 写成 `cv-bench`。
 
 在 Qwen3.5-9B FineART + Honey 配方末尾，将 `evaluation.enabled` 改为 `true` 即可启用。
-也可以单次传入 `--BENCHMARK_ENABLED=true`。命令行的 `--BENCHMARK_INTERVAL`、
-`--VAL_BEFORE_TRAIN` 分别覆盖 `evaluation.interval`、`evaluation.before_train`。
-已有命令传入评测间隔或 `--VAL_BEFORE_TRAIN=true` 时仍会启用评测，显式传入 `--BENCHMARK_ENABLED=false` 可关闭。
+也可以单次传入 `--evaluation_enabled=true`。旧命令仍可使用原参数，同一设置只能指定一次。
 验证 loss 的样本来自 `datasets.validation`，间隔由 `eval_interval` 控制。Megatron 用 `eval_iters` 设置每轮验证的全局批次数，FSDP2 遍历配方指定的验证样本。Swift 严格流式训练中，指定 `samples` 的 `chat_files` 验证集只在内存保留文本和图片路径。Accelerate 先分配索引，各卡沿用原生 DataLoader 预取并编码自己的样本。训练预取和生成式评测独立运行。
 
-`before_train` 在首次更新前评测当前权重。`interval` 按训练步数计，大于 0 时也评最后一步。
-间隔为 0 时只执行启用的训练前评测。每到评测步，训练器同步保存检查点。分片模式的 FSDP2 同时在 `checkpoint-N/hf/` 导出当前权重和处理器，可直接供推理服务使用；断点续训使用其上层 `checkpoint-N/`。训练组等待评分，
+旧式字符串任务同样使用三个时机设置，训后评分由原有回调在最后一步完成。每到评测步，训练器同步保存检查点。分片模式的 FSDP2 同时在 `checkpoint-N/hf/` 导出当前权重和处理器，可直接供推理服务使用；断点续训使用其上层 `checkpoint-N/`。训练组等待评分，
 所有 rank 将训练状态移至 CPU。每个节点启动一个推理服务，rank 0 分发题目。默认 `evaluation.reuse_service: true`，各节点在评分结束后休眠并释放显存，再恢复训练。下轮等待所有副本加载本步 checkpoint 后才发题。`false` 使服务在每轮结束时退出。多节点需要共享 checkpoint 和题集目录，节点间推理端口须可互通。
 `evaluation.backend` 默认 `sglang`，也支持 `vllm` 或命令行 `--eval_backend=vllm`。
 `backend_args.<后端名>` 接受原生参数映射或 CLI token 列表，原生开关可写成 `true`。

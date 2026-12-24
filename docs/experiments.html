@@ -352,9 +352,9 @@ a:hover{color:white}.reference pre{white-space:pre-wrap;overflow-wrap:anywhere}
 <main>
 <article class="block reference" id="results">
 <div class="report-head">
-  <h1 class="chapter-title">Fast Action 实验记录</h1>
+  <h1 class="chapter-title">Fast Action 与 SPAR 实验记录</h1>
   <p><a href="sft.html#speed">八卡测速大表 · 9B / 27B / 35B-A3B →</a>　<a href="sft.html#examples">审核 SPAR 四类真实样本 →</a></p>
-  <div class="subtoc"><a href="#results-实验总对比表">结果对比</a><a href="#results-各版改动">版本迭代</a><a href="#results-数据目录与训练配置">复现清单</a><a href="#results-全部断点的闭环结果">全部断点</a><a href="assets/experiments/fast_action.md" type="text/markdown">Markdown 源文件</a></div>
+  <div class="subtoc"><a href="#results-实验总对比表">结果对比</a><a href="#results-各版改动">版本迭代</a><a href="#results-spar-v3">SPAR V3</a><a href="#results-数据目录与训练配置">复现清单</a><a href="#results-全部断点的闭环结果">全部断点</a><a href="assets/experiments/fast_action.md" type="text/markdown">Markdown 源文件</a></div>
 </div>
 <!-- begin results -->
 <h2 id="results-实验背景">实验背景</h2>
@@ -535,6 +535,42 @@ a:hover{color:white}.reference pre{white-space:pre-wrap;overflow-wrap:anywhere}
 </tr>
 </tbody>
 </table></div>
+<h2 id="results-spar-v3">SPAR V3</h2>
+<p><strong>动作前加一句可核验的变化预测，能提高闭环成功率吗？</strong> SPAR 与上表的 Fast Action 分别编号。下列两版均用 Qwen3.8-27B，按样本抽取 90% SPAR、10% Honey VQA。控制每窗最多 4 轮，未来动作一次预测 3 步。</p>
+<div class="tablebox"><table>
+<thead>
+<tr>
+<th>配方</th>
+<th>控制与未来动作的监督</th>
+<th>运行状态</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="../configs/training/sft/spar/v2_qwen3_8_27b_fsdp2_bf16_spar_honey_vqa.yaml">SPAR V2</a></td>
+<td>用动作概述填 <code>progress</code>，再输出 <code>steps</code></td>
+<td>云端 6 节点 × 8 卡，全局批量 192。第 0 步 RoboTwin 资产预检失败，成功率缺测。</td>
+</tr>
+<tr>
+<td><a href="../configs/training/sft/spar/v3_qwen3_8_27b_fsdp2_bf16_spar_honey_vqa.yaml">SPAR V3</a></td>
+<td>系统提示首行区分任务，空 <code>&lt;think&gt;</code> 后输出当前子任务、首步预期变化和动作</td>
+<td>计划每步 192 条，共 3,000 步。尚未开训，成功率和延迟待测。</td>
+</tr>
+</tbody>
+</table></div>
+<p><a href="sft.html#spar-v3">转钥匙示例</a>中，右爪收到张开命令，下一次开度只从 0 增至 0.15。V3 沿用 nanoAstra 的 <code>progress</code> 表示当前子任务，在 <code>steps</code> 前增加 <code>expected_change</code>，联合预测变化和动作。输入中没有指定动作，无法据此判断换个动作会怎样。</p>
+<p><strong>本轮没发新夹爪命令，开度也可能变化。</strong> 仅看未发新命令的手臂，下一次实测归一化开度增减至少 0.01 的有 3,185 / 18,817（AgiBotWorld 分片 0000，16.9%）和 974 / 6,307（DROID 分片 0147，15.4%）。统计 V3 <code>control.jsonl</code> 时，只取本轮动作参与监督且同段有下一观测的记录，每臂每时刻计一次，不重复计算三步滑窗。仅凭本轮命令无法还原这些变化。两片数据可能含执行延迟或测量噪声，不能外推总体比例或模型收益。</p>
+<h3 id="results-如何区分选样任务标识与监督的效果">如何区分选样、任务标识与监督的效果</h3>
+<ul>
+<li><strong>选样</strong>　同一训练预算下，沿用 V2 标签，对比筛选前后两组数据。<a href="sft.html#spar-v3-counts">可用窗口</a>从 8,149,809 减至 3,336,165，需按来源和本体检查任务分布的偏移。</li>
+<li><strong>字段</strong>　固定筛后窗口、初始权重、采样顺序和步数。先把 <code>progress</code> 从动作概述换为当前子任务，再加入 <code>expected_change</code>。另在同一本体内打乱 token 数相同的预期，保持动作不变，检查收益能否归因于正确的变化标签。</li>
+<li><strong>任务标识</strong>　固定训练数据、输出格式和预算，对比训练与推理均使用<a href="sft.html#spar-v3-markers">任务标识</a>和两者均不使用。普通问答始终不加标识。检查任务格式选错和回答回显标识的比例。</li>
+<li><strong>离线核验</strong>　先用外部可核验的轨迹边界划分训练集和测试集，避免随机拆分公开打包行造成同轨迹泄漏。只给当前观测和允许的历史，隐藏未来图像与状态。按手核对下一次实测的平移方向、旋转和开合，分别报告分类准确率和缺测率。阶段切换由相邻两轮的 <code>progress</code> 推断。上述两片四轮窗内有上一轮且参与监督的 14,175 轮中，仅 957 轮（6.75%）切换阶段。全猜延续也有 93.25% 准确率，因此另报切换类的精确率、召回率和 F1。</li>
+<li><strong>闭环验收</strong>　固定任务和种子，配对比较成功率、动作解析率及首个可执行动作的延迟中位数和 P95。按有无新夹爪命令分组复核开合方向与闭环表现，单列实测发生变化时的方向准确率，防止始终预测不变也得高分。</li>
+<li><strong>普通问答</strong>　让底模、V2、V3 看同一画面，分别给出控制指令、开放问题和指定格式的题目。检查过滤前的原始回复，统计动作 JSON 合规率、问答误用机器人动作格式的比例和按题作答的格式合规率。按题意输出的 JSON 算合规，夹带机器人动作字段另计。另报 ERQA、CV-Bench 和 MMMU 得分。</li>
+</ul>
+<p><strong>评测边界</strong>　当前 YAML 的训后评测沿用原生提示，不加 V3 标识。nanoAstra 要求 <code>progress</code> 和 <code>steps</code>，LIBERO 要求七维 <code>action</code>。V3 单步控制需另用与训练一致的 <code>[ROBOT_CONTROL]</code> 和三字段格式核验下一次实测，结果与原生评测分开报告。</p>
+<p>nanoAstra（arXiv 2611.29338）已有进度描述和动作原语，ECoT（2407.08693）使用阶段与运动推理，WLA（2606.05979）联合预测子任务、目标图像和动作。这里要验证的是空思考模式下，简短、可由下一次实测核验的预期能给控制带来多少额外收益。</p>
 <details id="results-附录--数据配置与复现"><summary>附录 · 数据、配置与复现</summary>
 <details id="results-数据目录与训练配置"><summary>数据目录与训练配置</summary>
 <p>2026-12-22 复核 · <a href="https://swanlab.cn/@ag666/wmLLM">SwanLab 项目</a> · <a href="assets/experiments/training_log.jsonl">训练日志</a> · <a href="../tools/data/README.md">数据构建</a></p>

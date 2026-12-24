@@ -32,7 +32,10 @@ def test_offline_sft_links_and_recipe():
         if link.startswith("#"):
             assert link[1:] in ids
         elif not link.startswith("https://"):
-            assert "/" not in link and (docs / link).is_file()
+            page, sep, anchor = link.partition("#")
+            assert "/" not in link and (docs / page).is_file()
+            if sep:
+                assert anchor and anchor in re.findall(r'\bid="([^"]+)"', (docs / page).read_text())
     yaml_text = static.split('<pre id="recipe-yaml">', 1)[1].split('</pre>', 1)[0]
     assert unescape(yaml_text) == CONFIG.read_text()
     assert "a.download='local_test_debug.yaml'" in html
@@ -40,6 +43,32 @@ def test_offline_sft_links_and_recipe():
     assert not re.search(r'(qwen4_35b(_full)?|qwen3_5_9b_full)\.yaml', html)
     assert prompt_files() in static
     assert PROMPT_FILES["全本体"] == "configs/protocols/robots/spar.yaml"
+
+
+def test_sft_loss_mask_diagram():
+    from tools.data.export_spar_review import overview_masks
+
+    html = (CONFIG.parents[4] / "docs/sft.html").read_text()
+    snapshot = json.loads(html.split('<script type="application/json" id="data">', 1)[1].split('</script>', 1)[0])
+    masks = html.split("<!-- spar-masks -->", 1)[1].split("<!-- /spar-masks -->", 1)[0].strip()
+    assert overview_masks(snapshot) == masks
+    rows = re.findall(r'<a class="mask-row" href="#sample-01-([^"]+)">(.*?)</a>', masks)
+    assert [name for name, _ in rows] == ["control", "future_action", "next_state", "transition_idm"]
+    for name, row in rows:
+        sample = snapshot["cases"][0]["samples"][name][0]
+        counts = [s["stop"] - s["start"] for s in sample["spans"]]
+        assert f' / {sample["tokens"]:,}</small>' in row
+        assert row.count('class="mask-cell assistant') == len(counts)
+        assert row.count('<b>0</b>') == len(counts) + 1
+        if name == "control":
+            assert len(counts) == 4
+            assert f'class="mask-on">{sum(counts)}</span>' in row
+            assert f'class="mask-off">{sum(counts) - counts[1]}</span>' in row
+            assert 'class="mask-cell assistant mask-t1"><span>t1 动作</span>' in row
+            assert '<span class="mask-on">1</span><span class="mask-off">0</span>' in row
+        else:
+            assert len(counts) == 1 and f'<small>{counts[0]} / ' in row
+            assert row.count("<b>1</b>") == 1 and "mask-t1" not in row
 
 
 def test_handbook_navigation_and_sft_chapters():
@@ -171,7 +200,7 @@ def test_full_spar_recipe(recipe, tmp_path, filename):
     keys = {"router_aux_loss_coef", "freeze_parameters_regex"}
     assert full["parallel"] == (MOE_PARALLEL if moe else {"sp_size": 1})
     assert {"external_plugins", "experts_impl"}.isdisjoint(full)
-    assert full["ENV"]["WM_SGLANG_START_TIMEOUT"] == (1800 if moe else 1200)
+    assert full["ENV"]["WM_SGLANG_START_TIMEOUT"] == (1800 if model in {"Qwen4-35B-A3B", "Qwen3.8-27B"} else 1200)
     if moe:
         assert full["attn_impl"] == "sdpa" and full["ENV"]["NGRAM_EMBEDDING_CPU_OFFLOAD"] == 1
         assert all(full[key] == recipe[key] for key in keys)
@@ -225,7 +254,22 @@ def test_full_spar_recipe(recipe, tmp_path, filename):
     assert tasks == pytest.approx({k: 100 * v / sum(counts.values()) for k, v in counts.items()}, abs=0.1)
 
 
-@pytest.mark.parametrize("filename", [*FULL, CONFIG.name])
+@pytest.mark.parametrize("filename", FULL)
+def test_spar_v2_changes_only_sampling_and_run_identity(recipe, filename):
+    v1 = CONFIG.with_name(filename)
+    v2 = CONFIG.with_name(filename.replace("v1_", "v2_", 1))
+    expected = yaml.load(v1.read_bytes(), Loader=UniqueKeyLoader)
+    expected["output_dir"] = "${RUNTIME_DIR}/outputs/" + v2.stem
+    expected["swanlab_exp_name"] = expected["run_name"] = v2.stem
+    robot, honey = expected["datasets"]["train"]
+    robot["weight"], honey["weight"] = 90, 10
+    actual = yaml.load(v2.read_bytes(), Loader=UniqueKeyLoader)
+    assert actual == expected
+    assert sampling(actual)[1] == pytest.approx([0.9, 0.1])
+    assert str(v2.relative_to(CONFIG.parents[4])) in (CONFIG.parents[4] / "docs/sft.html").read_text()
+
+
+@pytest.mark.parametrize("filename", [*FULL, *(n.replace("v1_", "v2_", 1) for n in FULL), CONFIG.name])
 def test_training_evaluation_plan(filename, capsys):
     from wmllm.trainer import eval_benchmarks, sft
 
@@ -240,14 +284,22 @@ def test_training_evaluation_plan(filename, capsys):
     # read_recipe runs build_plan through the same resolver as the real launcher.
     schedule = json.loads(env["WM_TRAIN_BENCHMARKS"])
     assert not schedule["before_train"] and not schedule["periodic"]
+    assert env["EVALUATION_INTERVAL"] == "0" and env["EVALUATION_AFTER_TRAIN"] == "true"
     post = schedule["after_train"]
     assert post["purpose"] == "experiment" and post["on_unavailable"] == "fail"
     assert post["recording"] == {"save_trajectories": True, "save_videos": False, "save_logs": True}
+    assert schedule["round_timeout"] == (43200 if "27b" in filename else 7200)
+    assert post["ENV"]["WM_SGLANG_START_TIMEOUT"] == (
+        1800 if ("27b" in filename or "qwen4" in filename) else 1200
+    )
     assert post["distributed"] == {
-        "stagger_seconds": 1, "min_free_gpu_mb": 8192, "node_timeout": 600, "poll_interval": 1,
+        "stagger_seconds": 1,
+        "min_free_gpu_mb": 8192,
+        "node_timeout": 1800 if "27b" in filename else 600,
+        "poll_interval": 1,
     }
     serving = post["serving"]
-    assert serving["tp"] == FULL[filename][1] and serving["mem_fraction"] == 0.60
+    assert serving["tp"] == FULL[filename.replace("v2_", "v1_", 1)][1] and serving["mem_fraction"] == 0.60
     assert serving["backend"] == "sglang" and serving["serve_mode"] == "tp_pool"
     assert serving["gpus"] == "auto" and serving["enable_thinking"] is False
     backend = serving["backend_args"]["sglang"]
@@ -256,6 +308,17 @@ def test_training_evaluation_plan(filename, capsys):
         common.update(trust_remote_code=True, reasoning_parser="qwen4", default_chat_template_kwargs={"reasoning_effort": "off"},
                       ple_offload_embedding=False, disable_decode_cuda_graph=True, disable_prefill_cuda_graph=True)
     assert backend == common
+    before_env = {"TRAIN_CONFIG": str(path), "NPROC_PER_NODE": "8", "RESUME": "auto", "evaluation_before_train": "true"}
+    _, extra = sft.read_options([], before_env)
+    assert not extra
+    sft.read_recipe(before_env, CONFIG.parents[4])
+    both = json.loads(before_env["WM_TRAIN_BENCHMARKS"])
+    assert len(eval_benchmarks.due_tasks(both, 0, 3000, baseline=True)) == 8
+    assert not eval_benchmarks.due_tasks(both, 500, 3000)
+    assert both["after_train"] == post
+    flags = json.loads(before_env["WM_EVAL_BACKEND_ARGS"])["sglang"]
+    assert flags[flags.index("--tp-size") + 1] == str(serving["tp"])
+    assert flags[flags.index("--mem-fraction-static") + 1] == "0.6"
     robotwin = post["tasks"][0]
     assert robotwin["all"] and robotwin["episodes"] == 10 and robotwin["config"] == "paused"
     assert all(t["episodes"] == 50 and t["all"] and t["budget_profile"] == "openvla-oft" and t["seed"] == 42

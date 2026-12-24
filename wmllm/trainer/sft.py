@@ -78,12 +78,28 @@ OVERRIDES = {
     "LOSS_TYPE": ("loss_type", None),
 }
 PARALLEL_SETTINGS = set(PARALLEL_OPTIONS.values())
-SETTINGS = OVERRIDES.keys() | PARALLEL_SETTINGS | {
-    "EVAL_BACKEND",
-    "WM_EVAL_REUSE_SERVICE",
-    "BENCHMARK_ENABLED",
-    "BENCHMARK_INTERVAL",
-    "VAL_BEFORE_TRAIN",
+EVALUATION_FIELDS = {
+    "enabled": "EVALUATION_ENABLED",
+    "before_train": "EVALUATION_BEFORE_TRAIN",
+    "after_train": "EVALUATION_AFTER_TRAIN",
+    "interval": "EVALUATION_INTERVAL",
+    "concurrency": "WM_VQA_CONCURRENCY",
+    "backend": "EVAL_BACKEND",
+    "reuse_service": "WM_EVAL_REUSE_SERVICE",
+    "data_dir": "WM_VQA_DATA_DIR",
+}
+EVALUATION_OPTIONS = {f"evaluation_{key}": value for key, value in EVALUATION_FIELDS.items()}
+CLOUD_OPTIONS = EVALUATION_OPTIONS | {
+    "global_batch_size": "GLOBAL_BATCH_SIZE",
+    "max_global_batch_size": "MAX_GLOBAL_BATCH_SIZE",
+}
+EVALUATION_ALIASES = {
+    "BENCHMARK_ENABLED": "EVALUATION_ENABLED",
+    "BENCHMARK_INTERVAL": "EVALUATION_INTERVAL",
+    "VAL_BEFORE_TRAIN": "EVALUATION_BEFORE_TRAIN",
+    "VAL_AFTER_TRAIN": "EVALUATION_AFTER_TRAIN",
+}
+SETTINGS = OVERRIDES.keys() | PARALLEL_SETTINGS | set(EVALUATION_FIELDS.values()) | {
     "CODE_DIR",
     "DATA_DIR",
     "MODELS_DIR",
@@ -136,17 +152,30 @@ def _is_dataset_override_key(name: str) -> bool:
     )
 
 
+def _normalize_cloud_options(settings):
+    """Cloud launchers provide lowercase YAML paths. Empty variables keep the recipe value."""
+    for key, name in (CLOUD_OPTIONS | EVALUATION_ALIASES).items():
+        value = settings.pop(key, "")
+        if value == "":
+            continue
+        if name in settings and settings[name] != "":
+            fail(f"Configure only one of {key} and {name}", 2)
+        settings[name] = value
+
+
 def read_options(argv, env, *, show_help=True):
     if any(arg.split("=", 1)[0] in {"--SWANLAB_API_KEY", "--swanlab_api_key"} for arg in argv):
         fail(
             "Pass --SWANLAB_API_KEY to scripts/train/run_sft.sh before --, or set the environment variable.",
             2,
         )
+    _normalize_cloud_options(env)
     dry_run = False
     swift_args = []
     native_only = False
     native_intervals = {}
     parallel_options = {}
+    evaluation_options = {}
     remaining = deque(argv)
     while remaining:
         argument = remaining.popleft()
@@ -165,8 +194,11 @@ def read_options(argv, env, *, show_help=True):
                 "--DATASET_SAMPLES[.<name|train|val>]=N"
             )
             print(f"Training parallelism: {PARALLEL_HELP}")
+            print("Evaluation options (evaluation.<key> in YAML):")
+            print(*(f"  --{key}" for key in EVALUATION_OPTIONS), sep="\n")
             print("SFT settings (environment or CLI):")
-            print(*(f"  {name}" for name in sorted(SETTINGS - PARALLEL_SETTINGS)), sep="\n")
+            other = SETTINGS - PARALLEL_SETTINGS - set(EVALUATION_FIELDS.values())
+            print(*(f"  {name}" for name in sorted(other)), sep="\n")
             raise SystemExit(0)
         if argument == "--dry-run" and not native_only:
             dry_run = True
@@ -197,12 +229,21 @@ def read_options(argv, env, *, show_help=True):
                 swift_args.append(value)
             native_intervals[next(name.upper() for name, flag in SWIFT_INTERVALS.items() if flag == key)] = value
             continue
-        if key in SWIFT_INTERVALS or key in {"benchmark_enabled", "benchmark_interval", "val_before_train", "eval_backend"}:
+        if key in SWIFT_INTERVALS or key == "eval_backend":
             native_name = key.upper()
         if key == "LOGGING_STEPS":
             native_name = "LOGGING_INTERVAL"
         if option.startswith("--") and native_name:
             name = native_name
+        if not native_only:
+            options = EVALUATION_OPTIONS if option.startswith("--") else CLOUD_OPTIONS
+            name = options.get(key.lower(), EVALUATION_ALIASES.get(key.upper(), name))
+            if name in EVALUATION_FIELDS.values():
+                if name in evaluation_options:
+                    fail(f"Conflicting evaluation options {evaluation_options[name]} and {option}", 2)
+                evaluation_options[name] = option
+            elif key.lower().startswith("evaluation_"):
+                fail(f"Unknown evaluation option {option}", 2)
         is_ds_override = option.startswith("--") and not native_only and _is_dataset_override_key(name)
         if (name not in SETTINGS and not is_ds_override) or (native_only and not native_name):
             swift_args.append(argument)
@@ -239,7 +280,7 @@ def expand(value, env):
 
 
 EVALUATION_EXTENSIONS = {
-    "after_train", "recording", "distributed", "on_unavailable", "enable_thinking",
+    "after_train_options", "recording", "distributed", "on_unavailable", "enable_thinking",
     "purpose", "download_dir", "round_timeout",
 }
 
@@ -247,30 +288,26 @@ EVALUATION_EXTENSIONS = {
 def _unified(evaluation, env):
     tasks = evaluation.get("tasks", [])
     return (bool(EVALUATION_EXTENSIONS.intersection(evaluation))
+            or isinstance(evaluation.get("after_train"), dict)
             or not isinstance(tasks, list) or any(not isinstance(x, str) for x in tasks)
             or evaluation.get("interval") == "after_train"
-            or env.get("BENCHMARK_INTERVAL") == "after_train")
+            or env.get("EVALUATION_INTERVAL") == "after_train")
 
 
 def read_evaluation(recipe, datasets, settings, env=None):
     """Translate the optional evaluation block to launcher settings, keeping Swift's validation data intact."""
-    fields = {
-        "enabled": "BENCHMARK_ENABLED",
-        "before_train": "VAL_BEFORE_TRAIN",
-        "interval": "BENCHMARK_INTERVAL",
-        "concurrency": "WM_VQA_CONCURRENCY",
-        "backend": "EVAL_BACKEND",
-        "reuse_service": "WM_EVAL_REUSE_SERVICE",
-        "data_dir": "WM_VQA_DATA_DIR",
-    }
     evaluation = recipe.pop("evaluation", {})
     if not isinstance(evaluation, dict):
         fail("evaluation must be a mapping", 2)
+    if isinstance(evaluation.get("after_train"), dict):
+        if "after_train_options" in evaluation:
+            fail("Configure after_train options only once", 2)
+        evaluation["after_train_options"] = evaluation.pop("after_train")
     unified = _unified(evaluation, env or {})
     tasks = evaluation.get("tasks", [])
     if not isinstance(tasks, list):
         fail("evaluation.tasks 请使用对象列表，如 - task: robotwin", 2)
-    unknown = evaluation.keys() - fields.keys() - {"tasks", "backend_args"} - EVALUATION_EXTENSIONS
+    unknown = evaluation.keys() - EVALUATION_FIELDS.keys() - {"tasks", "backend_args"} - EVALUATION_EXTENSIONS
     if unknown or any(not isinstance(k, str) for k in evaluation):
         fail(f"Unknown evaluation settings: {sorted(map(str, unknown))}", 2)
     if any(isinstance(x, str) for x in tasks) and not all(isinstance(x, str) for x in tasks):
@@ -281,7 +318,9 @@ def read_evaluation(recipe, datasets, settings, env=None):
         evaluation.setdefault("enabled", True)
 
     # Older recipes placed the schedule at the top level and tasks under datasets.validation.
-    for old, new in (("benchmark_interval", "interval"), ("val_before_train", "before_train")):
+    for old, new in (
+        ("benchmark_interval", "interval"), ("val_before_train", "before_train"), ("val_after_train", "after_train"),
+    ):
         if old in recipe:
             if new in evaluation:
                 fail(f"Configure only one of {old} and evaluation.{new}", 2)
@@ -305,15 +344,17 @@ def read_evaluation(recipe, datasets, settings, env=None):
         fail(str(exc), 2)
     if backend_args:
         settings["WM_EVAL_BACKEND_ARGS"] = json.dumps(backend_args)
+    for key in ("enabled", "reuse_service", "before_train", "after_train"):
+        if key in evaluation and type(evaluation[key]) is not bool:
+            fail(f"evaluation.{key} 必须是布尔值", 2)
+    if "interval" in evaluation and type(evaluation["interval"]) not in (int, str):
+        fail("evaluation.interval 必须为非负整数", 2)
+    if evaluation:
+        settings.setdefault("EVALUATION_BEFORE_TRAIN", False)
+        settings.setdefault("EVALUATION_INTERVAL", 0)
+        settings.setdefault("EVALUATION_AFTER_TRAIN", True)
     if unified:
-        for key in ("enabled", "reuse_service", "before_train"):
-            if key in evaluation and type(evaluation[key]) is not bool:
-                fail(f"evaluation.{key} 必须是布尔值", 2)
-        if "interval" in evaluation and type(evaluation["interval"]) not in (int, str):
-            fail("evaluation.interval 必须为非负整数或 after_train", 2)
-        settings.update({fields[key]: value for key, value in evaluation.items() if key in fields})
-        settings.setdefault("VAL_BEFORE_TRAIN", False)
-        settings.setdefault("BENCHMARK_INTERVAL", 0)
+        settings.update({EVALUATION_FIELDS[k]: v for k, v in evaluation.items() if k in EVALUATION_FIELDS})
         return evaluation
     tasks = evaluation.pop("tasks", [])
     if not isinstance(tasks, list) or any(not isinstance(task, str) for task in tasks):
@@ -324,10 +365,11 @@ def read_evaluation(recipe, datasets, settings, env=None):
         if len(set(tasks)) != len(tasks) or set(tasks) - TASKS.keys():
             fail(f"Choose distinct evaluation.tasks from {', '.join(TASKS)}，扩展任务请使用 - task: robotwin", 2)
         settings["WM_VQA_TASKS"] = json.dumps(tasks)
-    settings.update({fields[key]: value for key, value in evaluation.items()})
+    settings.update({EVALUATION_FIELDS[key]: value for key, value in evaluation.items()})
 
 
 def read_recipe(env, root):
+    _normalize_cloud_options(env)
     root = Path(env.get("CODE_DIR", root)).resolve()
     env["CODE_DIR"] = str(root)
     storage = (root / env.get("WM_AG_DATA", "../..")).resolve()
@@ -388,16 +430,17 @@ def read_recipe(env, root):
         fail(f"Define only 'datasets' (lowercase) in training config {config}", 2)
     datasets_cfg = recipe.pop("datasets", None) if has_lower_ds else recipe.pop("DATASETS", None)
 
-    # Existing CLI/environment schedules opt in before recipe defaults are applied.
-    if "BENCHMARK_INTERVAL" in env or env.get("VAL_BEFORE_TRAIN", "").lower() == "true":
-        env.setdefault("BENCHMARK_ENABLED", "true")
-    override_zero = env.get("BENCHMARK_INTERVAL") == "0"
+    _normalize_cloud_options(configured_env)
     evaluation = read_evaluation(recipe, datasets_cfg, configured_env, env)
+    # Historical string-list recipes let an explicit schedule opt into VQA.
+    if evaluation is None and env.get("EVALUATION_INTERVAL", "0") != "0" and "WM_VQA_TASKS" in configured_env:
+        env.setdefault("EVALUATION_ENABLED", "true")
 
     fields = {
         **{name: recipe.pop(key, None) for key, name in NATIVE_INPUTS.items()},
         **configured_env,
     }
+    initial_env_keys = set(env)
     for name, value in fields.items():
         if name.lower() == "swanlab_api_key":
             fail("Set SWANLAB_API_KEY as a secret environment variable.", 2)
@@ -412,11 +455,16 @@ def read_recipe(env, root):
         env.setdefault(name, recipe_value(value))
     if "LOGGING_STEPS" in configured_env:
         env.setdefault("LOGGING_INTERVAL", env["LOGGING_STEPS"])
-    if evaluation is not None or "BENCHMARK_INTERVAL" in env:
+    recipe_applied_env = sorted(set(env) - initial_env_keys)
+    if evaluation is not None or "EVALUATION_INTERVAL" in env:
         # YAML references use recipe names even after conversion to Swift's *_steps flags.
         intervals = {name: env.get(name.upper(), recipe.get(flag)) for name, flag in SWIFT_INTERVALS.items()}
         variables = {**env, **{name: value for name, value in intervals.items() if value is not None}}
-        env["BENCHMARK_INTERVAL"] = expand(env.get("BENCHMARK_INTERVAL", "0"), variables)
+        interval = expand(env.get("EVALUATION_INTERVAL", "0"), variables)
+        env["EVALUATION_INTERVAL"] = "0" if interval == "after_train" else interval
+    for key in ("EVALUATION_ENABLED", "EVALUATION_BEFORE_TRAIN", "EVALUATION_AFTER_TRAIN"):
+        if key in env and env[key].lower() not in {"true", "false"}:
+            fail(f"{key} must be true or false", 2)
     env.pop("WM_TRAIN_BENCHMARKS", None)
     env.pop("WM_AFTER_TRAIN_HANDOFF", None)
     if evaluation is not None:
@@ -424,13 +472,15 @@ def read_recipe(env, root):
         from wmllm.trainer.eval_benchmarks import build_plan, check_server_flags
         try:
             check_server_flags(env)
-            if env.get("BENCHMARK_ENABLED", "").lower() != "false":
+            if env.get("EVALUATION_ENABLED", "").lower() != "false":
                 env.pop("OPENAI_API_KEY", None)
-                plan = build_plan(evaluation, env, variables, root, override_zero=override_zero)
+                plan = build_plan(
+                    evaluation, env, variables, root, recipe_env_keys=sorted(recipe_applied_env)
+                )
                 if plan["periodic"] or plan["after_train"]:
                     env["WM_TRAIN_BENCHMARKS"] = json.dumps(plan, ensure_ascii=False)
                 else:
-                    env["BENCHMARK_ENABLED"] = "false"
+                    env["EVALUATION_ENABLED"] = "false"
         except (OSError, TypeError, ValueError) as exc:
             fail(f"[wm-eval] {exc}", 2)
     if any(key.lower() == "swanlab_api_key" for key in recipe):
@@ -799,19 +849,16 @@ def build_launch(env, swift_args, recipe_data=None, output=None):
     data_args, plugins, dataset_audit = dataset_arguments(
         datasets_cfg, recipe, env, root, swift_flags
     )
-    before_train = env.get("VAL_BEFORE_TRAIN", "false").lower()
-    if before_train not in {"true", "false"}:
-        fail("VAL_BEFORE_TRAIN must be true or false", 2)
-    enabled = env.get("BENCHMARK_ENABLED", "").lower()
-    if enabled not in {"", "true", "false"}:
-        fail("BENCHMARK_ENABLED must be true or false", 2)
-    scheduled = "BENCHMARK_INTERVAL" in env or before_train == "true" or bool(env.get("WM_VQA_TASKS"))
+    enabled = env.get("EVALUATION_ENABLED", "").lower()
+    scheduled = bool(env.get("WM_VQA_TASKS")) or env.get("EVALUATION_INTERVAL", "0") != "0" or any(
+        env.get(key, "").lower() == "true" for key in ("EVALUATION_BEFORE_TRAIN", "EVALUATION_AFTER_TRAIN")
+    )
     if env.get("EVAL_BACKEND", "sglang") not in {"sglang", "vllm"}:
         fail("evaluation.backend must be sglang or vllm", 2)
     if enabled == "true" or (not enabled and scheduled):
         plan = json.loads(env["WM_TRAIN_BENCHMARKS"]) if env.get("WM_TRAIN_BENCHMARKS") else None
-        if not plan and not re.fullmatch(r"[0-9]+", env.get("BENCHMARK_INTERVAL", "0")):
-            fail("BENCHMARK_INTERVAL must be a nonnegative integer", 2)
+        if not plan and not re.fullmatch(r"[0-9]+", env.get("EVALUATION_INTERVAL", "0")):
+            fail("EVALUATION_INTERVAL must be a nonnegative integer", 2)
         if env.get("WM_EVAL_REUSE_SERVICE", "true").lower() not in {"true", "false"}:
             fail("evaluation.reuse_service must be true or false", 2)
         from wmllm.eval.serving import configure_eval_parallelism

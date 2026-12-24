@@ -220,6 +220,55 @@ def overview_frames(data):
     return "\n".join(result)
 
 
+def overview_masks(data):
+    """Render one window per view, using the same assistant spans as the training examples."""
+    samples = data["cases"][0]["samples"]
+    captions = {
+        "control": [label for i in range(4) for label in (f"t{i} 观测", f"t{i} 动作")],
+        "future_action": ["t0 观测", "t0–t2 三步动作"],
+        "next_state": ["t0 观测 ＋ 合爪命令", "t1 实测状态"],
+        "transition_idm": ["t0 观测 ＋ t1 三张图", "t0 合爪命令"],
+    }
+
+    def toggle(normal, masked):
+        return f'<span class="mask-on">{normal}</span><span class="mask-off">{masked}</span>'
+
+    rows = []
+    for view, labels in captions.items():
+        sample = samples[view][0]
+        messages = sample["messages"]
+        counts = [s["stop"] - s["start"] for s in sample["spans"]]
+        if ([m["role"] for m in messages] != ["system"] + ["user", "assistant"] * len(counts)
+                or len(messages) != len(labels) + 1 or any(m.get("loss") is False for m in messages)):
+            raise ValueError(f"Unexpected supervision in the illustrated {view} window")
+        total = sum(counts)
+        title = VIEWS[view][0]
+        strip = "mask-strip"
+        if view == "control":
+            strip += " mask-control"
+            removed = counts[1]
+            total = toggle(total, total - removed)
+        cells = []
+        for i, (message, label) in enumerate(zip(messages, ["System", *labels], strict=True)):
+            role = message["role"]
+            bit = int(role == "assistant")
+            if i == 4:  # t1 response in the four-turn control window
+                role += " mask-t1"
+                bit = toggle(1, 0)
+            cells.append(f'<span class="mask-cell {role}"><span>{label}</span><b>{bit}</b></span>')
+        rows.append(
+            f'<a class="mask-row" href="#sample-01-{view}">'
+            f'<span class="mask-name">{title}<small>{total} / {sample["tokens"]:,}</small></span>'
+            f'<span class="{strip}">{"".join(cells)}</span></a>')
+    rows.append('<p class="mask-note" aria-live="polite">' + toggle(
+        '多轮控制的四个回答都算 loss。预测 t0 到 t3 的动作时，依次能看到 0、1、2、3 轮历史。',
+        f'已模拟屏蔽 t1 回答，少监督 {removed} 个 token。'
+        't2 和 t3 仍能看到 t1 的动作，其他三种拼法不变。') + '</p>')
+    rows.append(f'<p class="mask-source">每行标注监督 token 数 / 总 token 数，取自本页 {escape(data["model"])} '
+                '样本。色块按消息排列，宽度不代表 token 数。</p>')
+    return "\n".join(rows)
+
+
 def system_prompts(data):
     """Show actual system messages, including the per-document camera projection."""
     first = data["cases"][0]
@@ -290,7 +339,8 @@ def main():
     data["model"] = args.model.resolve().name
     page = ROOT / "docs/sft.html"
     html = page.read_text(encoding="utf-8")
-    for section, content in (("spar-timeline", overview_frames(data)), ("spar-systems", system_prompts(data)),
+    for section, content in (("spar-timeline", overview_frames(data)), ("spar-masks", overview_masks(data)),
+                             ("spar-systems", system_prompts(data)),
                              ("spar-samples", static_samples(data)), ("spar-prompts", prompt_files()),
                              ("spar-recipe", f'<pre id="recipe-yaml">{config_text(RECIPE)}</pre>')):
         begin, finish = f"<!-- {section} -->", f"<!-- /{section} -->"

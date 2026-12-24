@@ -128,8 +128,9 @@ run_name: v1_qwen4_35b_a3b_fsdp2_ep_bf16_spar_honey_vqa
 
 evaluation:
   enabled: true
-  interval: after_train
   before_train: false
+  interval: 0
+  after_train: true
   purpose: experiment
   on_unavailable: fail
   backend: sglang
@@ -191,7 +192,7 @@ evaluation:
     node_timeout: 600
     poll_interval: 1
 
-  after_train:
+  after_train_options:
     ENV:
       WM_SGLANG_START_TIMEOUT: 1800
     serving:
@@ -202,7 +203,7 @@ evaluation:
       mem_fraction: 0.60
       enable_thinking: false
       backend_args:
-        sglang:
+        sglang: &benchmark_sglang
           dtype: bfloat16
           context_length: 16384
           max_running_requests: 8
@@ -212,3 +213,10 @@ evaluation:
           ple_offload_embedding: false
           disable_decode_cuda_graph: true
           disable_prefill_cuda_graph: true
+
+  # 启用训前或周期评测时，同卡推理沿用相同模型参数。
+  backend_args:
+    sglang:
+      <<: *benchmark_sglang
+      tp_size: 4
+      mem_fraction_static: 0.60

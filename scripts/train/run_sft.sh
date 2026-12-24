@@ -245,6 +245,9 @@ Usage: bash scripts/train/run_sft.sh [--TRAIN_CONFIG=path/to/recipe.yaml] [--NAM
        bash scripts/train/run_sft.sh --startup-check
 
 Command-line values override the recipe. Without TRAIN_CONFIG, SFT uses the backend's default recipe.
+Benchmark defaults for configured tasks (lowercase variables are also accepted):
+  --evaluation_enabled=true --evaluation_before_train=false --evaluation_interval=0 --evaluation_after_train=true
+Use --eval_interval for validation loss. Add --dry-run to inspect the effective schedule.
 SWANLAB_API_KEY can be provided as an environment variable or as --SWANLAB_API_KEY=value.
 TRAINER selects wmllm/trainer/<name>.py (default: sft; trainer_sft is accepted as an alias).
 WM_RUN_SHELL_SCRIPT selects an explicit shell task.

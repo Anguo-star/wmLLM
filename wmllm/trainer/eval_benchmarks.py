@@ -44,7 +44,7 @@ def _period(value, variables, *, global_interval=False):
     if isinstance(value, str):
         value = Template(value).safe_substitute(variables)
         if global_interval and value == "after_train":
-            return value
+            return 0  # Legacy interval: after_train.
         if re.fullmatch("[0-9]+", value):
             value = int(value)
     require(
@@ -103,14 +103,12 @@ def _metric_names(req, multiple_cv):
 
 
 def _after_recipe(options, tasks, defaults, root, variables):
-    options = recipe._mapping(options, "after_train", AFTER).copy()
-    recipe._mapping(options.get("distributed", {}), "after_train.distributed", TRAIN_DISTRIBUTED)
+    options = options.copy()
+    recipe._mapping(options.get("distributed", {}), "after_train_options.distributed", TRAIN_DISTRIBUTED)
     if "config" in options:
-        require(not tasks, "after_train.config 与内联 after_train 任务互斥")
-        path = Template(recipe._text(options.pop("config"), "after_train.config")).safe_substitute(variables)
-        data = recipe._mapping(recipe.load_recipe_data(root / path), "after_train.config").copy()
+        path = Template(recipe._text(options.pop("config"), "after_train_options.config")).safe_substitute(variables)
+        data = recipe._mapping(recipe.load_recipe_data(root / path), "after_train_options.config").copy()
     else:
-        require(tasks, "after_train 需要 config 或 when: after_train 任务")
         data = {**defaults, "tasks": tasks}
     for key in ("ENV", "recording", "distributed", "serving"):
         if key in options:
@@ -132,7 +130,7 @@ def _after_recipe(options, tasks, defaults, root, variables):
     return data
 
 
-def build_plan(evaluation, env, variables, root, *, override_zero=False):
+def build_plan(evaluation, env, variables, root, *, recipe_env_keys=()):
     """Strip only training schedule keys, then let the standalone parser own the requests."""
     if "data_dir" in evaluation:
         recipe._text(evaluation["data_dir"], "evaluation.data_dir")
@@ -140,8 +138,8 @@ def build_plan(evaluation, env, variables, root, *, override_zero=False):
         require(evaluation["backend"] in ("sglang", "vllm"), "evaluation.backend 无效")
     timeout = evaluation.get("round_timeout", 7200)
     require(type(timeout) is int and timeout > 0, "round_timeout 必须为正整数秒")
-    before = env.get("VAL_BEFORE_TRAIN", "false").lower() == "true"
-    interval = _period(env.get("BENCHMARK_INTERVAL", "0"), variables, global_interval=True)
+    before = env.get("EVALUATION_BEFORE_TRAIN", "false").lower() == "true"
+    interval = _period(env.get("EVALUATION_INTERVAL", "0"), variables, global_interval=True)
     tasks, schedules = _schedule(evaluation.get("tasks", []), interval, variables)
     defaults = {key: evaluation[key] for key in SHARED if key in evaluation}
     recipe._mapping(defaults.get("distributed", {}), "distributed", TRAIN_DISTRIBUTED)
@@ -155,28 +153,26 @@ def build_plan(evaluation, env, variables, root, *, override_zero=False):
         "periodic": [],
         "recipe": defaults,
         "after_train": None,
+        "recipe_env_keys": sorted(set(recipe_env_keys)),
     }
-    after = [task for task, when in zip(tasks, schedules) if when == "after_train"]
-    if after or "after_train" in evaluation:
-        plan["after_train"] = _after_recipe(evaluation.get("after_train", {}), after, defaults, root, variables)
-    require(tasks or plan["after_train"], "请指定 evaluation.tasks 或 after_train.config")
+    options = recipe._mapping(evaluation.get("after_train_options", {}), "after_train_options", AFTER)
+    require(tasks or "config" in options, "请指定 evaluation.tasks 或 after_train_options.config")
+    if env.get("EVALUATION_AFTER_TRAIN", "true").lower() == "true":
+        # A separate recipe replaces the final suite. Explicit post-only tasks cannot be combined with it.
+        if "config" in options:
+            require("after_train" not in schedules, "after_train_options.config 与内联训后任务互斥")
+        plan["after_train"] = _after_recipe(options, [] if "config" in options else tasks, defaults, root, variables)
+    if not tasks:
+        return plan
     indices = []
-    data = dict(defaults, model="checkpoint", model_name=MODEL, tasks=tasks or plan["after_train"]["tasks"])
+    data = dict(defaults, model="checkpoint", model_name=MODEL, tasks=tasks)
     resolved = recipe.resolve_recipe_data(data, environ={}, indices=indices)
     if "download_dir" in defaults:
         defaults["download_dir"] = resolved.environment["WM_DOWNLOAD_DIR"]
-    if not tasks:
-        return plan
     for (request, policy), index in zip(resolved.items, indices):
         when = schedules[index]
-        if when == "after_train":
-            continue
-        if when or before:
+        if when != "after_train" and (when or before):
             plan["periodic"].append({"request": request, "policy": policy, "interval": when})
-        elif not override_zero and not evaluation.get("before_train"):
-            raise ValueError(
-                f"{request['benchmark']} 没有触发时机，请指定 interval、before_train 或 when: after_train"
-            )
     periodic = plan["periodic"]
     multiple_cv = sum(x["request"]["benchmark"] == "cv-bench" for x in periodic) > 1
     names = set()
@@ -191,11 +187,17 @@ def build_plan(evaluation, env, variables, root, *, override_zero=False):
 def due_tasks(plan, step, last, *, baseline=False):
     if baseline:
         return plan["periodic"] if plan["before_train"] else []
-    return [
-        task
-        for task in plan["periodic"]
-        if step > 0 and task["interval"] and (step == last or step % task["interval"] == 0)
-    ]
+    # Only the post-training switch owns the final step, including exact multiples.
+    if step <= 0 or (last and last > 0 and step >= last):
+        return []
+    return [t for t in plan["periodic"] if t["interval"] and step % t["interval"] == 0]
+
+
+def legacy_due(step, last, interval):
+    """The original string-list VQA callback scores the final weights in place."""
+    if step == last and step > 0:
+        return os.getenv("EVALUATION_AFTER_TRAIN", "true").lower() == "true"
+    return step > 0 and interval > 0 and step % interval == 0
 
 
 def check_server_flags(env):
@@ -226,7 +228,7 @@ def _configure_service(plan, env):
             if simulation and float(value) > 0.65:
                 print(f"[wm-eval] 仿真需要显存，建议 {key} 调至 <= 0.60 或改用 when: after_train")
     # The global interval can be zero while individual tasks still recur.
-    effective = dict(env, BENCHMARK_INTERVAL="1" if any(t["interval"] for t in plan["periodic"]) else "0")
+    effective = dict(env, EVALUATION_INTERVAL="1" if any(t["interval"] for t in plan["periodic"]) else "0")
     configure_eval_parallelism(effective)
     env["WM_EVAL_BACKEND_ARGS"] = effective["WM_EVAL_BACKEND_ARGS"]
 
@@ -238,7 +240,7 @@ def configure(plan, env):
     for task in plan["periodic"]:
         when = "before_train " if plan["before_train"] else ""
         if task["interval"]:
-            when += f"interval={task['interval']} + final"
+            when += f"interval={task['interval']}"
         print(f"[wm-eval] {recipe.task_summary(task['request'])} {when}".rstrip())
     if data := plan["after_train"]:
         post = recipe.resolve_recipe_data(data, environ={})
@@ -256,7 +258,7 @@ def configure(plan, env):
             print(f"[wm-eval] {recipe.task_summary(req)} when=after_train")
 
 
-def _clean_env(env, data):
+def _clean_env(env, data, *, recipe_env_keys=()):
     # A Swift RESUME path, model override or torchrun rendezvous must never reach the recipe.
     drop = {
         "RANK",
@@ -282,10 +284,13 @@ def _clean_env(env, data):
         "WM_DATASET_SPECS",
         "WM_VQA_TASKS",
         "WM_VQA_CONCURRENCY",
+        "EVALUATION_BEFORE_TRAIN",
+        "EVALUATION_AFTER_TRAIN",
         "VAL_BEFORE_TRAIN",
+        "VAL_AFTER_TRAIN",
         "EVAL_BACKEND",
-        "BENCHMARK_INTERVAL",
-        "BENCHMARK_ENABLED",
+        "EVALUATION_INTERVAL",
+        "EVALUATION_ENABLED",
         "EVAL_CONFIG",
         "MODEL_DIR",
         "RUN_ID",
@@ -318,6 +323,9 @@ def _clean_env(env, data):
                 "WM_BENCHMARK_ERQA_DIR",
             }
         )
+    if recipe_env_keys and isinstance(data.get("ENV"), dict):
+        # Let after_train_options.ENV override training-YAML ENV without masking explicit outer env.
+        drop.update(set(recipe_env_keys) & set(data["ENV"]))
     prefixes = ("TORCHELASTIC_", "WM_BENCHMARK_SAVE_", "WM_SWIFT_", "WM_EVAL_")
     clean = {k: v for k, v in env.items() if k not in drop and not k.startswith(prefixes)}
     clean.update(NNODES=env.get("NNODES", "1"), NODE_RANK=env.get("NODE_RANK", "0"))
@@ -362,7 +370,22 @@ def _supervise(command, env, timeout):
         raise
 
 
+def _normalize_gpus(gpu):
+    devices = [token.strip() for token in str(gpu).split(",")]
+    require(
+        devices
+        and all(
+            re.fullmatch(r"(0|[1-9][0-9]*|GPU-[A-Za-z0-9-]+|MIG-[A-Za-z0-9_-]+)", token)
+            for token in devices
+        )
+        and len(set(devices)) == len(devices),
+        f"无效的评测显卡列表：{gpu}",
+    )
+    return ",".join(devices), len(devices)
+
+
 def _run_node(plan, tasks, endpoint, gpu, version, run_key, identity, deadline):
+    normalized_gpu, gpu_count = _normalize_gpus(gpu)
     data = dict(plan["recipe"], tasks=[recipe.task_entry(t["request"], t["policy"]) for t in tasks])
     env = _clean_env(os.environ, data)
     python = os.getenv("WM_BENCHMARK_PYTHON") or sys.executable
@@ -376,8 +399,11 @@ def _run_node(plan, tasks, endpoint, gpu, version, run_key, identity, deadline):
         WM_BENCHMARK_PYTHON=python,
         WM_BENCHMARK_CHECKPOINT_IDENTITY=identity,
         WM_BENCHMARK_SUPERVISOR_GROUP="1",
-        GPU=gpu,
+        GPU=normalized_gpu,
     )
+    if "workers_per_node" not in data.get("distributed", {}):
+        # Match run_eval.sh: scale node workers to visible GPUs unless explicitly capped in YAML.
+        env["WORKERS_PER_NODE"] = str(gpu_count)
     with TemporaryDirectory(prefix="wm-eval-") as tmp:
         path = Path(tmp) / "recipe.yaml"
         path.write_text(yaml.safe_dump(data, allow_unicode=True), encoding="utf8")
@@ -458,7 +484,8 @@ def evaluate(
     deadline = time.monotonic() + plan["round_timeout"]
 
     def start():
-        nonlocal endpoint
+        nonlocal endpoint, gpu
+        gpu, _ = _normalize_gpus(raw_gpu)
         serve = service.active if service is not None else node_replica
         out = version / "benchmarks" / f"step-{step}" / f"node-{node}"
         with _startup_timeout(deadline):
@@ -497,7 +524,12 @@ def evaluate(
 
     local_size = int(os.getenv("LOCAL_WORLD_SIZE") or os.getenv("NPROC_PER_NODE", "1"))
     devices = os.getenv("CUDA_VISIBLE_DEVICES")
-    gpu = ",".join(devices.split(",")[:local_size] if devices else map(str, range(local_size)))
+    raw_gpu = ",".join(
+        [token.strip() for token in devices.split(",")][:local_size]
+        if devices
+        else map(str, range(local_size))
+    )
+    gpu = raw_gpu
     pause = training_pause if group is None else _across_ranks(training_pause, group, "offload", "restore")
     with pause:
         try:
@@ -551,11 +583,12 @@ def run_after_train(env, console):
     if report.get("run_key") == key and report.get("status") == "completed":
         print(f"[wm-eval] {key} 已完成，跳过重复评测")
     else:
-        data = json.loads(env["WM_TRAIN_BENCHMARKS"])["after_train"]
+        plan = json.loads(env["WM_TRAIN_BENCHMARKS"])
+        data = plan["after_train"]
         data.update(
             model=final["model_dir"], model_name=f"wm-final-{key}", run_key=key, output_dir=str(version)
         )
-        clean = _clean_env(env, data)
+        clean = _clean_env(env, data, recipe_env_keys=plan.get("recipe_env_keys", ()))
         clean["WM_BENCHMARK_PYTHON"] = sys.executable
         if int(clean["NNODES"]) > 1 and not clean.get("VC_WORKER_HOSTS"):
             # The standalone launcher also accepts a host list instead of MASTER_ADDR.

@@ -114,7 +114,7 @@ class TransformersEvalCallback(TrainerCallback):
         self.plan = bench.current_plan()
         if self.plan is None:
             self.tasks = json.loads(os.environ["WM_VQA_TASKS"])
-            self.interval = int(os.environ.get("BENCHMARK_INTERVAL", trainer.args.save_steps or 0))
+            self.interval = int(os.environ.get("EVALUATION_INTERVAL", "0"))
         self.after_train = self.plan is not None and self.plan["after_train"] is not None
         self.handoff_step = None
         self.scored_step = None
@@ -128,7 +128,7 @@ class TransformersEvalCallback(TrainerCallback):
             if self.scored_step == state.global_step:  # An epoch save can follow a step save.
                 return None
             return bench.due_tasks(self.plan, state.global_step, state.max_steps) or None
-        if self.interval > 0 and (state.global_step % self.interval == 0 or state.global_step == state.max_steps):
+        if bench.legacy_due(state.global_step, state.max_steps, self.interval):
             return self.tasks
         return None
 
@@ -210,7 +210,7 @@ class TransformersEvalCallback(TrainerCallback):
 
     def on_train_begin(self, args, state, control, **kwargs):
         if self.plan is None:
-            before = os.environ.get("VAL_BEFORE_TRAIN", "true").lower() == "true"
+            before = os.environ.get("EVALUATION_BEFORE_TRAIN", "false").lower() == "true"
             tasks = self.tasks
         else:
             tasks = bench.due_tasks(self.plan, state.global_step, state.max_steps, baseline=True)
@@ -247,7 +247,7 @@ class TransformersEvalCallback(TrainerCallback):
             args.save_strategy = self.best_strategy
             self.best_strategy = None
         final = self._final(state, control)
-        tasks = self._due_tasks(state)
+        tasks = None if final else self._due_tasks(state)
         if tasks is not None or final:
             checkpoint = Path(args.output_dir) / f"checkpoint-{state.global_step}"
             self.evaluate(args, state, checkpoint, tasks=tasks, final=final)

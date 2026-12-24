@@ -55,7 +55,7 @@ def profiles(target):
     backend, _ = training_mode(env)
     profile = env.get("WM_SWIFT_PROFILE") or ("fp8" if backend == "megatron" else "bf16")
     result = [{"bf16": "swift", "fp8": "fp8"}[profile]]
-    if env.get("BENCHMARK_ENABLED", "").lower() == "true":
+    if env.get("EVALUATION_ENABLED", "").lower() == "true":
         engine = env.get("EVAL_BACKEND", "sglang")
         qwen4 = "qwen4" in env.get("MODEL_DIR", "").lower()
         server = f"{engine}-qwen4" if qwen4 else {"sglang": "areal", "vllm": "vllm"}[engine]

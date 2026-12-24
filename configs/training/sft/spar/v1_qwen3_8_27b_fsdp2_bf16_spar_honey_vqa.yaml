@@ -4,7 +4,7 @@ ENV:
   TRAIN_BACKEND: swift
   WM_SWIFT_PROFILE: fp8
   TRAIN_PRECISION: bf16
-  WM_SGLANG_START_TIMEOUT: 1200
+  WM_SGLANG_START_TIMEOUT: 1800
   HF_DATASETS_CACHE: ${DATA_DIR}/processed/llm_wm/sft_arrow/hf_cache
 
 loss: default
@@ -117,12 +117,14 @@ run_name: v1_qwen3_8_27b_fsdp2_bf16_spar_honey_vqa
 
 evaluation:
   enabled: true
-  interval: after_train
   before_train: false
+  interval: 0
+  after_train: true
   purpose: experiment
   on_unavailable: fail
   backend: sglang
   enable_thinking: false
+  round_timeout: 43200
 
   tasks:
     - task: robotwin
@@ -177,12 +179,12 @@ evaluation:
   distributed:
     stagger_seconds: 1
     min_free_gpu_mb: 8192
-    node_timeout: 600
+    node_timeout: 1800
     poll_interval: 1
 
-  after_train:
+  after_train_options:
     ENV:
-      WM_SGLANG_START_TIMEOUT: 1200
+      WM_SGLANG_START_TIMEOUT: 1800
     serving:
       backend: sglang
       serve_mode: tp_pool
@@ -191,7 +193,14 @@ evaluation:
       mem_fraction: 0.60
       enable_thinking: false
       backend_args:
-        sglang:
+        sglang: &benchmark_sglang
           dtype: bfloat16
           context_length: 16384
           max_running_requests: 8
+
+  # 启用训前或周期评测时，同卡推理沿用相同模型参数。
+  backend_args:
+    sglang:
+      <<: *benchmark_sglang
+      tp_size: 4
+      mem_fraction_static: 0.60

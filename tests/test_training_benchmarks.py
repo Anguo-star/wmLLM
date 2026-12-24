@@ -51,6 +51,7 @@ def names(tasks):
 def test_shared_plan(tmp_path, capsys):
     evaluation = {
         "interval": "${save_interval}",
+        "after_train": False,
         "tasks": [{"task": name} for name in ("robotwin", "libero", "mmmu", "erqa", "cv-bench")],
         "recording": {"save_logs": False},
         "on_unavailable": "skip",
@@ -65,7 +66,7 @@ def test_shared_plan(tmp_path, capsys):
     assert [(t["request"], t["policy"]) for t in plan["periodic"]] == resolved.items
     assert not plan["before_train"] and plan["after_train"] is None
     assert plan["round_timeout"] == 7200 and "WM_AFTER_TRAIN_HANDOFF" not in env
-    assert env["BENCHMARK_INTERVAL"] == "500"
+    assert env["EVALUATION_INTERVAL"] == "500"
     assert all(t["interval"] == 500 for t in plan["periodic"])
     lines = capsys.readouterr().out
     assert "建议" in lines and "0.60" in lines
@@ -81,16 +82,16 @@ def test_shared_plan(tmp_path, capsys):
 
 
 @pytest.mark.parametrize(
-    "interval, args, baseline, regular, final, post",
+    "interval, args, baseline, regular, at_1000",
     [
-        (500, [], [], ["erqa"], ["erqa", "libero"], ["robotwin"]),
-        (500, ["--BENCHMARK_INTERVAL=0"], [], [], ["libero"], ["robotwin"]),
-        (0, ["--VAL_BEFORE_TRAIN=true"], ["erqa", "libero"], [], ["libero"], ["robotwin"]),
-        ("after_train", ["--VAL_BEFORE_TRAIN=true"], ["libero"], [], ["libero"], ["erqa", "robotwin"]),
-        (500, ["--BENCHMARK_INTERVAL=after_train"], [], [], ["libero"], ["erqa", "robotwin"]),
+        (500, [], [], ["erqa"], ["erqa", "libero"]),
+        (500, ["--BENCHMARK_INTERVAL=0"], [], [], ["libero"]),
+        (0, ["--evaluation_before_train=true"], ["erqa", "libero"], [], ["libero"]),
+        ("after_train", ["--VAL_BEFORE_TRAIN=true"], ["erqa", "libero"], [], ["libero"]),
+        (500, ["--BENCHMARK_INTERVAL=after_train"], [], [], ["libero"]),
     ],
 )
-def test_schedule(tmp_path, interval, args, baseline, regular, final, post):
+def test_schedule(tmp_path, interval, args, baseline, regular, at_1000):
     tasks = [
         {"task": "erqa"},
         {"task": "libero", "interval": 1000},
@@ -100,10 +101,85 @@ def test_schedule(tmp_path, interval, args, baseline, regular, final, post):
     assert names(bench.due_tasks(plan, 0, 1250, baseline=True)) == baseline
     assert not bench.due_tasks(plan, 0, 1250)
     assert names(bench.due_tasks(plan, 500, 1250)) == regular
-    assert names(bench.due_tasks(plan, 1000, 1250)) == final
-    assert names(bench.due_tasks(plan, 1250, 1250)) == final
-    assert [t["task"] for t in plan["after_train"]["tasks"]] == post
+    assert names(bench.due_tasks(plan, 1000, 1250)) == at_1000
+    assert not bench.due_tasks(plan, 1250, 1250)
+    assert [t["task"] for t in plan["after_train"]["tasks"]] == ["erqa", "libero", "robotwin"]
     assert "WM_AFTER_TRAIN_HANDOFF" in env
+
+
+@pytest.mark.parametrize("before", [False, True])
+@pytest.mark.parametrize("interval", [0, 500])
+@pytest.mark.parametrize("after", [False, True])
+def test_independent_schedule(tmp_path, before, interval, after):
+    settings = {"tasks": [{"task": "erqa"}]}
+    args = [
+        f"--evaluation_before_train={str(before).lower()}",
+        "--evaluation_interval", str(interval),
+        f"--evaluation_after_train={str(after).lower()}",
+    ]
+    env, plan = launch(tmp_path, settings, *args)
+    assert ("WM_AFTER_TRAIN_HANDOFF" in env) == after
+    if not (before or interval or after):
+        assert plan is None
+        return
+    assert bool(bench.due_tasks(plan, 0, 1000, baseline=True)) == before
+    assert bool(bench.due_tasks(plan, 500, 1000)) == bool(interval)
+    assert not bench.due_tasks(plan, 1000, 1000)
+    assert not bench.due_tasks(plan, 1001, 1001)
+    assert bool(plan["after_train"]) == after
+
+
+def test_evaluation_defaults_and_overrides(tmp_path):
+    settings = {"tasks": [{"task": "erqa"}]}
+    env, plan = launch(tmp_path, settings)
+    assert env["EVALUATION_INTERVAL"] == "0"
+    assert not plan["before_train"] and not plan["periodic"]
+    assert plan["after_train"]["tasks"][0]["task"] == "erqa"
+    env, plan = launch(tmp_path, settings, "--evaluation_enabled=false", "--evaluation_before_train=true")
+    assert not plan and "WM_AFTER_TRAIN_HANDOFF" not in env
+    _, plan = launch(tmp_path, dict(settings, enabled=False), "--evaluation_before_train=true")
+    assert plan is None
+    old = dict(settings, interval="after_train", after_train={"serving": {"tp": 2}})
+    _, plan = launch(tmp_path, old, "--VAL_BEFORE_TRAIN=true")
+    assert names(bench.due_tasks(plan, 0, 10, baseline=True)) == ["erqa"]
+    assert plan["after_train"]["serving"]["tp"] == 2
+    _, plan = launch(tmp_path, old, "--evaluation_after_train=false")
+    assert plan is None
+
+
+def test_lowercase_cloud_overrides_use_only_supplied_values(tmp_path):
+    path = tmp_path / "cloud.yaml"
+    path.write_text("""evaluation:
+  before_train: true
+  interval: 100
+  after_train: false
+  tasks: [{task: erqa}]
+""")
+    env = {"TRAIN_CONFIG": str(path), "evaluation_before_train": "", "evaluation_interval": "0",
+           "evaluation_after_train": "true"}
+    sft.read_recipe(env, ROOT)
+    plan = json.loads(env["WM_TRAIN_BENCHMARKS"])
+    assert plan["before_train"] and plan["after_train"] and plan["periodic"][0]["interval"] == 0
+    env = {"TRAIN_CONFIG": str(path), "evaluation_before_train": "false", "evaluation_interval": "200"}
+    _, extra = sft.read_options(["--evaluation_interval=300"], env)
+    sft.read_recipe(env, ROOT)
+    plan = json.loads(env["WM_TRAIN_BENCHMARKS"])
+    assert not extra and not plan["before_train"] and not plan["after_train"]
+    assert plan["periodic"][0]["interval"] == 300
+
+
+def test_schedule_conflicts_and_legacy_environment(tmp_path):
+    env = {"VAL_BEFORE_TRAIN": "true"}
+    _, extra = sft.read_options(["--evaluation_before_train=false"], env)
+    assert not extra and env == {"EVALUATION_BEFORE_TRAIN": "false"}
+    for new, old in [("before_train", "VAL_BEFORE_TRAIN"), ("interval", "BENCHMARK_INTERVAL")]:
+        flags = [f"--evaluation_{new}=1", f"--{old}=0"]
+        for order in (flags, flags[::-1]):
+            with pytest.raises(SystemExit):
+                sft.read_options(order, {})
+    for arg in ("--evaluation_after_train=yes", "--evaluation_before_train=1", "--evaluation_intervl=23"):
+        with pytest.raises(SystemExit):
+            launch(tmp_path, {"tasks": [{"task": "erqa"}]}, arg)
 
 
 def test_legacy_strings_migrate_only_on_opt_in(tmp_path):
@@ -135,7 +211,7 @@ def test_collection_inherits_schedule_and_overrides(tmp_path):
     assert len(bench.due_tasks(plan, 1000, 1500)) == 8
     assert all(t["policy"] == "skip" and t["request"]["timeout"] == 100 for t in plan["periodic"])
     assert plan["recipe"]["serving"]["enable_thinking"] is True
-    assert len(plan["after_train"]["tasks"]) == 6
+    assert len(plan["after_train"]["tasks"]) == 14
     assert plan["after_train"]["serving"]["enable_thinking"] is False
     assert plan["after_train"]["recording"] == {"save_videos": True}
     assert "--data-parallel-size" in env["WM_EVAL_BACKEND_ARGS"]
@@ -154,7 +230,8 @@ def test_collection_inherits_schedule_and_overrides(tmp_path):
         ({"tasks": [{"task": "erqa", "when": "after_train"}], "after_train": {"config": "a"}}, "互斥"),
         ({"tasks": [{"task": "erqa"}, {"task": "erqa"}]}, "重复评测"),
         ({"tasks": [{"task": "libero"}, {"task": "libero", "episodes": 2}]}, "SwanLab"),
-        ({"interval": 0}, "触发"),
+        ({"after_train": "false"}, "after_train"),
+        ({"after_train": {}, "after_train_options": {}}, "only once"),
         ({"interval": None}, "interval"),
         ({"interval": False}, "interval"),
         ({"interval": -1}, "interval"),
@@ -650,7 +727,7 @@ def test_training_resident_switch_and_fixed_loopback_name(monkeypatch, tmp_path)
     from wmllm.eval import serving
 
     monkeypatch.setenv("WM_EVAL_REUSE_SERVICE", "true")
-    monkeypatch.setenv("BENCHMARK_INTERVAL", "0")
+    monkeypatch.setenv("EVALUATION_INTERVAL", "0")
     monkeypatch.setenv("WORLD_SIZE", "48")
     monkeypatch.setenv("LOCAL_WORLD_SIZE", "8")
     monkeypatch.setenv("CODE_DIR", str(tmp_path))
@@ -676,7 +753,7 @@ def test_training_resident_switch_and_fixed_loopback_name(monkeypatch, tmp_path)
                 tmp_path / name, tmp_path, "0", max_length=512, loopback=True, model_name="wm-training"
             ) as endpoint:
                 assert endpoint.model == "wm-training" and endpoint.api_key == service.token
-    monkeypatch.setenv("BENCHMARK_INTERVAL", "100")
+    monkeypatch.setenv("EVALUATION_INTERVAL", "100")
     with resident.training_inference_service(active=False) as service:
         assert service is None
 
@@ -733,7 +810,7 @@ def test_transformers_final_handoff(monkeypatch, tmp_path, kind, fallback, perio
     from wmllm.trainer.backends.swift import transformers_eval_callback as cb
 
     handoff = tmp_path / "handoff.json"
-    tasks = [{"interval": 3}, {"interval": 4}] if periodic else []
+    tasks = [{"interval": 5}] if periodic else []
     plan = {"before_train": False, "periodic": tasks, "after_train": {"tasks": [{"task": "erqa"}]}}
     monkeypatch.setenv("WM_TRAIN_BENCHMARKS", json.dumps(plan))
     monkeypatch.setenv("WM_AFTER_TRAIN_HANDOFF", str(handoff))
@@ -768,13 +845,7 @@ def test_transformers_final_handoff(monkeypatch, tmp_path, kind, fallback, perio
     monkeypatch.setattr(cb, "pause_training", pause)
     monkeypatch.setattr(cb.torch.random, "fork_rng", lambda **kwargs: nullcontext())
 
-    def evaluate(plan, due, *, training_pause, model_dir, **kwargs):
-        assert due == tasks and not handoff.exists()
-        with training_pause:
-            assert model_dir == checkpoint / "hf" and model_dir.is_symlink()
-        return {"eval_bench_erqa_official_accuracy": 0.5}
-
-    run = Mock(side_effect=evaluate)
+    run = Mock(side_effect=AssertionError("The final save is reserved for handoff"))
     monkeypatch.setattr(cb.bench, "evaluate", run)
     callback = cb.TransformersEvalCallback(trainer, pipeline)
     callback.on_train_begin(args, state, control)
@@ -802,8 +873,8 @@ def test_transformers_final_handoff(monkeypatch, tmp_path, kind, fallback, perio
         assert model_dir.is_symlink() and not model_dir.readlink().is_absolute()
     assert merge.call_count == int(kind == "lora")
     assert gather.call_count == int(kind == "fsdp2")
-    assert pause.call_count == int(periodic or kind == "lora")
-    assert trainer.log.call_count == run.call_count == int(periodic)
+    assert pause.call_count == int(kind == "lora")
+    assert trainer.log.call_count == run.call_count == 0
 
 
 @pytest.mark.parametrize("fallback", [False, True])
@@ -923,6 +994,128 @@ def test_horizons_require_same_checkpoint_when_alias_reused(tmp_path, monkeypatc
 
 def test_explicit_disable_baseline_only(tmp_path):
     env, plan = launch(
-        tmp_path, {"before_train": True, "tasks": [{"task": "erqa"}]}, "--VAL_BEFORE_TRAIN=false"
+        tmp_path, {"before_train": True, "after_train": False, "tasks": [{"task": "erqa"}]}, "--VAL_BEFORE_TRAIN=false"
     )
     assert plan is None and "WM_AFTER_TRAIN_HANDOFF" not in env
+
+
+@pytest.mark.parametrize(
+    ("gpu", "configured", "expected", "normalized"),
+    [
+        ("0", {}, 1, ("0",)),
+        ("0, 1", {}, 2, ("0", "1")),
+        ("0,1,2,3", {}, 4, ("0", "1", "2", "3")),
+        ("0,1,2,3,4,5,6,7", {}, 8, tuple(map(str, range(8)))),
+        ("0,1,2,3,4,5,6,7", {"workers_per_node": 3}, 3, tuple(map(str, range(8)))),
+    ],
+)
+def test_periodic_workers_scale_with_gpus_unless_capped(
+    tmp_path, monkeypatch, gpu, configured, expected, normalized
+):
+    evaluation = {"before_train": True, "after_train": False, "tasks": [{"task": "erqa"}]}
+    if configured:
+        evaluation["distributed"] = configured
+    _, plan = launch(tmp_path, evaluation)
+    captured = {}
+
+    def supervise(command, clean, timeout):
+        captured["resolved"] = recipe.load_recipe(command[-1], environ=clean)
+        captured["env"] = clean
+
+    monkeypatch.setattr(bench, "_supervise", supervise)
+    monkeypatch.setenv("CODE_DIR", str(ROOT))
+    bench._run_node(
+        plan,
+        plan["periodic"],
+        bench.Endpoint("http://127.0.0.1:8000/v1", bench.MODEL, "EMPTY"),
+        gpu,
+        tmp_path,
+        "auto-workers",
+        "ckpt#step-0",
+        1e12,
+    )
+    assert captured["resolved"].execution.workers_per_node == expected
+    assert captured["resolved"].execution.gpus == normalized
+
+
+@pytest.mark.parametrize("bad_gpu", ["", "auto", "-1", "0,,1", "0,0", "MIG-GPU-123/1/0"])
+def test_periodic_rejects_malformed_gpu_masks(tmp_path, bad_gpu):
+    _, plan = launch(tmp_path, {"before_train": True, "after_train": False, "tasks": [{"task": "erqa"}]})
+    with pytest.raises(ValueError, match="无效的评测显卡列表"):
+        bench._run_node(
+            plan,
+            plan["periodic"],
+            bench.Endpoint("http://127.0.0.1:8000/v1", bench.MODEL, "EMPTY"),
+            bad_gpu,
+            tmp_path,
+            "bad-gpu",
+            "ckpt#step-0",
+            1e12,
+        )
+
+
+def test_after_train_env_overrides_training_recipe_but_keeps_explicit_outer_env(tmp_path, monkeypatch):
+    (tmp_path / "config.json").write_text("{}")
+    recipe_path = tmp_path / "train.yaml"
+    recipe_path.write_text(
+        yaml.safe_dump(
+            {
+                "ENV": {
+                    "WM_SGLANG_START_TIMEOUT": 1200,
+                    "LOGGING_STEPS": 4,
+                    "KEEP_FROM_TRAIN": "yes",
+                },
+                "tuner_type": "full",
+                "dataset": "local",
+                "model": str(tmp_path),
+                "evaluation": {
+                    "tasks": [{"task": "erqa"}],
+                    "after_train_options": {
+                        "ENV": {
+                            "WM_SGLANG_START_TIMEOUT": 1800,
+                            "TUNER_TYPE": "post",
+                            "LOGGING_INTERVAL": 20,
+                        }
+                    },
+                },
+            }
+        )
+    )
+    version = tmp_path / "v-run"
+    model = version / "checkpoint-10/hf"
+    model.mkdir(parents=True)
+    (model / "config.json").write_text("{}")
+    (model / "model.safetensors").write_bytes(b"weights")
+
+    def resolve_via_run_after_train(base_env):
+        env = dict(base_env, TRAIN_CONFIG=str(recipe_path), RESUME="false", NPROC_PER_NODE="8")
+        _, native = sft.read_options([], env)
+        sft.build_launch(env, native, output=tmp_path)
+        plan = json.loads(env["WM_TRAIN_BENCHMARKS"])
+        monkeypatch.setenv("WM_AFTER_TRAIN_HANDOFF", env["WM_AFTER_TRAIN_HANDOFF"])
+        monkeypatch.setenv("LOCAL_RANK", "0")
+        bench.write_handoff(plan, version, 10, model, model.parent, None)
+        captured = {}
+        console = Mock()
+
+        def fake_run(command, cwd, clean):
+            cfg = Path(command[-1].removeprefix("--EVAL_CONFIG="))
+            captured["env"] = recipe.load_recipe(cfg, environ=clean).environment
+            captured["clean"] = clean
+            return 1
+
+        console.run.side_effect = fake_run
+        assert bench.run_after_train(env, console) == 1
+        return captured["env"], captured["clean"]
+
+    # Without outer overrides: after_train_options.ENV overrides training ENV, NATIVE_INPUTS & derived aliases.
+    from_recipe, clean_recipe = resolve_via_run_after_train({})
+    assert from_recipe["WM_SGLANG_START_TIMEOUT"] == "1800"
+    assert from_recipe["TUNER_TYPE"] == "post"
+    assert from_recipe["LOGGING_INTERVAL"] == "20"
+    assert clean_recipe["KEEP_FROM_TRAIN"] == "yes"
+
+    # Explicit outer env matching training value (1200) or overriding it (2400) both stay preserved.
+    for outer in ("1200", "2400"):
+        from_outer, _ = resolve_via_run_after_train({"WM_SGLANG_START_TIMEOUT": outer})
+        assert from_outer["WM_SGLANG_START_TIMEOUT"] == outer

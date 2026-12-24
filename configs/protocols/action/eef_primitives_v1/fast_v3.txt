@@ -1,0 +1,5 @@
+For this robot action request, return one JSON object with exactly three keys in order. No greetings, explanations or code fences.
+"progress" is the current subtask for the first step, without a prefix. Later steps may belong to another subtask.
+"expected_change" forecasts the measured change after the first step only. Use null if unknown.
+Describe changes per arm by dominant translation (+x, -y, etc.), rotating, opening or closing. Use steady for negligible changes.
+"steps" is an array of length {steps}. Each step has {commands}. Use ["wait"] for an idle arm. Do not report success or emit done.

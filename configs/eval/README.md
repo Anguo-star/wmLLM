@@ -142,12 +142,11 @@ evaluation:
 
 | 训练设置 | 执行时机 |
 |---|---|
-| 全局 `interval: N` | 默认每 N 步和最后一步执行。单项的正整数 `interval` 可覆盖全局设置。 |
-| 全局 `interval: 0` 或省略 | 关闭全局周期。单项仍可指定周期或 `when: after_train`。 |
-| 全局 `interval: after_train` | 默认训练退出后执行一次。单项仍可指定正整数周期。 |
-| `before_train: true` | 第 0 步加测基线，跳过已安排在训后执行的项。新配置默认为 `false`。 |
+| `before_train` | 默认 `false`。设为 `true` 在首次更新前评测当前权重。 |
+| `interval` | 默认 `0`，中间不测。正整数表示每 N 步测一次，跳过最后一步。单项可指定自己的周期。 |
+| `after_train` | 默认 `true`。训练成功结束后对最终权重评测一次。 |
 
-单项的 `interval` 与 `when` 互斥。也可以用 `evaluation.after_train.config` 引用独立 YAML，此时请移除内联的训后任务。训练期间仿真和推理共用显卡，建议将推理显存比例调到 0.60 或更低，或把耗时仿真安排到训后。评测结果从 `<训练版本目录>/benchmarks/step-<步数>/periodic` 或 `after_train` 查看。详见[训练配置说明](../../wmllm/trainer/README.md)。
+命令行参数为 `--evaluation_before_train`、`--evaluation_interval`、`--evaluation_after_train`。单项的 `when: after_train` 将该项限定为训后执行，与单项 `interval` 互斥。也可以用 `evaluation.after_train_options.config` 引用独立 YAML 替换训后任务，此时请移除单项的 `when: after_train`。训练期间仿真和推理共用显卡，建议将推理显存比例调到 0.60 或更低，或把耗时仿真安排到训后。评测结果从 `<训练版本目录>/benchmarks/step-<步数>/periodic` 或 `after_train` 查看。详见[训练配置说明](../../wmllm/trainer/README.md)。
 
 ## 配置字段与覆盖顺序
 

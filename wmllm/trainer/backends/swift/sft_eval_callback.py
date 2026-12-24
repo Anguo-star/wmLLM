@@ -104,7 +104,7 @@ class BenchmarkCallback(MegatronCallback):
         step = self.state.iteration
         if self.plan is not None:
             return bench.due_tasks(self.plan, step, self.args.train_iters) or None
-        if self.interval > 0 and (step % self.interval == 0 or step == self.args.train_iters):
+        if bench.legacy_due(step, self.args.train_iters, self.interval):
             return self.tasks
         return None
 
@@ -156,11 +156,11 @@ def install():
         plan = bench.current_plan()
         if plan is None:
             tasks = json.loads(os.environ["WM_VQA_TASKS"])
-            interval = int(os.environ.get("BENCHMARK_INTERVAL", args.save_steps or 0))
-            before = os.environ.get("VAL_BEFORE_TRAIN", "true").lower() == "true"
-            if not before and not interval:
+            interval = int(os.environ.get("EVALUATION_INTERVAL", "0"))
+            before = os.environ.get("EVALUATION_BEFORE_TRAIN", "false").lower() == "true"
+            needs_save = bool(interval) or os.getenv("EVALUATION_AFTER_TRAIN", "true").lower() == "true"
+            if not before and not needs_save:
                 return original(pipeline)
-            needs_save = bool(interval)
         else:
             tasks = bench.due_tasks(plan, 0, args.train_iters, baseline=True)
             before = bool(tasks)

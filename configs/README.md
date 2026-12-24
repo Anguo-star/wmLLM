@@ -3,7 +3,7 @@
 | 目录 | 用途 |
 | --- | --- |
 | [training/sft/](training/sft/) | 双臂 CoT 配方及 [Swift、Megatron 默认配置](training/sft/defaults/)。 |
-| [training/sft/spar/](training/sft/spar/) | [本地五片调试](training/sft/spar/local_test_debug.yaml) · 云侧 v1 全量训练与训后评测 [9B](training/sft/spar/v1_qwen3_5_9b_fsdp2_bf16_spar_honey_vqa.yaml)、[27B](training/sft/spar/v1_qwen3_8_27b_fsdp2_bf16_spar_honey_vqa.yaml)、[35B-A3B](training/sft/spar/v1_qwen4_35b_a3b_fsdp2_ep_bf16_spar_honey_vqa.yaml) · [样本与配比说明](../docs/sft.html#mix)。 |
+| [training/sft/spar/](training/sft/spar/) | V2 具身验证（SPAR / Honey 按样本 90% / 10%）[9B](training/sft/spar/v2_qwen3_5_9b_fsdp2_bf16_spar_honey_vqa.yaml)、[27B](training/sft/spar/v2_qwen3_8_27b_fsdp2_bf16_spar_honey_vqa.yaml)、[35B-A3B](training/sft/spar/v2_qwen4_35b_a3b_fsdp2_ep_bf16_spar_honey_vqa.yaml) · [V1 对照与配比](../docs/sft.html#mix) · [本地五片调试](training/sft/spar/local_test_debug.yaml) |
 | [training/sft/fast_action/](training/sft/fast_action/) | FAST 动作预测。按 [Fast Action 实验总表](../docs/assets/experiments/fast_action.md) 编号，V1 含 CE 和数字损失，V7 含全量和 LoRA。 |
 | [training/sft/fast_action/variants/](training/sft/fast_action/variants/) | 9B FP8 分层采样、27B 和 35B-A3B 的模型及后端对照，独立于主线版本号。 |
 | [training/rl/](training/rl/) | RL 配方：默认底座 [`defaults/{areal_grpo,swift_grpo}.yaml`](training/rl/defaults/)、真机离线 RLVR（`fineart_swift_grpo_smoke.yaml` / `fineart_rlvr_smoke.yaml`）、路线一自由 CoT 直接物理 RL（`bimanual_direct_free_cot_grpo_smoke.yaml`）、路线三双后端因果内化 RLVR（`bimanual_causal_{swift_grpo,areal}_smoke.yaml`）及 `RoboTwin 2.0` 多轮闭环（`robotwin_smoke.yaml`）。配合 `scripts/train/run_rl.sh` 使用。 |

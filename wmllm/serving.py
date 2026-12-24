@@ -66,7 +66,7 @@ def configure_eval_parallelism(env):
     flags = options.setdefault(backend, [])
     local = int(env.get("NPROC_PER_NODE", 1))
     nodes = int(env.get("NNODES", 1))
-    reuse = env.get("WM_EVAL_REUSE_SERVICE", "true").lower() == "true" and env.get("BENCHMARK_INTERVAL") != "0"
+    reuse = env.get("WM_EVAL_REUSE_SERVICE", "true").lower() == "true" and env.get("EVALUATION_INTERVAL") != "0"
     dp, automatic = replica_count(backend, flags, local, nodes, reuse=reuse)
     if automatic:
         flags.extend(["--data-parallel-size", str(dp)])
