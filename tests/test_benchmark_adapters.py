@@ -333,3 +333,76 @@ def test_libero_worker_env_relocates_mount_prefix(tmp_path, monkeypatch):
     env2 = {"PYTHONPATH": ""}
     libero.worker_env("libero_spatial", env2)
     assert Path(env2["LIBERO_CONFIG_PATH"]) == cfg
+
+
+def test_libero_native_parses_fenced_json_and_handles_invalid_reply(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    import numpy as np
+
+    from wmllm.eval.benchmarks import results
+    from wmllm.eval.benchmarks.adapters import libero
+    from wmllm.eval.benchmarks.types import BenchmarkError
+
+    assert libero._parse_json_object('```json\n{"action": [0,0,0,0,0,0,-1]}\n```') == {
+        "action": [0, 0, 0, 0, 0, 0, -1]
+    }
+    assert libero._parse_json_object('Plan: {"action": [0.1,0,0,0,0,0,1]} done') == {
+        "action": [0.1, 0, 0, 0, 0, 0, 1]
+    }
+
+    task = SimpleNamespace(name="pick_bowl", problem_folder="libero_spatial", language="pick bowl")
+    obs = {
+        "agentview_image": np.zeros((4, 4, 3), dtype=np.uint8),
+        "robot0_eye_in_hand_image": np.zeros((4, 4, 3), dtype=np.uint8),
+        "robot0_eef_pos": np.zeros(3),
+        "robot0_eef_quat": np.array([0.0, 0.0, 0.0, 1.0]),
+        "robot0_gripper_qpos": np.zeros(2),
+    }
+
+    class FakeEnv:
+        def set_init_state(self, state):
+            return obs
+
+        def step(self, action):
+            return obs, 0.0, False, {}
+
+        def check_success(self):
+            return False
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(libero, "task_data", lambda proto, key: (task, [b"s0"]))
+    monkeypatch.setattr(libero, "create_env", lambda t, seed: FakeEnv())
+
+    # Truncated / non-JSON reply records an episode failure without crashing the worker.
+    monkeypatch.setattr(libero, "complete", lambda *a, **kw: '{"action": "unterminated')
+    sink = results.RunFiles(tmp_path)
+    sink.upstream.mkdir()
+    req = RunRequest(
+        "libero",
+        protocol="libero_spatial",
+        model="test-model",
+        seed=42,
+        budget_profile="openvla-oft",
+        save_trajectories=True,
+    )
+    row = libero.rollout(req, "libero_spatial:0", 0, sink=sink)
+    assert row["correct"] is False
+    assert row["steps"] == 0
+    assert row["finished_reason"] == "invalid_action"
+    traj = list((sink.upstream / "trajectories").glob("*.jsonl"))
+    assert len(traj) == 1
+    final = json.loads(traj[0].read_text(encoding="utf8").splitlines()[-1])
+    assert final["type"] == "final" and final["finished_reason"] == "invalid_action"
+    assert final["raw_reply"] == '{"action": "unterminated'
+
+    # Model service outage must still fail fast rather than silently scoring 0%.
+    def outage(*a, **kw):
+        raise BenchmarkError("down", "MODEL_UNAVAILABLE", 503)
+
+    monkeypatch.setattr(libero, "complete", outage)
+    with pytest.raises(BenchmarkError) as err:
+        libero.rollout(req, "libero_spatial:0", 0, sink=sink)
+    assert err.value.code == "MODEL_UNAVAILABLE"

@@ -1,7 +1,7 @@
 # V9 · Qwen3.8-27B 全参微调第 3000 步，自动适配每节点可用显卡与平台节点数。
 # 两份对照配置使用相同任务、种子、题目和推理参数。
 ENV:
-  WM_SGLANG_START_TIMEOUT: 1200  # 等待模型服务就绪的最长秒数
+  WM_SGLANG_START_TIMEOUT: 1800  # 等待模型服务就绪的最长秒数（多节点同读共享盘需预留冷启余量）
 
 model: ${RUNTIME_DIR}/outputs/qwen3_8_27b_fsdp2_bf16_action_transitions_honey_vqa_num_loss/v0-20261222-182054/checkpoint-3000/hf
 model_name: Qwen3.8-27B-sft3000
@@ -33,7 +33,7 @@ distributed:
   stagger_seconds: 1  # 相邻进程错开 1 秒启动
   min_free_gpu_mb: 8192  # 每次启动评测分片前检查空闲显存
   resume: true  # 仅复用配置一致且校验通过的已完成分片
-  node_timeout: 600  # 等待其他节点的最长秒数
+  node_timeout: 1800  # 等待其他节点的最长秒数（与 27B 多节点冷启动超时对齐）
   poll_interval: 1  # 检查节点状态的间隔秒数
 
 tasks:

@@ -5,6 +5,7 @@ import json
 import math
 import os
 import re
+import shutil
 import socket
 import subprocess
 import tempfile
@@ -331,6 +332,110 @@ def _raise_failure(failure):
     )
 
 
+def _raise_walk_error(exc):
+    raise exc
+
+
+def _require_no_symlink(path, *, stop=None):
+    current = path
+    while True:
+        require(not current.is_symlink(), "发布目录禁止符号链接")
+        if stop is not None and current == stop:
+            break
+        if current.parent == current or stop is None:
+            break
+        current = current.parent
+
+
+def _clear_dir(path, *, first_unlink=(), boundary=None):
+    _require_no_symlink(path, stop=boundary)
+    if not path.exists():
+        return
+    require(path.is_dir(), "发布目标不是目录")
+    for rel in first_unlink:
+        entry = path / rel
+        if entry.is_symlink() or entry.is_file():
+            entry.unlink(missing_ok=True)
+    for entry in path.iterdir():
+        if entry.is_symlink() or not entry.is_dir():
+            entry.unlink(missing_ok=True)
+        else:
+            shutil.rmtree(entry)
+
+
+def _publish_tree(
+    src,
+    dst,
+    *,
+    commit_last=(),
+    skip=(),
+    clear=True,
+    before_commit=None,
+    on_mutate=None,
+    recorded=None,
+    boundary=None,
+):
+    """Publish a staged directory without non-empty directory renames (cloud NFS safe)."""
+    require(not src.is_symlink() and src.is_dir(), "发布源目录无效")
+    _require_no_symlink(dst, stop=boundary)
+    if dst.exists():
+        require(dst.is_dir(), "发布目标不是目录")
+    commit = tuple(Path(item) for item in commit_last)
+    commit_set = set(commit)
+    skip_set = {Path(item) for item in skip}
+    dirs, regular, staged_commits = [], [], {}
+    for current, dirnames, filenames in os.walk(src, followlinks=False, onerror=_raise_walk_error):
+        base = Path(current)
+        rel_base = base.relative_to(src)
+        for name in sorted(dirnames):
+            child = base / name
+            require(not child.is_symlink(), "分片中禁止符号链接")
+            dirs.append(rel_base / name)
+        for name in sorted(filenames):
+            child = base / name
+            require(not child.is_symlink() and child.is_file(), "分片中禁止符号链接或非常规文件")
+            rel = rel_base / name
+            if rel in skip_set:
+                continue
+            if rel in commit_set:
+                staged_commits[rel] = child
+            else:
+                regular.append((child, rel))
+    for rel in commit:
+        require(rel in staged_commits, f"缺少必需提交文件: {rel}")
+
+    if on_mutate:
+        on_mutate()
+    if clear:
+        _clear_dir(dst, first_unlink=commit, boundary=boundary)
+    dst.mkdir(parents=True, exist_ok=True)
+    tracked = set()
+    for rel in dirs:
+        target_dir = dst / rel
+        require(not target_dir.is_symlink(), "发布目录禁止符号链接")
+        target_dir.mkdir(parents=True, exist_ok=True)
+        if recorded is not None and rel.parts[0] not in tracked:
+            tracked.add(rel.parts[0])
+            recorded.append(Path(rel.parts[0]))
+    for child, rel in regular:
+        target_file = dst / rel
+        require(not target_file.is_symlink(), "发布目录禁止符号链接")
+        child.replace(target_file)
+        if recorded is not None and rel.parts[0] not in tracked:
+            tracked.add(rel.parts[0])
+            recorded.append(Path(rel.parts[0]))
+    if before_commit:
+        before_commit()
+    for rel in commit:
+        target_file = dst / rel
+        require(not target_file.is_symlink(), "发布目录禁止符号链接")
+        staged_commits[rel].replace(target_file)
+
+
+class _Aborted(Exception):
+    pass
+
+
 class _Supervisor:
     def __init__(self, plan, options, on_progress=None):
         self.paths = current_paths()
@@ -383,10 +488,12 @@ class _Supervisor:
             (attempt / "nodes").mkdir(parents=True)
             for name in ("shards", "tmp"):
                 (self.base / name).mkdir(exist_ok=True)
+            _require_no_symlink(self.output, stop=results.root())
             if self.output.exists():
-                require(previous and not self.output.is_symlink(), "run_id 已存在")
-                self.output.rename(attempt / "previous")
-            self.output.mkdir(parents=True)
+                require(previous, "run_id 已存在")
+                _clear_dir(self.output, first_unlink=("summary.json",), boundary=results.root())
+            else:
+                self.output.mkdir(parents=True)
             results.atomic(
                 self.output / "status.json",
                 {
@@ -506,28 +613,84 @@ class _Supervisor:
             }
             req = self.plan.request
             log = files.upstream / "worker.log"
+            mutated = False
+            committed = False
+
+            def rescue_log():
+                source = log
+                source_stop = Path(tmp)
+                try:
+                    if mutated and req.save_logs and not source.exists():
+                        moved = target / "upstream" / "worker.log"
+                        _require_no_symlink(moved, stop=self.base)
+                        if moved.is_file():
+                            source = moved
+                            source_stop = self.base
+                    _require_no_symlink(source, stop=source_stop)
+                    if source.is_file():
+                        errors = self.attempt / "errors" / unit.unit_id
+                        _require_no_symlink(errors, stop=self.attempt)
+                        errors.mkdir(parents=True, exist_ok=True)
+                        source.replace(errors / "worker.log")
+                except (OSError, BenchmarkError):
+                    pass
+
             try:
                 execution.launch_worker(req, data, files, self._monitor, env)
                 if (self.plan.kind == "vqa" or req.benchmark == "track-b") and [
                     row["id"] for row in files.samples
                 ] != list(unit.selection):
                     raise BenchmarkError("分片题目或顺序错误", "INCOMPLETE", 500)
-                if not req.save_logs and log.is_file():
-                    # Keep diagnostics recoverable until validation and publication succeed.
-                    log = log.rename(Path(tmp) / "worker.log")
+                if not req.save_logs:
+                    _require_no_symlink(log, stop=Path(tmp))
+                    if log.is_file():
+                        # Keep diagnostics recoverable until validation and publication succeed.
+                        log = log.rename(Path(tmp) / "worker.log")
                 results.atomic(path / "done.json", _metadata(path, unit, self.identity, req))
                 self._check_generation()
                 if self.abort.is_set():
-                    return
-                if target.exists():
-                    target.rename(Path(tmp) / "obsolete")
-                path.replace(target)
+                    raise _Aborted
+
+                def mark_mutated():
+                    nonlocal mutated
+                    mutated = True
+
+                def ready_to_commit():
+                    self._check_generation()
+                    if self.abort.is_set():
+                        raise _Aborted
+
+                _publish_tree(
+                    path,
+                    target,
+                    commit_last=("done.json",),
+                    clear=True,
+                    before_commit=ready_to_commit,
+                    on_mutate=mark_mutated,
+                    boundary=self.base,
+                )
+                committed = True
+            except _Aborted:
+                rescue_log()
+                return
             except BaseException:
-                if log.is_file() and not log.is_symlink():
-                    errors = self.attempt / "errors" / unit.unit_id
-                    errors.mkdir(parents=True, exist_ok=True)
-                    log.replace(errors / "worker.log")
+                rescue_log()
                 raise
+            finally:
+                if (
+                    mutated
+                    and not committed
+                    and not target.parent.is_symlink()
+                    and not target.is_symlink()
+                    and target.is_dir()
+                ):
+                    done_file = target / "done.json"
+                    try:
+                        if done_file.is_symlink() or done_file.is_file():
+                            done_file.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+                    shutil.rmtree(target, ignore_errors=True)
 
     def _work(self):
         queue = iter(self.local)
@@ -587,26 +750,94 @@ class _Supervisor:
             summary = files.publish_merged(
                 original, self.plan, check, self._verified(), before_finish=self._check
             )
+            rollback_status = Path(tmp) / "status-failed.json"
+            results.atomic(rollback_status, {"job_id": self.run_id, "status": "failed"})
+            completion_src = Path(tmp) / "completion.json"
+            results.atomic(
+                completion_src,
+                {
+                    "status": "completed",
+                    "exit_code": 0,
+                    "summary": summary,
+                    "updated_at": time.time(),
+                },
+            )
             self._check()
-            running = self.output.rename(self.attempt / "running")
+            staged = []
+
+            def cleanup_staged(*, reset_status=False):
+                try:
+                    _require_no_symlink(self.output, stop=results.root())
+                except BenchmarkError:
+                    return
+                if not self.output.is_dir():
+                    return
+                summary_dst = self.output / "summary.json"
+                try:
+                    if summary_dst.is_symlink() or summary_dst.is_file():
+                        summary_dst.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                for rel in reversed(staged):
+                    entry = self.output / rel
+                    try:
+                        if entry.is_symlink() or entry.is_file():
+                            entry.unlink(missing_ok=True)
+                        elif entry.is_dir():
+                            shutil.rmtree(entry, ignore_errors=True)
+                    except OSError:
+                        pass
+                if reset_status:
+                    status_dst = self.output / "status.json"
+                    try:
+                        if not status_dst.is_symlink() and rollback_status.is_file():
+                            # Zero-allocation replace succeeds even under ENOSPC.
+                            rollback_status.replace(status_dst)
+                    except OSError:
+                        pass
+
             try:
-                if (running / "cancel").exists():
-                    raise BenchmarkError("作业已取消", "CANCELLED", 409)
-                files.path.replace(self.output)
-                results.atomic(
-                    self.completion,
-                    {
-                        "status": "completed",
-                        "exit_code": 0,
-                        "summary": summary,
-                        "updated_at": time.time(),
-                    },
+                _publish_tree(
+                    files.path,
+                    self.output,
+                    commit_last=(),
+                    skip=("summary.json", "status.json"),
+                    clear=False,
+                    recorded=staged,
+                    boundary=results.root(),
                 )
             except BaseException:
-                if self.output.exists():
-                    self.output.rename(files.path)
-                running.rename(self.output)
+                with execution.commit_lock(self.run_id):
+                    cleanup_staged()
                 raise
+            with execution.commit_lock(self.run_id):
+                try:
+                    self._check()
+                    _require_no_symlink(self.output, stop=results.root())
+                    summary_src = files.path / "summary.json"
+                    status_src = files.path / "status.json"
+                    require(
+                        summary_src.is_file()
+                        and not summary_src.is_symlink()
+                        and status_src.is_file()
+                        and not status_src.is_symlink(),
+                        "缺少必需提交文件",
+                    )
+                    summary_dst = self.output / "summary.json"
+                    status_dst = self.output / "status.json"
+                    require(
+                        not summary_dst.is_symlink() and not status_dst.is_symlink(),
+                        "发布目录禁止符号链接",
+                    )
+                    summary_src.replace(summary_dst)
+                    status_src.replace(status_dst)
+                    # Pre-staged zero-allocation replace: completion.json commits LAST so
+                    # followers never see completed before summary.json and status.json succeed;
+                    # rollback_status.replace resets status.json before unlock even under ENOSPC.
+                    completion_src.replace(self.completion)
+                except BaseException:
+                    cleanup_staged(reset_status=True)
+                    raise
         return summary
 
     def _wait_for_leader(self):
@@ -650,19 +881,31 @@ class _Supervisor:
             self.status = "cancelled" if self.error.code == "CANCELLED" else "failed"
             if self.rank == 0:
                 failure = _failure(self.error)
-                results.atomic(
-                    self.completion,
-                    {
-                        "status": self.status,
-                        "exit_code": 1,
-                        "failure": failure,
-                        "updated_at": time.time(),
-                    },
-                )
-                results.atomic(
-                    self.output / "status.json",
-                    {"job_id": self.run_id, "status": self.status, "failure": failure},
-                )
+                try:
+                    with execution.commit_lock(self.run_id):
+                        _require_no_symlink(self.output, stop=results.root())
+                        if self.output.is_dir():
+                            summary_dst = self.output / "summary.json"
+                            if summary_dst.is_symlink() or summary_dst.is_file():
+                                summary_dst.unlink(missing_ok=True)
+                            results.atomic(
+                                self.output / "status.json",
+                                {"job_id": self.run_id, "status": self.status, "failure": failure},
+                            )
+                except (OSError, BenchmarkError):
+                    pass
+                try:
+                    results.atomic(
+                        self.completion,
+                        {
+                            "status": self.status,
+                            "exit_code": 1,
+                            "failure": failure,
+                            "updated_at": time.time(),
+                        },
+                    )
+                except OSError:
+                    pass
             self._progress()
             raise self.error
         finally:

@@ -178,7 +178,8 @@ def cluster(tmp_path, monkeypatch):
     monkeypatch.setattr(vqa_common, "prompt", lambda row: row["question_id"])
 
     def complete(model, prompt, budget, record):
-        record({"id": prompt})
+        if record:
+            record({"id": prompt})
         return "A"
 
     monkeypatch.setattr(vqa_common, "complete", complete)
@@ -686,7 +687,8 @@ def test_raw_response_ordinal_by_question(monkeypatch, tmp_path, benchmark, prot
             }
 
     def complete(model, prompt, budget, record):
-        record({"id": prompt})
+        if record:
+            record({"id": prompt})
         return "A"
 
     monkeypatch.setattr(adapter, "fingerprint", lambda req: "test")
@@ -1140,3 +1142,266 @@ def test_summary_units_highlights_and_rank_lock(tmp_path, monkeypatch):
             "/checkpoint",
         )
     )
+
+
+def test_cloud_nfs_no_nonempty_dir_rename_and_rollbacks(cluster, tmp_path, monkeypatch):
+    """Cloud SFS Turbo rejects non-empty directory rename/replace with EPERM."""
+    orig_path_rename, orig_path_replace = Path.rename, Path.replace
+    orig_os_rename, orig_os_replace = os.rename, os.replace
+    violations = []
+
+    def check_dir_rename(src, dst):
+        path = Path(src)
+        if path.is_dir() and not path.is_symlink() and any(path.iterdir()):
+            violations.append((str(src), str(dst)))
+            raise PermissionError(1, "Operation not permitted", str(src), str(dst))
+
+    def guard_path(fn):
+        def wrapped(self, target):
+            check_dir_rename(self, target)
+            return fn(self, target)
+
+        return wrapped
+
+    def guard_os(fn):
+        def wrapped(src, dst, *args, **kwargs):
+            check_dir_rename(src, dst)
+            return fn(src, dst, *args, **kwargs)
+
+        return wrapped
+
+    monkeypatch.setattr(Path, "rename", guard_path(orig_path_rename))
+    monkeypatch.setattr(Path, "replace", guard_path(orig_path_replace))
+    monkeypatch.setattr(os, "rename", guard_os(orig_os_rename))
+    monkeypatch.setattr(os, "replace", guard_os(orig_os_replace))
+
+    # 1. First publish and overwrite rerun across 2 nodes x 2 workers trigger zero dir renames.
+    options = replace(cluster.options, nnodes=2, workers_per_node=2, resume=False)
+    first = cluster.together(options)
+    assert all(isinstance(v, dict) and v["completed"] == 7 for v in first), first
+    assert {p.name for p in cluster.output.iterdir()} == STANDARD
+    second = cluster.together(replace(options, resume=False))
+    assert second == first and {p.name for p in cluster.output.iterdir()} == STANDARD
+    assert violations == []
+
+    # 2. Cancel serialized with commit: never coexists with summary.json.
+    real_commit_lock = execution.commit_lock
+    cancel_state = {}
+    raced = False
+
+    from contextlib import contextmanager
+
+    @contextmanager
+    def cancel_racing_commit(key):
+        nonlocal raced
+        if raced:
+            with real_commit_lock(key):
+                yield
+            return
+        raced = True
+        with real_commit_lock(key):
+            # Cancel thread blocks on commit_lock until commit completes, then sees terminal status.
+            done = threading.Event()
+
+            def try_cancel():
+                cancel_state["result"] = BenchmarkService().cancel(key)
+                done.set()
+
+            thread = threading.Thread(target=try_cancel)
+            thread.start()
+            time.sleep(0.05)
+            assert not done.is_set()
+            yield
+        thread.join(timeout=5)
+        assert done.is_set()
+
+    monkeypatch.setattr(execution, "commit_lock", cancel_racing_commit)
+    committed = cluster.run(replace(cluster.options, resume=True))
+    assert committed["status"] == "completed"
+    assert (cluster.output / "summary.json").is_file()
+    assert not (cluster.output / "cancel").exists()
+    assert not cancel_state["result"].get("cancellation_requested")
+    monkeypatch.setattr(execution, "commit_lock", real_commit_lock)
+
+    # Cancel arriving before commit lock aborts cleanly without summary.json.
+    real_publish = dp._publish_tree
+
+    def cancel_before_commit(src, dst, **kwargs):
+        out = real_publish(src, dst, **kwargs)
+        if dst == cluster.output:
+            state = BenchmarkService().cancel(cluster.output.name)
+            assert state.get("cancellation_requested") is True
+        return out
+
+    monkeypatch.setattr(dp, "_publish_tree", cancel_before_commit)
+    cancelled = cluster.together(replace(options, resume=True))
+    assert all(isinstance(v, BenchmarkError) and v.code == "CANCELLED" for v in cancelled)
+    assert not (cluster.output / "summary.json").exists()
+    assert results.read(cluster.output / "status.json")["status"] == "cancelled"
+    monkeypatch.setattr(dp, "_publish_tree", real_publish)
+
+    # 3. Persistent completion commit + ENOSPC rollback failure: pre-staged rollback_status
+    # still resets status.json BEFORE releasing commit_lock so cancel() never sees "completed".
+    real_atomic = results.atomic
+    unlocked_states = []
+    commit_entered = False
+
+    @contextmanager
+    def observe_unlock(key):
+        nonlocal commit_entered
+        commit_entered = True
+        with real_commit_lock(key):
+            try:
+                yield
+            finally:
+                status_file = cluster.output / "status.json"
+                if status_file.is_file():
+                    unlocked_states.append(results.read(status_file)["status"])
+
+    def fail_completion_replace(self, target):
+        check_dir_rename(self, target)
+        if commit_entered and Path(target).name == "completion.json":
+            raise OSError(28, "No space left on device")
+        return orig_path_replace(self, target)
+
+    def fail_atomic_under_enospc(path, value, **kwargs):
+        if commit_entered and path.name in ("completion.json", "status.json"):
+            raise OSError(28, "No space left on device")
+        return real_atomic(path, value, **kwargs)
+
+    monkeypatch.setattr(execution, "commit_lock", observe_unlock)
+    monkeypatch.setattr(Path, "replace", fail_completion_replace)
+    monkeypatch.setattr(results, "atomic", fail_atomic_under_enospc)
+    with pytest.raises(BenchmarkError) as exc:
+        cluster.run(replace(cluster.options, resume=True, attempt_id="step-3-enospc"))
+    assert exc.value.code == "EXECUTION_FAILED"
+    assert "completed" not in unlocked_states
+    assert not (cluster.output / "summary.json").exists()
+    assert results.read(cluster.output / "status.json")["status"] == "failed"
+    assert not (cluster.output / "samples.jsonl").exists()
+    assert not (cluster.output / "upstream").exists()
+    assert not [row for row in results.history("cv-bench") if row["run_id"] == cluster.output.name]
+    monkeypatch.setattr(execution, "commit_lock", real_commit_lock)
+    monkeypatch.setattr(Path, "replace", guard_path(orig_path_replace))
+    monkeypatch.setattr(results, "atomic", real_atomic)
+
+    # 3b. status.json replace failure before completion.json must NOT publish completed completion.json.
+    def fail_final_status_replace(self, target):
+        check_dir_rename(self, target)
+        if Path(self).name == "status.json" and Path(target) == cluster.output / "status.json":
+            raise OSError("simulated status.json replace failure")
+        return orig_path_replace(self, target)
+
+    monkeypatch.setattr(Path, "replace", fail_final_status_replace)
+    results_2node = cluster.together(replace(options, resume=True, attempt_id="step-3b"))
+    assert all(isinstance(v, BenchmarkError) and v.code == "EXECUTION_FAILED" for v in results_2node), results_2node
+    assert not (cluster.output / "summary.json").exists()
+    attempt = results.read(cluster.base / "execution.json")["attempt_id"]
+    assert results.read(cluster.base / "attempts" / attempt / "completion.json")["status"] == "failed"
+    monkeypatch.setattr(Path, "replace", guard_path(orig_path_replace))
+
+    # 4. Real mid-publish file replace failure rescues worker.log and cleans partial shard,
+    # even when secondary log rescue fails or save_logs is toggled.
+    for save_logs, break_rescue in ((True, False), (False, False), (True, True)):
+        plan = replace(cluster.plan, request=replace(cluster.plan.request, save_logs=save_logs))
+        monkeypatch.setattr(BenchmarkService, "_ready", lambda *a, p=plan: (p, {}))
+
+        def launch_with_log(req, data, files, *args):
+            (files.upstream / "worker.log").write_text("shard log")
+            cluster.launch(req, data, files, *args)
+
+        def fail_mid_replace(self, target, fail_rescue=break_rescue):
+            check_dir_rename(self, target)
+            if Path(target).name == "done.json" and Path(target).parent.name == "unit_000000":
+                raise OSError("simulated mid-publish replace failure")
+            if fail_rescue and Path(target).name == "worker.log" and "errors" in Path(target).parts:
+                raise OSError("simulated log rescue failure")
+            return orig_path_replace(self, target)
+
+        monkeypatch.setattr(execution, "launch_worker", launch_with_log)
+        monkeypatch.setattr(Path, "replace", fail_mid_replace)
+        with pytest.raises(BenchmarkError) as exc:
+            cluster.run(replace(cluster.options, resume=False))
+        assert "simulated mid-publish replace failure" in str(exc.value)
+        shard = cluster.base / "shards" / "unit_000000"
+        assert not shard.exists()
+        attempt = results.read(cluster.base / "execution.json")["attempt_id"]
+        err_log = cluster.base / "attempts" / attempt / "errors" / "unit_000000" / "worker.log"
+        if break_rescue:
+            assert not err_log.exists()
+        else:
+            assert err_log.read_text() == "shard log"
+        monkeypatch.setattr(Path, "replace", guard_path(orig_path_replace))
+    monkeypatch.setattr(BenchmarkService, "_ready", lambda *a: (cluster.plan, {}))
+    monkeypatch.setattr(execution, "launch_worker", cluster.launch)
+
+    # 5. Symlink target OR symlink parent dir (`shards`) pointing outside must NEVER lose external files.
+    outside = tmp_path / "outside_dir"
+    outside.mkdir()
+    (outside / "done.json").write_text("keep")
+    (outside / "secret.txt").write_text("keep")
+    shard = cluster.base / "shards" / "unit_000000"
+    shard.symlink_to(outside, target_is_directory=True)
+    with pytest.raises(BenchmarkError, match="符号链接"):
+        cluster.run(replace(cluster.options, resume=False))
+    assert (outside / "done.json").read_text() == "keep"
+    assert (outside / "secret.txt").read_text() == "keep"
+    shard.unlink()
+
+    outside_shards = tmp_path / "outside_shards"
+    (outside_shards / "unit_000000").mkdir(parents=True)
+    (outside_shards / "unit_000000" / "secret.txt").write_text("keep")
+    shards_dir = cluster.base / "shards"
+    import shutil as _shutil
+
+    _shutil.rmtree(shards_dir)
+    shards_dir.symlink_to(outside_shards, target_is_directory=True)
+    with pytest.raises(BenchmarkError, match="符号链接"):
+        cluster.run(replace(cluster.options, resume=False))
+    assert (outside_shards / "unit_000000" / "secret.txt").read_text() == "keep"
+    shards_dir.unlink()
+    shards_dir.mkdir()
+
+    # 5b. Symlinked source shard OR upstream dir must NOT have external worker.log moved during rescue.
+    outside_log_dir = tmp_path / "outside_logs"
+    (outside_log_dir / "upstream").mkdir(parents=True)
+    (outside_log_dir / "upstream" / "worker.log").write_text("external shard log")
+    (outside_log_dir / "worker.log").write_text("external upstream log")
+
+    for target_kind in ("upstream", "shard"):
+
+        def symlink_source(req, data, files, *args, kind=target_kind):
+            if kind == "upstream":
+                _shutil.rmtree(files.upstream)
+                files.upstream.symlink_to(outside_log_dir, target_is_directory=True)
+            else:
+                _shutil.rmtree(files.path)
+                files.path.symlink_to(outside_log_dir, target_is_directory=True)
+            raise BenchmarkError("boom", "TEST", 500)
+
+        monkeypatch.setattr(execution, "launch_worker", symlink_source)
+        with pytest.raises(BenchmarkError, match="boom"):
+            cluster.run(replace(cluster.options, resume=False))
+    assert (outside_log_dir / "worker.log").read_text() == "external upstream log"
+    assert (outside_log_dir / "upstream" / "worker.log").read_text() == "external shard log"
+    monkeypatch.setattr(execution, "launch_worker", cluster.launch)
+
+    # 6. Source validation failure (os.walk error / missing commit file) never deletes prior valid shard.
+    cluster.run(replace(cluster.options, resume=False))
+    assert (shard / "done.json").is_file()
+    with pytest.raises(BenchmarkError, match="缺少必需提交文件"):
+        empty_src = tmp_path / "empty_src"
+        empty_src.mkdir()
+        dp._publish_tree(empty_src, shard, commit_last=("done.json",))
+    assert (shard / "done.json").is_file()
+    real_walk = os.walk
+
+    def walk_error(top, **kwargs):
+        kwargs["onerror"](PermissionError("unreadable subdir"))
+        return real_walk(top, **kwargs)
+
+    monkeypatch.setattr(os, "walk", walk_error)
+    with pytest.raises(PermissionError, match="unreadable subdir"):
+        dp._publish_tree(tmp_path / "empty_src", shard, commit_last=())
+    assert (shard / "done.json").is_file()
+    assert violations == []

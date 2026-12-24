@@ -18,7 +18,7 @@ from ..distributed import episode_units, selection_units
 from ..models import complete, models
 from ..recording import EpisodeRecorder
 from ..registry import SUITES
-from ..types import CatalogNode, CheckItem, Preview, require
+from ..types import BenchmarkError, CatalogNode, CheckItem, Preview, require
 
 STEPS = {
     "openvla-oft": dict(zip(SUITES, (220, 280, 300, 520))),
@@ -259,6 +259,19 @@ def validate_action(action):
     require(all(-1 <= v <= 1 for v in action), "动作超出 [-1,1]")
 
 
+def _parse_json_object(reply):
+    text = reply.strip()
+    try:
+        obj = json.loads(text)
+    except json.JSONDecodeError:
+        start = text.find("{")
+        if start < 0:
+            raise
+        obj, _ = json.JSONDecoder().raw_decode(text, start)
+    require(isinstance(obj, dict), "动作响应必须为 JSON 对象")
+    return obj
+
+
 def native(model, instruction, current, recorder):
     from wmllm.agent.rua.contracts import vector
 
@@ -266,7 +279,7 @@ def native(model, instruction, current, recorder):
 
     text = instruction + "\n" + FORMAT + ' Return only {"action":[...]}'
     recorder.reply = complete(model, multimodal(text, current=current))
-    action = vector(json.loads(recorder.reply)["action"], 7)
+    action = vector(_parse_json_object(recorder.reply)["action"], 7)
     validate_action(action)
     return [action]
 
@@ -342,6 +355,8 @@ def rollout(req, key, episode, sink=None, preview_only=False, smoke=False):
         steps = 0
         success = False
         hold = NOOP
+        finished_reason = None
+        invalid_error = None
         with EpisodeRecorder(req, sink, sample_id, task.language) as recorder:
             while steps < limit and not success:
                 current = public(obs)
@@ -349,7 +364,17 @@ def rollout(req, key, episode, sink=None, preview_only=False, smoke=False):
                     actions = controller.actions(current, hold)
                     recorder.reply = controller.last_reply
                 else:
-                    actions = native(req.model, task.language, current, recorder)
+                    try:
+                        actions = native(req.model, task.language, current, recorder)
+                    except (ValueError, KeyError, TypeError, AttributeError, BenchmarkError) as exc:
+                        if isinstance(exc, BenchmarkError) and exc.code in (
+                            "MODEL_UNAVAILABLE",
+                            "INVALID_RESPONSE",
+                        ):
+                            raise
+                        finished_reason = "invalid_action"
+                        invalid_error = str(exc)
+                        break
                 if not actions:
                     success = bool(env.check_success())
                     break
@@ -367,17 +392,29 @@ def rollout(req, key, episode, sink=None, preview_only=False, smoke=False):
                         break
             if recorder.video:
                 recorder.video.write(obs[CAMERAS["agentview"]][::-1, ::-1])
-            recorder.finish(steps, success)
+            extra = (
+                {
+                    "finished_reason": finished_reason,
+                    "error": invalid_error,
+                    "raw_reply": recorder.reply,
+                }
+                if finished_reason
+                else {}
+            )
+            recorder.finish(steps, success, **extra)
         if controller:
             controller.audit(success)
         base = source_task(task.name)
-        return {
+        row = {
             "id": sample_id,
             "source_group": task.problem_folder + ":" + base,
             "seed": req.seed,
             "correct": success,
             "steps": steps,
         }
+        if finished_reason:
+            row["finished_reason"] = finished_reason
+        return row
     finally:
         env.close()
 

@@ -154,7 +154,8 @@ def test_nfs_stage_and_git_scope(monkeypatch, tmp_path):
         setup.stage(paths, offline=True)
     assert not calls
     assert setup.stage(paths, offline=False) == {"state": "verified"}
-    assert (paths.lib / "assets").readlink() == paths.assets
+    link = paths.lib / "assets"
+    assert not link.readlink().is_absolute() and link.resolve() == paths.assets.resolve()
     assert (paths.root / "REVISION").read_text() == paths.info["revision"]
     setup_simpler_env.checkout(offline=False)
     assert [args[0] for args in calls] == ["clone", "-C", "clone", "-C", "-C", "-C"]

@@ -8,6 +8,7 @@ import tempfile
 import threading
 import time
 import uuid
+from contextlib import contextmanager
 from pathlib import Path
 
 from wmllm.paths import current_paths, use_paths
@@ -49,6 +50,26 @@ def file_lock(path):
         lock.close()
         raise BenchmarkError("资源已在使用，请等待或取消当前作业", "RESOURCE_BUSY", 409) from exc
     return lock
+
+
+@contextmanager
+def commit_lock(key):
+    """Short-lived exclusive lock serializing final result publication with external cancel."""
+    locks = results.root() / ".locks"
+    locks.mkdir(parents=True, exist_ok=True)
+    lock = (locks / f"{key}.commit.lock").open("a")
+    try:
+        if os.name == "nt":
+            import msvcrt
+
+            msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+    finally:
+        lock.close()
 
 
 def stop(process, *, own_group=True):
@@ -305,12 +326,18 @@ class JobManager:
         return results.read(results.lookup(key).path / "status.json")
 
     def cancel(self, key):
-        state = self.status(key)
-        if state["status"] in ACTIVE:
-            with self.lock:
-                if key in self.jobs:
-                    self.jobs[key].cancel.set()
-                else:
-                    results.atomic(results.lookup(key).path / "cancel", True)
-            state["cancellation_requested"] = True
+        with self.lock:
+            if key in self.jobs:
+                job = self.jobs[key]
+                state = dict(job.state)
+                if state["status"] in ACTIVE:
+                    job.cancel.set()
+                    state["cancellation_requested"] = True
+                return state
+        path = results.lookup(key).path
+        with commit_lock(key):
+            state = results.read(path / "status.json")
+            if state["status"] in ACTIVE:
+                results.atomic(path / "cancel", True)
+                state["cancellation_requested"] = True
         return state

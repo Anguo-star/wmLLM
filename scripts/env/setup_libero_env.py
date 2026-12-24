@@ -1,5 +1,6 @@
 """Stage verified LIBERO / LIBERO-Plus without modifying upstream checkouts."""
 
+import os
 import shutil
 import subprocess
 import tempfile
@@ -83,7 +84,8 @@ def stage(paths, offline):
         shutil.copytree(source / "libero", staged / "libero", ignore=shutil.ignore_patterns(*ignored))
         states = verify(paths, staged)
         if paths.target == "plus":
-            (staged / "libero/libero/assets").symlink_to(paths.assets, target_is_directory=True)
+            rel_assets = os.path.relpath(paths.assets, paths.root / "libero/libero")
+            (staged / "libero/libero/assets").symlink_to(rel_assets, target_is_directory=True)
         (staged / "REVISION").write_text(paths.info["revision"])
         try:
             staged.rename(paths.root)

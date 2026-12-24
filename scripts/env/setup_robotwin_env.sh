@@ -34,7 +34,8 @@ fi
 mkdir -p "$sim_dir/assets"
 for sub in background_texture embodiments files objects; do
     if [[ -e "$assets_dir/$sub" ]]; then
-        ln -snf "$assets_dir/$sub" "$sim_dir/assets/$sub"
+        rel=$(realpath --relative-to="$sim_dir/assets" "$assets_dir/$sub")
+        ln -snf "$rel" "$sim_dir/assets/$sub"
     fi
 done
 

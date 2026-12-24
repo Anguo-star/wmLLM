@@ -194,8 +194,15 @@ def episode(req, key, grid, *, preview=False, smoke=False):
             text
             + '\nReturn only JSON {"action":[dx,dy,dz,rx,ry,rz,gripper],"terminate":false}. Rotation is axis-angle.'
         )
-        reply = json.loads(complete(req.model, multimodal(prompt, rgb=rgb(image(obs)))))
-        require(type(reply["terminate"]) is bool, "终止信号无效")
+        raw = complete(req.model, multimodal(prompt, rgb=rgb(image(obs)))).strip()
+        try:
+            reply = json.loads(raw)
+        except json.JSONDecodeError:
+            start = raw.find("{")
+            if start < 0:
+                raise
+            reply, _ = json.JSONDecoder().raw_decode(raw, start)
+        require(isinstance(reply, dict) and type(reply.get("terminate")) is bool, "终止信号无效")
         return np.asarray(vector(reply["action"], 7)), reply["terminate"]
 
     try:
@@ -219,14 +226,28 @@ def episode(req, key, grid, *, preview=False, smoke=False):
             obs, *_ = env.step(np.zeros(7, dtype=np.float32))
             frame = image(obs)
             return frame.ndim == 3 and frame.shape[-1] == 3 and float(frame.std()) > 0
-        success, steps = rollout(env, obs, act)
-        return {
+        from ..types import BenchmarkError
+
+        finished_reason = None
+        try:
+            success, steps = rollout(env, obs, act)
+        except (ValueError, KeyError, TypeError, AttributeError, BenchmarkError) as exc:
+            if isinstance(exc, BenchmarkError) and exc.code in (
+                "MODEL_UNAVAILABLE",
+                "INVALID_RESPONSE",
+            ):
+                raise
+            success, steps, finished_reason = False, 0, "invalid_action"
+        row = {
             "id": key,
             "source_group": task,
             "seed": req.seed,
             "correct": success,
             "steps": steps,
         }
+        if finished_reason:
+            row["finished_reason"] = finished_reason
+        return row
     finally:
         env.close()
 
