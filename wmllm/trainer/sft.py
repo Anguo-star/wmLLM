@@ -622,6 +622,30 @@ def recipe_arguments(recipe, overrides):
     return args
 
 
+def _retain_params_across_accumulation(recipe, backend, swift_flags):
+    """Consume the launcher-only option before Swift forwards fsdp_config to Accelerate."""
+    fsdp = recipe.get("fsdp")
+    if not isinstance(fsdp, dict):
+        return False
+    key = "retain_params_across_accumulation"
+    config = fsdp.get("fsdp_config", fsdp)
+    if isinstance(config, dict) and config is not fsdp and key in config:
+        if key in fsdp:
+            fail(f"Specify fsdp.{key} only once.", 2)
+        enabled = config.pop(key)
+    else:
+        enabled = fsdp.pop(key, False)
+    if not isinstance(enabled, bool):
+        fail(f"fsdp.{key} must be true or false.", 2)
+    if enabled:
+        if (backend != "swift" or not isinstance(config, dict) or config.get("fsdp_version") != 2
+                or config.get("reshard_after_forward") is not False):
+            fail(f"fsdp.{key} requires TRAIN_BACKEND=swift, fsdp_version: 2 and reshard_after_forward: false.", 2)
+        if {"fsdp", "fsdp_config"} & swift_flags:
+            fail(f"Configure FSDP in the recipe when using fsdp.{key}, without CLI FSDP overrides.", 2)
+    return enabled
+
+
 def _collect_dataset_overrides(
     env: dict[str, str],
 ) -> tuple[dict[str, str], dict[str, int], set[str]]:
@@ -825,6 +849,8 @@ def build_launch(env, swift_args, recipe_data=None, output=None):
     config, digest, recipe, recipe_env, datasets_cfg = recipe_data or read_recipe(env, root)
     output = output if output is not None else output_directory(env)
     backend, precision = training_mode(env)
+    swift_flags = native_flags(swift_args)
+    retain_params = _retain_params_across_accumulation(recipe, backend, swift_flags)
     module, _ = BACKENDS[backend]
     if not env.get("MODEL_DIR"):
         fail("Set model in the recipe or pass MODEL_DIR with a local model directory")
@@ -844,7 +870,6 @@ def build_launch(env, swift_args, recipe_data=None, output=None):
     precision_args = precision_arguments(env, backend, precision)
     configure_data_paths(env)
 
-    swift_flags = native_flags(swift_args)
     try:
         parallel, parallel_plugin = configure_parallelism(
             backend, recipe, env, recipe_env, model_config, precision, swift_flags
@@ -854,6 +879,8 @@ def build_launch(env, swift_args, recipe_data=None, output=None):
     data_args, plugins, dataset_audit = dataset_arguments(
         datasets_cfg, recipe, env, root, swift_flags
     )
+    if retain_params:
+        plugins.append(str(root / "wmllm/trainer/backends/swift/fsdp2_accum_retention.py"))
     enabled = env.get("EVALUATION_ENABLED", "").lower()
     scheduled = bool(env.get("WM_VQA_TASKS")) or env.get("EVALUATION_INTERVAL", "0") != "0" or any(
         env.get(key, "").lower() == "true" for key in ("EVALUATION_BEFORE_TRAIN", "EVALUATION_AFTER_TRAIN")

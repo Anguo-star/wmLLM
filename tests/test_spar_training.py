@@ -4,6 +4,7 @@ import hashlib
 import json
 from collections import Counter
 from itertools import islice
+from types import SimpleNamespace
 
 import pytest
 
@@ -164,9 +165,92 @@ def test_full_cloud_schedule_balances_readers(corpus, monkeypatch):
     assert all(s["focus"] == 1890 and abs(s["robot"] - 8505) <= 7 for s in readers)
 
 
-def test_reader_key_covers_tokenizer_prompt_and_image_budget(tmp_path, monkeypatch):
-    from types import SimpleNamespace
+@pytest.fixture
+def retention_trainer(monkeypatch):
+    pytest.importorskip("swift.pipelines.train.sft")
+    from wmllm.trainer.backends.swift import fsdp2_accum_retention as plugin
 
+    class Shard:
+        def __init__(self):
+            self.flags = []
+            self.sharded = True
+
+        def set_reshard_after_backward(self, value, *, recurse):
+            assert recurse is False
+            self.flags.append(value)
+
+        def reshard(self):
+            self.sharded = True
+
+    layers = [Shard(), Shard()]
+    model = SimpleNamespace(modules=lambda: [layers[0], object(), layers[1]])
+
+    def step(model, batch, num_items_in_batch):
+        for layer in layers:
+            layer.sharded = False
+        if batch == "interrupt":
+            raise KeyboardInterrupt
+        # Simulate a conditionally unused layer missing the last backward hook.
+        layers[0].sharded = layers[0].flags[-1]
+        return batch, num_items_in_batch
+
+    trainer = SimpleNamespace(
+        callback_handler=SimpleNamespace(callbacks=[object()]),
+        get_batch_samples=lambda iterator, num_batches: (list(islice(iterator, num_batches)), 123),
+        training_step=step,
+    )
+    monkeypatch.setattr(plugin, "FSDPModule", Shard)
+    monkeypatch.setattr(plugin.SwiftSft, "train", lambda pipeline, trainer: pipeline(trainer))
+    plugin.install()
+    plugin.install()
+    return trainer, model, layers, plugin.SwiftSft.train
+
+
+def test_fsdp2_retains_only_until_actual_last_backward(retention_trainer):
+    trainer, model, layers, train = retention_trainer
+
+    def run(trainer):
+        assert len(trainer.callback_handler.callbacks) == 2
+        for requested, actual in ((27, 27), (27, 3), (27, 1), (1, 1)):
+            batches, count = trainer.get_batch_samples(iter(range(actual)), num_batches=requested)
+            for i, batch in enumerate(batches):
+                assert trainer.training_step(model, batch, num_items_in_batch=count) == (i, 123)
+                last = i == actual - 1
+                assert all(layer.flags[-1] is last and layer.sharded is last for layer in layers)
+            for layer in layers:
+                assert layer.flags == [False] * (actual - 1) + [True]
+                layer.flags.clear()
+
+    train(run, trainer)
+
+
+@pytest.mark.parametrize("event", ["on_pre_optimizer_step", "on_save", "on_evaluate", "interrupt", "between"])
+def test_fsdp2_restores_all_shards_on_interrupt_or_callback(retention_trainer, event):
+    trainer, model, layers, train = retention_trainer
+
+    def run(trainer):
+        trainer.get_batch_samples(iter(range(3)), 3)
+        trainer.training_step(model, 0, 123)
+        assert all(not layer.sharded for layer in layers)
+        if event == "between":
+            raise KeyboardInterrupt
+        if event == "interrupt":
+            with pytest.raises(KeyboardInterrupt):
+                trainer.training_step(model, "interrupt", 123)
+        else:
+            callback = trainer.callback_handler.callbacks[0]
+            getattr(callback, event)(None, None, None, model=model)
+        assert all(layer.flags[-1] and layer.sharded for layer in layers)
+
+    if event == "between":
+        with pytest.raises(KeyboardInterrupt):
+            train(run, trainer)
+    else:
+        train(run, trainer)
+    assert all(layer.flags[-1] and layer.sharded for layer in layers)
+
+
+def test_reader_key_covers_tokenizer_prompt_and_image_budget(tmp_path, monkeypatch):
     pytest.importorskip("swift")
     from wmllm.trainer.backends.swift import packed_stream
 
@@ -195,8 +279,6 @@ def test_reader_key_covers_tokenizer_prompt_and_image_budget(tmp_path, monkeypat
 
 
 def test_save_consumed_cursor_before_checkpoint(tmp_path):
-    from types import SimpleNamespace
-
     pytest.importorskip("swift")
     from transformers import TrainerControl, TrainerState
     from transformers.trainer_callback import DefaultFlowCallback

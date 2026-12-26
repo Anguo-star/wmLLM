@@ -47,6 +47,47 @@ def test_serve_model_dry_run(tmp_path, backend, venv, parallel, memory):
     assert "wmllm.eval.serving" in output and "secret" not in output
 
 
+@pytest.mark.parametrize("backend,tp,config,native,protected", [
+    ("sglang", 4, {"model_type": "qwen3_5"}, [], True),
+    ("sglang", 2, {"text_config": {"model_type": "qwen3_5"}}, [], True),
+    ("sglang", None, {"model_type": "qwen3_5"}, ["--tp-size", "4"], True),
+    ("sglang", None, {"model_type": "qwen3_5"}, ["--tensor-parallel-size=4"], True),
+    ("sglang", 4, {"model_type": "qwen3_5"}, ["--tp-size=1"], False),
+    ("sglang", 1, {"model_type": "qwen3_5"}, [], False),
+    ("sglang", 4, {"model_type": "qwen3_5_moe"}, [], False),
+    ("sglang", 4, None, [], False),
+    ("vllm", 4, {"model_type": "qwen3_5"}, [], False),
+])
+def test_qwen_sglang_tp_defaults(tmp_path, backend, tp, config, native, protected):
+    from wmllm import serving
+
+    if config is not None:
+        (tmp_path / "config.json").write_text(json.dumps(config))
+    args = serving._parse_args([f"--model-dir={tmp_path}", f"--backend={backend}", "--dry-run",
+                                *([f"--tp={tp}"] if tp else []), *(f"--server-arg={arg}" for arg in native)])
+    cmd = serving._backend_args(args)
+    assert cmd.count("--disable-cuda-graph") == cmd.count("--disable-custom-all-reduce") == int(protected)
+    assert "--disable-decode-cuda-graph" not in cmd
+    assert args.server_arg == native
+
+
+@pytest.mark.parametrize("native,added", [
+    (["--disable-cuda-graph", "--disable-custom-all-reduce"], []),
+    (["--disable-cuda-graph=false"], ["--disable-custom-all-reduce"]),
+    (["--cuda-graph-max-bs=4"], ["--disable-custom-all-reduce"]),
+    (["--disable-custom-all-reduce=false"], ["--disable-cuda-graph"]),
+])
+def test_qwen_sglang_respects_explicit_server_flags(tmp_path, native, added):
+    from wmllm import serving
+
+    (tmp_path / "config.json").write_text('{"model_type": "qwen3_5"}')
+    args = serving._parse_args([f"--model-dir={tmp_path}", "--tp=4", "--dry-run",
+                                *(f"--server-arg={arg}" for arg in native)])
+    cmd = serving._backend_args(args)
+    assert cmd[-len(native):] == native
+    assert [flag for flag in cmd[:-len(native)] if flag.startswith("--disable-")] == added
+
+
 @pytest.fixture
 def fake_server(tmp_path, monkeypatch):
     # Exercise both real launchers, including staging and cleanup, using only a loopback HTTP stub.
@@ -795,9 +836,17 @@ def test_switch_single_rank_contract(monkeypatch):
     assert events[-4:] == ["pause", "start", "stop", "restore"]
 
 
-def test_serving_restarts_crashed_backend_and_sets_empty_cache_interval(tmp_path, fake_server, port):
+@pytest.mark.parametrize("imbalance_check", [None, "1"])
+def test_serving_restarts_crashed_backend_and_sets_empty_cache_interval(
+    tmp_path, fake_server, port, monkeypatch, imbalance_check
+):
     import time
 
+    key = "SGLANG_ENABLE_TP_MEMORY_INBALANCE_CHECK"
+    if imbalance_check is None:
+        monkeypatch.delenv(key, raising=False)
+    else:
+        monkeypatch.setenv(key, imbalance_check)
     ready = tmp_path / "endpoint"
     crash_once = tmp_path / "crash_once"
     crash_once.touch()
@@ -821,6 +870,7 @@ count_file = root / "starts"
 starts = int(count_file.read_text()) + 1 if count_file.exists() else 1
 count_file.write_text(str(starts))
 (root / "sglang_env").write_text(os.environ.get("SGLANG_EMPTY_CACHE_INTERVAL", ""))
+(root / "tp_memory_check").write_text(os.environ.get("SGLANG_ENABLE_TP_MEMORY_INBALANCE_CHECK", ""))
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *a):
@@ -867,6 +917,7 @@ server.serve_forever()
             time.sleep(0.05)
         assert (tmp_path / "starts").read_text() == "2"
         assert (tmp_path / "sglang_env").read_text() == "15"
+        assert (tmp_path / "tp_memory_check").read_text() == (imbalance_check or "0")
         assert ready.is_file()
     finally:
         proc.terminate()

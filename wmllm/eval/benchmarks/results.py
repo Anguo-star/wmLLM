@@ -207,7 +207,11 @@ class RunFiles:
                     shutil.copyfileobj(src, out)
             else:
                 require(not target.exists(), f"分片文件重名: {relative}")
-                shutil.copyfile(path, target)
+                # Published shard artifacts are immutable and usually share the archive's filesystem.
+                try:
+                    os.link(path, target)
+                except OSError:
+                    shutil.copyfile(path, target)
 
     def finish(self, plan, status):
         samples = records(self.path / "samples.jsonl")

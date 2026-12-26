@@ -349,6 +349,37 @@ def _parse_args(argv):
     return args
 
 
+def _sglang_tp_defaults(args):
+    # ResidentInference passes TP via native server options, which override --TP.
+    parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+    parser.add_argument("--tp-size", "--tensor-parallel-size", type=int, default=args.tp or 1)
+    native, _ = parser.parse_known_args(args.server_arg)
+    if native.tp_size <= 1:
+        return []
+    path = Path(args.model_dir) / "config.json"
+    if not path.is_file():
+        return []
+    try:
+        config = json.loads(path.read_text(encoding="utf8"))
+    except (OSError, ValueError):
+        return []  # Leave model loading diagnostics to the backend.
+    if not isinstance(config, dict):
+        return []
+    text = config.get("text_config")
+    text_type = text.get("model_type") if isinstance(text, dict) else None
+    if "qwen3_5" not in (config.get("model_type"), text_type):
+        return []
+
+    # Dynamic multimodal batches can crash TP ranks with CUDA graphs and custom all-reduce.
+    flags = {token.partition("=")[0].replace("_", "-") for token in args.server_arg if token.startswith("--")}
+    defaults = []
+    if not any("cuda-graph" in flag for flag in flags):
+        defaults.append("--disable-cuda-graph")
+    if "--disable-custom-all-reduce" not in flags:
+        defaults.append("--disable-custom-all-reduce")
+    return defaults
+
+
 def _backend_args(args):
     address = ["--host", args.listen_host, "--port", args.port]
     if args.backend == "router":
@@ -363,6 +394,8 @@ def _backend_args(args):
         cmd.extend(["--tp-size" if sglang else "--tensor-parallel-size", str(args.tp)])
     if args.mem_fraction:
         cmd.extend(["--mem-fraction-static" if sglang else "--gpu-memory-utilization", args.mem_fraction])
+    if sglang:
+        cmd.extend(_sglang_tp_defaults(args))
     return [*cmd, "--served-model-name", args.model, *address, *args.server_arg]
 
 
@@ -483,6 +516,8 @@ def _supervise(args, cmd, env):
     )
     if args.backend == "sglang":
         server_env.setdefault("SGLANG_EMPTY_CACHE_INTERVAL", "15")
+        # Simulation workers can occupy uneven amounts of VRAM during a warm restart.
+        server_env.setdefault("SGLANG_ENABLE_TP_MEMORY_INBALANCE_CHECK", "0")
 
     def start_server():
         nonlocal server, log_path

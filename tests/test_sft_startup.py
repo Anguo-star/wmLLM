@@ -250,6 +250,65 @@ def test_invalid_swift_batch_settings(args):
         swift_batch_arguments(args, {'NNODES': '5', 'NPROC_PER_NODE': '8'})
 
 
+@pytest.mark.parametrize('model,mix,retain', [
+    ('3_5_9b', 'spar_only', True),
+    ('3_5_9b', 'spar_honey_vqa', True),
+    ('3_8_27b', 'spar_honey_vqa', False),
+])
+def test_spar_v4_fsdp_launch(tmp_path, model, mix, retain):
+    from wmllm.trainer.sft import build_launch
+
+    path = SCRIPTS_ROOT.parent / 'configs/training/sft/spar' / f'v4_qwen{model}_fsdp2_bf16_{mix}.yaml'
+    (tmp_path / 'config.json').write_text('{}')
+    env = {'TRAIN_CONFIG': str(path), 'MODEL_DIR': str(tmp_path), 'SAVE_DIR': str(tmp_path), 'RESUME': 'false',
+           'NNODES': '6', 'NPROC_PER_NODE': '8', 'EVALUATION_ENABLED': 'false'}
+    _, _, args, _ = build_launch(env, ['--dataset', 'fixture', '--external_plugins=custom.py'])
+    fsdp = json.loads(args[args.index('--fsdp') + 1])['fsdp_config']
+    assert 'retain_params_across_accumulation' not in fsdp
+    assert fsdp['fsdp_version'] == 2 and fsdp['activation_checkpointing'] is True
+    assert fsdp['reshard_after_forward'] is (not retain)
+    accelerator = json.loads(args[args.index('--accelerator_config') + 1])
+    assert accelerator['gradient_accumulation_kwargs']['sync_each_batch'] is True
+    assert args[args.index('--gradient_accumulation_steps') + 1] == '27'
+    plugins = args[args.index('--external_plugins') + 1:args.index('custom.py')]
+    assert sum(p.endswith('/fsdp2_accum_retention.py') for p in plugins) == int(retain)
+
+
+@pytest.mark.parametrize('enabled', [True, False])
+def test_native_fsdp_config_strips_retention_option(tmp_path, enabled):
+    from wmllm.trainer.sft import build_launch
+
+    config = {'fsdp_version': 2, 'reshard_after_forward': not enabled}
+    fsdp = {'fsdp_config': {**config, 'retain_params_across_accumulation': enabled}}
+    path = tmp_path / 'train.json'
+    path.write_text(json.dumps({'fsdp': fsdp, 'dataset': 'fixture', 'model': str(tmp_path)}))
+    (tmp_path / 'config.json').write_text('{}')
+    _, _, args, _ = build_launch({'TRAIN_CONFIG': str(path)}, [])
+    assert json.loads(args[args.index('--fsdp') + 1]) == {'fsdp_config': config}
+    assert any(p.endswith('/fsdp2_accum_retention.py') for p in args) is enabled
+
+
+@pytest.mark.parametrize('backend,override,flags,reason', [
+    ('megatron', {}, [], 'TRAIN_BACKEND=swift'),
+    ('swift', {'fsdp_version': 1}, [], 'fsdp_version'),
+    ('swift', {'reshard_after_forward': True}, [], 'reshard_after_forward'),
+    ('swift', {'reshard_after_forward': 0}, [], 'reshard_after_forward'),
+    ('swift', {'retain_params_across_accumulation': 'false'}, [], 'true or false'),
+    ('swift', {}, ['--fsdp=fsdp2'], 'overrides'),
+])
+def test_invalid_fsdp_retention_fails_during_preflight(tmp_path, capsys, backend, override, flags, reason):
+    from wmllm.trainer.sft import build_launch
+
+    fsdp = {'fsdp_version': 2, 'reshard_after_forward': False, 'retain_params_across_accumulation': True}
+    path = tmp_path / 'train.json'
+    path.write_text(json.dumps({'fsdp': {**fsdp, **override}}))
+    with pytest.raises(SystemExit) as exc:
+        build_launch({'TRAIN_CONFIG': str(path), 'TRAIN_BACKEND': backend}, flags)
+    assert exc.value.code == 2
+    message = capsys.readouterr().err
+    assert 'retain_params_across_accumulation' in message and reason in message
+
+
 def test_training_preset_and_explicit_overrides(tmp_path):
     groups = tmp_path / 'groups'
     groups.mkdir()

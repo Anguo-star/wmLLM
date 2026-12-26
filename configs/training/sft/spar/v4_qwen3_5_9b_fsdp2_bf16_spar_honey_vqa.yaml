@@ -38,7 +38,8 @@ parallel:
 fsdp:
   fsdp_version: 2
   auto_wrap_policy: TRANSFORMER_BASED_WRAP
-  reshard_after_forward: true
+  reshard_after_forward: false
+  retain_params_across_accumulation: true  # 累积期间保留 BF16 全量参数，最后一个微批次反向后再分片。
   activation_checkpointing: true
   cpu_offload: false
   cpu_ram_efficient_loading: true

@@ -1,5 +1,6 @@
 """CPU-only DP contracts, isolated worker smoke tests and cloud launcher checks."""
 
+import errno
 import json
 import os
 import subprocess
@@ -230,6 +231,34 @@ def cluster(tmp_path, monkeypatch):
         base=results.root() / ".distributed" / key,
         output=results.root() / plan.request.benchmark / key,
     )
+
+
+@pytest.mark.parametrize("link_error", [None, errno.EXDEV, errno.EPERM, errno.EMLINK, errno.ENOSYS])
+def test_archive_links_immutable_files_and_copies_on_link_error(tmp_path, monkeypatch, link_error):
+    shard = tmp_path / "shard/upstream"
+    (shard / "videos").mkdir(parents=True)
+    source = shard / "videos/episode.mp4"
+    source.write_bytes(b"recording")
+    (shard / "worker.log").write_bytes(b"worker log")
+    archive = results.RunFiles(tmp_path / "archive")
+    archive.upstream.mkdir(parents=True)
+    if link_error is not None:
+        def unavailable(path, target):
+            raise OSError(link_error, os.strerror(link_error))
+
+        monkeypatch.setattr(os, "link", unavailable)
+    archive._merge_upstream(shard, save_logs=True)
+    target = archive.upstream / "videos/episode.mp4"
+    assert target.samefile(source) is (link_error is None)
+    assert target.read_bytes() == b"recording"
+    assert not (archive.upstream / "worker.log").samefile(shard / "worker.log")
+    with pytest.raises(BenchmarkError, match="分片文件重名"):
+        archive._merge_upstream(shard, save_logs=True)
+    source.unlink()
+    assert target.read_bytes() == b"recording"
+    source.symlink_to(target)
+    with pytest.raises(BenchmarkError, match="禁止符号链接"):
+        archive._merge_upstream(shard, save_logs=True)
 
 
 def test_invariance_and_canonical_publish(cluster):
