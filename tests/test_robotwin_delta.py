@@ -159,18 +159,21 @@ class Client:
         )
 
 
-def test_multiturn_uses_new_measurements_images_and_upstream_judge(runner, tmp_path):
+@pytest.mark.parametrize("protocol", [PROTOCOL, "eef_delta_cm_rad_v2"])
+def test_multiturn_uses_new_measurements_images_and_upstream_judge(runner, tmp_path, protocol):
     fence = "```"
     reply = "Close now.</think>\n\n" + fence + 'json\n{"right_gripper":{"width":-3.1}}\n' + fence
+    if protocol != PROTOCOL:
+        reply = '{"right_gripper":{"width":-3.1}}'
     client = Client(["{}"] * 4 + [reply])
-    result = runner.SparAgent(client, "paused", model_protocol=PROTOCOL).run_episode(
+    result = runner.SparAgent(client, "paused", model_protocol=protocol).run_episode(
         Environment(), "Test task", tmp_path
     )
     assert result.success and result.finished_reason == "success"
-    assert result.model_protocol == PROTOCOL and result.steps_used == result.model_calls == 5
+    assert result.model_protocol == protocol and result.steps_used == result.model_calls == 5
     assert (result.prompt_tokens, result.completion_tokens) == (500, 100)
     messages, extra = client.requests[-1]
-    assert extra["chat_template_kwargs"]["enable_thinking"] is True
+    assert extra["chat_template_kwargs"]["enable_thinking"] is (protocol == PROTOCOL)
     assert extra["max_tokens"] == 512
     assert (extra["temperature"], extra["top_p"], extra["top_k"]) == (0, 1, -1)
     assert [m["role"] for m in messages] == ["system"] + ["user", "assistant"] * 3 + ["user"]
@@ -195,6 +198,7 @@ def test_multiturn_uses_new_measurements_images_and_upstream_judge(runner, tmp_p
     "protocol,reply,reason",
     [
         (PROTOCOL, None, "model_error"),
+        ("eef_delta_cm_rad_v2", "<think>go</think>{}", "parse_failure"),
         (PROTOCOL, '{"steps":[{"left":["wait"],"right":["wait"]}]}', "parse_failure"),
         (
             "spar_steps_v1",
@@ -307,3 +311,27 @@ def test_child_uses_selected_agent_only(runner, tmp_path):
             text=True,
         )
         assert output.strip().splitlines()[-1] == f"{module} {mode}"
+
+
+def test_v5_dispatch_without_simulator(monkeypatch):
+    """Exercise the adapter on CPU when the optional nanoAstra checkout is absent."""
+    import runpy
+    from collections import namedtuple
+
+    from wmllm.eval.benchmarks.fast_delta_policy import FastDeltaPolicy
+
+    monkeypatch.setitem(sys.modules, "nanoastra.agent", SimpleNamespace(
+        FAILED_REPLIES_ALLOWED=3, MAX_TURNS={"paused": 10}, EpisodeResult=object))
+    monkeypatch.setitem(sys.modules, "nanoastra.client", SimpleNamespace(encode_image=None, image_part=None))
+    monkeypatch.setitem(sys.modules, "nanoastra.steps", SimpleNamespace(
+        ArmStep=namedtuple("ArmStep", "side motions gripper"), Command=namedtuple("Command", "kind axis value"),
+        Step=namedtuple("Step", "left right"), execute_steps=None))
+    runner = SimpleNamespace(**runpy.run_module("wmllm.eval.benchmarks.robotwin_delta", alter_sys=True))
+    agent = runner.SparAgent(None, "paused", model_protocol="eef_delta_cm_rad_v2")
+    grip = runner.Gripper.calibrated(robot(), "left")
+    policy, kwargs = agent._policy(task="Lift.", embodiment="ALOHA", arms=runner.ARMS, frame="+z up",
+                                   reference_point="EEF", width_cm=grip.width_cm, cameras={"head": "overview"})
+    assert isinstance(policy, FastDeltaPolicy) and kwargs == {"enable_thinking": False}
+    state = runner.measured_state(observation(), grip)
+    step, = agent._steps(policy.parse('{"left_arm":{"x":2},"right_gripper":{"width":-4}}'), state, grip)
+    assert step.left.motions == [("move", "x", 2)] and step.right.gripper == 0

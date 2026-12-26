@@ -23,6 +23,7 @@ from wmllm.trainer.backends.swift.node_dispatch import NodeDispatcher, node_size
 from wmllm.trainer.backends.swift.step_timing import attach_step_timing
 from wmllm.trainer.sft import native_flags
 
+_PACKED_READERS = {"spar_v4", "spar_v5"}
 _REGISTERED_SPECS: dict[str, DatasetSpec] = {}
 
 
@@ -46,7 +47,7 @@ def _configure_stream_prefetch():
 
     @wraps(build)
     def get_train_dataloader(trainer, *args, **kwargs):
-        if any(s.reader == "spar_v4" for s in _REGISTERED_SPECS.values()):
+        if any(s.reader in _PACKED_READERS for s in _REGISTERED_SPECS.values()):
             from wmllm.trainer.backends.swift.packed_stream import (
                 PackedStream,
                 packed_loader,
@@ -90,7 +91,7 @@ class _CoveragePreprocessor(EncodePreprocessor):
     def __call__(self, dataset, **kwargs):
         if isinstance(dataset, Dataset) and len(dataset) and kwargs.get("strict"):
             spec = _REGISTERED_SPECS.get(dataset[0].get("dataset"))
-            if spec and spec.reader == "spar_v4":
+            if spec and spec.reader in _PACKED_READERS:
                 from wmllm.trainer.backends.swift.packed_stream import PackedStream
 
                 return PackedStream(create_dataset_source(spec, validate=False), list(dataset), self.template)
@@ -135,9 +136,9 @@ class WmSwiftDatasetLoader(DatasetLoader):
             raise ValueError(f"Dataset #{syntax_limit} sample_size for {swift_id!r} must be positive")
         limit = spec.samples if syntax_limit is None else syntax_limit
 
-        if spec.reader == "spar_v4":
+        if spec.reader in _PACKED_READERS:
             if not self.streaming or not self.strict or limit is not None:
-                raise ValueError("SPAR V4 needs streaming, strict and no dialogue limit")
+                raise ValueError("Packed SPAR needs streaming, strict and no dialogue limit")
             return Dataset.from_list(create_dataset_source(spec, validate=False).manifest())
 
         if self.streaming and self.strict and syntax_limit is None and _fixed_validation(spec):
@@ -168,7 +169,7 @@ def register_swift_dataset_specs(specs: list[DatasetSpec]) -> list[str]:
             exist_ok=True,
         )
         registered_ids.append(swift_id)
-    if node_size() or any(s.reader in {"honey_vqa", "spar_v4"} or _fixed_validation(s) for s in specs):
+    if node_size() or any(s.reader in {"honey_vqa", *_PACKED_READERS} or _fixed_validation(s) for s in specs):
         from swift.pipelines.train import sft
 
         sft.EncodePreprocessor = _CoveragePreprocessor

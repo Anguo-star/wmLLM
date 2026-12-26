@@ -151,11 +151,22 @@ class Controller:
         }
         self.model_protocol = model_protocol
         self.primitives = model_protocol != "eef_delta_cm_rad_v1"
+        # BEGIN SPAR V5
+        if model_protocol == "eef_delta_cm_rad_v2":
+            self.primitives = False
+        # END SPAR V5
         if self.primitives:
             from .primitive_policy import PRIMITIVE_CHAT_KWARGS, PrimitivePolicy
 
             self.policy = PrimitivePolicy(model_protocol, **profile)
             self.chat_kwargs = PRIMITIVE_CHAT_KWARGS
+        # BEGIN SPAR V5
+        elif model_protocol == "eef_delta_cm_rad_v2":
+            from .fast_delta_policy import FAST_DELTA_CHAT_KWARGS, FastDeltaPolicy
+
+            self.policy = FastDeltaPolicy(**profile)
+            self.chat_kwargs = FAST_DELTA_CHAT_KWARGS
+        # END SPAR V5
         else:
             self.policy = DeltaPolicy(**profile)
             self.chat_kwargs = DELTA_CHAT_KWARGS

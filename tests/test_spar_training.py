@@ -318,3 +318,143 @@ def test_save_consumed_cursor_before_checkpoint(tmp_path):
     assert not later.exists()
     callback.on_save(args, state, control)
     assert json.loads(later.read_bytes())["step"] == 400
+
+
+def test_live_v4_reader_files():
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    expected = {
+        "wmllm/dataset/spar_dialogue.py": "900f127c6c9415206ae12dfdc716a7b69d196b6259709458fccdb2a09d0708b3",
+        "wmllm/dataset/honey_packs.py": "1aff7162b8fdcd139d4e860200ec7032cf86433302507711dd61debeaee78c61",
+        "wmllm/dataset/spar_training.py": "f0b311b0a447750a0f0956bbe83d532832ab3c5b0448e704e7ca326fd33716dd",
+        "wmllm/protocols/eef_delta/__init__.py": "a7b3b20cc58cbb9b011c62e6496a6279196a054738256cce39ee326e5d21e436",
+        "configs/protocols/action/eef_delta_cm_rad_v1/prompt.yaml":
+            "ffc8c898895728118b24a990d898b3d46b39c4508db6dacbef206cab6bff6309",
+        "configs/protocols/robots/spar.yaml": "572b9d4fc5fdca4f03593745a42ff95f8e411e6322782b3c2ca61aee1f3c2f1d",
+        "configs/protocols/robots/agibot.yaml": "74764b9255aec290a0e0fa1833c16925da61cb5eb5bd7af9b81ddbfb4dabe76f",
+    }
+    assert {name: hashlib.sha256((root / name).read_bytes()).hexdigest() for name in expected} == expected
+
+
+def test_live_v4_reader_key(tmp_path, monkeypatch):
+    pytest.importorskip("swift")
+    from wmllm.dataset import SparV5Source
+    from wmllm.trainer.backends.swift.packed_stream import _reader_key, _v5_reader_key
+
+    for name in ("WM_DATASET_SPECS", "IMAGE_MAX_TOKEN_NUM", "IMAGE_MIN_TOKEN_NUM", "MAX_PIXELS"):
+        monkeypatch.delenv(name, raising=False)
+    template = SimpleNamespace(tokenizer=SimpleNamespace(name_or_path="qwen", chat_template="original"))
+    source = training.SparTrainingSource(tmp_path, shards_root=tmp_path, robot_percent=100)
+    stream = SimpleNamespace(source=source, template=template, world=48, accumulation=27, shards=[{"sha256": "sample"}])
+    original = _reader_key(stream, 1)
+    assert original == "0be2432c7ba0af28e53238d722bd1eaea3eb99015a77fa3c0c2e6d23a4b96b68"
+    stream.source = SparV5Source(tmp_path, shards_root=tmp_path)
+    assert _v5_reader_key(stream, 1) != original
+
+
+@pytest.fixture
+def pure_v5(corpus, monkeypatch):
+    from tools.data import build_spar_v5
+    from wmllm.dataset import get_dataset_class, spar_v5
+
+    data = corpus.path.parent
+    build_spar_v5.build(data, corpus.root.parent, workers=1)
+    monkeypatch.setattr(spar_v5, "v5_sample", lambda doc: ([doc["id"]], doc["images"]))
+    monkeypatch.setattr(spar_v5, "encoded_v5_dialogue",
+                        lambda _, row: {"input_ids": range(5100), "id": row["messages"][0]})
+    return get_dataset_class("spar_v5")(data / "v5", shards_root=corpus.root)
+
+
+def test_v5_index_and_integrity(corpus, pure_v5):
+    from tools.data import build_spar_v5
+    from wmllm.dataset import SparV5Source
+
+    pure_v5.validate()
+    assert pure_v5.manifest() == corpus.manifest()
+    assert list(pure_v5.iter_records()) == list(corpus.iter_records())
+    for options in ({"robot_percent": 35}, {"robot_percent": 100.0}, {"honey_root": corpus.honey}, {"honey_root": None}):
+        with pytest.raises(ValueError):
+            SparV5Source(pure_v5.path, shards_root=corpus.root, **options)
+    index = pure_v5.path / "index.json"
+    before = index.read_bytes()
+    records = pure_v5.manifest()[0]["records"]
+    with open(records, "ab") as stream:
+        stream.write(b"{}\n")
+    with pytest.raises(ValueError, match="stale"):
+        build_spar_v5.build(pure_v5.path.parent, corpus.root.parent, workers=2)
+    assert index.read_bytes() == before
+    with pytest.raises(ValueError, match="manifest"):
+        pure_v5.validate()
+
+
+def test_v5_partition_and_pending_resume(pure_v5):
+    from wmllm.dataset.spar_v5 import v5_packs
+
+    shards = pure_v5.manifest()
+
+    def reader(rank, worker, cursor):
+        return v5_packs(pure_v5, shards, None, rank=rank, world=2, worker=worker, workers=2,
+                        accumulation=27, cursor=cursor)
+
+    assert len({next(reader(r, w, {}))[0]["id"] for r in range(2) for w in range(2)}) == 4
+    cursor = {}
+    stream = reader(1, 1, cursor)
+    list(islice(stream, 8))
+    saved = json.loads(json.dumps(cursor))
+    assert saved["pending"] and saved["next"] and saved["next_microstep"] == 17
+    assert list(islice(reader(1, 1, saved), 40)) == list(islice(stream, 40))
+
+
+def test_v5_packed_stream_save_and_resume(tmp_path, pure_v5):
+    pytest.importorskip("swift")
+    from wmllm.trainer.backends.swift.packed_stream import PackedStream, _v5_reader_key, packed_loader
+
+    template = SimpleNamespace(padding_free=True, max_length=16384, sequence_parallel_size=1)
+    args = SimpleNamespace(output_dir=str(tmp_path), process_index=0, world_size=1, gradient_accumulation_steps=2,
+                           group_by_length=False, train_dataloader_shuffle=False, dataloader_num_workers=0,
+                           dataloader_pin_memory=False, dataloader_persistent_workers=False, dataloader_prefetch_factor=None)
+
+    def loader(skip):
+        stream = PackedStream(pure_v5, pure_v5.manifest(), template)
+        callbacks = []
+        trainer = SimpleNamespace(train_dataset=stream, args=args, _train_batch_size=1,
+                                  callback_handler=SimpleNamespace(callbacks=callbacks), add_callback=callbacks.append,
+                                  data_collator=lambda rows: [row["id"] for row in rows],
+                                  _maybe_multiprocessing_context=lambda _: {})
+        batches = packed_loader(trainer, skip_batches=skip)
+        assert callbacks[0].key == _v5_reader_key(stream, 0)
+        return iter(batches), callbacks[0]
+
+    batches, callback = loader(0)
+    list(islice(batches, 6))
+    callback.on_save(args, SimpleNamespace(global_step=3), None)
+    saved = json.loads((tmp_path / "checkpoint-3/spar-reader-0.json").read_bytes())
+    assert saved["positions"]["0"]["next_microstep"] == 6
+    assert list(islice(loader(6)[0], 12)) == list(islice(batches, 12))
+
+
+def test_v5_swift_bridge_uses_packed_manifest(pure_v5, monkeypatch):
+    pytest.importorskip("swift")
+    from wmllm.dataset import DatasetSpec
+    from wmllm.trainer.backends.swift import dataset_bridge as bridge
+    from wmllm.trainer.backends.swift.packed_stream import PackedStream
+
+    spec = DatasetSpec(name="spar", type="spar_v5", path=str(pure_v5.path), swift_id="spar",
+                       options={"shards_root": str(pure_v5.root), "robot_percent": 100})
+    monkeypatch.setattr(bridge, "_REGISTERED_SPECS", {"spar": spec})
+    meta = SimpleNamespace(dataset_name="spar")
+    for streaming, strict in [(True, False), (False, True)]:
+        with pytest.raises(ValueError, match="streaming"):
+            bridge.WmSwiftDatasetLoader(streaming=streaming, strict=strict).load(None, meta)
+    loader = bridge.WmSwiftDatasetLoader(streaming=True, strict=True)
+    with pytest.raises(ValueError, match="limit"):
+        loader.load(SimpleNamespace(dataset_sample=1), meta)
+    manifest = loader.load(None, meta)
+    assert list(manifest) == pure_v5.manifest()
+    manifest = manifest.add_column("dataset", ["spar"] * len(manifest))
+    template = SimpleNamespace(padding_free=True, max_length=16384, sequence_parallel_size=1)
+    stream = bridge._CoveragePreprocessor(template)(manifest, strict=True)
+    assert isinstance(stream, PackedStream)
+    assert isinstance(stream.source, type(pure_v5))
+    assert len(next(iter(stream))) == 3

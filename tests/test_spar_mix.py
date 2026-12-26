@@ -553,40 +553,51 @@ def test_template_specific_supervision_boundaries(suffix, prefix):
             checked_spans(template, row)
 
 
+@pytest.mark.parametrize("version", ["v4", "v5"])
 @pytest.mark.parametrize("model,tp", [("3_5_9b", 1), ("3_8_27b", 4)])
-def test_v4_uses_full_spar_recipe_and_preserves_evaluation(model, tp):
+def test_pure_spar_recipe_and_evaluation(version, model, tp):
     baseline = CONFIG.with_name("v3_qwen3_8_27b_fsdp2_bf16_spar_honey_vqa.yaml")
     v3 = yaml.load(baseline.read_text(), Loader=UniqueKeyLoader)
-    path = CONFIG.with_name(f"v4_qwen{model}_fsdp2_bf16_spar_honey_vqa.yaml")
-    v4 = yaml.load(path.read_text(), Loader=UniqueKeyLoader)
+    path = CONFIG.with_name(f"{version}_qwen{model}_fsdp2_bf16_spar_only.yaml")
+    config = yaml.load(path.read_text(), Loader=UniqueKeyLoader)
     page = (CONFIG.parents[4] / "docs/sft.html").read_text()
-    anchor = "v4-v9-yaml" if tp == 1 else "v4-v27-yaml"
+    anchor = f"{version}-v9-yaml" if tp == 1 else f"{version}-v27-yaml"
     assert unescape(page.split(f'<pre id="{anchor}">', 1)[1].split("</pre>", 1)[0]) == path.read_text()
-    entry, = v4["datasets"]["train"]
-    assert entry["type"] == "spar_v4" and entry["path"].endswith("SPAR-SFT-RoboDesk/v4")
-    assert entry["options"]["robot_percent"] == 35
-    assert entry["options"]["anneal_after"] == 1400
-    assert v4["padding_free"] and not v4["group_by_length"] and not v4["packing"]
-    assert v4["streaming"] and v4["strict"] and not v4["train_dataloader_shuffle"]
-    assert v4["per_device_train_batch_size"] == 1
-    assert v4["dataloader_num_workers"] == 1 and v4["dataloader_prefetch_factor"] == 27
-    assert v4["loss_type"] == "flash_ce" and v4["external_plugins"] == ["${CODE_DIR}/wmllm/loss/flash_ce_sft.py"]
-    assert v4["max_global_batch_size"] == 1296
-    assert v4["max_length"] == 16384 and v4["max_steps"] == 2200
-    assert v4["warmup_steps"] == 0.03 * v4["max_steps"]
-    assert v4["vit_lr"] == v4["learning_rate"] / 4 == 3.75e-6
-    assert v4["lr_scheduler_kwargs"] == {"min_lr_rate": 0.1}
-    assert v4["adam_beta2"] == 0.95 and v4["weight_decay"] == 0.1
-    assert v4["run_name"] == v4["swanlab_exp_name"] == path.stem
-    assert Path(v4["output_dir"]).name == path.stem
-    assert v4["model"].endswith("Qwen3.5-9B" if model == "3_5_9b" else "Qwen3.8-27B")
-    evaluation = v4["evaluation"]
-    assert evaluation["enabled"] and evaluation["after_train"] and not evaluation["before_train"]
+    if version == "v4" and tp == 1:
+        assert unescape(page.split('<pre id="v4-pure-yaml">', 1)[1].split("</pre>", 1)[0]) == path.read_text()
+    entry, = config["datasets"]["train"]
+    assert entry == {
+        "name": "spar", "type": f"spar_{version}", "path": "${DATA_DIR}/SPAR-SFT-RoboDesk/" + version,
+        "options": {"shards_root": "${DATA_DIR}/SPAR-CPT-RoboDesk/shards", "robot_percent": 100},
+    }
+    assert config["enable_thinking"] is False and config["add_non_thinking_prefix"] is (version == "v5")
+    assert config["fsdp"]["reshard_after_forward"] is (tp == 4)
+    assert config["fsdp"].get("retain_params_across_accumulation", False) is (tp == 1)
+    assert config["save_strategy"] == "steps" and config["save_interval"] == 400
+    assert config["save_total_limit"] == 5 and config["resume"] == "auto"
+    assert config["eval_strategy"] == "no"
+    assert config["padding_free"] and not config["group_by_length"] and not config["packing"]
+    assert config["streaming"] and config["strict"] and not config["train_dataloader_shuffle"]
+    assert config["per_device_train_batch_size"] == 1
+    assert config["dataloader_num_workers"] == 1 and config["dataloader_prefetch_factor"] == 27
+    assert config["loss_type"] == "flash_ce" and config["external_plugins"] == ["${CODE_DIR}/wmllm/loss/flash_ce_sft.py"]
+    assert config["max_global_batch_size"] == 1296
+    assert config["max_length"] == 16384 and config["max_steps"] == 2000
+    assert config["warmup_steps"] == 0.03 * config["max_steps"]
+    assert config["vit_lr"] == config["learning_rate"] / 4 == 3.75e-6
+    assert config["lr_scheduler_kwargs"] == {"min_lr_rate": 0.1}
+    assert config["adam_beta2"] == 0.95 and config["weight_decay"] == 0.1
+    assert config["run_name"] == config["swanlab_exp_name"] == path.stem
+    assert Path(config["output_dir"]).name == path.stem
+    assert config["model"].endswith("Qwen3.5-9B" if model == "3_5_9b" else "Qwen3.8-27B")
+    evaluation = config["evaluation"]
+    assert all(evaluation[key] is False for key in ("enabled", "before_train", "after_train", "enable_thinking"))
+    protocol = "eef_delta_cm_rad_v2" if version == "v5" else "eef_delta_cm_rad_v1"
     assert evaluation["interval"] == 0
     for previous, task in zip(v3["evaluation"]["tasks"], evaluation["tasks"], strict=True):
         if task["task"] in {"robotwin", "libero"}:
             assert previous["model_protocol"] == "spar_actions_v3"
-            assert task == dict(previous, model_protocol="eef_delta_cm_rad_v1")
+            assert task == dict(previous, model_protocol=protocol)
         else:
             assert task == previous and "model_protocol" not in task
     assert evaluation["after_train_options"]["serving"]["tp"] == tp
@@ -737,32 +748,13 @@ def test_duplicate_task_key_rejected():
         yaml.load("tasks: {control: 1, control: 2}", Loader=UniqueKeyLoader)
 
 
-def test_robot_only_uses_the_same_v4_trainer_and_separate_checkpoints():
-    base = CONFIG.with_name("v4_qwen3_5_9b_fsdp2_bf16_spar_honey_vqa.yaml")
-    path = CONFIG.with_name("v4_qwen3_5_9b_fsdp2_bf16_spar_only.yaml")
-    mixed, pure = [yaml.load(p.read_text(), Loader=UniqueKeyLoader) for p in (base, path)]
-    page = (CONFIG.parents[4] / "docs/sft.html").read_text()
-    assert unescape(page.split('<pre id="v4-pure-yaml">', 1)[1].split("</pre>", 1)[0]) == path.read_text()
-    entry, = pure["datasets"]["train"]
-    assert entry["type"] == "spar_v4"
-    assert entry["options"] == {"robot_percent": 100, "shards_root": mixed["datasets"]["train"][0]["options"]["shards_root"]}
-    assert pure["max_steps"] == 2000 and pure["warmup_steps"] == 60
-    assert pure["save_strategy"] == "steps" and pure["save_interval"] == 400
-    assert pure["save_total_limit"] == 5 and pure["resume"] == "auto"
-    assert pure["eval_strategy"] == "no"
-    assert pure["evaluation"] == dict(
-        mixed["evaluation"], enabled=False, before_train=False, interval=0, after_train=False
-    )
-    assert pure["run_name"] == pure["swanlab_exp_name"] == path.stem
-    assert pure["output_dir"] == mixed["output_dir"].replace(base.stem, path.stem)
-    for key in ("loss_type", "model", "fsdp", "max_global_batch_size", "learning_rate", "vit_lr"):
-        assert pure[key] == mixed[key]
-
-
-def test_pure_spar_saves_without_evaluation_handoff():
+@pytest.mark.parametrize("version", ["v4", "v5"])
+def test_pure_spar_saves_without_evaluation_handoff(version):
     from wmllm.trainer import sft
 
-    path = CONFIG.with_name("v4_qwen3_5_9b_fsdp2_bf16_spar_only.yaml")
+    paths = sorted(CONFIG.parent.glob(f"{version}_*.yaml"))
+    assert len(paths) == 2 and all(p.name.endswith("_spar_only.yaml") for p in paths)
+    path = paths[0]
     env = {"TRAIN_CONFIG": str(path), "NPROC_PER_NODE": "8", "NNODES": "6"}
     _, _, native, _, _ = sft.read_recipe(env, CONFIG.parents[4])
     assert "WM_TRAIN_BENCHMARKS" not in env and "WM_AFTER_TRAIN_HANDOFF" not in env

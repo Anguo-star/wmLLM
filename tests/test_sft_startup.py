@@ -250,19 +250,19 @@ def test_invalid_swift_batch_settings(args):
         swift_batch_arguments(args, {'NNODES': '5', 'NPROC_PER_NODE': '8'})
 
 
-@pytest.mark.parametrize('model,mix,retain', [
-    ('3_5_9b', 'spar_only', True),
-    ('3_5_9b', 'spar_honey_vqa', True),
-    ('3_8_27b', 'spar_honey_vqa', False),
-])
-def test_spar_v4_fsdp_launch(tmp_path, model, mix, retain):
+@pytest.mark.parametrize('version', ['v4', 'v5'])
+@pytest.mark.parametrize('model,retain', [('3_5_9b', True), ('3_8_27b', False)])
+def test_spar_pure_fsdp_launch(tmp_path, version, model, retain):
     from wmllm.trainer.sft import build_launch
 
-    path = SCRIPTS_ROOT.parent / 'configs/training/sft/spar' / f'v4_qwen{model}_fsdp2_bf16_{mix}.yaml'
+    name = f'{version}_qwen{model}_fsdp2_bf16_spar_only.yaml'
+    path = SCRIPTS_ROOT.parent / 'configs/training/sft/spar' / name
     (tmp_path / 'config.json').write_text('{}')
     env = {'TRAIN_CONFIG': str(path), 'MODEL_DIR': str(tmp_path), 'SAVE_DIR': str(tmp_path), 'RESUME': 'false',
            'NNODES': '6', 'NPROC_PER_NODE': '8', 'EVALUATION_ENABLED': 'false'}
     _, _, args, _ = build_launch(env, ['--dataset', 'fixture', '--external_plugins=custom.py'])
+    assert args[args.index('--enable_thinking') + 1].lower() == 'false'
+    assert args[args.index('--add_non_thinking_prefix') + 1].lower() == str(version == 'v5').lower()
     fsdp = json.loads(args[args.index('--fsdp') + 1])['fsdp_config']
     assert 'retain_params_across_accumulation' not in fsdp
     assert fsdp['fsdp_version'] == 2 and fsdp['activation_checkpointing'] is True

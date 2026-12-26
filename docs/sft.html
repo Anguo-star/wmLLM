@@ -595,10 +595,10 @@ a.decision-line span{padding:9px 0;line-height:1.4;border-radius:6px}
 <main class="wrap">
 <div class="row lead"><div><div class="blue label">SPAR-CPT-RoboDesk　/　6 个来源 · 11 种本体</div>
 <h1>SFT 训练与样本审核</h1>
-<p class="sub">SPAR V4 · Qwen3.5-9B 和 Qwen3.8-27B　<a href="#v4-samples">审核五份真实样本</a>　<a href="#v4-prepare">检查数据</a>　<a href="#v4-only">9B 纯 SPAR</a>　<a href="#spar-eval">评测配套</a>　<a href="#v4-share">对比监督占比</a>　<a href="#spar-v4-recipe">选择训练配置</a>　<a href="experiments.html#results-spar-v4">查看验证记录</a><br><a href="#v3-audit">V3 阶段动作</a>　<a href="#v2-archive">V2 单步原语</a></p></div></div>
+<p class="sub">SPAR V5 / V4 · Qwen3.5-9B 和 Qwen3.8-27B　<a href="#v4-samples">审核五份真实样本</a>　<a href="#v4-prepare">检查数据</a>　<a href="#v4-only">纯 SPAR</a>　<a href="#spar-eval">评测配套</a>　<a href="#v5-samples">V5 监督边界</a>　<a href="#spar-v5-recipe">选择训练配置</a>　<a href="experiments.html#results-spar-v4">查看验证记录</a><br><a href="#v3-audit">V3 阶段动作</a>　<a href="#v2-archive">V2 单步原语</a></p></div></div>
 <div id="toc" role="navigation" aria-label="本页目录">
   <div><a class="primary" href="#v4-samples"><b>01</b>真实样本</a>
-    <p><a href="#v4-flow">脉络图</a><a href="#overview">V3</a><a href="#examples">旧样本</a><a class="review-link" id="review-link" href="#review" hidden><span class="extra">逐轮</span>审核</a><a href="#system-prompt">旧提示<span class="extra">词</span></a><a href="#labels">标签</a></p></div>
+    <p><a href="#v5-samples">V5</a><a href="#v4-flow">V4</a><a href="#overview">V3</a><a href="#examples">旧样本</a><a class="review-link" id="review-link" href="#review" hidden><span class="extra">逐轮</span>审核</a><a href="#system-prompt">旧提示<span class="extra">词</span></a><a href="#labels">标签</a></p></div>
   <div><a class="primary" href="#prepare"><b>02</b>数据准备</a>
     <p><a href="#downloads">下载</a><a href="#restore">还原</a><a href="#conversion">转换</a><a href="#validation">验收</a></p></div>
   <div><a class="primary" href="#spar-v4-recipe"><b>03</b>训练方案</a>
@@ -608,7 +608,20 @@ a.decision-line span{padding:9px 0;line-height:1.4;border-radius:6px}
 </div>
 <noscript><p class="inset">可以查看全部样本、展开训练原文并筛选测速结果。逐轮评分和导出审核记录需要启用 JavaScript。</p></noscript>
 <section class="chapter" id="samples" aria-labelledby="samples-heading">
-<div class="chapter-head"><b>01</b><h2 id="samples-heading">训练数据长什么样</h2><small>V4 · 四类任务，控制包含原始与旋转增强两组</small><a class="back" href="#toc">目录 ↑</a></div>
+<div class="chapter-head"><b>01</b><h2 id="samples-heading">训练数据长什么样</h2><small>V4 和 V5 · 四类任务，控制包含原始与旋转增强两组</small><a class="back" href="#toc">目录 ↑</a></div>
+<section id="v5-samples">
+<h2>SPAR V5 · 直接预测紧凑 JSON</h2>
+<p>同一次观测，V4 要求生成上游的简短推理和带代码围栏的稀疏动作，V5 只要求动作。两版均为纯 SPAR，图像、坐标系、实测值和增量的单位相同。例子中左臂沿 x 轴移动 2 cm，其他量保持不变。</p>
+<div class="v4-flow"><div><span>01　模型输入</span><b>实测状态和有序相机图</b>位置与夹爪宽度用 cm，欧拉角用 rad。</div><div><span>02　助手输出</span><b><code>{"left_arm":{"x":2}}</code></b>仅省略精确的零值，<code>{}</code> 表示保持。</div><div><span>03　执行</span><b>实测值加增量</b>控制器完成、停滞或超时后，再读新观测。</div></div>
+<h3>为什么去掉上游的 &lt;think&gt;</h3>
+<p>审计的 6,411,091 轮非空推理中，100% 来自固定规则，拼接元数据并复述标注动作。223,460 轮写着 <code>hold position.</code>，对应动作却含非零增量。移除这段文字和代码围栏可减少约 35.8% 的监督 token。这个比例只针对监督部分，图像和实测状态仍占输入预算。</p>
+<div id="v4-share" class="scroll"><table><thead><tr><th>训练边界</th><th>上下文 · 标签为 −100</th><th>计入交叉熵</th></tr></thead><tbody>
+<tr><td>V4 · <code>eef_delta_cm_rad_v1</code></td><td>每轮助手头和 <code>&lt;think&gt;\n</code></td><td>原推理的余下内容、结束标签、带围栏的稀疏 JSON 和 <code>&lt;|im_end|&gt;</code></td></tr>
+<tr><td>V5 · <code>eef_delta_cm_rad_v2</code></td><td>每轮助手头和 <code>&lt;think&gt;\n\n&lt;/think&gt;\n\n</code></td><td>无围栏的紧凑 JSON 和 <code>&lt;|im_end|&gt;</code></td></tr>
+</tbody></table></div>
+<p>V4 的训练模板关闭自动思考，机器人评测却需要开启思考来提供起始标记。V5 在训练、机器人评测和视觉问答中统一设置 <code>enable_thinking: false</code>。训练时 <code>add_non_thinking_prefix: true</code>，空思考前缀只作上下文。每轮控制问题改为 <code>Reply with compact JSON only, containing the next action.</code>。四步规划保留四个动作，定位保留两个点的所有坐标，逆动力学沿用前后两组图。</p>
+<p><a href="#v5-prepare">构建 V5 索引</a>　<a href="#spar-v5-recipe">选择 V5 配置</a>　<a href="experiments.html#results-spar-v5">实验设计</a></p>
+</section>
 <section id="v4-samples" aria-labelledby="v4-heading">
 <h2 id="v4-heading">V4 用实测状态作起点，只写有变化的量</h2>
 <div class="v4-flow" id="v4-flow">
@@ -6493,11 +6506,14 @@ PYTHONPATH=.:../nanoAstra ../../wm_runtime/envs/swift-py311/bin/python -m tools.
 <div class="chapter-head"><b>02</b><h2 id="prepare-heading">数据如何准备</h2><small>从原始分片还原对话，转换动作并核对实测值</small><a class="back" href="#toc">目录 ↑</a></div>
 <div class="inset" id="v4-prepare">
 <h3>V4 直接读取还原对话和原图</h3>
-<p>共享目录中 211 个分片已建好索引。<a href="#v4-only">纯 SPAR</a> 不依赖 Honey。首次从零准备时，先按<a href="#restore">还原步骤</a>为 <code>tools.data.restore_spar</code> 加上 <code>--mode dialogues</code>，只生成 <code>SPAR-SFT-RoboDesk/dialogues</code>，再运行下面的命令。训练直接读取对话、原图和 Honey Parquet。已有索引的机器可直接走<a href="#spar-v4-recipe">训练入口</a>。</p>
+<p>共享目录中 211 个分片已建好索引。<a href="#v4-only">纯 SPAR</a> 不依赖 Honey。首次从零准备时，先按<a href="#restore">还原步骤</a>为 <code>tools.data.restore_spar</code> 加上 <code>--mode dialogues</code>，只生成 <code>SPAR-SFT-RoboDesk/dialogues</code>，再运行下面的命令。训练直接读取对话和原图。已有索引的机器可直接走<a href="#spar-v4-recipe">训练入口</a>。</p>
 <pre>python -m tools.data.build_spar_v4 --data "${DATA_DIR}/SPAR-SFT-RoboDesk"</pre>
 <p><code>SPAR-SFT-RoboDesk/v4/index.json</code> 记录 42,054 个块的边界和校验信息。图片仍在 <code>SPAR-CPT-RoboDesk/shards</code>。训练时使用 <code>configs/protocols/action/eef_delta_cm_rad_v1/prompt.yaml</code> 和目标模型的分词器。无需构建 V3 阶段索引或生成第二份图像。</p>
 <p><b>验收结果</b>　保留 2,684,938 份对话、9,897,959 个回答、31,799,367 张图。211 个原图文件的 SHA-256 全部与下载记录吻合。11,280,080 步动作省去 68,515,664 个零值。补零后，全部 142,781,737 个分量与发布数据逐项一致。二维点保留零坐标。最大文档长 9,372 token，全部能装入 16K 包。</p>
 </div>
+<div class="inset" id="v5-prepare"><h3>V5 共用还原文件，单独建索引</h3>
+<pre>python -m tools.data.build_spar_v5 --data ${DATA_DIR}/SPAR-SFT-RoboDesk</pre>
+<p>核对全部 211 个分片的行数、图像文件大小、对话摘要和 SHA-256，按每 64 份对话记录字节偏移，最后原子写入 <code>SPAR-SFT-RoboDesk/v5/index.json</code>。<code>spar_v5</code> 读取器使用 <code>configs/protocols/action/eef_delta_cm_rad_v2/prompt.yaml</code> 在线生成样本。保留 V4 索引与断点，两版分别续训。</p></div>
 <details class="guide"><summary>数据来源与下载清单　<small>211 / 211 片就绪 · 六来源与本体分布</small></summary><div class="body" id="downloads">
 <p><strong>共享目录已准备好全部 211 个分片。</strong> SPAR-CPT-RoboDesk 覆盖 6 个来源、11 种本体。V3 有 <strong>8,896,627 条可用样本</strong>。<a href="#spar-v3-counts">查看各任务样本数</a>　<a href="#spar-v3-recipe">使用 27B 配方</a></p>
 <h3>哪些数据会进入训练</h3>
@@ -6668,7 +6684,7 @@ tok=../../models/Qwen/Qwen3.5-9B/tokenizer.json
 <section class="chapter" id="training" aria-labelledby="training-heading">
 <div class="chapter-head"><b>03</b><h2 id="training-heading">模型如何训练</h2><small>先看训练目标，再核对数据配比和启动配置</small><a class="back" href="#toc">目录 ↑</a></div>
 <details class="guide"><summary>训练方案　<small>多任务 SFT、推理 SFT 与闭环验收</small></summary><div class="body" id="plan">
-<p><a href="#spar-v4-recipe">V4</a> 用 16K 包训练纯 SPAR 或混合 SPAR 与 Honey。以下 <a href="#spar-v3-recipe">V3 · Qwen3.8-27B</a> 的训练说明保留作对照。<a href="#v2-recipes">其他模型和旧版配方</a>保留作对照。</p>
+<p><a href="#spar-v4-recipe">V4</a> 和 <a href="#spar-v5-recipe">V5</a> 均使用 16K 纯机器人包。以下 <a href="#spar-v3-recipe">V3 · Qwen3.8-27B</a> 的训练说明保留作对照。<a href="#v2-recipes">其他模型和旧版配方</a>保留作对照。</p>
 <p><strong>主问题</strong>　给模型同样的任务、当前画面和动作接口，先学过多轮真机互动，再用同一份自标数据微调，关闭 Think 后能否更好地把物体搬到目的地、放稳并自行纠错？</p>
 <p><strong>执行顺序</strong>　先按目标模型选择<a href="#mix">六源混合配方</a>做具身多任务 SFT，接着用自标数据与教师交互轨迹做推理 SFT，最后用在线 RL 学习失败恢复与停止判断。</p>
 <h3>SPAR 的四类任务与训练阶段</h3>
@@ -6865,7 +6881,7 @@ mkdir -p .wm_runtime
 </div></details>
 <a class="back" href="#toc">回到目录 ↑</a></div></details>
 <details class="guide"><summary>VQA 配方　<small>SPAR 论文、公开数据与本地缺项</small></summary><div class="body" id="vqa">
-<p><strong>六源配方使用 Honey VQA 覆盖视觉问答预算。</strong> 已下载的 <a href="https://huggingface.co/datasets/manyuan97/SPAR-CPT-RoboDesk">RoboDesk</a> 有真机动作和标定定位题，另一个 <a href="https://huggingface.co/collections/manyuan97/spar">CoSFT-Sim 包</a> 只有仿真轨迹。两者均未附论文的完整视觉语言混合数据。</p>
+<p><strong>V1–V3 使用 Honey VQA。增量动作基线 V4、V5 只用 SPAR，混入视觉问答的实验推迟到后续版本（如 V6）。</strong> 已下载的 <a href="https://huggingface.co/datasets/manyuan97/SPAR-CPT-RoboDesk">RoboDesk</a> 有真机动作和标定定位题，另一个 <a href="https://huggingface.co/collections/manyuan97/spar">CoSFT-Sim 包</a> 只有仿真轨迹。两者均未附论文的完整视觉语言混合数据。</p>
 <p>按 <a href="https://arxiv.org/html/2612.22941v1#S2.SS3">SPAR §2.3 图 3</a> 的第一阶段初始配比折算。表中总预算按 35% 机器人加 65% 视觉语言计算。<a href="https://arxiv.org/html/2612.22941v1#A3">附录 C</a> 给出代表性来源，未列出可逐项重放的全量采样清单。</p>
 <div class="scroll"><table><thead><tr><th>任务</th><th>占视觉语言部分</th><th>占总预算</th><th>本地可用与建议</th></tr></thead><tbody>
 <tr><td>真机轨迹</td><td>—</td><td>35%</td><td>六来源均已接入，包含 DROID 定位与动作</td></tr>
@@ -6878,29 +6894,209 @@ mkdir -p .wm_runtime
 <p><strong>训练时如何混合。</strong> <a href="https://github.com/manyuan97/spar/blob/main/examples/train/stage1_cpt/run_cpt.sh">SPAR 启动脚本</a> 分开读机器人与视觉语言索引，后段可调至 40∶60。<a href="https://github.com/manyuan97/spar/blob/main/examples/data_engine/README.md">开源示例</a> 用 LLaVA-OneVision-1.5 演示拼装，不必为此下载完整 85M 数据。后续推理微调阶段论文使用 84–92% 机器人、8–16% 辅助数据，辅助部分再分为指点与可操作性 35%、具身空间推理 35%、通用视觉与 OCR/STEM 24%、纯文本 6%。</p>
 <p class="inset"><a href="#recipe">V3 与旧版</a> 的视觉语言部分均使用 Honey VQA，尚未按上表细分问答任务。DROID 定位计入机器人部分。新增问答来源时，先检查训练划分和格式，再按本地模板测量长度并配置权重。</p>
 <a class="back" href="#toc">回到目录 ↑</a></div></details>
-<details class="guide"><summary>训练 YAML　<small>V4 批量与序列拼接 · V3 快速输出 · V2、V1 与本地调试</small></summary><div class="body" id="recipe">
-<h3 id="spar-v4-recipe">SPAR V4 · 每个微批次一个 16K 包</h3>
+<details class="guide"><summary>训练 YAML　<small>V5 紧凑 JSON · V4 原推理 · V3 快速输出 · V2、V1 与本地调试</small></summary><div class="body" id="recipe">
+<h3 id="spar-v4-recipe">SPAR V4 · 纯 SPAR，保留原推理</h3>
 <p>Qwen3.5-9B 和 Qwen3.8-27B 均使用 Swift、FSDP2 和 BF16 全参 SFT。两者共用<a href="#v4-samples">样本与监督协议</a>，使用各自的模板和分词器。<a href="experiments.html#results-spar-v4">查看与 SPAR 的差异、全量审计和八卡实测</a>。</p>
 <div id="v4-only" class="inset">
-<h3>先验证机器人能力 · 9B 纯 SPAR</h3>
+<h3>先验证机器人能力 · 9B 与 27B 纯 SPAR</h3>
 <p>只用 211 个已还原的 SPAR 分片和原图，无需 Honey。多轮控制、旋转增强、四步规划、IDM 和 2D–3D 定位全部保留。全库打乱读取，关闭后段双臂加采。<a href="experiments.html#results-9b-纯-spar-验证">查看排程和覆盖</a> · <a href="experiments.html#results-八卡训练效率">八卡训练效率</a></p>
-<div class="scroll"><table><thead><tr><th>按 48 卡完整排程比较</th><th>纯 SPAR · 9B</th><th>SPAR + Honey · 9B / 27B</th></tr></thead><tbody>
-<tr><td>训练 / 预热</td><td>2,000 / 60 步</td><td>2,200 / 66 步</td></tr>
-<tr><td>每步 1,296 个包</td><td>全部机器人</td><td>35% 机器人，65% Honey</td></tr>
-<tr><td>每步机器人目标</td><td>约 210 万 token</td><td>约 75 万 token</td></tr>
-<tr><td>累计机器人目标</td><td>42.05 亿 token</td><td>16.50 亿 token</td></tr>
-<tr><td>机器人占全部监督</td><td>100%</td><td>约 8.04%</td></tr>
-<tr><td>首次读完全库</td><td>第 409 步</td><td>第 1,166 步</td></tr>
-<tr><td>平均 / 最多读取一份对话</td><td>5.02 / 6 次</td><td>1.91 / 5 次</td></tr>
-</tbody></table></div>
-<p>纯 SPAR 的 100% 指所有监督都来自机器人。约 10.28% 的输入 token 是监督目标。纯版第 800 步的机器人监督量接近混合版末步，2,000 步累计约为混合版的 2.55 倍。纯 SPAR 仍用原生图文对话训练，缺少通用问答回放，需关注通用能力变化。</p>
-<p><strong>训练和评测分开运行。</strong> 纯 SPAR 关闭训前、训练中和训后评测。每 400 步保存完整续训断点，最多保留最近 5 份。2,000 步训练留下第 400、800、1,200、1,600、2,000 步五份，分别<a href="#spar-eval">导出并独立评测</a>。断点按更新步数保存，第 400 步覆盖约 99.8% 的对话。纯版和混合版使用独立输出目录。</p>
+<p>两个模型均用 <code>spar_v4</code>，每轮按上游边界监督 <code>&lt;think&gt;</code> 后的内容。<code>enable_thinking: false</code> 和 <code>add_non_thinking_prefix: false</code> 让原对话提供起始标记。V4 与 V5 的机器人包占比都是 100%，VQA 混训留到后续版本（如 V6）。</p>
+<p><strong>训练和评测分开运行。</strong> 纯 SPAR 关闭训前、训练中和训后评测。每 400 步保存完整续训断点，最多保留最近 5 份。2,000 步训练留下第 400、800、1,200、1,600、2,000 步五份，分别<a href="#spar-eval">导出并独立评测</a>。断点按更新步数保存，第 400 步覆盖约 99.8% 的对话。各版本、模型使用独立输出目录。</p>
 <pre><code>config=configs/training/sft/spar/v4_qwen3_5_9b_fsdp2_bf16_spar_only.yaml
 bash scripts/train/run_sft.sh --TRAIN_CONFIG="$config" --dry-run
 bash scripts/train/run_sft.sh --TRAIN_CONFIG="$config"</code></pre>
+<details><summary>48 卡在训基线 · Qwen3.5-9B 配置快照</summary><div class="body"><pre id="v4-pure-yaml"># SPAR 逐观测控制、旋转增强、原四步规划、IDM 和定位。仅训练公开机器人数据，不需要 Honey。
+# 首次使用前执行 python -m tools.data.build_spar_v4 --data ${DATA_DIR}/SPAR-SFT-RoboDesk
+ENV:
+  TRAIN_BACKEND: swift
+  WM_SWIFT_PROFILE: fp8
+  TRAIN_PRECISION: bf16
+  PYTORCH_CUDA_ALLOC_CONF: &quot;expandable_segments:True&quot;  # 拼接长度随批次变化，减少显存碎片。
+  WM_SGLANG_START_TIMEOUT: 1800
+  HF_DATASETS_CACHE: ${DATA_DIR}/processed/llm_wm/sft_arrow/hf_cache
+
+# 标准逐 token 交叉熵，避免为 16K 长回答保留完整的 FP32 softmax。
+loss_type: flash_ce
+external_plugins: [&quot;${CODE_DIR}/wmllm/loss/flash_ce_sft.py&quot;]
+model: ${MODELS_DIR}/Qwen/Qwen3.5-9B
+output_dir: ${RUNTIME_DIR}/outputs/v4_qwen3_5_9b_fsdp2_bf16_spar_only
+resume: auto
+streaming: true
+strict: true
+dataset_shuffle: false
+split_dataset_ratio: 0
+datasets:
+  train:
+    - name: spar
+      type: spar_v4
+      path: ${DATA_DIR}/SPAR-SFT-RoboDesk/v4
+      options:
+        shards_root: ${DATA_DIR}/SPAR-CPT-RoboDesk/shards
+        robot_percent: 100  # 仅全库自然采样，不额外重复重点本体。
+
+parallel:
+  sp_size: 1
+
+fsdp:
+  fsdp_version: 2
+  auto_wrap_policy: TRANSFORMER_BASED_WRAP
+  reshard_after_forward: false
+  retain_params_across_accumulation: true  # 累积期间保留 BF16 全量参数，最后一个微批次反向后再分片。
+  activation_checkpointing: true
+  cpu_offload: false
+  cpu_ram_efficient_loading: true
+  state_dict_type: SHARDED_STATE_DICT
+
+accelerator_config:
+  dispatch_batches: false
+  gradient_accumulation_kwargs:
+    sync_each_batch: true
+
+gradient_checkpointing: false
+tuner_type: full
+freeze_vit: false
+freeze_aligner: false
+torch_dtype: bfloat16
+bf16: true
+attn_impl: flash_attn
+enable_thinking: false
+add_non_thinking_prefix: false
+# 按原监督边界在线分词，在各卡独立装包。Swift 仅负责隔离文档，不再二次打包。
+max_length: 16384
+packing: false
+padding_free: true
+train_dataloader_shuffle: false
+group_by_length: false
+per_device_train_batch_size: 1
+max_global_batch_size: 1296
+# 每步 1,296 包时约五遍公开对话，每 400 步保存一次供独立评测。
+max_steps: 2000
+learning_rate: 1.5e-5
+vit_lr: 3.75e-6
+lr_scheduler_type: cosine_with_min_lr
+lr_scheduler_kwargs: {min_lr_rate: 0.1}
+warmup_steps: 60
+adam_beta1: 0.9
+adam_beta2: 0.95
+max_grad_norm: 1.0
+weight_decay: 0.1
+optim: adamw_torch_fused
+logging_interval: 1
+eval_strategy: &quot;no&quot;
+save_strategy: steps
+# 1,296 包/步时每约一遍存一次完整续训断点。保留各轮，供单独导出评测。
+save_interval: 400
+save_total_limit: 5
+dataloader_num_workers: 1
+dataloader_prefetch_factor: 27  # 48 卡完整预取下一步，当前微批次再上卡。
+dataset_num_proc: 4
+seed: 42
+report_to: [swanlab]
+swanlab_project: wmLLM
+swanlab_exp_name: v4_qwen3_5_9b_fsdp2_bf16_spar_only
+run_name: v4_qwen3_5_9b_fsdp2_bf16_spar_only
+
+# 默认只训练。独立评测用 configs/eval/sft/spar/v4_qwen3_5_9b.yaml。
+evaluation:
+  enabled: false
+  before_train: false
+  interval: 0
+  after_train: false
+  purpose: experiment
+  on_unavailable: fail
+  backend: sglang
+  enable_thinking: false
+  round_timeout: 43200
+
+  # protocol 选择评测环境和任务集，model_protocol 选择训练时的提示、状态与动作单位。
+  tasks:
+    - task: robotwin
+      protocol: nanoastra
+      model_protocol: eef_delta_cm_rad_v1
+      config: paused
+      all: true
+      episodes: 10  # 50 任务 × 10 局 = 500 局（可调 1–20；与 nanoAstra 论文同批种子）
+      timeout: 86400
+    - task: libero
+      protocol: libero_spatial
+      model_protocol: eef_delta_cm_rad_v1
+      all: true
+      episodes: 50  # 10 任务 × 50 初态 = 500 局
+      seed: 42
+      budget_profile: openvla-oft
+      timeout: 86400
+    - task: libero
+      protocol: libero_object
+      model_protocol: eef_delta_cm_rad_v1
+      all: true
+      episodes: 50  # 10 任务 × 50 初态 = 500 局
+      seed: 42
+      budget_profile: openvla-oft
+      timeout: 86400
+    - task: libero
+      protocol: libero_goal
+      model_protocol: eef_delta_cm_rad_v1
+      all: true
+      episodes: 50  # 10 任务 × 50 初态 = 500 局
+      seed: 42
+      budget_profile: openvla-oft
+      timeout: 86400
+    - task: libero
+      protocol: libero_10
+      model_protocol: eef_delta_cm_rad_v1
+      all: true
+      episodes: 50  # 10 任务 × 50 初态 = 500 局
+      seed: 42
+      budget_profile: openvla-oft
+      timeout: 86400
+    - task: erqa
+      protocol: official
+      all: true  # 400 题
+    - task: cv-bench
+      protocol: test
+      all: true  # 2,638 题（分别报告 2D / 3D / 综合）
+    - task: mmmu
+      protocol: validation
+      all: true  # 900 题
+
+  recording:
+    save_trajectories: true
+    save_videos: false
+    save_logs: true
+
+  distributed:
+    stagger_seconds: 1
+    min_free_gpu_mb: 8192
+    node_timeout: 1800
+    poll_interval: 1
+
+  after_train_options:
+    ENV:
+      PYTORCH_CUDA_ALLOC_CONF: &quot;expandable_segments:False&quot;
+      WM_SGLANG_START_TIMEOUT: 1800
+    serving:
+      backend: sglang
+      serve_mode: tp_pool
+      gpus: auto
+      tp: 1
+      mem_fraction: 0.60
+      enable_thinking: false
+      backend_args:
+        sglang: &amp;benchmark_sglang
+          dtype: bfloat16
+          context_length: 16384
+          max_running_requests: 8
+
+  # 启用训前或周期评测时，同卡推理沿用相同模型参数。
+  backend_args:
+    sglang:
+      &lt;&lt;: *benchmark_sglang
+      tp_size: 1
+      mem_fraction_static: 0.60
+</pre></div></details>
 </div>
 <div id="v4-distribution">
-<h3>2,000 步里，模型主要在学什么</h3>
+<h3>V4 的 2,000 步里，模型主要在学什么</h3>
 <p>按 48 卡读取顺序和每份对话的真实分词长度回放。每个来源都保留，沿用公开集规模差异。双臂占监督的 <strong>82.69%</strong>。11 个本体中，任一本体的输入占比与 V4 全库相比偏差都小于 0.005 个百分点。</p>
 <div class="v4-ratios" aria-label="纯 SPAR 各类任务占全部监督 token 的比例">
 <div><span>多轮控制</span><span class="v4-meter"><i style="width:65.68%"></i></span><b>65.68%</b></div>
@@ -6916,12 +7112,15 @@ bash scripts/train/run_sft.sh --TRAIN_CONFIG="$config"</code></pre>
 <h3 id="spar-eval">同一组任务，按权重选择推理接口</h3>
 <p><strong>RoboTwin 复用 nanoAstra 的 50 项任务、每项 10 个固定种子和成功判定。</strong> <code>protocol: nanoastra</code> 选择这套环境，<code>model_protocol</code> 决定模型看到的提示、实测状态、图像顺序和动作格式。LIBERO 的四个单臂套件也走对应模型接口，每组 500 局。只在执行前换算到仿真器控制量。</p>
 <div class="scroll"><table><thead><tr><th>SPAR 权重</th><th>模型协议</th><th>每次观测后的输出</th><th>独立评测 YAML</th></tr></thead><tbody>
-<tr><td>V4 · 9B 纯机器人或混合</td><td><code>eef_delta_cm_rad_v1</code></td><td>一个增量目标，缺项补零</td><td><code>v4_qwen3_5_9b.yaml</code></td></tr>
-<tr><td>V4 · 27B 混合</td><td><code>eef_delta_cm_rad_v1</code></td><td>同上，模型服务改用 TP 4</td><td><code>v4_qwen3_8_27b.yaml</code></td></tr>
+<tr><td>V5 · 9B 纯 SPAR</td><td><code>eef_delta_cm_rad_v2</code></td><td>紧凑 JSON，TP 1</td><td><code>configs/eval/sft/spar/v5_qwen3_5_9b.yaml</code></td></tr>
+<tr><td>V5 · 27B 纯 SPAR</td><td><code>eef_delta_cm_rad_v2</code></td><td>紧凑 JSON，TP 4</td><td><code>configs/eval/sft/spar/v5_qwen3_8_27b.yaml</code></td></tr>
+<tr><td>V4 · 9B 纯 SPAR</td><td><code>eef_delta_cm_rad_v1</code></td><td>一个增量目标，缺项补零</td><td><code>v4_qwen3_5_9b.yaml</code></td></tr>
+<tr><td>V4 · 27B 纯 SPAR</td><td><code>eef_delta_cm_rad_v1</code></td><td>同上，模型服务改用 TP 4</td><td><code>v4_qwen3_8_27b.yaml</code></td></tr>
 <tr><td>V3 · 27B</td><td><code>spar_actions_v3</code></td><td><code>subtask</code> 和当前阶段的完整 <code>actions</code></td><td><code>v3_qwen3_8_27b.yaml</code></td></tr>
 <tr><td>V1 / V2 · 9B、27B、35B-A3B</td><td><code>spar_steps_v1</code></td><td><code>progress</code> 和单步 <code>steps</code></td><td><code>v2_qwen3_5_9b.yaml</code>、<code>v2_qwen3_8_27b.yaml</code>、<code>v2_qwen4_35b_a3b.yaml</code></td></tr>
 </tbody></table></div>
 <p><strong>V4 每轮</strong>　实测位置和宽度用厘米，欧拉角用弧度。按训练模板给出思考起始标记，允许空内容。只取一次控制回答，<code>{}</code> 表示保持，成功由环境裁定。接着读新的观测，最多保留前三轮图像与有效回答。四步规划、IDM 和定位只用于训练。ERQA、CV-Bench 和 MMMU 仍按原题作答。</p>
+<p><strong>V5 每轮</strong>　使用相同的目标计算和历史长度。机器人输出必须是单个 JSON 对象。非空推理、Markdown 代码围栏和多余说明均判为非法动作。历史每轮都保留一个空思考前缀。</p>
 <details open><summary>纯 SPAR · 从训练断点独立评测</summary><div class="body">
 <p><strong>先导出，再评测。</strong> 保存的 FSDP2 分片和优化器供续训使用。选一个已完成的断点，在单台机器用训练环境的 Python 合并模型分片。只在断点下新增 <code>hf</code> 导出，完整导出可复用。训练进程不会等待评测结果。</p>
 <pre><code># RUN_DIR 指向这次训练包含 wm_launch.json 的版本目录。每次选择 400、800、1200、1600 或 2000。
@@ -6934,41 +7133,21 @@ CUDA_VISIBLE_DEVICES="" "${WM_RUNTIME}/envs/swift-fp8-py312/bin/python" -m wmllm
   --MODEL_DIR="$ckpt/hf" --dry-run</code></pre>
 <p>启动时检查训练版本目录的 <code>wm_launch.json</code> 和权重的 <code>config.json</code>。只复制权重会丢失训练协议记录。运行标识按模型、协议和权重路径区分。<a href="experiments.html#results-训后评测各自衡量什么">查看接口核验和评测边界</a>。</p>
 </div></details>
-<h3>混合训练 · 9B 与 27B</h3>
-<div class="scroll"><table><thead><tr><th>训练设置</th><th>两份混合配置共用</th><th>核对要点</th></tr></thead><tbody>
-<tr><td>输入包</td><td>上限 16,384 token，允许多份完整对话</td><td>读取器组包，Swift padding_free 隔离文档，关闭二次 packing</td></tr>
-<tr><td>总预算</td><td>2,200 步，每步全局上限 1,296 包</td><td>48 卡 × 每卡 1 包 × 累积 27 次，容量 467.14 亿 token</td></tr>
-<tr><td>第 1–1,400 步</td><td>机器人 35%　Honey 65%</td><td>按包分配，机器人流按打乱的源数据块无放回遍历</td></tr>
-<tr><td>第 1,401–2,200 步</td><td>维持 35% / 65%，机器人包一半优先抽重点双臂</td><td>另一半仍覆盖全库，重点本体在其中也可出现</td></tr>
-<tr><td>学习率</td><td>语言 1.5×10⁻⁵　视觉 3.75×10⁻⁶</td><td>预热 66 步，余弦衰减至各自峰值的 10%</td></tr>
-<tr><td>优化与保存</td><td>AdamW，β 为 0.9 / 0.95，权重衰减 0.1</td><td>逐 token 交叉熵，每 200 步保存，保留最近 3 份</td></tr>
-<tr><td>评测</td><td>默认只在训后跑 8 组</td><td>9B 用 TP 1，27B 用 TP 4。五组机器人任务均使用 V4 增量接口</td></tr>
-</tbody></table></div>
-<p>在 48 卡排程回放中，第 1,166 步覆盖全部机器人源对话，重点本体占后段机器人输入 token 的 56.10%。机器人和 Honey 的监督密度不同。35% 指包数，无法据此推断损失占比。这里使用公开 SPAR 的自然任务比例和 Honey 全库，没有复刻论文的私有机器人数据与视觉问答子配比。</p>
-<section id="v4-share" aria-labelledby="v4-share-title">
-<h3 id="v4-share-title">混合版中 35% 的机器人包，约占多少监督？</h3>
-<p><b class="v4-on">绿色代表机器人</b>，蓝色代表 Honey。横条分别按照包数、全部 token、视觉 token 和参与交叉熵的 token 统计。以下按混合版 48 卡、2,200 步估计。<a href="experiments.html#results-采样比例与监督比例">对比 nanoAstra、SPAR 和不同采样比例</a>。</p>
-<div class="v4-ratios">
-<div><span>输入包</span><span class="v4-meter"><i style="width:35%"></i></span><b>35%</b></div>
-<div><span>输入 token</span><span class="v4-meter"><i style="width:34.54%"></i></span><b>34.54%</b></div>
-<div><span>其中的视觉 token</span><span class="v4-meter"><i style="width:48.58%"></i></span><b>48.58%</b></div>
-<div><span>监督 token</span><span class="v4-meter"><i style="width:8.04%"></i></span><b>8.04%</b></div>
-</div>
-<p><strong>8.04% 是机器人回答占所有回答的比例。</strong> 48 卡每步平均约有 75 万个机器人目标 token。每个机器人包约有 1,653 个监督 token，Honey 约有 10,180 个。每步对所有卡的有效目标求平均交叉熵，实际梯度贡献还取决于模型对各目标的预测。</p>
-<div class="scroll"><table><thead><tr><th>按 2,200 步估计</th><th>分子</th><th>分母</th><th>比值</th></tr></thead><tbody>
-<tr><td>整批有多少输入参与监督</td><td>全部目标 205.16 亿</td><td>全部输入 455.88 亿</td><td>45.00%</td></tr>
-<tr><td>单看机器人包</td><td>机器人目标 16.50 亿</td><td>机器人输入 157.45 亿</td><td>10.48%</td></tr>
-<tr><td>全部监督中机器人占多少</td><td>机器人目标 16.50 亿</td><td>全部目标 205.16 亿</td><td>8.04%</td></tr>
-</tbody></table></div>
-<p><strong>省略零值的代价</strong>　不动的轴通过后续字段或结束符学习，漏写运动轴也会被当成保持。与去空格的全字段 JSON 比，逐字段省零让相同包数多容纳 5.06% 的非零分量。只省全零部件、运动臂写满六轴时，每条回答平均多 0.96 个 token，可以检出缺轴。此方案仅作数据对照，当前配置仍为逐字段省零。<a href="experiments.html#results-省略零值会损失什么">查看五种写法的完整排程回放</a>。</p>
-<details><summary>估算依据与限制</summary><div class="body">
-<p>机器人使用全部对话长度回放，Honey 覆盖 420 个子集、3,440 个文件的 834,005 条抽样对话。按文件规模加权、同子集近邻替换分别做两次，四次估计在 7.99% 至 8.07% 之间。这是不同抽样方案的结果范围。</p>
-<p>按训练模板屏蔽 Honey 的空思考前缀。单机 8 卡前 10 步回放中，机器人占监督的 9.06%。按 48 卡首 10 步回放为 8.18%。<a href="experiments.html#results-省略零值会损失什么">对照还原完整 JSON 后的变化</a>。</p>
-</div></details></section>
-<p>混合版按目标集群设置进程数。启动器在全局批量上限内取最大可整除值。8 卡直接使用正式配置会累积 162 次。若要模拟 48 卡每卡负载，本机把全局批量改为 216 即可。续训保持模型、图像预算、数据配置、读取进程数和并行拓扑一致。</p>
-<pre><code>config=configs/training/sft/spar/v4_qwen3_5_9b_fsdp2_bf16_spar_honey_vqa.yaml
+<h3 id="spar-v5-recipe">SPAR V5 · 纯 SPAR，统一关闭思考</h3>
+<p>先<a href="#v5-prepare">构建索引</a>。训练使用 <code>spar_v5</code> 和 <code>robot_percent: 100</code>，不接受 Honey 路径或额外混合选项。下面的命令以 9B 为例，切换模型时同时更换训练与评测配置。</p>
+<pre><code>config=configs/training/sft/spar/v5_qwen3_5_9b_fsdp2_bf16_spar_only.yaml
 bash scripts/train/run_sft.sh --TRAIN_CONFIG="$config" --dry-run
-bash scripts/train/run_sft.sh --TRAIN_CONFIG="$config"</code></pre>
+bash scripts/train/run_sft.sh --TRAIN_CONFIG="$config"
+# 按上节导出权重后检查评测
+bash scripts/eval/run_eval.sh --EVAL_CONFIG=configs/eval/sft/spar/v5_qwen3_5_9b.yaml --MODEL_DIR="$ckpt/hf" --dry-run</code></pre>
+<h3>V4 和 V5 的共同设置</h3>
+<p>每个数据并行进程独立打乱分配到的对话块，在 16,384 token 内按剩余空间装入完整对话。Swift 使用 padding_free 隔离文档，关闭二次打包。每个读取进程保存下一份对话、待装包位置和下一微步，恢复时跳过已消费的包。</p>
+<div class="scroll"><table><thead><tr><th>训练设置</th><th>Qwen3.5-9B</th><th>Qwen3.8-27B</th></tr></thead><tbody>
+<tr><td>前向后重新分片</td><td>关闭，跨累积保留参数</td><td>开启，降低显存占用</td></tr>
+<tr><td>全局批量上限</td><td colspan="2">1,296 包，48 卡 × 每卡 1 包 × 累积 27 次</td></tr>
+<tr><td>训练 / 预热 / 保存间隔</td><td colspan="2">2,000 / 60 / 400 步，保留 5 份断点，默认关闭自动评测</td></tr>
+<tr><td>独立评测</td><td>TP 1</td><td>TP 4</td></tr>
+</tbody></table></div>
 <details><summary>本地八卡测速命令　<small>模拟 48 卡每卡负载，单独输出日志</small></summary><div class="body">
 <p>在独占八卡的机器上分别运行。每组 10 次更新，累积 27 次，共 2,160 个包。为避免读到正式断点，测试使用新的临时目录。完整训练请使用上面的正式配置。</p>
 <pre><code>run_v4_local_benchmark() {
@@ -6982,11 +7161,11 @@ bash scripts/train/run_sft.sh --TRAIN_CONFIG="$config"</code></pre>
     --evaluation_enabled=false --save_strategy=no --report_to=none
 }
 run_v4_local_benchmark configs/training/sft/spar/v4_qwen3_5_9b_fsdp2_bf16_spar_only.yaml
-run_v4_local_benchmark configs/training/sft/spar/v4_qwen3_5_9b_fsdp2_bf16_spar_honey_vqa.yaml
-FSDP_ACTIVATION_CHECKPOINTING_OFFLOAD=true run_v4_local_benchmark configs/training/sft/spar/v4_qwen3_8_27b_fsdp2_bf16_spar_honey_vqa.yaml</code></pre>
+
+FSDP_ACTIVATION_CHECKPOINTING_OFFLOAD=true run_v4_local_benchmark configs/training/sft/spar/v4_qwen3_8_27b_fsdp2_bf16_spar_only.yaml</code></pre>
 <p>27B 在本机 8 张 80 GiB 卡上需要将检查点激活暂存到主机内存。模型权重、梯度、AdamW 状态仍在 GPU。正式 48 卡配置默认关闭激活卸载，跨机性能和峰值显存需要在云端单独核实。</p>
 </div></details>
-<details><summary>configs/training/sft/spar/v4_qwen3_5_9b_fsdp2_bf16_spar_only.yaml</summary><div class="body"><pre id="v4-pure-yaml"># SPAR 逐观测控制、旋转增强、原四步规划、IDM 和定位。仅训练公开机器人数据，不需要 Honey。
+<details><summary>configs/training/sft/spar/v4_qwen3_5_9b_fsdp2_bf16_spar_only.yaml</summary><div class="body"><pre id="v4-v9-yaml"># SPAR 逐观测控制、旋转增强、原四步规划、IDM 和定位。仅训练公开机器人数据，不需要 Honey。
 # 首次使用前执行 python -m tools.data.build_spar_v4 --data ${DATA_DIR}/SPAR-SFT-RoboDesk
 ENV:
   TRAIN_BACKEND: swift
@@ -7175,7 +7354,7 @@ evaluation:
       tp_size: 1
       mem_fraction_static: 0.60
 </pre></div></details>
-<details><summary>configs/training/sft/spar/v4_qwen3_5_9b_fsdp2_bf16_spar_honey_vqa.yaml</summary><div class="body"><pre id="v4-v9-yaml"># SPAR 逐观测控制、旋转增强、原四步规划、IDM 和定位。按 16K 包混入 Honey。
+<details><summary>configs/training/sft/spar/v4_qwen3_8_27b_fsdp2_bf16_spar_only.yaml</summary><div class="body"><pre id="v4-v27-yaml"># SPAR 逐观测控制、旋转增强、原四步规划、IDM 和定位。仅训练公开机器人数据，不需要 Honey。
 # 首次使用前执行 python -m tools.data.build_spar_v4 --data ${DATA_DIR}/SPAR-SFT-RoboDesk
 ENV:
   TRAIN_BACKEND: swift
@@ -7188,8 +7367,8 @@ ENV:
 # 标准逐 token 交叉熵，避免为 16K 长回答保留完整的 FP32 softmax。
 loss_type: flash_ce
 external_plugins: ["${CODE_DIR}/wmllm/loss/flash_ce_sft.py"]
-model: ${MODELS_DIR}/Qwen/Qwen3.5-9B
-output_dir: ${RUNTIME_DIR}/outputs/v4_qwen3_5_9b_fsdp2_bf16_spar_honey_vqa
+model: ${MODELS_DIR}/Qwen/Qwen3.8-27B
+output_dir: ${RUNTIME_DIR}/outputs/v4_qwen3_8_27b_fsdp2_bf16_spar_only
 resume: auto
 streaming: true
 strict: true
@@ -7202,12 +7381,7 @@ datasets:
       path: ${DATA_DIR}/SPAR-SFT-RoboDesk/v4
       options:
         shards_root: ${DATA_DIR}/SPAR-CPT-RoboDesk/shards
-        honey_root: ${DATA_DIR}/HoneyDataV2/Honey-Data-V2
-        robot_percent: 35  # 其余 65% 为 Honey。按包分配，实际 token 比例随填充率略有变化。
-        anneal_after: 1400
-        # 后段机器人包的一半优先抽取本地三相机双臂，其余继续覆盖全量。置 0 可关闭。
-        focus_percent: 50
-        focus_embodiments: [robocoin_piper, dualarm3cam_robomind_agilex, robomind_agilex]
+        robot_percent: 100  # 仅全库自然采样，不额外重复重点本体。
 
 parallel:
   sp_size: 1
@@ -7215,8 +7389,7 @@ parallel:
 fsdp:
   fsdp_version: 2
   auto_wrap_policy: TRANSFORMER_BASED_WRAP
-  reshard_after_forward: false
-  retain_params_across_accumulation: true  # 累积期间保留 BF16 全量参数，最后一个微批次反向后再分片。
+  reshard_after_forward: true
   activation_checkpointing: true
   cpu_offload: false
   cpu_ram_efficient_loading: true
@@ -7244,13 +7417,13 @@ train_dataloader_shuffle: false
 group_by_length: false
 per_device_train_batch_size: 1
 max_global_batch_size: 1296
-# 1296 包时每步最多 2123 万 token，全程容量 467.14 亿，含后段 800 步。
-max_steps: 2200
+# 每步 1,296 包时约五遍公开对话，每 400 步保存一次供独立评测。
+max_steps: 2000
 learning_rate: 1.5e-5
 vit_lr: 3.75e-6
 lr_scheduler_type: cosine_with_min_lr
 lr_scheduler_kwargs: {min_lr_rate: 0.1}
-warmup_steps: 66
+warmup_steps: 60
 adam_beta1: 0.9
 adam_beta2: 0.95
 max_grad_norm: 1.0
@@ -7259,22 +7432,24 @@ optim: adamw_torch_fused
 logging_interval: 1
 eval_strategy: "no"
 save_strategy: steps
-save_interval: 200
-save_total_limit: 3
+# 1,296 包/步时每约一遍存一次完整续训断点。保留各轮，供单独导出评测。
+save_interval: 400
+save_total_limit: 5
 dataloader_num_workers: 1
 dataloader_prefetch_factor: 27  # 48 卡完整预取下一步，当前微批次再上卡。
 dataset_num_proc: 4
 seed: 42
 report_to: [swanlab]
 swanlab_project: wmLLM
-swanlab_exp_name: v4_qwen3_5_9b_fsdp2_bf16_spar_honey_vqa
-run_name: v4_qwen3_5_9b_fsdp2_bf16_spar_honey_vqa
+swanlab_exp_name: v4_qwen3_8_27b_fsdp2_bf16_spar_only
+run_name: v4_qwen3_8_27b_fsdp2_bf16_spar_only
 
+# 默认只训练。独立评测用 configs/eval/sft/spar/v4_qwen3_8_27b.yaml。
 evaluation:
-  enabled: true
+  enabled: false
   before_train: false
   interval: 0
-  after_train: true
+  after_train: false
   purpose: experiment
   on_unavailable: fail
   backend: sglang
@@ -7351,6 +7526,195 @@ evaluation:
       backend: sglang
       serve_mode: tp_pool
       gpus: auto
+      tp: 4
+      mem_fraction: 0.60
+      enable_thinking: false
+      backend_args:
+        sglang: &amp;benchmark_sglang
+          dtype: bfloat16
+          context_length: 16384
+          max_running_requests: 8
+
+  # 启用训前或周期评测时，同卡推理沿用相同模型参数。
+  backend_args:
+    sglang:
+      &lt;&lt;: *benchmark_sglang
+      tp_size: 4
+      mem_fraction_static: 0.60
+</pre></div></details>
+<details><summary>configs/training/sft/spar/v5_qwen3_5_9b_fsdp2_bf16_spar_only.yaml</summary><div class="body"><pre id="v5-v9-yaml"># SPAR 逐观测控制、旋转增强、原四步规划、IDM 和定位。仅训练公开机器人数据，不需要 Honey。
+# 首次使用前执行 python -m tools.data.build_spar_v5 --data ${DATA_DIR}/SPAR-SFT-RoboDesk
+ENV:
+  TRAIN_BACKEND: swift
+  WM_SWIFT_PROFILE: fp8
+  TRAIN_PRECISION: bf16
+  PYTORCH_CUDA_ALLOC_CONF: "expandable_segments:True"  # 拼接长度随批次变化，减少显存碎片。
+  WM_SGLANG_START_TIMEOUT: 1800
+  HF_DATASETS_CACHE: ${DATA_DIR}/processed/llm_wm/sft_arrow/hf_cache
+
+# 标准逐 token 交叉熵，避免为 16K 长回答保留完整的 FP32 softmax。
+loss_type: flash_ce
+external_plugins: ["${CODE_DIR}/wmllm/loss/flash_ce_sft.py"]
+model: ${MODELS_DIR}/Qwen/Qwen3.5-9B
+output_dir: ${RUNTIME_DIR}/outputs/v5_qwen3_5_9b_fsdp2_bf16_spar_only
+resume: auto
+streaming: true
+strict: true
+dataset_shuffle: false
+split_dataset_ratio: 0
+datasets:
+  train:
+    - name: spar
+      type: spar_v5
+      path: ${DATA_DIR}/SPAR-SFT-RoboDesk/v5
+      options:
+        shards_root: ${DATA_DIR}/SPAR-CPT-RoboDesk/shards
+        robot_percent: 100  # 仅全库自然采样，不额外重复重点本体。
+
+parallel:
+  sp_size: 1
+
+fsdp:
+  fsdp_version: 2
+  auto_wrap_policy: TRANSFORMER_BASED_WRAP
+  reshard_after_forward: false
+  retain_params_across_accumulation: true  # 累积期间保留 BF16 全量参数，最后一个微批次反向后再分片。
+  activation_checkpointing: true
+  cpu_offload: false
+  cpu_ram_efficient_loading: true
+  state_dict_type: SHARDED_STATE_DICT
+
+accelerator_config:
+  dispatch_batches: false
+  gradient_accumulation_kwargs:
+    sync_each_batch: true
+
+gradient_checkpointing: false
+tuner_type: full
+freeze_vit: false
+freeze_aligner: false
+torch_dtype: bfloat16
+bf16: true
+attn_impl: flash_attn
+enable_thinking: false
+add_non_thinking_prefix: true
+# 只监督紧凑 JSON 和结束符，在各卡独立装包。Swift 仅负责隔离文档，不再二次打包。
+max_length: 16384
+packing: false
+padding_free: true
+train_dataloader_shuffle: false
+group_by_length: false
+per_device_train_batch_size: 1
+max_global_batch_size: 1296
+# 每 400 步保存一次供独立评测。
+max_steps: 2000
+learning_rate: 1.5e-5
+vit_lr: 3.75e-6
+lr_scheduler_type: cosine_with_min_lr
+lr_scheduler_kwargs: {min_lr_rate: 0.1}
+warmup_steps: 60
+adam_beta1: 0.9
+adam_beta2: 0.95
+max_grad_norm: 1.0
+weight_decay: 0.1
+optim: adamw_torch_fused
+logging_interval: 1
+eval_strategy: "no"
+save_strategy: steps
+# 每 400 步存一次完整续训断点。保留各轮，供单独导出评测。
+save_interval: 400
+save_total_limit: 5
+dataloader_num_workers: 1
+dataloader_prefetch_factor: 27  # 48 卡完整预取下一步，当前微批次再上卡。
+dataset_num_proc: 4
+seed: 42
+report_to: [swanlab]
+swanlab_project: wmLLM
+swanlab_exp_name: v5_qwen3_5_9b_fsdp2_bf16_spar_only
+run_name: v5_qwen3_5_9b_fsdp2_bf16_spar_only
+
+# 默认只训练。独立评测用 configs/eval/sft/spar/v5_qwen3_5_9b.yaml。
+evaluation:
+  enabled: false
+  before_train: false
+  interval: 0
+  after_train: false
+  purpose: experiment
+  on_unavailable: fail
+  backend: sglang
+  enable_thinking: false
+  round_timeout: 43200
+
+  # protocol 选择评测环境和任务集，model_protocol 选择训练时的提示、状态与动作单位。
+  tasks:
+    - task: robotwin
+      protocol: nanoastra
+      model_protocol: eef_delta_cm_rad_v2
+      config: paused
+      all: true
+      episodes: 10  # 50 任务 × 10 局 = 500 局（可调 1–20；与 nanoAstra 论文同批种子）
+      timeout: 86400
+    - task: libero
+      protocol: libero_spatial
+      model_protocol: eef_delta_cm_rad_v2
+      all: true
+      episodes: 50  # 10 任务 × 50 初态 = 500 局
+      seed: 42
+      budget_profile: openvla-oft
+      timeout: 86400
+    - task: libero
+      protocol: libero_object
+      model_protocol: eef_delta_cm_rad_v2
+      all: true
+      episodes: 50  # 10 任务 × 50 初态 = 500 局
+      seed: 42
+      budget_profile: openvla-oft
+      timeout: 86400
+    - task: libero
+      protocol: libero_goal
+      model_protocol: eef_delta_cm_rad_v2
+      all: true
+      episodes: 50  # 10 任务 × 50 初态 = 500 局
+      seed: 42
+      budget_profile: openvla-oft
+      timeout: 86400
+    - task: libero
+      protocol: libero_10
+      model_protocol: eef_delta_cm_rad_v2
+      all: true
+      episodes: 50  # 10 任务 × 50 初态 = 500 局
+      seed: 42
+      budget_profile: openvla-oft
+      timeout: 86400
+    - task: erqa
+      protocol: official
+      all: true  # 400 题
+    - task: cv-bench
+      protocol: test
+      all: true  # 2,638 题（分别报告 2D / 3D / 综合）
+    - task: mmmu
+      protocol: validation
+      all: true  # 900 题
+
+  recording:
+    save_trajectories: true
+    save_videos: false
+    save_logs: true
+
+  distributed:
+    stagger_seconds: 1
+    min_free_gpu_mb: 8192
+    node_timeout: 1800
+    poll_interval: 1
+
+  after_train_options:
+    ENV:
+      PYTORCH_CUDA_ALLOC_CONF: "expandable_segments:False"
+      WM_SGLANG_START_TIMEOUT: 1800
+    serving:
+      backend: sglang
+      serve_mode: tp_pool
+      gpus: auto
       tp: 1
       mem_fraction: 0.60
       enable_thinking: false
@@ -7367,8 +7731,8 @@ evaluation:
       tp_size: 1
       mem_fraction_static: 0.60
 </pre></div></details>
-<details><summary>configs/training/sft/spar/v4_qwen3_8_27b_fsdp2_bf16_spar_honey_vqa.yaml</summary><div class="body"><pre id="v4-v27-yaml"># SPAR 逐观测控制、旋转增强、原四步规划、IDM 和定位。按 16K 包混入 Honey。
-# 首次使用前执行 python -m tools.data.build_spar_v4 --data ${DATA_DIR}/SPAR-SFT-RoboDesk
+<details><summary>configs/training/sft/spar/v5_qwen3_8_27b_fsdp2_bf16_spar_only.yaml</summary><div class="body"><pre id="v5-v27-yaml"># SPAR 逐观测控制、旋转增强、原四步规划、IDM 和定位。仅训练公开机器人数据，不需要 Honey。
+# 首次使用前执行 python -m tools.data.build_spar_v5 --data ${DATA_DIR}/SPAR-SFT-RoboDesk
 ENV:
   TRAIN_BACKEND: swift
   WM_SWIFT_PROFILE: fp8
@@ -7381,7 +7745,7 @@ ENV:
 loss_type: flash_ce
 external_plugins: ["${CODE_DIR}/wmllm/loss/flash_ce_sft.py"]
 model: ${MODELS_DIR}/Qwen/Qwen3.8-27B
-output_dir: ${RUNTIME_DIR}/outputs/v4_qwen3_8_27b_fsdp2_bf16_spar_honey_vqa
+output_dir: ${RUNTIME_DIR}/outputs/v5_qwen3_8_27b_fsdp2_bf16_spar_only
 resume: auto
 streaming: true
 strict: true
@@ -7390,16 +7754,11 @@ split_dataset_ratio: 0
 datasets:
   train:
     - name: spar
-      type: spar_v4
-      path: ${DATA_DIR}/SPAR-SFT-RoboDesk/v4
+      type: spar_v5
+      path: ${DATA_DIR}/SPAR-SFT-RoboDesk/v5
       options:
         shards_root: ${DATA_DIR}/SPAR-CPT-RoboDesk/shards
-        honey_root: ${DATA_DIR}/HoneyDataV2/Honey-Data-V2
-        robot_percent: 35  # 其余 65% 为 Honey。按包分配，实际 token 比例随填充率略有变化。
-        anneal_after: 1400
-        # 后段机器人包的一半优先抽取本地三相机双臂，其余继续覆盖全量。置 0 可关闭。
-        focus_percent: 50
-        focus_embodiments: [robocoin_piper, dualarm3cam_robomind_agilex, robomind_agilex]
+        robot_percent: 100  # 仅全库自然采样，不额外重复重点本体。
 
 parallel:
   sp_size: 1
@@ -7426,8 +7785,8 @@ torch_dtype: bfloat16
 bf16: true
 attn_impl: flash_attn
 enable_thinking: false
-add_non_thinking_prefix: false
-# 按原监督边界在线分词，在各卡独立装包。Swift 仅负责隔离文档，不再二次打包。
+add_non_thinking_prefix: true
+# 只监督紧凑 JSON 和结束符，在各卡独立装包。Swift 仅负责隔离文档，不再二次打包。
 max_length: 16384
 packing: false
 padding_free: true
@@ -7435,13 +7794,13 @@ train_dataloader_shuffle: false
 group_by_length: false
 per_device_train_batch_size: 1
 max_global_batch_size: 1296
-# 1296 包时每步最多 2123 万 token，全程容量 467.14 亿，含后段 800 步。
-max_steps: 2200
+# 每 400 步保存一次供独立评测。
+max_steps: 2000
 learning_rate: 1.5e-5
 vit_lr: 3.75e-6
 lr_scheduler_type: cosine_with_min_lr
 lr_scheduler_kwargs: {min_lr_rate: 0.1}
-warmup_steps: 66
+warmup_steps: 60
 adam_beta1: 0.9
 adam_beta2: 0.95
 max_grad_norm: 1.0
@@ -7450,22 +7809,24 @@ optim: adamw_torch_fused
 logging_interval: 1
 eval_strategy: "no"
 save_strategy: steps
-save_interval: 200
-save_total_limit: 3
+# 每 400 步存一次完整续训断点。保留各轮，供单独导出评测。
+save_interval: 400
+save_total_limit: 5
 dataloader_num_workers: 1
 dataloader_prefetch_factor: 27  # 48 卡完整预取下一步，当前微批次再上卡。
 dataset_num_proc: 4
 seed: 42
 report_to: [swanlab]
 swanlab_project: wmLLM
-swanlab_exp_name: v4_qwen3_8_27b_fsdp2_bf16_spar_honey_vqa
-run_name: v4_qwen3_8_27b_fsdp2_bf16_spar_honey_vqa
+swanlab_exp_name: v5_qwen3_8_27b_fsdp2_bf16_spar_only
+run_name: v5_qwen3_8_27b_fsdp2_bf16_spar_only
 
+# 默认只训练。独立评测用 configs/eval/sft/spar/v5_qwen3_8_27b.yaml。
 evaluation:
-  enabled: true
+  enabled: false
   before_train: false
   interval: 0
-  after_train: true
+  after_train: false
   purpose: experiment
   on_unavailable: fail
   backend: sglang
@@ -7476,14 +7837,14 @@ evaluation:
   tasks:
     - task: robotwin
       protocol: nanoastra
-      model_protocol: eef_delta_cm_rad_v1
+      model_protocol: eef_delta_cm_rad_v2
       config: paused
       all: true
       episodes: 10  # 50 任务 × 10 局 = 500 局（可调 1–20；与 nanoAstra 论文同批种子）
       timeout: 86400
     - task: libero
       protocol: libero_spatial
-      model_protocol: eef_delta_cm_rad_v1
+      model_protocol: eef_delta_cm_rad_v2
       all: true
       episodes: 50  # 10 任务 × 50 初态 = 500 局
       seed: 42
@@ -7491,7 +7852,7 @@ evaluation:
       timeout: 86400
     - task: libero
       protocol: libero_object
-      model_protocol: eef_delta_cm_rad_v1
+      model_protocol: eef_delta_cm_rad_v2
       all: true
       episodes: 50  # 10 任务 × 50 初态 = 500 局
       seed: 42
@@ -7499,7 +7860,7 @@ evaluation:
       timeout: 86400
     - task: libero
       protocol: libero_goal
-      model_protocol: eef_delta_cm_rad_v1
+      model_protocol: eef_delta_cm_rad_v2
       all: true
       episodes: 50  # 10 任务 × 50 初态 = 500 局
       seed: 42
@@ -7507,7 +7868,7 @@ evaluation:
       timeout: 86400
     - task: libero
       protocol: libero_10
-      model_protocol: eef_delta_cm_rad_v1
+      model_protocol: eef_delta_cm_rad_v2
       all: true
       episodes: 50  # 10 任务 × 50 初态 = 500 局
       seed: 42

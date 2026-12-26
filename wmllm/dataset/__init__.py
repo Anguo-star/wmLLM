@@ -23,6 +23,7 @@ from .registry import (
     register_dataset_class,
 )
 from .spar import SparSource
+from .spar_v5 import SparV5Source
 from .spec import (
     DatasetSpec,
     deserialize_dataset_specs,
@@ -40,6 +41,7 @@ __all__ = [
     "HoneyVQASource",
     "PreparedArrowSource",
     "SparSource",
+    "SparV5Source",
     "create_dataset_source",
     "deserialize_dataset_specs",
     "get_dataset_class",

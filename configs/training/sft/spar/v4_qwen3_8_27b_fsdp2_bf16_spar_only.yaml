@@ -1,4 +1,4 @@
-# SPAR 逐观测控制、旋转增强、原四步规划、IDM 和定位。按 16K 包混入 Honey。
+# SPAR 逐观测控制、旋转增强、原四步规划、IDM 和定位。仅训练公开机器人数据，不需要 Honey。
 # 首次使用前执行 python -m tools.data.build_spar_v4 --data ${DATA_DIR}/SPAR-SFT-RoboDesk
 ENV:
   TRAIN_BACKEND: swift
@@ -11,8 +11,8 @@ ENV:
 # 标准逐 token 交叉熵，避免为 16K 长回答保留完整的 FP32 softmax。
 loss_type: flash_ce
 external_plugins: ["${CODE_DIR}/wmllm/loss/flash_ce_sft.py"]
-model: ${MODELS_DIR}/Qwen/Qwen3.5-9B
-output_dir: ${RUNTIME_DIR}/outputs/v4_qwen3_5_9b_fsdp2_bf16_spar_honey_vqa
+model: ${MODELS_DIR}/Qwen/Qwen3.8-27B
+output_dir: ${RUNTIME_DIR}/outputs/v4_qwen3_8_27b_fsdp2_bf16_spar_only
 resume: auto
 streaming: true
 strict: true
@@ -25,12 +25,7 @@ datasets:
       path: ${DATA_DIR}/SPAR-SFT-RoboDesk/v4
       options:
         shards_root: ${DATA_DIR}/SPAR-CPT-RoboDesk/shards
-        honey_root: ${DATA_DIR}/HoneyDataV2/Honey-Data-V2
-        robot_percent: 35  # 其余 65% 为 Honey。按包分配，实际 token 比例随填充率略有变化。
-        anneal_after: 1400
-        # 后段机器人包的一半优先抽取本地三相机双臂，其余继续覆盖全量。置 0 可关闭。
-        focus_percent: 50
-        focus_embodiments: [robocoin_piper, dualarm3cam_robomind_agilex, robomind_agilex]
+        robot_percent: 100  # 仅全库自然采样，不额外重复重点本体。
 
 parallel:
   sp_size: 1
@@ -38,8 +33,7 @@ parallel:
 fsdp:
   fsdp_version: 2
   auto_wrap_policy: TRANSFORMER_BASED_WRAP
-  reshard_after_forward: false
-  retain_params_across_accumulation: true  # 累积期间保留 BF16 全量参数，最后一个微批次反向后再分片。
+  reshard_after_forward: true
   activation_checkpointing: true
   cpu_offload: false
   cpu_ram_efficient_loading: true
@@ -67,13 +61,13 @@ train_dataloader_shuffle: false
 group_by_length: false
 per_device_train_batch_size: 1
 max_global_batch_size: 1296
-# 1296 包时每步最多 2123 万 token，全程容量 467.14 亿，含后段 800 步。
-max_steps: 2200
+# 每步 1,296 包时约五遍公开对话，每 400 步保存一次供独立评测。
+max_steps: 2000
 learning_rate: 1.5e-5
 vit_lr: 3.75e-6
 lr_scheduler_type: cosine_with_min_lr
 lr_scheduler_kwargs: {min_lr_rate: 0.1}
-warmup_steps: 66
+warmup_steps: 60
 adam_beta1: 0.9
 adam_beta2: 0.95
 max_grad_norm: 1.0
@@ -82,22 +76,24 @@ optim: adamw_torch_fused
 logging_interval: 1
 eval_strategy: "no"
 save_strategy: steps
-save_interval: 200
-save_total_limit: 3
+# 1,296 包/步时每约一遍存一次完整续训断点。保留各轮，供单独导出评测。
+save_interval: 400
+save_total_limit: 5
 dataloader_num_workers: 1
 dataloader_prefetch_factor: 27  # 48 卡完整预取下一步，当前微批次再上卡。
 dataset_num_proc: 4
 seed: 42
 report_to: [swanlab]
 swanlab_project: wmLLM
-swanlab_exp_name: v4_qwen3_5_9b_fsdp2_bf16_spar_honey_vqa
-run_name: v4_qwen3_5_9b_fsdp2_bf16_spar_honey_vqa
+swanlab_exp_name: v4_qwen3_8_27b_fsdp2_bf16_spar_only
+run_name: v4_qwen3_8_27b_fsdp2_bf16_spar_only
 
+# 默认只训练。独立评测用 configs/eval/sft/spar/v4_qwen3_8_27b.yaml。
 evaluation:
-  enabled: true
+  enabled: false
   before_train: false
   interval: 0
-  after_train: true
+  after_train: false
   purpose: experiment
   on_unavailable: fail
   backend: sglang
@@ -174,7 +170,7 @@ evaluation:
       backend: sglang
       serve_mode: tp_pool
       gpus: auto
-      tp: 1
+      tp: 4
       mem_fraction: 0.60
       enable_thinking: false
       backend_args:
@@ -187,5 +183,5 @@ evaluation:
   backend_args:
     sglang:
       <<: *benchmark_sglang
-      tp_size: 1
+      tp_size: 4
       mem_fraction_static: 0.60

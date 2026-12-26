@@ -11,6 +11,17 @@ python wm_data.py plan --config datasets.lock.json --all-datasets --out wm_audit
 
 默认检查首批；`--all-datasets` 包含全部 34 项。公开元数据查询不需要 `--approved`，不接受任何许可；gated 仓库能列出文件也不代表已经取得内容访问权。
 
+## SPAR V4 / V5 对话索引
+
+先按[还原步骤](../../docs/sft.html#restore)生成 `SPAR-SFT-RoboDesk/dialogues`。在仓库根目录按训练版本选择一条命令。原图默认从同级 `SPAR-CPT-RoboDesk/shards` 读取，也可用 `--root` 指定包含 `shards` 和 `all_full` 的目录。
+
+```bash
+python -m tools.data.build_spar_v4 --data "${DATA_DIR}/SPAR-SFT-RoboDesk" --workers 8
+python -m tools.data.build_spar_v5 --data "${DATA_DIR}/SPAR-SFT-RoboDesk" --workers 8
+```
+
+按原始清单顺序校验 211 个分片，读取对话文件计算 SHA-256，每 64 份记录一个块，最后原子写入 `v4/index.json` 或 `v5/index.json`。不复制 JPEG 或更改原始监督。两版均只用机器人数据。V4 保留原推理，V5 在线移除推理和围栏，使用 `eef_delta_cm_rad_v2`。用 [训练目录](../../configs/training/sft/spar) 下的 `v4_*_spar_only.yaml` 或 `v5_*_spar_only.yaml`，对应独立评测为 [V5 9B](../../configs/eval/sft/spar/v5_qwen3_5_9b.yaml) 和 [V5 27B](../../configs/eval/sft/spar/v5_qwen3_8_27b.yaml)。
+
 ## 文件与统计口径
 
 - `manifest.json`：选中文件、精确字节、版本与完整清单摘要。手工 URL 可能含临时凭据，分享前应检查。

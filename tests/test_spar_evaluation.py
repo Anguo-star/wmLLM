@@ -56,7 +56,7 @@ def _plan(evaluation):
 
 
 @pytest.mark.parametrize(
-    "training", sorted(TRAIN.glob("v[1234]_*.yaml")), ids=lambda path: path.stem
+    "training", sorted(TRAIN.glob("v[12345]_*.yaml")), ids=lambda path: path.stem
 )
 def test_paired_recipes(training, tmp_path):
     version, family = training.stem.split("_fsdp2")[0].split("_", 1)
@@ -65,6 +65,7 @@ def test_paired_recipes(training, tmp_path):
         "v2": "spar_steps_v1",
         "v3": "spar_actions_v3",
         "v4": DELTA,
+        "v5": "eef_delta_cm_rad_v2",
     }[version]
     standalone = EVAL / f"{'v2' if version == 'v1' else version}_{family}.yaml"
     source = recipe.load_recipe_data(training)
@@ -142,7 +143,7 @@ def test_protocol_identity_and_invalid_combinations():
         replace(request, model_protocol=p)
         for p in ("native", *model_protocol.SPAR_PROTOCOLS)
     ]
-    assert len({availability.config_fingerprint(r) for r in versions}) == 4
+    assert len({availability.config_fingerprint(r) for r in versions}) == 5
     assert (
         len(
             {
@@ -150,9 +151,9 @@ def test_protocol_identity_and_invalid_combinations():
                 for r in versions
             }
         )
-        == 4
+        == 5
     )
-    assert len({model_protocol.policy_fingerprint(r) for r in versions[1:]}) == 3
+    assert len({model_protocol.policy_fingerprint(r) for r in versions[1:]}) == 4
     assert (
         len(
             {
@@ -160,7 +161,7 @@ def test_protocol_identity_and_invalid_combinations():
                 for r in versions[1:]
             }
         )
-        == 3
+        == 4
     )
     for params in (
         {"purpose": "official"},
@@ -381,21 +382,21 @@ def test_detached_export_does_not_publish_partial_or_overwrite_existing(tmp_path
         export_hf.export_checkpoint(checkpoint, model)
 
 
-@pytest.mark.parametrize("variant", ["spar_only", "spar_honey_vqa"])
+@pytest.mark.parametrize("version", ["v4", "v5"])
 @pytest.mark.parametrize("step", [400, 800])
-def test_shared_v4_recipe_follows_training_experiment(tmp_path, variant, step):
-    experiment = f"v4_qwen3_5_9b_fsdp2_bf16_{variant}"
-    version = tmp_path / "alias/v0-20261225-173340"
-    datasets = {"train": [{"type": "spar_v4"}]}
-    hf = _weights(version, "qwen3_5_9b", datasets, step)
-    (version / "wm_launch.json").write_text(json.dumps({
+def test_pure_recipe_follows_training_experiment(tmp_path, version, step):
+    experiment = f"{version}_qwen3_5_9b_fsdp2_bf16_spar_only"
+    run_dir = tmp_path / "alias/v0-20261225-173340"
+    datasets = {"train": [{"type": f"spar_{version}"}]}
+    hf = _weights(run_dir, "qwen3_5_9b", datasets, step)
+    (run_dir / "wm_launch.json").write_text(json.dumps({
         "datasets": datasets, "save_dir": str(tmp_path / experiment), "recipe": "/train/common.yaml",
     }))
     alias = tmp_path / "latest"
     alias.symlink_to(hf)
     keys = set()
     for path in (hf, str(alias)):
-        config = recipe.load_recipe(EVAL / "v4_qwen3_5_9b.yaml", environ={"MODEL_DIR": path})
+        config = recipe.load_recipe(EVAL / f"{version}_qwen3_5_9b.yaml", environ={"MODEL_DIR": path})
         options = config.execution
         assert (options.layout, options.name, options.iter) == ("named", experiment, f"iter-{step}")
         assert options.checkpoint == path
@@ -403,3 +404,78 @@ def test_shared_v4_recipe_follows_training_experiment(tmp_path, variant, step):
         assert config.environment["WM_BENCHMARK_CHECKPOINT_IDENTITY"] == options.checkpoint_identity
         keys.add(options.run_key)
     assert len(keys) == 1
+
+
+@pytest.mark.parametrize("family", CONFIGS)
+def test_v5_strict_control_and_history(family):
+    from wmllm.eval.benchmarks.fast_delta_policy import FAST_DELTA_CHAT_KWARGS, FastDeltaPolicy
+
+    policy = FastDeltaPolicy(**_profile(), model_family=family)
+    assert FAST_DELTA_CHAT_KWARGS == {"enable_thinking": False}
+    assert "with no thinking block or markdown fences" in policy.system
+    body = '{"arm":{"x":2}}'
+    for i in range(5):
+        messages = policy.messages(_state(), _images())
+        assert len(messages) == 2 + 2 * min(i, 3)
+        assert messages[-1]["content"][0]["text"].endswith("Reply with compact JSON only, containing the next action.[ext1]")
+        assert policy.parse("<think> \n</think>\n" + body)["arm"]["x"] == 2
+        answer = policy.history[-1][1]
+        if family == "qwen3_5_9b":
+            assert answer == {"role": "assistant", "content": "<think>\n\n</think>\n\n" + body, "reasoning_content": ""}
+        else:
+            assert answer == {"role": "assistant", "content": body}
+    before = list(policy.history)
+    for bad in ("<think>move</think>{}", "<think>{}", "```json\n{}\n```", "ok {}", "[]",
+                '{"arm":{"x":1,"x":2}}', '{"arm":{"x":NaN}}', '{"arm":{"a":0}}'):
+        policy.messages(_state(), _images())
+        with pytest.raises(ValueError):
+            policy.parse(bad)
+    assert list(policy.history) == before
+
+
+@pytest.mark.parametrize("benchmark,original", [
+    ("robotwin", "9fd8b7cdb233a071873722c5da3dda8feec9b38bda86fee141c7c09f1abf242a"),
+    ("libero", "76051c9d34fe8e189b564183a2c0ea0cd23a3d74ad5df340d70f6c0ccb419e96"),
+])
+def test_delta_fingerprint_isolation(benchmark, original, monkeypatch):
+    request = SimpleNamespace(benchmark=benchmark, model_protocol=DELTA)
+    fast = SimpleNamespace(benchmark=benchmark, model_protocol="eef_delta_cm_rad_v2")
+    fingerprint = model_protocol.policy_fingerprint
+    assert fingerprint(request) == original
+    v5 = fingerprint(fast)
+    read = Path.read_bytes
+    for changed, target, other, expected in [
+        ("eef_delta_cm_rad_v2/prompt.yaml", fast, request, original),
+        ("fast_delta_policy.py", fast, request, original),
+        ("eef_delta/fast.py", fast, request, original),
+        ("eef_delta_cm_rad_v1/prompt.yaml", request, fast, v5),
+    ]:
+        monkeypatch.setattr(Path, "read_bytes", lambda p: read(p) + (b"!" if str(p).endswith(changed) else b""))
+        assert fingerprint(target) not in (original, v5)
+        assert fingerprint(other) == expected
+
+
+@pytest.mark.parametrize("family,tp", [("qwen3_5_9b", 1), ("qwen3_8_27b", 4)])
+def test_v5_standalone_dry_run(tmp_path, family, tp):
+    import os
+    import subprocess
+
+    from wmllm.eval.benchmarks import recipe_summary
+
+    data = {"train": [{"type": "spar_v5"}]}
+    hf = _weights(tmp_path / "run", family, data, step=400)
+    path = EVAL / f"v5_{family}.yaml"
+    env = dict(PATH=os.environ["PATH"], HOME=os.environ["HOME"], MODEL_DIR=hf,
+               WM_DOWNLOAD_DIR=str(tmp_path), NPROC_PER_NODE="8")
+    config = recipe.load_recipe(path, environ=env)
+    summary = recipe_summary.RecipeSummary(tmp_path, config.items, config.execution)
+    assert "V5 robot control uses unified non-thinking compact JSON" in recipe_summary.markdown(
+        dict(summary.snapshot, updated_at="now")
+    )
+    result = subprocess.run(["bash", "scripts/eval/run_eval.sh", "--dry-run", f"--EVAL_CONFIG={path}"],
+                            cwd=ROOT, env=env, text=True, capture_output=True, timeout=30)
+    assert result.returncode == 0, result.stderr
+    assert "enable_thinking=false" in result.stdout
+    assert result.stdout.count("model_protocol=eef_delta_cm_rad_v2") == 5
+    assert result.stdout.count(f"--TP={tp} ") == 8 // tp
+    assert "iter-400" in result.stdout

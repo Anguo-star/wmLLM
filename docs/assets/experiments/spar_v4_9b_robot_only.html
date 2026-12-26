@@ -28,19 +28,19 @@ input:focus-visible+label{outline:2px solid #157394}
 .nojs{font-size:12px;color:#51687b;padding-top:8px}
 .note{border-left:3px solid #70bcae;padding-left:12px;margin-top:12px}
 @media(max-width:760px){main{padding:14px 12px 35px}header{font-size:12px;gap:9px;padding:12px}h1{font-size:21px}section{padding:13px 11px}th,td{padding:7px 9px}.index{min-width:750px}.scroll{max-height:74vh}}
-</style></head><body><header><b>wmLLM</b><a href="../../index.html">项目总览</a><a href="../index.html#runs">版本目录</a><a href="../../team/data_and_training.xlsx">下载 Excel ↓</a></header><main><noscript><a class="nojs" href="#main">跳至正文</a></noscript><div id="main"></div><div class="sub">实验记录　 / 　Qwen3.5-9B　 / 　SFT</div><div class="between"><h1>SPAR V4 · 9B · 纯机器人</h1><span class="badge">预检通过</span></div><p>纯机器人包，无重点采样。计划 2,000 步，每 400 步独立评测。回放估算监督 42.05 亿 token。</p><div class="links"><a href="#config">计划配置</a><a href="spar_v4_9b.html">对照 · SPAR V4 · 9B · 混合 35%</a></div><section id="inputs" style="scroll-margin-top:65px"><h2>训练数据 <small>　按包采样</small></h2><div class="links"><a href="../data/spar_v4.html">SPAR V4　100%</a></div><p class="sub">按训练包抽样。每包的监督词元数量会随内容变化。</p></section><section id="steps" style="scroll-margin-top:65px"><h2>训练迭代</h2><div class="scroll"><table class="records"><thead><tr><th rowspan="2">Iter</th><th rowspan="2">备注</th></tr><tr></tr></thead><tbody><tr><td class="vcol2">计划 2,000</td><td></td></tr><tr><td class="vcol2">计划 1,600</td><td></td></tr><tr><td class="vcol2">计划 1,200</td><td></td></tr><tr><td class="vcol2">计划 800</td><td></td></tr><tr><td class="vcol2">计划 400</td><td></td></tr></tbody></table></div><p class="sub">尚无可报告的评测数值。</p><p class="sub">计划预热 60 步，每 400 步独立评测。2,000 步数据来自训练前排程估算。</p></section><section id="config"><h2>计划配置</h2><p>YAML 参数　学习率 1.5e-05  ·  上下文 16384  ·  单卡批量 1  ·  种子 42  ·  预热步 60  ·  调度 cosine_with_min_lr</p><p><code>configs/training/sft/spar/v4_qwen3_5_9b_fsdp2_bf16_spar_only.yaml</code></p><details><summary>完整 YAML</summary><pre># SPAR 逐观测控制、旋转增强、原四步规划、IDM 和定位。仅训练公开机器人数据，不需要 Honey。
+</style></head><body><header><b>wmLLM</b><a href="../../index.html">项目总览</a><a href="../index.html#runs">版本目录</a><a href="../../team/data_and_training.xlsx">下载 Excel ↓</a></header><main><noscript><a class="nojs" href="#main">跳至正文</a></noscript><div id="main"></div><div class="sub">实验记录　 / 　Qwen3.5-9B　 / 　SFT</div><div class="between"><h1>SPAR V4 · 9B · 纯机器人</h1><span class="badge">训练中</span></div><p>纯机器人包，无重点采样。计划 2,000 步，每 400 步保存断点供独立评测。保留原推理和带围栏的稀疏 JSON，采用 <code>eef_delta_cm_rad_v1</code>。</p><div class="links"><a href="#config">计划配置</a><a href="../sft/spar_v4.html#analysis">两款模型的配置与结论</a></div><section id="inputs" style="scroll-margin-top:65px"><h2>训练数据 <small>　按包采样</small></h2><div class="links"><a href="../data/spar_v4.html">SPAR V4　100%</a></div><p class="sub">按训练包抽样。每包的监督词元数量会随内容变化。</p></section><section id="steps" style="scroll-margin-top:65px"><h2>训练迭代</h2><div class="scroll"><table class="records"><thead><tr><th rowspan="2">Iter</th><th rowspan="2">备注</th></tr><tr></tr></thead><tbody><tr><td class="vcol2">计划 2,000</td><td></td></tr><tr><td class="vcol2">计划 1,600</td><td></td></tr><tr><td class="vcol2">计划 1,200</td><td></td></tr><tr><td class="vcol2">计划 800</td><td></td></tr><tr><td class="vcol2">计划 400</td><td></td></tr></tbody></table></div><p class="sub">尚无可报告的评测数值。</p><p class="sub">计划预热 60 步，自动评测关闭，导出后使用 <code>configs/eval/sft/spar/v4_qwen3_5_9b.yaml</code>。</p></section><section id="config"><h2>计划配置</h2><p>YAML 参数　学习率 1.5e-05  ·  上下文 16384  ·  单卡批量 1  ·  种子 42  ·  预热步 60  ·  调度 cosine_with_min_lr</p><p><code>configs/training/sft/spar/v4_qwen3_5_9b_fsdp2_bf16_spar_only.yaml</code></p><details><summary>完整 YAML</summary><pre># SPAR 逐观测控制、旋转增强、原四步规划、IDM 和定位。仅训练公开机器人数据，不需要 Honey。
 # 首次使用前执行 python -m tools.data.build_spar_v4 --data ${DATA_DIR}/SPAR-SFT-RoboDesk
 ENV:
   TRAIN_BACKEND: swift
   WM_SWIFT_PROFILE: fp8
   TRAIN_PRECISION: bf16
-  PYTORCH_CUDA_ALLOC_CONF: &quot;expandable_segments:True&quot;  # 拼接长度随批次变化，减少显存碎片。
+  PYTORCH_CUDA_ALLOC_CONF: "expandable_segments:True"  # 拼接长度随批次变化，减少显存碎片。
   WM_SGLANG_START_TIMEOUT: 1800
   HF_DATASETS_CACHE: ${DATA_DIR}/processed/llm_wm/sft_arrow/hf_cache
 
 # 标准逐 token 交叉熵，避免为 16K 长回答保留完整的 FP32 softmax。
 loss_type: flash_ce
-external_plugins: [&quot;${CODE_DIR}/wmllm/loss/flash_ce_sft.py&quot;]
+external_plugins: ["${CODE_DIR}/wmllm/loss/flash_ce_sft.py"]
 model: ${MODELS_DIR}/Qwen/Qwen3.5-9B
 output_dir: ${RUNTIME_DIR}/outputs/v4_qwen3_5_9b_fsdp2_bf16_spar_only
 resume: auto
@@ -63,7 +63,8 @@ parallel:
 fsdp:
   fsdp_version: 2
   auto_wrap_policy: TRANSFORMER_BASED_WRAP
-  reshard_after_forward: true
+  reshard_after_forward: false
+  retain_params_across_accumulation: true  # 累积期间保留 BF16 全量参数，最后一个微批次反向后再分片。
   activation_checkpointing: true
   cpu_offload: false
   cpu_ram_efficient_loading: true
@@ -104,7 +105,7 @@ max_grad_norm: 1.0
 weight_decay: 0.1
 optim: adamw_torch_fused
 logging_interval: 1
-eval_strategy: &quot;no&quot;
+eval_strategy: "no"
 save_strategy: steps
 # 1,296 包/步时每约一遍存一次完整续训断点。保留各轮，供单独导出评测。
 save_interval: 400
@@ -194,7 +195,7 @@ evaluation:
 
   after_train_options:
     ENV:
-      PYTORCH_CUDA_ALLOC_CONF: &quot;expandable_segments:False&quot;
+      PYTORCH_CUDA_ALLOC_CONF: "expandable_segments:False"
       WM_SGLANG_START_TIMEOUT: 1800
     serving:
       backend: sglang
@@ -215,4 +216,4 @@ evaluation:
       &lt;&lt;: *benchmark_sglang
       tp_size: 1
       mem_fraction_static: 0.60
-</pre></details><p class="sub"><small>SHA-256　</small><code>aa4a589ad6db13e1d3fa6ebfd9df60d6691c7515a7b4d53b4413e79034b084f7</code></p></section><section><h2>运行依据</h2><p class="sub">记录来源　<code>docs/assets/experiments/fast_action.md · SPAR V4</code></p><p class="sub">运行目录　<code>${RUNTIME_DIR}/outputs/v4_qwen3_5_9b_fsdp2_bf16_spar_only</code></p><p class="sub">原实验编号　<code>SP4-9B-ONLY</code></p></section></main></body></html>
+</pre></details><p class="sub"><small>SHA-256　</small><code>1ff006174c4b241282d9443b45c58e869a4c8e02dcad7bf003b23e425dd5cd24</code></p></section><section><h2>运行依据</h2><p class="sub">记录来源　<code>docs/assets/experiments/fast_action.md · SPAR V4</code></p><p class="sub">运行目录　<code>${RUNTIME_DIR}/outputs/v4_qwen3_5_9b_fsdp2_bf16_spar_only</code></p><p class="sub">原实验编号　<code>SP4-9B-ONLY</code></p></section></main></body></html>

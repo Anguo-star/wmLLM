@@ -1,4 +1,4 @@
-"""Exercise the V4 LIBERO adapter on CPU without a renderer or a model server."""
+"""Exercise the V4 and V5 LIBERO adapter on CPU without a renderer or a model server."""
 
 import json
 from types import SimpleNamespace
@@ -173,9 +173,15 @@ def scene(monkeypatch):
     return env
 
 
-def test_multiturn_feedback_and_trajectory(monkeypatch, tmp_path, scene):
+@pytest.mark.parametrize("protocol", ["eef_delta_cm_rad_v1", "eef_delta_cm_rad_v2"])
+def test_multiturn_feedback_and_trajectory(monkeypatch, tmp_path, scene, protocol):
+    monkeypatch.delenv("MODEL_DIR", raising=False)
+    fast = protocol == "eef_delta_cm_rad_v2"
     calls = []
     answers = ['move</think>\n\n```json\n{"arm":{"x":12}}\n```', "{}"]
+
+    if fast:
+        answers[0] = '{"arm":{"x":12}}'
 
     def post(request):
         calls.append(json.loads(request.data))
@@ -194,8 +200,8 @@ def test_multiturn_feedback_and_trajectory(monkeypatch, tmp_path, scene):
     monkeypatch.setattr(
         service.cache, "get", lambda *a, **kw: SimpleNamespace(capabilities=("run",))
     )
-    plan = service.plan(_request(episodes=2))
-    assert plan.fingerprint.endswith("/eef_delta_cm_rad_v1/" + policy_fingerprint(plan.request))
+    plan = service.plan(_request(episodes=2, model_protocol=protocol))
+    assert plan.fingerprint.endswith(f"/{protocol}/" + policy_fingerprint(plan.request))
     sink = results.RunFiles(tmp_path)
     sink.start(plan.request, plan, {})
     results.atomic(
@@ -210,7 +216,7 @@ def test_multiturn_feedback_and_trajectory(monkeypatch, tmp_path, scene):
     )
     worker.main(tmp_path)
     assert results.read(tmp_path / "output.json") == {"value": None}
-    assert results.read(tmp_path / "environment.json")["model_protocol"] == "eef_delta_cm_rad_v1"
+    assert results.read(tmp_path / "environment.json")["model_protocol"] == protocol
     (row,) = sink.samples
     assert scene.closed and row["correct"] and row["model_calls"] == 2 and row["steps"] == 4
     assert scene.actions[: libero.WARMUP] == [libero.NOOP] * libero.WARMUP
@@ -219,9 +225,12 @@ def test_multiturn_feedback_and_trajectory(monkeypatch, tmp_path, scene):
     assert [m["role"] for m in second] == ["system", "user", "assistant", "user"]
     assert second[:2] == first
     assert "pick bowl" in first[0]["content"] and libero.FORMAT not in first[0]["content"]
-    assert second[2]["reasoning_content"] == "move"
+    if fast:
+        assert second[2] == {"role": "assistant", "content": answers[0]}
+    else:
+        assert second[2]["reasoning_content"] == "move"
     assert json.loads(second[-1]["content"][0]["text"].split("\n")[0])["arm"]["x"] == 12
-    assert calls[0]["chat_template_kwargs"] == delta.DELTA_CHAT_KWARGS
+    assert calls[0]["chat_template_kwargs"] == ({"enable_thinking": False} if fast else delta.DELTA_CHAT_KWARGS)
     assert calls[0]["max_tokens"] == 512
     assert json.dumps(second).count("data:image/") == 4
     assert second[1]["content"] != second[-1]["content"]

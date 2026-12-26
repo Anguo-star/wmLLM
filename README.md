@@ -67,6 +67,24 @@ python -m tools.data.native_pipeline --recipe configs/data/cot/recipes/capture.y
 
 ## 训练与评测
 
+### SPAR 增量动作
+
+V4 和 V5 均只训练 SPAR 机器人对话。V4 保留原推理和带围栏的稀疏 JSON。V5 使用 `eef_delta_cm_rad_v2`，训练与评测统一关闭思考，直接输出紧凑 JSON。视觉问答混训留到后续版本（如 V6）。先[还原对话](docs/sft.html#restore)，再按版本建索引。
+
+```bash
+python -m tools.data.build_spar_v4 --data "${DATA_DIR}/SPAR-SFT-RoboDesk"
+python -m tools.data.build_spar_v5 --data "${DATA_DIR}/SPAR-SFT-RoboDesk"
+```
+
+| 纯 SPAR 训练 | Qwen3.5-9B | Qwen3.8-27B |
+|---|---|---|
+| V4 | [9B](configs/training/sft/spar/v4_qwen3_5_9b_fsdp2_bf16_spar_only.yaml) | [27B](configs/training/sft/spar/v4_qwen3_8_27b_fsdp2_bf16_spar_only.yaml) |
+| V5 | [9B](configs/training/sft/spar/v5_qwen3_5_9b_fsdp2_bf16_spar_only.yaml) | [27B](configs/training/sft/spar/v5_qwen3_8_27b_fsdp2_bf16_spar_only.yaml) |
+
+每 400 步保存断点。[导出权重](configs/eval/README.md#spar-权重与评测协议)后，V5 使用 [9B](configs/eval/sft/spar/v5_qwen3_5_9b.yaml) 或 [27B](configs/eval/sft/spar/v5_qwen3_8_27b.yaml) 独立评测。
+
+### 其他训练与评测入口
+
 在 Linux x86_64 上安装 [uv](https://docs.astral.sh/uv/)，选择[训练配方](configs/training/)。下面以 Qwen4-35B-A3B 监督微调为例，先核对模型与数据路径。
 
 ```bash

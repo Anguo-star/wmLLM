@@ -237,22 +237,25 @@ def test_source_assets():
 
 
 def test_template_and_checkpoints(workbook):
-    sheet, values, _ = workbook[2]
+    sheet, values, links = workbook[2]
     merges = {m.get("ref") for m in sheet.iter(S + "mergeCell")}
     assert "J1:Q1" in merges and values["J1"] == "评测指标"
     assert values["I2"] == "Iter" and values["S2"] == "负责人"
     tasks = {v: int(c[1:]) for c, v in values.items() if c[0] == "B" and int(c[1:]) > 2}
-    start = tasks["SPAR SFT V4"]
-    count = 0
-    for row in row_numbers(values, "E"):
-        if row >= start and row < tasks["Fast Action V1"]:
-            count += 1
-            assert "I" + str(row) not in values or not values[
-                "R" + str(row)
-            ].startswith("计划")
-    for column in "BCD":
-        assert f"{column}{start}:{column}{start + count - 1}" in merges
-    assert count >= 3
+    for version, following in [(4, "SPAR SFT V5"), (5, "Fast Action V1")]:
+        start = tasks[f"SPAR SFT V{version}"]
+        rows = [i for i in row_numbers(values, "E") if start <= i < tasks[following]]
+        assert rows == [start, start + 1]
+        for column in "BCD":
+            assert f"{column}{start}:{column}{start + 1}" in merges
+        page = f"../assets/sft/spar_v{version}.html"
+        assert links[f"D{start}"] == page + "#data"
+        for row, model, family, size in zip(rows, ("Qwen3.5-9B", "Qwen3.8-27B"),
+                                             ("3_5_9b", "3_8_27b"), (9, 27), strict=True):
+            assert values[f"E{row}"] == model
+            assert values[f"G{row}"] == f"configs/training/sft/spar/v{version}_qwen{family}_fsdp2_bf16_spar_only.yaml"
+            assert links[f"R{row}"] == page + f"#spar_v{version}_{size}b_robot_only"
+            assert f"I{row}" not in values or not values[f"R{row}"].startswith("计划")
     assert values["I" + str(tasks["SPAR SFT V1"])] == "2500"
     for row in (tasks["Fast Action V1"], tasks["Fast Action V1"] + 1):
         assert values["I" + str(row)] == "3000"
@@ -575,3 +578,33 @@ def test_source_storage_render():
     cells["G3"] = (74.43, "", "")
     with pytest.raises(ValueError, match="G3"):
         render(DOCS, (cells, {}), False, False, sources=True)
+
+
+@pytest.mark.parametrize("version", [4, 5])
+def test_pure_spar_snapshots(version):
+    from hashlib import sha256
+    from html import unescape
+
+    data = ASSETS / f"data/spar_v{version}.html"
+    snapshot = Snapshot(data)
+    assert snapshot.samples == 3 and snapshot.stages == 3 and snapshot.fallback
+    assert "spar_v5.html" in snapshot.links
+    # Both versions use the same camera frames. Only the dialogue rendering changes.
+    images = r'data:image/[^"]+'
+    assert re.findall(images, data.read_text()) == re.findall(images, (ASSETS / "data/spar_v4.html").read_text())
+    sample = (TEAM / "samples.html").read_text()
+    payload = json.loads(sample.split('<script id="payload" type="application/json">')[1].split("</script>")[0])
+    for size in ["9B", "27B"]:
+        conf = payload["configs"][f"SP{version}-{size}"]
+        config = DOCS.parent / conf["config_path"]
+        assert conf["sha256"] == sha256(config.read_bytes()).hexdigest()
+        assert conf["train"]["options"]["robot_percent"] == 100
+        page = ASSETS / f"experiments/spar_v{version}_{size.lower()}_robot_only.html"
+        assert Snapshot(page).fallback and conf["sha256"] in page.read_text()
+        assert unescape(page.read_text().split("<pre>", 1)[1].split("</pre>", 1)[0]) == config.read_text()
+    if version == 5:
+        for example in payload["samples"].values():
+            for turn in example["turns"]:
+                assert json.loads(turn["v5_answer"]) == turn["sparse"]
+                assert "one json block" not in turn["v5_user"]
+        assert payload["samples"]["control"]["turns"][0]["v5_answer"] in data.read_text()

@@ -43,12 +43,12 @@ def process(data, root, entry):
     return {"shard": name, "documents": count, "offsets": offsets, "sha256": digest.hexdigest()}
 
 
-def build(data, root, workers):
+def build(data, root, workers, *, version="v4"):
     entries = shard_index(root)["shards"]
     with ProcessPoolExecutor(max_workers=workers) as pool:
         # Keep the canonical order so a different worker count cannot change a training run.
         shards = list(pool.map(partial(process, data, root), entries))
-    folder = safe_path(data, "v4")
+    folder = safe_path(data, version)
     folder.mkdir(exist_ok=True)
     index = safe_path(folder, "index.json")
     with TemporaryDirectory(dir=folder) as tmp:
@@ -59,15 +59,15 @@ def build(data, root, workers):
     return shards
 
 
-def main():
+def main(version="v4"):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data", type=Path, required=True, help="Restored SPAR-SFT-RoboDesk root")
     parser.add_argument("--root", type=Path, help="Sibling SPAR-CPT-RoboDesk by default")
     parser.add_argument("--workers", type=int, default=8)
     args = parser.parse_args()
-    shards = build(args.data, args.root or args.data.parent / "SPAR-CPT-RoboDesk", args.workers)
+    shards = build(args.data, args.root or args.data.parent / "SPAR-CPT-RoboDesk", args.workers, version=version)
     print(compact({"shards": len(shards), "documents": sum(s["documents"] for s in shards),
-                   "blocks": sum(len(s["offsets"]) - 1 for s in shards), "path": str(args.data / "v4/index.json")}))
+                   "blocks": sum(len(s["offsets"]) - 1 for s in shards), "path": str(args.data / version / "index.json")}))
 
 
 if __name__ == "__main__":

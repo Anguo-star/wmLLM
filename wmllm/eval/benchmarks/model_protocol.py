@@ -7,6 +7,9 @@ from pathlib import Path
 from .types import require
 
 SPAR_PROTOCOLS = ("spar_steps_v1", "spar_actions_v3", "eef_delta_cm_rad_v1")
+# BEGIN SPAR V5
+SPAR_PROTOCOLS += ("eef_delta_cm_rad_v2",)
+# END SPAR V5
 # The 9B and 27B checkpoints use the same transformers model_type.
 _FAMILIES = {
     "qwen3_5_9b": ("qwen3_5", 4096, 32),
@@ -29,6 +32,10 @@ def training_protocol(datasets):
         kind = spec.get("type") or spec.get("name")
         if kind == "spar_v4":
             found.add("eef_delta_cm_rad_v1")
+        # BEGIN SPAR V5
+        elif kind == "spar_v5":
+            found.add("eef_delta_cm_rad_v2")
+        # END SPAR V5
         elif kind == "spar":
             v3 = (spec.get("options") or {}).get("v3_root")
             found.add("spar_actions_v3" if v3 else "spar_steps_v1")
@@ -145,6 +152,18 @@ def policy_fingerprint(request):
                 protocols / "eef_delta_cm_rad_v1/prompt.yaml",
             ]
         )
+    # BEGIN SPAR V5
+    elif request.model_protocol == "eef_delta_cm_rad_v2":
+        files.extend(
+            [
+                root / "fast_delta_policy.py",
+                root / "delta_policy.py",  # shared measurement formatting
+                root.parents[1] / "protocols/eef_delta/__init__.py",
+                root.parents[1] / "protocols/eef_delta/fast.py",
+                protocols / "eef_delta_cm_rad_v2/prompt.yaml",
+            ]
+        )
+    # END SPAR V5
     else:
         files.extend(
             [
@@ -162,5 +181,18 @@ def policy_fingerprint(request):
     )
     digest = sha256(request.model_protocol.encode())
     for file in files:
+        # BEGIN SPAR V5
+        # V4 hashes this module and the entire worker, including dispatch.
+        # Exclude only additive V5 sections so existing evaluations can resume.
+        if request.model_protocol == "eef_delta_cm_rad_v1" and file.name in (
+            "model_protocol.py", "libero_delta.py", "robotwin_delta.py"
+        ):
+            import re
+
+            digest.update(re.sub(
+                rb"(?ms)^ *# BEGIN SPAR V5\n.*?^ *# END SPAR V5\n", b"", file.read_bytes()
+            ))
+            continue
+        # END SPAR V5
         digest.update(file.read_bytes())
     return digest.hexdigest()
