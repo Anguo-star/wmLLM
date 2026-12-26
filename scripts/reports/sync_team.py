@@ -195,9 +195,9 @@ def render(docs, sheet, runs, notebook, sources=False):
             if step != "" and (
                 not isinstance(step, (float, int)) or step < 0 or int(step) != step
             ):
-                raise ValueError(f"第 {row} 行的 Step 须为非负整数")
+                raise ValueError(f"第 {row} 行的 Iter 须为非负整数")
             if step == "" and any(current[c][0] != "" for c in "IJKLMNO"):
-                raise ValueError(f"第 {row} 行已有成绩，请填写对应的 checkpoint Step")
+                raise ValueError(f"第 {row} 行已有成绩，请填写对应的 checkpoint Iter")
             key += (current["F"][0], current["F"][2])
             records.add(key)
             key += (step,)
@@ -275,7 +275,7 @@ def export(docs=DOCS, check=False):
         ),
         (
             "## SFT实验记录\n\n[数据源 ↓](#sources)　·　[CoT 数据构建 ↓](#data)　·　[查看 SFT 实验](../assets/index.html#runs)"
-            "　·　Step 取最新已保存权重。点步数查历史，点来源和结论查同一份版本文档。"
+            "　·　Iter 取最新已保存权重。点步数查历史，点来源和结论查同一份版本文档。"
         ),
     ]
     for i, (tab, css) in enumerate(

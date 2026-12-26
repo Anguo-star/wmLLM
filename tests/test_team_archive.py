@@ -175,7 +175,7 @@ def test_indexes_only(workbook):
             ids = re.findall(rf'<tr\b[^>]*\bid="{prefix}-(\d+)"', view)
             assert sorted(map(int, ids)) == numbers
         fields = (
-            ("训练任务", "起始模型", "Step", "分析结论", "负责人")
+            ("训练任务", "起始模型", "Iter", "分析结论", "负责人")
             if prefix == "run"
             else ("重点能力", "进度", "负责人", "下一步")
         )
@@ -226,7 +226,7 @@ def test_template_and_checkpoints(workbook):
     sheet, values, _ = workbook[2]
     merges = {m.get("ref") for m in sheet.iter(S + "mergeCell")}
     assert "I1:O1" in merges and values["I1"] == "评测指标"
-    assert values["H2"] == "Step" and values["Q2"] == "负责人"
+    assert values["H2"] == "Iter" and values["Q2"] == "负责人"
     tasks = {v: int(c[1:]) for c, v in values.items() if c[0] == "B" and int(c[1:]) > 2}
     start = tasks["SPAR SFT V4"]
     count = 0
