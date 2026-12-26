@@ -1,6 +1,6 @@
 # 独立的 WorldModel / Predictor 技术调研与历史容量核验记录
 
-**[调研 HTML](world_model_predictor_survey.html)** · **[在线预览](https://htmlpreview.github.io/?https://github.com/Anguo-star/wmLLM/blob/main/docs/assets/archive/world_model_predictor_survey.html)**
+**[调研 HTML](world_model_predictor_survey.html)** · **[在线预览](https://htmlpreview.github.io/?https://github.com/Holosemantix/wmLLM/blob/main/docs/assets/archive/world_model_predictor_survey.html)**
 
 **查文献与历史容量。** 网页容量目录与[维护清单](../../../tools/data/datasets.json)都收录 34 项，另列 14 项历史候选。内嵌 S1 配方已同步[仓库配方](../../../tools/data/predictor_plan.json)的 8 个来源。工具包已更新，历史容量统计仍以原核验日期为准。
 

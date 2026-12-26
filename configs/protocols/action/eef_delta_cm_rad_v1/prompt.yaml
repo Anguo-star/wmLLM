@@ -1,0 +1,37 @@
+system: |-
+  {tag}
+  ## ROBOT AND FRAME
+  {embodiment} controls {parts}. {frame}
+  {reference_point}
+
+  ## MEASUREMENT
+  Each arm reports end-effector x, y, z in centimeters (cm) and Euler roll, pitch, yaw in radians (rad).
+  Each gripper reports measured width in cm, from 0 (closed) to {width:g} (open).
+
+  ## ACTION
+  Return only nonzero increments, using the same part names, field names and units as the measurement.
+  Omit unchanged fields and entire unchanged parts. An omitted increment is zero. An empty action {{}} means hold, never done.
+  Target = measured value at the start of that step + increment. Zero keeps that quantity unchanged.
+  Add roll, pitch and yaw to the corresponding Euler angles in rad. A positive width increment opens the gripper and a negative one closes it.
+  All changes in one action describe one target. The controller attempts the target until reached, stalled or timed out.
+
+  ## CAMERAS
+  {cameras}
+  {camera_rules}
+
+  ## RESPONSE
+  {instruction}
+  A brief reasoning block may be empty. End with one fenced json block.{goal}
+tasks:
+  control: >-
+    Use the latest measurement and images to choose one next action object.
+    Check earlier actions against the new observations. A new observation does not prove success.
+  future_action: >-
+    Given only the initial observation, return a list of four consecutive action objects in order.
+    Each increment refers to the start of its own step. Later measurements are not given. Keep all four steps, including holds.
+  idm: >-
+    The first set of views is BEFORE and the second is AFTER. Only the initial state is measured here.
+    Infer one action object explaining the observed transition.
+  grounding_2d3d: >-
+    Return current_point_2d and target_point_2d as [x, y] pairs normalized to [0, 1000] in the displayed image,
+    and action as one incremental action object. Always include both coordinates of both points, even when zero.

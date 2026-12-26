@@ -3,7 +3,7 @@
 import json
 import os
 import resource
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from functools import wraps
 from time import perf_counter
 
@@ -15,7 +15,7 @@ from transformers import TrainerCallback
 def _step_json(step, elapsed_ms, first_rank, columns, data):
     """Keep each rank on one line. All non-time metrics are counts or whole MiB."""
     header = {
-        "utc": datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
+        "utc": datetime.now(UTC).isoformat(timespec="milliseconds"),
         "step": step,
         "stats_gather_ms": elapsed_ms,
     }
@@ -57,7 +57,7 @@ def _rank_metrics(seconds, device, *, step=None, columns=()):
 class StepTiming(TrainerCallback):
     def __init__(self, trainer):
         self.cuda = trainer.args.device.type == "cuda"
-        self.multinode = int(os.environ.get("NNODES", "1")) > 1
+        self.rank_details = int(os.environ.get("NNODES", "1")) > 1 or os.getenv("WM_STEP_TIMING") == "detail"
         self.events = [torch.cuda.Event(enable_timing=True) if self.cuda else 0.0 for _ in range(3)]
         get_batches = trainer.get_batch_samples
 
@@ -68,7 +68,7 @@ class StepTiming(TrainerCallback):
             self.start = perf_counter()
             result = get_batches(*args, **kwargs)
             self.wait = perf_counter() - self.start
-            if self.multinode:
+            if self.rank_details:
                 self.usage = resource.getrusage(resource.RUSAGE_SELF)
                 batches = result[0]
                 ids = [b["input_ids"] for b in batches if b.get("input_ids") is not None]
@@ -84,7 +84,7 @@ class StepTiming(TrainerCallback):
         trainer.get_batch_samples = timed_batches
 
     def on_train_begin(self, args, state, control, **kwargs):
-        if self.cuda and self.multinode:
+        if self.cuda and self.rank_details:
             device = torch.cuda.get_device_properties(args.device)
             print(f"[wm-node] rank={args.process_index} device={args.device} "
                   f"uuid={getattr(device, 'uuid', 'unknown')}", flush=True)
@@ -116,7 +116,7 @@ class StepTiming(TrainerCallback):
             names.extend(["sample_wait_s", "dispatch_s", "encode_s"])
             times.extend(self.background[key] for key in names[4:])
         columns = []
-        if self.multinode:
+        if self.rank_details:
             # Memory-mapped model tables can fault during forward, after data loading.
             usage = resource.getrusage(resource.RUSAGE_SELF)
             detail = dict(

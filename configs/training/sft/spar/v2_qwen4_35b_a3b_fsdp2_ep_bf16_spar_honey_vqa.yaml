@@ -136,15 +136,18 @@ evaluation:
   backend: sglang
   enable_thinking: false
 
+  # protocol 选择评测环境和任务集，model_protocol 选择训练时的提示、状态与动作单位。
   tasks:
     - task: robotwin
       protocol: nanoastra
+      model_protocol: spar_steps_v1
       config: paused
       all: true
       episodes: 10  # 50 任务 × 10 局 = 500 局（可调 1–20；与 nanoAstra 论文同批种子）
       timeout: 86400
     - task: libero
       protocol: libero_spatial
+      model_protocol: spar_steps_v1
       all: true
       episodes: 50  # 10 任务 × 50 初态 = 500 局
       seed: 42
@@ -152,6 +155,7 @@ evaluation:
       timeout: 86400
     - task: libero
       protocol: libero_object
+      model_protocol: spar_steps_v1
       all: true
       episodes: 50  # 10 任务 × 50 初态 = 500 局
       seed: 42
@@ -159,6 +163,7 @@ evaluation:
       timeout: 86400
     - task: libero
       protocol: libero_goal
+      model_protocol: spar_steps_v1
       all: true
       episodes: 50  # 10 任务 × 50 初态 = 500 局
       seed: 42
@@ -166,6 +171,7 @@ evaluation:
       timeout: 86400
     - task: libero
       protocol: libero_10
+      model_protocol: spar_steps_v1
       all: true
       episodes: 50  # 10 任务 × 50 初态 = 500 局
       seed: 42

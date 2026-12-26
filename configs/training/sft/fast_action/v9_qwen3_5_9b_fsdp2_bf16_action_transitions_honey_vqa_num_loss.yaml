@@ -132,6 +132,8 @@ evaluation:
     sglang:
       dtype: bfloat16  # FSDP 优化器保留 FP32 主权重，推理使用训练前向精度。
       context_length: 16384
+      mem_fraction_static: 0.75
+      max_running_requests: 8
     vllm:
       gpu_memory_utilization: 0.75  # 为同卡训练状态和换权预留显存。
       dtype: bfloat16

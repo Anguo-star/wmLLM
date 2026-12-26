@@ -32,6 +32,36 @@ bash scripts/eval/run_eval.sh --EVAL_CONFIG=configs/eval/sft/fast_action/v9_qwen
 
 可用 `--startup-check` 单独检查启动环境。确认权重、数据、仿真环境和显卡均已就绪后，去掉 `--dry-run` 分别提交两个作业。查看数据准备计划用 `python -m wmllm.eval benchmark setup --group open-lite --plan`。安装工具要求显式选择 `--group` 或 `--asset`。
 
+### SPAR 权重与评测协议
+
+训练内的 `evaluation.tasks` 和独立 YAML 的 `tasks` 使用相同规则。`protocol: nanoastra` 选择 RoboTwin 的固定任务、种子和判分。`model_protocol` 选择模型使用的系统提示、实测状态、动作格式和单位。四个 LIBERO 套件复用对应的单臂模型接口。三个问答任务沿用各自的答题格式。
+
+| SPAR 训练版本 | 五项机器人任务的 `model_protocol` | 独立评测 YAML |
+|---|---|---|
+| V4 纯机器人或混合版 | `eef_delta_cm_rad_v1` 每轮一个稀疏增量目标，厘米和弧度 | [9B](sft/spar/v4_qwen3_5_9b.yaml) · [27B](sft/spar/v4_qwen3_8_27b.yaml) |
+| V3 | `spar_actions_v3` 当前阶段的 `subtask` 和 `actions` | [27B](sft/spar/v3_qwen3_8_27b.yaml) |
+| V1、V2 | `spar_steps_v1` 单步 `progress` 和 `steps` | [9B](sft/spar/v2_qwen3_5_9b.yaml) · [27B](sft/spar/v2_qwen3_8_27b.yaml) · [35B-A3B](sft/spar/v2_qwen4_35b_a3b.yaml) |
+
+V4 的 9B 纯 SPAR 配置将训练和评测分开。每 400 步保存原生断点，最多保留最近 5 份。默认 2,000 步训练可对比第 400、800、1,200、1,600、2,000 步。导出只用单机 CPU，在仓库根目录用训练环境执行。把 `RUN_DIR` 指向包含 `wm_launch.json` 的训练版本目录。
+
+```bash
+step=400
+ckpt="${RUN_DIR:?请指定训练版本目录}/checkpoint-$step"
+CUDA_VISIBLE_DEVICES="" "${WM_RUNTIME}/envs/swift-fp8-py312/bin/python" -m wmllm.trainer.export_hf "$ckpt"
+export MODEL_DIR="$ckpt/hf"
+```
+
+挂载路径变化时，为导出命令追加 `--model-dir "$MODELS_DIR/Qwen/Qwen3.5-9B"`。合并模型分片保留原始精度，不加载优化器。已有完整导出可复用。保留原始断点供续训。超过留存上限时，旧断点下的 HF 导出也会随之移除。
+
+启用训后评测的配置自动使用本次最终权重。独立评测时，指定导出目录 `checkpoint-N/hf` 并保留训练版本目录的 `wm_launch.json`。启动器读取这份记录和 HF 的 `config.json` 校验动作协议及模型规模。默认按模型、协议及权重实际路径生成 `run_key`，同一轮所有节点需使用同一挂载路径。示例只做启动预检。
+
+```bash
+bash scripts/eval/run_eval.sh \
+  --EVAL_CONFIG=configs/eval/sft/spar/v4_qwen3_5_9b.yaml \
+  --MODEL_DIR="${MODEL_DIR:?请设置为目标 checkpoint 的 HF 导出目录}" \
+  --dry-run
+```
+
 ## 查看统计表和过程记录
 
 启动评测后，打开 `<output_dir>/benchmarks/recipes/<名称和短哈希>/summary.md`。目录名从 `run_key` 生成，末尾的短哈希用于区分清理后同名的标识。主节点在预检前建表，按样本数更新进度。失败或取消时，表中保留已完成的成绩和中断原因。预览和启动检查不会创建结果或日志。

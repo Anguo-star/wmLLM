@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 import subprocess
+from collections.abc import Mapping
 from pathlib import Path
 
 from wmllm.paths import current_paths
@@ -54,6 +55,12 @@ def discover_mujoco_native_libdir(py_executable: str | Path) -> str | None:
     return None
 
 
+def discover_x11_native_libdir() -> str | None:
+    """Locate shared X11/GLib client libraries used by OSMesa/OpenGL on headless nodes."""
+    x11 = inspatio_runtime() / "envs" / "x11-jammy" / "lib"
+    return str(x11) if x11.is_dir() else None
+
+
 _SINGLE_THREAD_DEFAULTS: tuple[tuple[str, str], ...] = (
     ("OMP_NUM_THREADS", "1"),
     ("OPENBLAS_NUM_THREADS", "1"),
@@ -64,15 +71,27 @@ _SINGLE_THREAD_DEFAULTS: tuple[tuple[str, str], ...] = (
 )
 
 
-def mujoco_environment(py: str) -> dict[str, str]:
+def mujoco_environment(py: str, base_env: Mapping[str, str] | None = None) -> dict[str, str]:
     """Use the same native libraries and CPU thread limits for offline jobs and RPC."""
-    env = os.environ.copy()
+    env = dict(base_env) if base_env is not None else os.environ.copy()
     root = str(Path(env.get("WM_ROOT") or _WM_ROOT).resolve())
     env["WM_ROOT"] = root
     env["PYTHONPATH"] = os.pathsep.join(filter(None, (root, env.get("PYTHONPATH"))))
-    if native_lib := discover_mujoco_native_libdir(py):
-        env["LD_LIBRARY_PATH"] = os.pathsep.join(filter(None, (native_lib, env.get("LD_LIBRARY_PATH"))))
-    env.setdefault("MUJOCO_GL", "glfw" if os.name == "nt" else "osmesa")
+    gl = env.get("MUJOCO_GL") or ("glfw" if os.name == "nt" else "osmesa")
+    env["MUJOCO_GL"] = gl
+    if os.name == "posix":
+        existing = [p for p in env.get("LD_LIBRARY_PATH", "").split(os.pathsep) if p]
+        prepend: list[str] = []
+        if gl.lower() == "osmesa":
+            native_dir = discover_mujoco_native_libdir(py)
+            if native_dir:
+                prepend.append(native_dir)
+        x11_dir = discover_x11_native_libdir()
+        if x11_dir:
+            prepend.append(x11_dir)
+        merged = list(dict.fromkeys([*prepend, *existing]))
+        if merged:
+            env["LD_LIBRARY_PATH"] = os.pathsep.join(merged)
     env.update(_SINGLE_THREAD_DEFAULTS)
     return env
 

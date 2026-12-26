@@ -1,6 +1,7 @@
 """Rank-zero snapshots for a recipe, with one row per benchmark in declaration order."""
 
 import os
+import sys
 import time
 from collections import defaultdict
 from contextlib import contextmanager
@@ -79,7 +80,9 @@ def markdown(snapshot):
     serving, recording = snapshot["serving"], snapshot["recording"]
     thinking = snapshot["enable_thinking"]
     thinking = "model default" if thinking is None else str(thinking).lower()
-    if any(row["request"].get("protocol") == "nanoastra" for row in snapshot["items"]):
+    if any(row["request"].get("model_protocol") == "eef_delta_cm_rad_v1" for row in snapshot["items"]):
+        thinking += " (V4 robot control uses the trained thinking prefix)"
+    elif any(row["request"].get("protocol") == "nanoastra" for row in snapshot["items"]):
         thinking += " (nanoAstra always off)"
     lines = [
         "# Evaluation summary",
@@ -106,6 +109,8 @@ def markdown(snapshot):
     for row in snapshot["items"]:
         req, summary = row["request"], row.get("summary", {})
         protocol = " / ".join(str(req[k]) for k in ("protocol", "manifest", "config") if req.get(k))
+        if req.get("model_protocol", "native") != "native":
+            protocol += " / " + req["model_protocol"]
         seconds = row.get("duration_seconds")
         status = row["status"].title()
         if row["status"] == "skipped":
@@ -167,6 +172,34 @@ class RecipeSummary:
         self.last_write = time.monotonic()
         self.dirty = False
 
+    def _log(self, index):
+        """Only the leader owns a report. Keep stdout reserved for the CLI JSON result."""
+        rows = self.snapshot["items"]
+        row = rows[index]
+        req = row["request"]
+        name = "/".join(filter(None, (req["benchmark"], req.get("protocol"), req.get("config"))))
+        done, total = row["completed"], row["expected"]
+        seconds = row.get("duration_seconds", 0)
+        status = row["status"]
+        filled = min(20, 20 * done // total) if total else 0
+        bar = "#" * filled + "-" * (20 - filled)
+        line = (
+            f"[wm-eval] {index + 1}/{len(rows)} {name} {status} "
+            f"[{bar}] {done}/{total or '?'} · {seconds:.0f}s"
+        )
+        if seconds > 0 and done:
+            line += f" · {done * 60 / seconds:.1f} samples/min"
+            if status == "running" and total and done < total:
+                line += f" · ETA {(total - done) * seconds / done / 60:.1f} min"
+        if "failure" in row:
+            line += f" · {row['failure']['code']}"
+        if sys.stderr.isatty():
+            # Clear the previous ETA when the line becomes shorter.
+            line = "\r\033[K" + line
+            print(line, end="" if status == "running" else "\n", file=sys.stderr, flush=True)
+        else:
+            print(line, file=sys.stderr, flush=True)
+
     def start(self, index, expected, run_id):
         self.index = index
         self.started = time.monotonic()
@@ -174,13 +207,17 @@ class RecipeSummary:
         row.update(status="running", expected=expected, started_at=_utc(), run_id=run_id)
         row["artifacts"] = f"../../{row['request']['benchmark']}/{run_id}/"
         self.publish()
+        self._log(index)
 
     def progress(self, completed):
         row = self.snapshot["items"][self.index]
+        now = time.monotonic()
         if completed > row["completed"]:
-            row.update(completed=completed, duration_seconds=time.monotonic() - self.started)
+            row.update(completed=completed, duration_seconds=now - self.started)
+            self._log(self.index)
             self.dirty = True
-        if self.dirty and time.monotonic() - self.last_write >= 2:
+        # Only throttle the JSON/Markdown writes to shared storage.
+        if self.dirty and now - self.last_write >= 2:
             self.publish()
 
     def finish_item(self, index, item):
@@ -196,7 +233,9 @@ class RecipeSummary:
             )
         else:
             row["failure"] = _failure(item["failure"])
+        self._log(index)
         self.index = None
+        self.started = None
         self.publish()
 
     def fail(self, exc):
@@ -212,6 +251,7 @@ class RecipeSummary:
             row.update(status=status, failure=failure)
             if self.started is not None:
                 row["duration_seconds"] = time.monotonic() - self.started
+            self._log(index)
         self.publish()
 
 

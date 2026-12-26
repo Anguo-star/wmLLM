@@ -1,8 +1,11 @@
 """Locate native training checkpoints across Swift's versioned output directories."""
 
 import json
-from pathlib import Path
 import re
+from contextlib import ExitStack, contextmanager
+from pathlib import Path
+from shutil import rmtree
+from tempfile import mkdtemp
 
 
 def save_swanlab_run(output_dir):
@@ -51,6 +54,22 @@ def swanlab_run_id(checkpoint):
 def _shards(directory):
     # PyTorch DCP publishes .metadata after its workers finish writing shards.
     return (directory / ".metadata").is_file() and any(directory.glob("*.distcp"))
+
+
+@contextmanager
+def publish_hf(target):
+    # Publish a complete export with a relative link. The cloud mount rejects directory renames.
+    with ExitStack() as cleanup:
+        payload = Path(mkdtemp(prefix=".hf-", dir=target.parent))
+        cleanup.callback(rmtree, payload)
+        yield payload
+        try:
+            target.symlink_to(payload.name, target_is_directory=True)
+        except FileExistsError:
+            if not target.is_dir():
+                raise
+        else:
+            cleanup.pop_all()  # The checkpoint now owns the linked payload.
 
 
 def has_adapter_weights(directory):

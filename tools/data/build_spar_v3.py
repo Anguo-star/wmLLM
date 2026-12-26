@@ -95,9 +95,37 @@ def _read(folder, info, name):
         raise ValueError(f"SPAR input digest mismatch: {path}")
 
 
+def _stage_counts():
+    return {key: Counter() for key in ("decision_points", "dialogues_at_4_stages", "interior_starts")}
+
+
+def _count_stages(doc, counts):
+    kind = doc["kind"]
+    counts["decision_points"][kind] += sum(t["supervise"] for t in doc["turns"])
+    counts["dialogues_at_4_stages"][kind] += sum(1 for _ in windows(doc, "control", 4, None))
+    counts["interior_starts"][kind] += sum(1 for _ in windows(doc, "future_action", 4, None))
+
+
+def _update_stage_counts(folder, info):
+    """Upgrade the manifest under the builder lock without replacing any trajectory."""
+    counts = _stage_counts()
+    if all(isinstance(info.get(key), dict) for key in counts):
+        return
+    for name in V3_FILES:
+        for doc in _read(folder, info, name):
+            _count_stages(doc, counts)
+    info.update(counts)
+    marker = folder / "summary.json"
+    with tempfile.TemporaryDirectory(dir=folder.parent, prefix=".counts-") as work:
+        staged = Path(work) / marker.name
+        staged.write_text(compact(info) + "\n", encoding="utf-8")
+        staged.replace(marker)
+
+
 def compile_shard(fast, dialogues, report, raw, output=None):
     """Merge three ordered streams, including multiple segments of a single source document."""
     counts, segments, stats, views = Counter(), Counter(), Counter(rows=report["total_rows"]), Counter()
+    stage_counts = _stage_counts()
     expected = _identity(fast.name)
     with ExitStack() as stack:
         streams = {Path(name).stem: _read(fast, report, name) for name in V3_FILES}
@@ -121,12 +149,16 @@ def compile_shard(fast, dialogues, report, raw, output=None):
                     if output:
                         print(compact(labeled), file=files[kind])
                     segments[kind] += 1
+                    _count_stages(labeled, stage_counts)
+                    # Keep legacy block counts for readers of existing V3 manifests.
                     for view in ("control", "future_action"):
                         views[f"{kind}/{view}"] += sum(1 for _ in windows(labeled, view, 4, 3))
                 heads[kind] = next(streams[kind], None)
         if any(heads.values()) or any(counts[k] != report["segments"][k] for k in streams):
             raise ValueError("Incomplete SPAR dialogue join")
-    return {"input_segments": counts, "segments": segments, "stats": stats, "views_at_4_turns_horizon_3": views}
+    return {"input_segments": counts, "segments": segments, "stats": stats,
+            **stage_counts,
+            "views_at_4_turns_horizon_3": views}
 
 
 def _identity(name):
@@ -173,6 +205,7 @@ def process(report_path, *, stats_only=False):
                     and old["stats"].get("rows") == report["total_rows"]
                     and all(safe_path(final, f).is_file() and digest(final / f) == old["sha256"].get(f)
                             for f in V3_FILES)):
+                _update_stage_counts(final, old)
                 return dict(old, reused=True)
         with tempfile.TemporaryDirectory(dir=final.parent, prefix=f".{name}-") as work:
             stage = Path(work)
@@ -188,7 +221,7 @@ def main():
     parser.add_argument("--data", type=Path, required=True, help="Restored SPAR-SFT-RoboDesk root")
     parser.add_argument("--chunks", type=int, nargs="+", help="Restrict to these chunk indices")
     parser.add_argument("--workers", type=int, default=4)
-    parser.add_argument("--stats-only", action="store_true", help="Count eligible windows without writing files")
+    parser.add_argument("--stats-only", action="store_true", help="Count eligible decision points without writing files")
     args = parser.parse_args()
     reports = summary_paths(safe_path(args.data, "shards"))
     if args.chunks:
@@ -200,9 +233,10 @@ def main():
     totals = Counter()
     with ProcessPoolExecutor(max_workers=min(args.workers, len(reports))) as pool:
         for result in pool.map(partial(process, stats_only=args.stats_only), reports):
-            # The V3 recipe draws future_action only from control.jsonl.
-            counts = result["views_at_4_turns_horizon_3"]
-            totals.update({k: counts.get(k, 0) for k in ("control/control", "rotation/control", "control/future_action")})
+            dialogues = result["dialogues_at_4_stages"]
+            totals.update({"control/control": dialogues.get("control", 0),
+                           "rotation/control": dialogues.get("rotation", 0),
+                           "control/future_action": result["interior_starts"].get("control", 0)})
             print(compact(result), flush=True)
     print(compact({"chunks": len(reports), "total_windows": totals}))
 

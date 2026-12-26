@@ -25,6 +25,7 @@ if [[ ! -f "$archive_path" ]]; then
     exit 1
 fi
 
+printf '%s  %s\n' "$X11_ARCHIVE_SHA256" "$offline_dir/$X11_ARCHIVE_NAME" | sha256sum -c -
 printf '%s  %s\n' "$ROBOTWIN_ARCHIVE_SHA256" "$archive_path" | sha256sum -c -
 
 if [[ -f "$offline_dir/robotwin-benchmark.tar.gz" && ! -f "$sim_dir/.wm-ready" ]]; then
@@ -39,7 +40,19 @@ for sub in background_texture embodiments files objects; do
     fi
 done
 
-cat <<'EOF' > "$wrapper_path"
+# Minimal cloud images lack the X11 client libraries used by SAPIEN and OpenCV.
+# Keep these separate from the 4.5 GB Python environment and the GPU driver.
+if [[ ! -d "$WM_RUNTIME/envs/x11-jammy" ]]; then
+    native=$(mktemp -d -- "$WM_RUNTIME/envs/.x11.XXXXXX")
+    tar --no-same-owner -xzf "$offline_dir/$X11_ARCHIVE_NAME" -C "$native"
+    chmod 0755 "$native"
+    # Shared mounts can reject directory renames. Publish a relative link only
+    # after extraction so both local and cloud mount prefixes work.
+    ln -sT -- "${native##*/}" "$WM_RUNTIME/envs/x11-jammy"
+fi
+
+wrapper_tmp=$(mktemp -- "$wrapper_path.XXXXXX")
+cat <<'EOF' > "$wrapper_tmp"
 #!/usr/bin/env bash
 set -euo pipefail
 
@@ -88,11 +101,59 @@ PP_PARTS+=("$ROBOTWIN_ROOT")
 [[ -z "${PYTHONPATH:-}" ]] || PP_PARTS+=("$PYTHONPATH")
 JOINED_PP=$(IFS=:; printf '%s' "${PP_PARTS[*]}")
 
-exec bash "$ENV_ROOT/run.sh" env PYTHONPATH="$JOINED_PP" python "$@"
+# run.sh resets LD_LIBRARY_PATH and points JIT caches at one shared directory.
+# Isolate mutable compiler/shader/font caches per worker slot after run.sh runs.
+exec bash "$ENV_ROOT/run.sh" env PYTHONPATH="$JOINED_PP" bash -c '
+    libs="$WM_RUNTIME/envs/x11-jammy/lib"
+    if [[ -d "$libs" ]]; then
+        export LD_LIBRARY_PATH="${LD_LIBRARY_PATH:+$LD_LIBRARY_PATH:}$libs"
+    fi
+    if [[ "${WM_WORKER_SLOT:-}" =~ ^[A-Za-z0-9_.-]{1,32}$ ]]; then
+        slot_key="slot-$WM_WORKER_SLOT"
+    else
+        slot_key="pid-$$"
+    fi
+    slot_cache="/tmp/wm-robotwin-cache-${UID:-0}/$slot_key"
+    export WARP_CACHE_PATH="$slot_cache/warp"
+    export MPLCONFIGDIR="$slot_cache/matplotlib"
+    export NUMBA_CACHE_DIR="$slot_cache/numba"
+    export TRITON_CACHE_DIR="$slot_cache/triton"
+    export TORCHINDUCTOR_CACHE_DIR="$slot_cache/torchinductor"
+    export CUDA_CACHE_PATH="$slot_cache/cuda"
+    export __GL_SHADER_DISK_CACHE_PATH="$slot_cache/nvidia-gl"
+    export XDG_CACHE_HOME="$slot_cache/xdg"
+    export XDG_RUNTIME_DIR="$slot_cache/runtime"
+    mkdir -p -- "$WARP_CACHE_PATH" "$MPLCONFIGDIR" "$NUMBA_CACHE_DIR" "$TRITON_CACHE_DIR" \
+        "$TORCHINDUCTOR_CACHE_DIR" "$CUDA_CACHE_PATH" "$__GL_SHADER_DISK_CACHE_PATH" \
+        "$XDG_CACHE_HOME" "$XDG_RUNTIME_DIR"
+    chmod 700 "$XDG_RUNTIME_DIR" 2>/dev/null || true
+    exec python "$@"
+' sim_python "$@"
 EOF
-chmod 0755 "$wrapper_path"
+chmod 0755 "$wrapper_tmp"
+"$wrapper_tmp" - <<'PY'
+import ctypes
+import os
+from pathlib import Path
+
+import cv2
+import mplib
+import sapien
+import torch
+
+# A successful import alone can silently fall back to the build host's X11.
+native = (Path(os.environ["WM_RUNTIME"]) / "envs/x11-jammy/lib").resolve()
+required = ("libX11.so.6", "libXext.so.6", "libxcb.so.1", "libXau.so.6", "libXdmcp.so.6")
+for library in required:
+    ctypes.CDLL(library)
+maps = Path("/proc/self/maps").read_text().splitlines()
+loaded = {Path(parts[5]) for line in maps if len(parts := line.split(maxsplit=5)) == 6}
+for library in required:
+    if native / library not in loaded:
+        raise SystemExit(f"RoboTwin did not load the offline library {library}")
+print("[wm-robotwin] Ready:", torch.__version__, sapien.__version__, cv2.__version__)
+PY
+mv -T -- "$wrapper_tmp" "$wrapper_path"
 
 touch "$sim_dir/.wm-ready"
 date -u +%FT%TZ > "$WM_RUNTIME/envs/robotwin/.wm-ready"
-
-"$wrapper_path" -c 'import sys, torch, sapien, mplib; print("[wm-robotwin] Ready:", sys.executable, "torch=" + torch.__version__, "sapien=" + sapien.__version__)'

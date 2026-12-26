@@ -433,13 +433,30 @@ def _stop_group(process):
     process.wait()
 
 
+def _dump_log_tail(path, header=None):
+    if not path:
+        return
+    try:
+        with open(path, errors="replace") as stream:
+            if header:
+                print(header, file=sys.stderr, flush=True)
+            sys.stderr.writelines(deque(stream, maxlen=50))
+            sys.stderr.flush()
+    except OSError:
+        pass
+
+
 def _supervise(args, cmd, env):
     url = env["WM_SERVER_URL"]
     probe = url + "/models" if args.router_config else url.removesuffix("/v1") + "/health"
     opener = build_opener(ProxyHandler({}))
     timeout = int(env.get("WM_SGLANG_START_TIMEOUT", 600))
+    # ResidentInference hot-reloads later checkpoints over HTTP; never auto-restart onto stale step-0 CLI weights.
+    default_restarts = "0" if env.get("WM_EVAL_CONTROL_TOKEN") else "3"
+    max_restarts = int(env.get("WM_SERVE_MAX_RESTARTS", default_restarts))
     deadline = monotonic() + timeout
     server = client = None
+    log_path = None
     stopped = 0
 
     # Defer exit so a signal during Popen cannot orphan a newly created group.
@@ -458,35 +475,61 @@ def _supervise(args, cmd, env):
 
     signals = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
     previous = {sig: signal.signal(sig, stop) for sig in signals}
-    server_env = dict(env, CUDA_VISIBLE_DEVICES=args.gpu, no_proxy="127.0.0.1,localhost")
-    try:
+    server_env = dict(
+        env,
+        CUDA_VISIBLE_DEVICES=args.gpu,
+        no_proxy="127.0.0.1,localhost",
+        NO_PROXY="127.0.0.1,localhost",
+    )
+    if args.backend == "sglang":
+        server_env.setdefault("SGLANG_EMPTY_CACHE_INTERVAL", "15")
+
+    def start_server():
+        nonlocal server, log_path
         for attempt in range(2):
             if stopped:
-                return stopped
+                return False
             prefix = f"wmllm_eval_{args.backend}_{args.port}_"
             with NamedTemporaryFile(prefix=prefix, suffix=".log", delete=False) as log:
+                log_path = log.name
                 print(f"[wm-serve] Starting {args.backend} on {url} (log: {log.name})", flush=True)
-                server = subprocess.Popen(cmd, env=server_env, stdout=log, stderr=subprocess.STDOUT,
-                                          start_new_session=True)
+                server = subprocess.Popen(
+                    cmd,
+                    env=server_env,
+                    stdout=log,
+                    stderr=subprocess.STDOUT,
+                    start_new_session=True,
+                )
             if healthy():
-                break
+                return True
             if stopped:
-                return stopped
+                return False
             retry = server.returncode is not None and args.backend == "sglang" and attempt == 0
-            with open(log.name, errors="replace") as stream:
-                if retry and any(re.search(r"DistNetworkError: .*EADDRINUSE", line) for line in stream):
+            if retry:
+                try:
+                    with open(log_path, errors="replace") as stream:
+                        conflict = any(
+                            re.search(r"DistNetworkError: .*EADDRINUSE", line) for line in stream
+                        )
+                except OSError:
+                    conflict = False
+                if conflict:
                     _stop_group(server)
                     server = None
                     if monotonic() < deadline:
-                        print("[wm-serve] SGLang distributed port conflict. Retrying once.", flush=True)
+                        print(
+                            "[wm-serve] SGLang distributed port conflict. Retrying once.",
+                            flush=True,
+                        )
                         continue
-                stream.seek(0)
-                sys.stderr.writelines(deque(stream, maxlen=50))
+            _dump_log_tail(log_path)
             if monotonic() >= deadline:
                 raise SystemExit(f"[wm-serve] {args.backend} health check timed out after {timeout}s")
             raise SystemExit(f"[wm-serve] {args.backend} startup failed")
+        return False
 
-        if stopped:
+    try:
+        if not start_server() or stopped:
             return stopped
         if args.ready_file:
             with NamedTemporaryFile("w", dir=args.ready_file.parent, delete=False) as ready:
@@ -495,11 +538,35 @@ def _supervise(args, cmd, env):
         print(f"[wm-serve] {args.backend} ready at {url}", flush=True)
         if args.command and not stopped:
             client = subprocess.Popen(args.command, env=env, start_new_session=True)
-        active = client or server
+        restarts = 0
         while not stopped:
+            if client is not None:
+                rc = client.poll()
+                if rc is not None:
+                    return rc if rc >= 0 else 128 - rc
+            rc = server.poll()
+            if rc is not None and not stopped:
+                _dump_log_tail(
+                    log_path,
+                    f"[wm-serve] {args.backend} on {url} exited unexpectedly (rc={rc}); last log lines:",
+                )
+                _stop_group(server)
+                server = None
+                if restarts >= max_restarts:
+                    return rc if rc >= 0 else 128 - rc
+                restarts += 1
+                print(
+                    f"[wm-serve] Restarting {args.backend} on {url} ({restarts}/{max_restarts}) ...",
+                    flush=True,
+                )
+                deadline = monotonic() + timeout
+                if not start_server():
+                    return stopped or (rc if rc >= 0 else 128 - rc)
+                print(f"[wm-serve] {args.backend} recovered at {url}", flush=True)
+                continue
+            target = client or server
             try:
-                rc = active.wait(timeout=0.5)
-                return rc if rc >= 0 else 128 - rc
+                target.wait(timeout=0.5)
             except subprocess.TimeoutExpired:
                 pass
         return stopped

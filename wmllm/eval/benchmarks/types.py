@@ -191,6 +191,7 @@ class RunRequest:
     save_trajectories: bool = field(default_factory=lambda: recording_default("save_trajectories"))
     save_videos: bool = field(default_factory=lambda: recording_default("save_videos"))
     save_logs: bool = field(default_factory=lambda: recording_default("save_logs"))
+    model_protocol: str = "native"
 
     def __post_init__(self):
         for key in RECORDING:

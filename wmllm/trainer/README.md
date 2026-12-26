@@ -122,6 +122,8 @@ Swift 流式训练将已消费批次的混采状态保存在 `trainer_state.json
 
 训练配置的 `evaluation.tasks` 与[独立评测的 `tasks`](../../configs/eval/README.md#用-tasks-选择评测集) 使用相同写法。用 `task` 选择评测集，`subtask` 选择其中的一个任务，`collection` 选择一组评测。默认协议、题量和局数见[评测配置表](../../configs/eval/README.md#用-tasks-选择评测集)。
 
+SPAR 训练与独立评测使用同一套[权重与评测协议](../../configs/eval/README.md#spar-权重与评测协议)。机器人任务用 `protocol` 指定环境和任务集，用 `model_protocol` 指定训练时的输入输出接口。启动时会检查两者是否与训练数据匹配。
+
 基准评测与验证集 loss 分开配置。下表列出已配置评测任务时的默认值。云端变量和命令行参数按 YAML 路径用下划线拼接。命令行高于环境变量，环境变量高于 YAML，省略或空的云端变量沿用 YAML，YAML 没写时使用默认值。
 
 | YAML 路径 | 云端变量或命令行参数名 | 默认值 | 作用 |
@@ -240,7 +242,7 @@ FSDP2 和 Megatron 共用 FineART 主预测头的损失计算。每条有监督�
 
 ### Swift 分步计时
 
-Swift SFT 在每次记录训练 loss 时报告当前更新步，包含该步全部梯度累积。控制台和 `logging.jsonl` 使用下表字段，SwanLab 加上 `train/` 前缀。设环境变量 `WM_STEP_TIMING=0` 可关闭。Megatron 沿用自身计时。
+Swift SFT 在每次记录训练 loss 时报告当前更新步，包含该步全部梯度累积。控制台和 `logging.jsonl` 使用下表字段，SwanLab 加上 `train/` 前缀。设环境变量 `WM_STEP_TIMING=0` 可关闭。单机实测可设 `WM_STEP_TIMING=detail`，按多机格式记录每卡输入量和显存。Megatron 沿用自身计时。
 
 | 指标 | 口径 |
 | --- | --- |

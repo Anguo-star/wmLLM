@@ -12,7 +12,7 @@ from wmllm.protocols.robot_profile import source_embodiment_policy
 
 
 def load_train_template(model, *, model_type=None, template_type=None, max_length=8192,
-                        add_non_thinking_prefix=True, enable_thinking=False):
+                        add_non_thinking_prefix=True, enable_thinking=False, padding_free=False):
     """Use the target model's own processor. The SPAR decoder is only needed at conversion."""
     from swift.model import get_model_processor
     from swift.template import get_template
@@ -20,7 +20,7 @@ def load_train_template(model, *, model_type=None, template_type=None, max_lengt
     _, processor = get_model_processor(str(model), load_model=False, download_model=False, model_type=model_type)
     template = get_template(processor, template_type=template_type, max_length=max_length,
                             truncation_strategy="raise", add_non_thinking_prefix=add_non_thinking_prefix,
-                            enable_thinking=enable_thinking)
+                            enable_thinking=enable_thinking, padding_free=padding_free)
     template.set_mode("train")
     return template
 
@@ -60,18 +60,37 @@ def checked_spans(template, row, *, encoded=None):
 
 
 def check_batch(template, rows):
-    """Verify Swift padding, supervised token boundaries and image order after collation."""
+    """Verify Swift sequence boundaries, loss masks and image order after collation."""
     import torch
 
     # The Swift collator pops media from its inputs.
     batch = template.data_collator([dict(row) for row in rows])
-    mask = batch["attention_mask"].bool()
-    if mask.shape[0] != len(rows) or (batch["labels"][~mask] != -100).any():
-        raise ValueError("Unexpected batch size or supervised padding")
-    for i, row in enumerate(rows):
-        for field in ("input_ids", "labels"):
-            if batch[field][i, mask[i]].tolist() != list(row[field]):
-                raise ValueError(f"Collation changed {field} in row {i}")
+    if getattr(template, "padding_free", False):
+        offsets = [0]
+        for i, row in enumerate(rows):
+            if row["labels"][0] != -100:
+                raise ValueError(f"Supervised cross-sample boundary in row {i}")
+            start = offsets[-1]
+            stop = start + len(row["input_ids"])
+            offsets.append(stop)
+            for field in ("input_ids", "labels"):
+                if batch[field][0, start:stop].tolist() != list(row[field]):
+                    raise ValueError(f"Collation changed {field} in row {i}")
+            if batch["text_position_ids"][0, start:stop].tolist() != list(range(stop - start)):
+                raise ValueError(f"Incorrect text positions in row {i}")
+        if batch["input_ids"].shape != (1, offsets[-1]):
+            raise ValueError("Unexpected padding in concatenated batch")
+        for field in ("cu_seq_lens_q", "cu_seq_lens_k"):
+            if field not in batch or batch[field].tolist() != offsets:
+                raise ValueError(f"Incorrect sequence boundaries in {field}")
+    else:
+        mask = batch["attention_mask"].bool()
+        if mask.shape[0] != len(rows) or (batch["labels"][~mask] != -100).any():
+            raise ValueError("Unexpected batch size or supervised padding")
+        for i, row in enumerate(rows):
+            for field in ("input_ids", "labels"):
+                if batch[field][i, mask[i]].tolist() != list(row[field]):
+                    raise ValueError(f"Collation changed {field} in row {i}")
     for field in ("image_grid_thw", "pixel_values"):
         start = 0
         for row in rows:

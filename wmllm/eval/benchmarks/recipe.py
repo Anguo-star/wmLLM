@@ -18,6 +18,7 @@ from wmllm.paths import ROOT, path_environment, resolve_paths
 from . import registry
 from .collections import collection_requests
 from .distributed import validate_execution
+from .model_protocol import check_checkpoint
 from .recipe_summary import expected_count, recipe_dir
 from .service import COMMON, BenchmarkService, validate
 from .types import (
@@ -31,7 +32,7 @@ from .types import (
 )
 
 TOP = {
-    "ENV", "model", "model_name", "run_key", "purpose", "output_dir", "download_dir",
+    "ENV", "model", "model_name", "model_family", "run_key", "purpose", "output_dir", "download_dir",
     "on_unavailable", "serving", "distributed", "recording", "tasks",
 }
 SERVING = {
@@ -448,6 +449,9 @@ def resolve_recipe_data(data, *, model=None, environ=None, indices=None, **overr
         env["WM_BENCHMARK_" + key.upper()] = recipe_value(value)
     items, deployment, args = _serving(data, serving, paths, model, recording, environ, indices)
     env.update(deployment)
+    key = check_checkpoint(env["MODEL_DIR"], data.get("model_family"), items)
+    if key and "run_key" not in data and not environ.get("RUN_ID"):
+        data = dict(data, run_key=key)
     if env["GPU"] != "auto":
         overrides.setdefault("gpus", tuple(env["GPU"].split(",")))
     if identity := environ.get("WM_BENCHMARK_CHECKPOINT_IDENTITY"):
@@ -509,6 +513,8 @@ def task_summary(request, plan=None):
     if plan is not None:
         count = plan.expected
     parts = [f"{benchmark}/{spec.id}"]
+    if req.get("model_protocol", "native") != "native":
+        parts.append(f"model_protocol={req['model_protocol']}")
     for key in (
         "manifest", "all", "task", "case", "question_id", "question_type", "event",
         "pairs", "config", "episodes", "seed", "execution_mode", "budget_profile", "tool_profile",

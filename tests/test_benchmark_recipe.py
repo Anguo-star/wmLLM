@@ -430,6 +430,59 @@ def test_chat_template(monkeypatch, setting):
     assert models.complete("example", []) == "A"
 
 
+@pytest.mark.parametrize("reason", ["stop", "length"])
+def test_empty_generation_keeps_raw_response_and_scores_no_answer(monkeypatch, reason):
+    from wmllm.eval.benchmarks.adapters import erqa
+
+    message = {"role": "assistant", "content": None}
+    reply = {"choices": [{"message": message, "finish_reason": reason}]}
+    monkeypatch.setattr(models, "urlopen", lambda *a, **kw: io.BytesIO(json.dumps(reply).encode()))
+    records = []
+    answer = models.complete("example", [], record=records.append)
+    assert answer == "" and not erqa.score(answer, "A", "official")
+    assert records == [reply] and records[0]["choices"][0]["message"]["content"] is None
+    for invalid in (
+        {"message": message, "finish_reason": "error"},
+        {"message": dict(message, tool_calls=[{}]), "finish_reason": reason},
+        {"message": dict(message, content=[]), "finish_reason": reason},
+        {"message": {"role": "assistant"}, "finish_reason": reason},
+    ):
+        reply["choices"] = [invalid]
+        with pytest.raises(BenchmarkError, match="模型响应格式无效"):
+            models.complete("example", [])
+
+
+def test_complete_retries_transient_transport_errors_only(monkeypatch):
+    import http.client
+    from urllib.error import HTTPError
+
+    monkeypatch.setattr(models.time, "sleep", lambda _: None)
+    calls = []
+
+    def flaky(request, timeout):
+        calls.append(timeout)
+        if len(calls) == 1:
+            raise http.client.RemoteDisconnected("Remote end closed connection")
+        if len(calls) == 2:
+            raise TimeoutError("timed out")
+        return io.BytesIO(b'{"choices":[{"message":{"content":"B"}}]}')
+
+    monkeypatch.setattr(models, "urlopen", flaky)
+    assert models.complete("example", []) == "B"
+    assert len(calls) == 3
+
+    calls.clear()
+
+    def bad_request(request, timeout):
+        calls.append(timeout)
+        raise HTTPError(request.full_url, 400, "Bad Request", {}, io.BytesIO(b"bad"))
+
+    monkeypatch.setattr(models, "urlopen", bad_request)
+    with pytest.raises(BenchmarkError) as exc:
+        models.complete("example", [])
+    assert exc.value.code == "MODEL_UNAVAILABLE" and len(calls) == 1
+
+
 def test_cli_recipe_uses_environment_and_restores_signal(config, monkeypatch, capsys):
     monkeypatch.setenv("MODEL_DIR", "")  # The launcher exports this for external endpoints.
     path = config(

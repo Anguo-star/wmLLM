@@ -1,13 +1,18 @@
 """SIMPLER grids are materialized by the installer from the upstream launchers."""
 
 import ctypes
+import hashlib
 import json
 import multiprocessing
 import os
+import subprocess
+import tempfile
 from dataclasses import replace
+from functools import lru_cache
 from importlib.metadata import version
 from pathlib import Path
 
+from .. import results
 from ..availability import devices, digest, path_check, runtime, supported
 from ..distributed import selection_units
 from ..models import complete, models
@@ -35,6 +40,132 @@ def vulkan_dir():
     return runtime() / "native/vulkan"
 
 
+def _local_temp_dir():
+    """Avoid TMPDIR on shared/read-only NFS mounts for node-local manifests and caches."""
+    return Path("/tmp") if os.name == "posix" else Path(tempfile.gettempdir())
+
+
+@lru_cache(maxsize=1)
+def _host_driver_version():
+    try:
+        out = subprocess.check_output(
+            ["nvidia-smi", "--query-gpu=driver_version", "--format=csv,noheader"],
+            text=True,
+            stderr=subprocess.DEVNULL,
+            timeout=5,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    for line in out.splitlines():
+        version_text = line.strip()
+        if version_text:
+            return version_text
+    return None
+
+
+def _bundled_nvidia_version(native):
+    nvidia_dir = native / "nvidia"
+    if not nvidia_dir.is_dir():
+        return None
+    for path in sorted(nvidia_dir.glob("libGLX_nvidia.so.*")):
+        suffix = path.name.removeprefix("libGLX_nvidia.so.")
+        if "." in suffix and path.is_file():
+            return suffix
+    return None
+
+
+def _use_bundled_nvidia(native):
+    bundled = _bundled_nvidia_version(native)
+    if not bundled:
+        return True
+    return _host_driver_version() == bundled
+
+
+def _path_in_dir(path, directory):
+    try:
+        return path.resolve().is_relative_to(directory.resolve())
+    except OSError:
+        return False
+
+
+def _clean_manifest_paths(raw, native, use_nvidia):
+    kept = []
+    for entry in raw.split(os.pathsep):
+        if not entry or "robotwin" in entry.lower():
+            continue
+        p = Path(entry)
+        if not p.is_file():
+            continue
+        if not use_nvidia and native.is_dir() and _path_in_dir(p, native):
+            continue
+        kept.append(entry)
+    return kept
+
+
+def _runtime_icd(native):
+    """Rewrite a node-local Vulkan ICD when mounted under a different shared prefix."""
+    icd = native / "nvidia_icd.json"
+    if not icd.is_file():
+        return None
+    try:
+        data = json.loads(icd.read_text(encoding="utf8"))
+    except (OSError, ValueError):
+        return icd
+    icd_obj = data.get("ICD") if isinstance(data, dict) else None
+    library = icd_obj.get("library_path") if isinstance(icd_obj, dict) else None
+    if not isinstance(library, str) or not library:
+        return icd
+    lib_path = Path(library)
+    candidate = native / "nvidia" / lib_path.name
+    if lib_path == candidate and lib_path.is_file():
+        return icd
+    if not candidate.is_file():
+        return icd if (not lib_path.is_absolute() or lib_path.is_file()) else None
+    rewritten = {**data, "ICD": {**icd_obj, "library_path": str(candidate)}}
+    key = hashlib.sha256(json.dumps(rewritten, sort_keys=True).encode()).hexdigest()[:16]
+    uid = os.getuid() if hasattr(os, "getuid") else "user"
+    target = _local_temp_dir() / f"wm-simpler-icd-{uid}" / key / "nvidia_icd.json"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if not target.is_file():
+        results.atomic(target, rewritten)
+    return target
+
+
+def _runtime_egl_vendor(native):
+    """Provide a node-local EGL vendor manifest so libEGL selects NVIDIA over Mesa."""
+    egl = native / "nvidia" / "libEGL_nvidia.so.0"
+    if not egl.is_file():
+        return None
+    payload = {
+        "file_format_version": "1.0.0",
+        "ICD": {"library_path": str(egl)},
+    }
+    key = hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()[:16]
+    uid = os.getuid() if hasattr(os, "getuid") else "user"
+    target = _local_temp_dir() / f"wm-simpler-icd-{uid}" / key / "10_nvidia.json"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if not target.is_file():
+        results.atomic(target, payload)
+    return target
+
+
+def _resolve_overlay_path(overlay):
+    """Relocate rgb_overlay_path from compiled manifests when WM_RUNTIME uses another mount prefix."""
+    if not isinstance(overlay, str) or not overlay:
+        return overlay
+    marker = "ManiSkill2_real2sim/"
+    if marker in overlay:
+        candidate = root() / marker / overlay.split(marker, 1)[1]
+        if candidate.is_file():
+            return str(candidate)
+    path = Path(overlay)
+    if not path.is_absolute():
+        candidate = root() / path
+        if candidate.is_file():
+            return str(candidate)
+    return overlay
+
+
 def worker_env(protocol, env):
     env.pop("LD_PRELOAD", None)
     env.pop("LD_LIBRARY_PATH", None)
@@ -42,17 +173,40 @@ def worker_env(protocol, env):
         [str(root()), str(root() / "ManiSkill2_real2sim"), env["WM_ROOT"]]
     )
     env["MS2_REAL2SIM_ASSET_DIR"] = str(root() / "ManiSkill2_real2sim/data")
-    for key in ("VK_ICD_FILENAMES", "VK_DRIVER_FILES", "VK_LAYER_PATH"):
-        if "robotwin" in env.get(key, "").lower():
-            env.pop(key)
     native = vulkan_dir()
+    use_nvidia = native.is_dir() and _use_bundled_nvidia(native)
+    if "robotwin" in env.get("VK_LAYER_PATH", "").lower():
+        env.pop("VK_LAYER_PATH")
+    for key in (
+        "VK_ICD_FILENAMES",
+        "VK_DRIVER_FILES",
+        "__EGL_VENDOR_LIBRARY_FILENAMES",
+    ):
+        if key in env:
+            cleaned = _clean_manifest_paths(env[key], native, use_nvidia)
+            if cleaned:
+                env[key] = os.pathsep.join(cleaned)
+            else:
+                env.pop(key)
+    lib_paths = []
     if native.is_dir():
-        paths = (native / "lib", native / "nvidia", native)
-        env["LD_LIBRARY_PATH"] = os.pathsep.join(str(p) for p in paths if p.is_dir())
-        icd = native / "nvidia_icd.json"
-        if icd.is_file():
-            env.setdefault("VK_ICD_FILENAMES", str(icd))
-    env["MPLCONFIGDIR"] = str(interpreter().parents[1] / "mpl")
+        candidates = (native / "lib", native / "nvidia", native) if use_nvidia else (native / "lib", native)
+        lib_paths.extend(str(p) for p in candidates if p.is_dir())
+        if use_nvidia and not env.get("VK_DRIVER_FILES") and not env.get("VK_ICD_FILENAMES"):
+            icd = _runtime_icd(native)
+            if icd is not None:
+                env["VK_ICD_FILENAMES"] = str(icd)
+        if use_nvidia and not env.get("__EGL_VENDOR_LIBRARY_FILENAMES"):
+            egl_vendor = _runtime_egl_vendor(native)
+            if egl_vendor is not None:
+                env["__EGL_VENDOR_LIBRARY_FILENAMES"] = str(egl_vendor)
+    x11 = runtime() / "envs/x11-jammy/lib"
+    if x11.is_dir():
+        lib_paths.append(str(x11))
+    if lib_paths:
+        env["LD_LIBRARY_PATH"] = os.pathsep.join(lib_paths)
+    uid = os.getuid() if hasattr(os, "getuid") else "user"
+    env["MPLCONFIGDIR"] = str(_local_temp_dir() / f"wm-simpler-mpl-{uid}")
 
 
 def environment_checks(env_id):
@@ -65,14 +219,19 @@ def environment_checks(env_id):
         )
     ]
     gpu = devices()
+    native = vulkan_dir()
+    use_nvidia = native.is_dir() and _use_bundled_nvidia(native)
     icds = [
         Path(p)
-        for p in os.getenv("VK_ICD_FILENAMES", "").split(":")
-        if p and "robotwin" not in p.lower()
+        for key in ("VK_DRIVER_FILES", "VK_ICD_FILENAMES")
+        for p in _clean_manifest_paths(os.getenv(key, ""), native, use_nvidia)
     ]
+    if use_nvidia:
+        bundled_icd = _runtime_icd(native)
+        if bundled_icd is not None:
+            icds.append(bundled_icd)
     icds.extend(
         [
-            vulkan_dir() / "nvidia_icd.json",
             Path("/usr/share/vulkan/icd.d/nvidia_icd.json"),
             Path("/etc/vulkan/icd.d/nvidia_icd.json"),
         ]
@@ -177,7 +336,9 @@ def episode(req, key, grid, *, preview=False, smoke=False):
 
     task, i, j = key.split(":")
     variant = grid[task][int(i)]
-    kwargs = variant["build"]
+    kwargs = dict(variant["build"])
+    if kwargs.get("rgb_overlay_path"):
+        kwargs["rgb_overlay_path"] = _resolve_overlay_path(kwargs["rgb_overlay_path"])
     env = build_maniskill2_env(
         variant["env"],
         **kwargs,

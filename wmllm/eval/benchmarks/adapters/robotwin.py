@@ -7,10 +7,16 @@ import re
 import sys
 from dataclasses import replace
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from ..availability import devices, digest, path_check, runtime, supported
 from ..distributed import selection_units
 from ..models import models
+from ..robotwin_assets import (
+    install_frozen_seed_hook,
+    planner_configs,
+    prepare_aloha_root,
+)
 from ..types import CatalogNode, CheckItem, Preview, require
 from . import nanoastra
 
@@ -102,6 +108,13 @@ def quick(protocol="official", shared=None):
         items.append(
             path_check("demo_randomized", root() / "env_cfg/task_config/demo_randomized.yml")
         )
+        try:
+            planner_configs(root())
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            detail = str(exc) if isinstance(exc, ValueError) else type(exc).__name__
+            items.append(CheckItem("cuRobo ALOHA", False, detail, "INVALID_ASSET"))
+        else:
+            items.append(CheckItem("cuRobo ALOHA", True, "左臂和右臂 URDF 与碰撞配置"))
         guidance = "设置 NANOASTRA_ROOT 和 WM_BENCHMARK_MODELS，启动 OpenAI 兼容模型服务。"
     else:
         items.append(path_check("XPolicyLab", root() / "scripts/eval_policy_xpolicylab.py"))
@@ -151,7 +164,12 @@ def normalize(req):
 
 def fingerprint(req):
     if req.protocol == "nanoastra":
-        return nanoastra.fingerprint(root(), req.manifest)
+        from ..model_protocol import policy_fingerprint
+
+        value = nanoastra.fingerprint(root(), req.manifest)
+        if req.model_protocol != "native":
+            value += f"/{req.model_protocol}/{policy_fingerprint(req)}"
+        return value
     return "/".join(
         digest(root() / p)
         for p in (
@@ -164,10 +182,22 @@ def fingerprint(req):
 
 
 def first_frame(req, step=False):
+    if req.protocol == "nanoastra":
+        install_frozen_seed_hook()
+        with TemporaryDirectory(prefix="aloha-agilex-") as scratch:
+            cwd = Path.cwd()
+            try:
+                return _first_frame(req, step, prepare_aloha_root(root(), Path(scratch)))
+            finally:
+                os.chdir(cwd)
+    return _first_frame(req, step, root())
+
+
+def _first_frame(req, step, simulator):
     from wmllm.api.types import ActionChunk, ActionSpace, TaskSpec
     from wmllm.env.robotwin.worker import RoboTwinWorkerBackend
 
-    worker = RoboTwinWorkerBackend(root())
+    worker = RoboTwinWorkerBackend(simulator)
     try:
         task = req.task or "click_bell"
         spec = TaskSpec(

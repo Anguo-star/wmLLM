@@ -1,5 +1,6 @@
-# V3 快速控制。控制、转轴增强和未来动作直接输出 JSON，包含首步子任务、首步预期实测变化和动作序列。
-# Honey VQA 保留原问答格式。原生 IDM 和定位沿用各自的 V2 协议。
+# 每轮监督一个子任务的全部连续动作和模板结束符。单轮只补充阶段中途的剩余动作。
+# IDM 合计 29.1%，其中 5% 来自连续观测对。V3 不生成未来坐标或夹爪结果。
+# SPAR 按任务在线添加 system 首行标识。IDM 和定位保留原答案格式，Honey VQA 不加标识。
 # 先运行 python -m tools.data.build_spar_v3 --data ${DATA_DIR}/SPAR-SFT-RoboDesk
 ENV:
   TRAIN_BACKEND: swift
@@ -27,17 +28,19 @@ datasets:
       options:
         shards_root: ${DATA_DIR}/SPAR-CPT-RoboDesk/shards
         v3_root: ${DATA_DIR}/SPAR-SFT-RoboDesk/v3
-        max_turns: 4
-        horizon: 3
+        max_passes: 2  # 各路独立读取。耗尽后最多再读一次，任务与来源概率不变。
+        max_turns: 4  # 每段对话最多四个连续子任务，每轮完整回答都计算损失。
+        horizon: null  # 保留同一子任务的剩余连续动作，开合夹爪不截断。
         # 各任务占全部机器人样本的目标百分比，合计 100。定位份额由 DROID 提供。
         tasks:
           control: 41.4
           rotation: 10.4
-          idm: 29.1
           future_action: 17.1
+          transition_idm: 5
+          idm: 24.1
           grounding_2d3d: 2.0
 
-        # 保留 V2 各本体抽样权重。筛选后的窗口数和 token 占比需单独核验。
+        # 沿用 V2 的来源分布。只在某一路读完时重新选择该路的分片内起点。
         sources:
           agibotworld-beta:
             dualarm3cam_agibot: 27.5
@@ -128,15 +131,18 @@ evaluation:
   enable_thinking: false
   round_timeout: 43200
 
+  # protocol 选择评测环境和任务集，model_protocol 选择训练时的提示、状态与动作单位。
   tasks:
     - task: robotwin
       protocol: nanoastra
+      model_protocol: spar_actions_v3
       config: paused
       all: true
       episodes: 10  # 50 任务 × 10 局 = 500 局（可调 1–20；与 nanoAstra 论文同批种子）
       timeout: 86400
     - task: libero
       protocol: libero_spatial
+      model_protocol: spar_actions_v3
       all: true
       episodes: 50  # 10 任务 × 50 初态 = 500 局
       seed: 42
@@ -144,6 +150,7 @@ evaluation:
       timeout: 86400
     - task: libero
       protocol: libero_object
+      model_protocol: spar_actions_v3
       all: true
       episodes: 50  # 10 任务 × 50 初态 = 500 局
       seed: 42
@@ -151,6 +158,7 @@ evaluation:
       timeout: 86400
     - task: libero
       protocol: libero_goal
+      model_protocol: spar_actions_v3
       all: true
       episodes: 50  # 10 任务 × 50 初态 = 500 局
       seed: 42
@@ -158,6 +166,7 @@ evaluation:
       timeout: 86400
     - task: libero
       protocol: libero_10
+      model_protocol: spar_actions_v3
       all: true
       episodes: 50  # 10 任务 × 50 初态 = 500 局
       seed: 42

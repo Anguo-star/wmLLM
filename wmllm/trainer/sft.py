@@ -459,7 +459,10 @@ def read_recipe(env, root):
     if evaluation is not None or "EVALUATION_INTERVAL" in env:
         # YAML references use recipe names even after conversion to Swift's *_steps flags.
         intervals = {name: env.get(name.upper(), recipe.get(flag)) for name, flag in SWIFT_INTERVALS.items()}
-        variables = {**env, **{name: value for name, value in intervals.items() if value is not None}}
+        extra_vars = {name: value for name, value in intervals.items() if value is not None}
+        if (max_len := env.get("MAX_LENGTH") or recipe.get("max_length")) is not None:
+            extra_vars["max_length"] = max_len
+        variables = {**env, **extra_vars}
         interval = expand(env.get("EVALUATION_INTERVAL", "0"), variables)
         env["EVALUATION_INTERVAL"] = "0" if interval == "after_train" else interval
     for key in ("EVALUATION_ENABLED", "EVALUATION_BEFORE_TRAIN", "EVALUATION_AFTER_TRAIN"):
@@ -469,6 +472,7 @@ def read_recipe(env, root):
     env.pop("WM_AFTER_TRAIN_HANDOFF", None)
     if evaluation is not None:
         env.pop("WM_VQA_TASKS", None)
+        from wmllm.eval.benchmarks.model_protocol import check_plan
         from wmllm.trainer.eval_benchmarks import build_plan, check_server_flags
         try:
             check_server_flags(env)
@@ -477,6 +481,7 @@ def read_recipe(env, root):
                 plan = build_plan(
                     evaluation, env, variables, root, recipe_env_keys=sorted(recipe_applied_env)
                 )
+                check_plan(datasets_cfg, plan)
                 if plan["periodic"] or plan["after_train"]:
                     env["WM_TRAIN_BENCHMARKS"] = json.dumps(plan, ensure_ascii=False)
                 else:
@@ -857,6 +862,13 @@ def build_launch(env, swift_args, recipe_data=None, output=None):
         fail("evaluation.backend must be sglang or vllm", 2)
     if enabled == "true" or (not enabled and scheduled):
         plan = json.loads(env["WM_TRAIN_BENCHMARKS"]) if env.get("WM_TRAIN_BENCHMARKS") else None
+        if plan and (family := (plan["after_train"] or {}).get("model_family")):
+            from wmllm.eval.benchmarks.model_protocol import check_family
+
+            try:
+                check_family(model_config, family)
+            except ValueError as exc:
+                fail(f"[wm-eval] {exc}", 2)
         if not plan and not re.fullmatch(r"[0-9]+", env.get("EVALUATION_INTERVAL", "0")):
             fail("EVALUATION_INTERVAL must be a nonnegative integer", 2)
         if env.get("WM_EVAL_REUSE_SERVICE", "true").lower() not in {"true", "false"}:

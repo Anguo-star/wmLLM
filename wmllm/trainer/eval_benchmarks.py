@@ -102,14 +102,97 @@ def _metric_names(req, multiple_cv):
     return {metric: label(name, protocol, *scope, metric)}
 
 
-def _after_recipe(options, tasks, defaults, root, variables):
+def _preflight(data):
+    # Family verification happens against the actual base config and again on the exported weights.
+    placeholder = {k: v for k, v in data.items() if k != "model_family"}
+    return recipe.resolve_recipe_data(placeholder, environ={})
+
+
+def _inherited_serving(env, variables, active_backend):
+    """Translate evaluation.backend_args into standalone serving fields for inline after_train recipes."""
+    raw = json.loads(env.get("WM_EVAL_BACKEND_ARGS", "{}"))
+    if not raw:
+        return {}
+    tp_flags = {"--tp", "-tp", "--tp-size", "--tensor-parallel-size"}
+    tp_by_backend = {}
+    mem_by_backend = {}
+    cleaned = {}
+    max_len = variables.get("max_length")
+    for name, tokens in raw.items():
+        if not isinstance(tokens, list):
+            continue
+        out = []
+        it = iter(tokens)
+        for token in it:
+            if "${max_length}" in token:
+                require(max_len is not None, "evaluation references ${max_length} but training has no resolved max_length")
+                token = token.replace("${max_length}", str(max_len))
+            key, eq, value = token.partition("=")
+            norm = key.replace("_", "-")
+            if norm in tp_flags:
+                raw_val = value if eq else next(it, "")
+                if "${max_length}" in raw_val:
+                    require(max_len is not None, "evaluation references ${max_length} but training has no resolved max_length")
+                    raw_val = raw_val.replace("${max_length}", str(max_len))
+                require(re.fullmatch(r"[1-9][0-9]*", str(raw_val)), f"{key} 必须为正整数")
+                tp_by_backend[name] = int(raw_val)
+                continue
+            if norm in recipe.MEMORY_FLAGS.values():
+                raw_val = value if eq else next(it, "")
+                require(norm == recipe.MEMORY_FLAGS.get(name) and raw_val, f"{key} 无效")
+                val = float(raw_val)
+                require(0 < val <= 1, f"{key} 无效")
+                mem_by_backend[name] = val
+                continue
+            out.append(token)
+        if out:
+            cleaned[name] = out
+    inherited = {}
+    if active_backend in tp_by_backend:
+        inherited["tp"] = tp_by_backend[active_backend]
+    if active_backend in mem_by_backend:
+        inherited["mem_fraction"] = mem_by_backend[active_backend]
+    if cleaned:
+        inherited["backend_args"] = cleaned
+    return inherited
+
+
+def _has_explicit_memory(serving, backend):
+    if serving.get("mem_fraction") is not None:
+        return True
+    bargs = serving.get("backend_args")
+    if not isinstance(bargs, dict):
+        return False
+    target = recipe.MEMORY_FLAGS.get(backend)
+    entry = bargs.get(backend)
+    if isinstance(entry, dict):
+        return any(
+            "--" + str(k).removeprefix("--").replace("_", "-") == target for k in entry
+        )
+    if isinstance(entry, list):
+        return any(str(tok).partition("=")[0].replace("_", "-") == target for tok in entry)
+    return False
+
+
+def _after_recipe(options, tasks, defaults, root, variables, env=None):
     options = options.copy()
     recipe._mapping(options.get("distributed", {}), "after_train_options.distributed", TRAIN_DISTRIBUTED)
-    if "config" in options:
+    external = "config" in options
+    if external:
         path = Template(recipe._text(options.pop("config"), "after_train_options.config")).safe_substitute(variables)
         data = recipe._mapping(recipe.load_recipe_data(root / path), "after_train_options.config").copy()
     else:
         data = {**defaults, "tasks": tasks}
+        opt_serving = recipe._mapping(options.get("serving", {}), "serving") if "serving" in options else {}
+        active_backend = opt_serving.get("backend") or defaults["serving"]["backend"]
+        inherited = _inherited_serving(env or {}, variables, active_backend)
+        if inherited:
+            merged_serving = dict(defaults["serving"])
+            for key, value in inherited.items():
+                if key == "mem_fraction" and _has_explicit_memory(opt_serving, active_backend):
+                    continue
+                merged_serving.setdefault(key, value)
+            data["serving"] = merged_serving
     for key in ("ENV", "recording", "distributed", "serving"):
         if key in options:
             data[key] = {**recipe._mapping(data.get(key, {}), key), **recipe._mapping(options.pop(key), key)}
@@ -119,11 +202,23 @@ def _after_recipe(options, tasks, defaults, root, variables):
     data.update(options)
     # The parent will bind the real weights, output and run key after Swift exits.
     data.update(model="checkpoint", model_name=MODEL, run_key="preflight")
-    resolved = recipe.resolve_recipe_data(data, environ={})
+    resolved = _preflight(data)
     require(
         resolved.environment["SERVE_MODE"] != "none",
         "after_train 必须启动本次最终权重，不能使用外部 base_url 或 serve_mode: none",
     )
+    if not external:
+        serving = dict(recipe._mapping(data.get("serving", {}), "serving"))
+        active_backend = serving.get("backend", "sglang")
+        min_free = recipe._mapping(data.get("distributed", {}), "distributed").get("min_free_gpu_mb") or 0
+        simulation = any(
+            registry.protocol(req["benchmark"], req["protocol"]).kind == "simulation"
+            for req, _ in resolved.items
+        )
+        if not _has_explicit_memory(serving, active_backend) and (min_free > 0 or simulation):
+            serving["mem_fraction"] = 0.60 if simulation else 0.75
+            data["serving"] = serving
+            resolved = _preflight(data)
     if "download_dir" in data:
         data["download_dir"] = resolved.environment["WM_DOWNLOAD_DIR"]
     data["tasks"] = [recipe.task_entry(*item) for item in resolved.items]
@@ -161,7 +256,9 @@ def build_plan(evaluation, env, variables, root, *, recipe_env_keys=()):
         # A separate recipe replaces the final suite. Explicit post-only tasks cannot be combined with it.
         if "config" in options:
             require("after_train" not in schedules, "after_train_options.config 与内联训后任务互斥")
-        plan["after_train"] = _after_recipe(options, [] if "config" in options else tasks, defaults, root, variables)
+        plan["after_train"] = _after_recipe(
+            options, [] if "config" in options else tasks, defaults, root, variables, env=env
+        )
     if not tasks:
         return plan
     indices = []
@@ -213,20 +310,28 @@ def _configure_service(plan, env):
     """Size the node-local service only if Swift itself has work to run."""
     env.setdefault("WM_BENCHMARK_PYTHON", sys.executable)
     backend = env.get("EVAL_BACKEND", "sglang")
-    flags = json.loads(env.get("WM_EVAL_BACKEND_ARGS", "{}")).get(backend, [])
+    options = json.loads(env.get("WM_EVAL_BACKEND_ARGS", "{}"))
+    flags = list(options.get(backend, []))
     simulation = any(
         registry.protocol(t["request"]["benchmark"], t["request"]["protocol"]).kind == "simulation"
         for t in plan["periodic"]
     )
+    has_memory = False
     tokens = iter(flags)
     for token in tokens:
         key, eq, value = token.partition("=")
         key = key.replace("_", "-")
         if key in recipe.MEMORY_FLAGS.values():
+            has_memory = True
             value = value if eq else next(tokens, "")
             require(key == recipe.MEMORY_FLAGS[backend] and 0 < float(value) <= 1, f"{key} 无效")
             if simulation and float(value) > 0.65:
                 print(f"[wm-eval] 仿真需要显存，建议 {key} 调至 <= 0.60 或改用 when: after_train")
+    if not has_memory and backend in recipe.MEMORY_FLAGS:
+        # Leave headroom for paused training CUDA/NCCL state, min_free_gpu_mb, and simulation workers.
+        flags.extend([recipe.MEMORY_FLAGS[backend], "0.60" if simulation else "0.75"])
+        options[backend] = flags
+        env["WM_EVAL_BACKEND_ARGS"] = json.dumps(options)
     # The global interval can be zero while individual tasks still recur.
     effective = dict(env, EVALUATION_INTERVAL="1" if any(t["interval"] for t in plan["periodic"]) else "0")
     configure_eval_parallelism(effective)
@@ -243,7 +348,7 @@ def configure(plan, env):
             when += f"interval={task['interval']}"
         print(f"[wm-eval] {recipe.task_summary(task['request'])} {when}".rstrip())
     if data := plan["after_train"]:
-        post = recipe.resolve_recipe_data(data, environ={})
+        post = _preflight(data)
         serving = post.environment
         mask = serving["GPU"] if serving["GPU"] != "auto" else env.get("CUDA_VISIBLE_DEVICES")
         count = len(mask.split(",")) if mask else int(env.get("NPROC_PER_NODE", "1"))
@@ -384,9 +489,12 @@ def _normalize_gpus(gpu):
     return ",".join(devices), len(devices)
 
 
-def _run_node(plan, tasks, endpoint, gpu, version, run_key, identity, deadline):
+def _run_node(plan, tasks, endpoint, gpu, version, run_key, identity, deadline, *, model_dir=None):
     normalized_gpu, gpu_count = _normalize_gpus(gpu)
     data = dict(plan["recipe"], tasks=[recipe.task_entry(t["request"], t["policy"]) for t in tasks])
+    # Use the active checkpoint for template selection, never the parent training override.
+    if model_dir and any(t.get("model_protocol", "native") != "native" for t in data["tasks"]):
+        data["model"] = str(Path(model_dir).absolute())
     env = _clean_env(os.environ, data)
     python = os.getenv("WM_BENCHMARK_PYTHON") or sys.executable
     env.update(
@@ -485,6 +593,8 @@ def evaluate(
 
     def start():
         nonlocal endpoint, gpu
+        if node == "0":
+            print(f"[wm-eval] step={step} 准备推理服务，等待各节点就绪，共 {len(tasks)} 项评测", flush=True)
         gpu, _ = _normalize_gpus(raw_gpu)
         serve = service.active if service is not None else node_replica
         out = version / "benchmarks" / f"step-{step}" / f"node-{node}"
@@ -494,8 +604,10 @@ def evaluate(
         require(endpoint.model == MODEL, "推理服务返回的模型名不匹配")
 
     def run():
+        if node == "0":
+            print(f"[wm-eval] step={step} 各节点推理服务已就绪，开始评测", flush=True)
         identity = f"{Path(source_checkpoint).resolve()}#step-{step}"
-        _run_node(plan, tasks, endpoint, gpu, version, key, identity, deadline)
+        _run_node(plan, tasks, endpoint, gpu, version, key, identity, deadline, model_dir=model_dir)
 
     def sync(action, phase):
         def local():
@@ -519,7 +631,7 @@ def evaluate(
             except (OSError, ValueError, KeyError, TypeError) as exc:
                 errors.append(f"summary: {type(exc).__name__}")
         if errors:
-            print(f"[wm-eval] step={step} 评测异常，继续训练 ({', '.join(errors)})", flush=True)
+            print(f"[wm-eval] step={step} 评测未完成，尝试继续训练 ({', '.join(errors)})", flush=True)
         return scores
 
     local_size = int(os.getenv("LOCAL_WORLD_SIZE") or os.getenv("NPROC_PER_NODE", "1"))

@@ -173,6 +173,8 @@ def launch_worker(req, data, files, monitor, overrides=None):
         else module.interpreter()
     )
     env = worker_environment()
+    if overrides and "WM_WORKER_SLOT" in overrides:
+        env["WM_WORKER_SLOT"] = overrides["WM_WORKER_SLOT"]
     if hasattr(module, "worker_env"):
         module.worker_env(req.protocol, env)
     env.update(overrides or {})
@@ -201,7 +203,12 @@ def launch_worker(req, data, files, monitor, overrides=None):
             with log.open("rb") as stream:
                 stream.seek(max(0, log.stat().st_size - 500))
                 tail = stream.read().decode(errors="replace")
-            raise BenchmarkError(f"运行时退出 ({process.returncode}) {tail}", "WORKER_EXIT", 500)
+            raise BenchmarkError(
+                f"运行时退出 ({process.returncode}) {tail}",
+                "WORKER_EXIT",
+                500,
+                returncode=process.returncode,
+            )
         output = results.read(base / "output.json")
         if "error" in output:
             raise BenchmarkError(

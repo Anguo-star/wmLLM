@@ -1,0 +1,86 @@
+<div id="wm-picker" class="viz-dotted-background">
+<section aria-label="仿真场景选择器">
+<header>仿真场景 <small>设计预览 · 示例名单</small></header>
+<button id="wm-trigger" aria-expanded="true" aria-controls="wm-panel"><strong></strong><span>⌄</span></button>
+<div id="wm-panel">
+<input type="search" placeholder="搜索场景或平台" aria-label="搜索场景或平台">
+<div id="wm-list"></div>
+</div>
+<footer aria-live="polite"></footer>
+</section>
+</div>
+<style>
+#wm-picker{padding:24px 8px;--ink:light-dark(#202a3c,#e1e9f7);--sub:light-dark(#59677b,#a1aec6);--line:light-dark(#dce2ed,#38445a);--blue:light-dark(#175ec7,#94bfff);--soft:light-dark(#eaf3ff,#203957);font:14px/1.5 system-ui;color:var(--ink)}
+#wm-picker section{max-width:445px;margin:auto;padding:16px;background:light-dark(#fff,#151d2c);border:1px solid var(--line);border-radius:15px;box-shadow:0 6px 20px #11224410}
+#wm-picker :is(button,header,footer){display:flex;align-items:center;gap:8px;justify-content:space-between}
+#wm-picker small,#wm-picker footer{color:var(--sub);font-size:12px}
+#wm-picker button,#wm-picker input{box-sizing:border-box;background:transparent;color:inherit;border:0;font:inherit;width:100%;padding:9px 10px;text-align:left;border-radius:7px;min-height:40px}
+#wm-picker button{cursor:pointer}
+#wm-picker button:hover{background:var(--soft)}
+#wm-picker #wm-trigger,#wm-picker input{border:1px solid var(--line);margin:8px 0}
+#wm-picker #wm-trigger[aria-expanded=true]{border-color:var(--blue)}
+#wm-picker #wm-trigger[aria-expanded=true] span{transform:rotate(180deg)}
+#wm-picker #wm-panel{border:1px solid var(--line);border-radius:10px;padding:0 7px 7px}
+#wm-picker .wm-group{font-weight:600}
+#wm-picker .wm-item{padding-left:30px}
+#wm-picker .wm-item[aria-pressed=true]{color:var(--blue);background:var(--soft)}
+#wm-picker #wm-list>div+div{border-top:1px solid var(--line);margin-top:4px}
+#wm-picker footer{padding-top:10px}
+#wm-picker strong{font-weight:550}
+@media(pointer:coarse){#wm-picker button{min-height:44px}}
+</style>
+<script>
+(()=>{
+const root=document.getElementById('wm-picker'),find=s=>root.querySelector(s)
+const trigger=find('#wm-trigger'),panel=find('#wm-panel'),list=find('#wm-list'),search=find('input')
+const groups=['正式评测','Trossen','RoboTwin'],names=['开抽屉','双箱分拣','交接与转向','双手抬杆','清障入盘','按铃','容器放盘','打开笔记本电脑']
+const design={released:true},defaults={pick:'1-0',expanded:[true,true,false]}
+let state=defaults
+function restore(s){
+ const v=s?.privateContent
+ if(v&&/^(0-0|1-[0-4]|2-[5-7])$/.test(v.pick)&&Array.isArray(v.expanded)&&v.expanded.length===3)state={pick:v.pick,expanded:[...v.expanded]}
+ draw()
+}
+function save(){window.openai?.setWidgetState?.({modelContent:{selection:trigger.textContent},privateContent:state})?.catch(()=>{})}
+function row(parent,label,note,style){
+ const b=document.createElement('button'),s=document.createElement('small')
+ b.className=style;b.append(label);s.textContent=note;b.append(s);parent.append(b);return b
+}
+function toggle(open){
+ panel.hidden=!open;trigger.setAttribute('aria-expanded',String(open));search.value='';draw()
+ if(open) search.focus();else trigger.focus()
+}
+function draw(){
+ if(!design.released&&state.pick==='0-0')state.pick='1-0'
+ const [g,i]=state.pick.split('-').map(Number),q=search.value.trim().toLowerCase()
+ trigger.querySelector('strong').textContent=(g?'自由调试 · '+groups[g]:'正式评测 · v1.0')+' / '+names[i]
+ find('footer').textContent=g?'自由调试　可修改指令和视角，结果不计入正式成绩':'正式评测 v1.0　指令、视角和预算已锁定'
+ list.replaceChildren()
+ const sets=[design.released?[0]:[],[0,1,2,3,4],[5,6,7]]
+ groups.forEach((title,j)=>{
+ const ids=sets[j].filter(k=>(title+names[k]+(j?'':'Trossen')).toLowerCase().includes(q))
+ if(q&&!ids.length)return
+ const div=document.createElement('div');list.append(div)
+ const open=state.expanded[j]||!!q
+ const h=row(div,(open?'▾　':'▸　')+title,ids.length?String(ids.length):'暂无已发布版本','wm-group')
+ h.setAttribute('aria-expanded',String(open))
+ h.onclick=()=>{if(q){search.value=''}state.expanded[j]=!open;draw();save();list.children[j].firstChild.focus()}
+ if(!open)return
+ ids.forEach(k=>{
+ const selected=g===j&&i===k
+ const note=j===0?'Trossen · v1.0 已锁定':k===0?(design.released?'已纳入 · 调试':'待验题'):k<3?'待验题':'未纳入'
+ const b=row(div,(selected?'✓  ':'')+names[k],note,'wm-item')
+ b.setAttribute('aria-pressed',String(selected))
+ b.onclick=()=>{state.pick=j+'-'+k;toggle(false);save()}
+ })
+ })
+ if(!list.children.length)list.textContent='没有匹配的场景'
+}
+trigger.onclick=()=>toggle(panel.hidden)
+search.oninput=draw
+root.onkeydown=e=>{if(e.key==='Escape')toggle(false)}
+restore(window.openai?.widgetState)
+window.addEventListener('openai:set_globals',e=>restore(e.detail?.globals?.widgetState))
+if(globalThis.Tweak)new Tweak({container:find('section'),onChange:draw}).addToggle(design,'released',{label:'模拟开抽屉已发布'})
+})()
+</script>

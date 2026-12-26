@@ -2,6 +2,7 @@
 
 from . import chat_files as _chat_files  # noqa: F401 - register chat_files
 from . import honey_vqa as _honey_vqa  # noqa: F401 - register honey_vqa
+from . import spar_training as _spar_training  # noqa: F401 - register spar_v4
 from .chat_files import ChatFilesSource
 from .fineart_fast import (
     CAMERAS,

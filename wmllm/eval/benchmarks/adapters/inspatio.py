@@ -309,7 +309,7 @@ def run(req, selection, sink):
 def worker_env(protocol, env):
     from wmllm.real2sim import mujoco_environment
 
-    native = mujoco_environment(str(interpreter()))
+    native = mujoco_environment(str(interpreter()), base_env=env)
     for k in (
         "MUJOCO_GL",
         "LD_LIBRARY_PATH",

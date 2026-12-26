@@ -8,11 +8,16 @@ from dataclasses import replace
 from functools import partial, wraps
 
 from datasets import Dataset
-from swift.dataset import DatasetMeta, EncodePreprocessor, LazyLLMDataset, register_dataset
+from swift.dataset import (
+    DatasetMeta,
+    EncodePreprocessor,
+    LazyLLMDataset,
+    register_dataset,
+)
 from swift.dataset.loader import DatasetLoader
 from swift.utils import safe_ddp_context
 
-from wmllm.dataset import DatasetSpec, deserialize_dataset_specs
+from wmllm.dataset import DatasetSpec, create_dataset_source, deserialize_dataset_specs
 from wmllm.dataset.materialize import materialize
 from wmllm.trainer.backends.swift.node_dispatch import NodeDispatcher, node_size
 from wmllm.trainer.backends.swift.step_timing import attach_step_timing
@@ -29,6 +34,7 @@ def _fixed_validation(spec: DatasetSpec | None) -> bool:
 def _configure_stream_prefetch():
     from swift.dataloader import DataLoaderDispatcher
     from swift.trainers.mixin import DataLoaderMixin
+
     from wmllm.trainer.backends.swift.stream_resume import checkpoint_stream
 
     build = DataLoaderMixin.get_train_dataloader
@@ -40,6 +46,16 @@ def _configure_stream_prefetch():
 
     @wraps(build)
     def get_train_dataloader(trainer, *args, **kwargs):
+        if any(s.reader == "spar_v4" for s in _REGISTERED_SPECS.values()):
+            from wmllm.trainer.backends.swift.packed_stream import (
+                PackedStream,
+                packed_loader,
+            )
+
+            if isinstance(trainer.train_dataset, PackedStream):
+                loader = packed_loader(trainer, *args, **kwargs)
+                attach_step_timing(trainer, loader)
+                return loader
         loader = build(trainer, *args, **kwargs)
         if isinstance(loader, DataLoaderDispatcher):
             reader = loader.base_dataloader
@@ -51,7 +67,8 @@ def _configure_stream_prefetch():
             # Sequence-parallel dispatchers share inputs across ranks and keep their own routing.
             if local and type(loader) is DataLoaderDispatcher and hasattr(reader.dataset, "_wm_stream"):
                 steps = trainer.args.gradient_accumulation_steps if group_by_length else None
-                loader = NodeDispatcher(loader, local, depth, group_steps=steps)
+                loader = NodeDispatcher(loader, local, depth, group_steps=steps,
+                                        padding_free=trainer.template.padding_free)
             loader = checkpoint_stream(trainer, loader)
             if loader.rank != 0:
                 # These ranks only receive batches. Starting workers would read and discard the same images.
@@ -73,6 +90,10 @@ class _CoveragePreprocessor(EncodePreprocessor):
     def __call__(self, dataset, **kwargs):
         if isinstance(dataset, Dataset) and len(dataset) and kwargs.get("strict"):
             spec = _REGISTERED_SPECS.get(dataset[0].get("dataset"))
+            if spec and spec.reader == "spar_v4":
+                from wmllm.trainer.backends.swift.packed_stream import PackedStream
+
+                return PackedStream(create_dataset_source(spec, validate=False), list(dataset), self.template)
             if _fixed_validation(spec):
                 # Accelerate shards map-style indices before Swift opens images and encodes.
                 return LazyLLMDataset(dataset, self.preprocess, strict=True, random_state=spec.seed)
@@ -114,6 +135,11 @@ class WmSwiftDatasetLoader(DatasetLoader):
             raise ValueError(f"Dataset #{syntax_limit} sample_size for {swift_id!r} must be positive")
         limit = spec.samples if syntax_limit is None else syntax_limit
 
+        if spec.reader == "spar_v4":
+            if not self.streaming or not self.strict or limit is not None:
+                raise ValueError("SPAR V4 needs streaming, strict and no dialogue limit")
+            return Dataset.from_list(create_dataset_source(spec, validate=False).manifest())
+
         if self.streaming and self.strict and syntax_limit is None and _fixed_validation(spec):
             # Keep just the bounded validation manifest in memory, never the image payloads.
             rows = materialize(spec, limit=limit, streaming=True, prefetch_images=False)
@@ -142,7 +168,7 @@ def register_swift_dataset_specs(specs: list[DatasetSpec]) -> list[str]:
             exist_ok=True,
         )
         registered_ids.append(swift_id)
-    if node_size() or any(s.reader == "honey_vqa" or _fixed_validation(s) for s in specs):
+    if node_size() or any(s.reader in {"honey_vqa", "spar_v4"} or _fixed_validation(s) for s in specs):
         from swift.pipelines.train import sft
 
         sft.EncodePreprocessor = _CoveragePreprocessor

@@ -65,11 +65,12 @@ def load_state(paths, filename):
     import torch
 
     file = Path(filename).resolve(strict=True)
+    lib_root = paths.lib.resolve()
     require(
-        file.suffix == ".pruned_init" and file.is_relative_to((paths.lib / "init_files").resolve()),
+        file.suffix == ".pruned_init" and file.is_relative_to(lib_root / "init_files"),
         "初始状态路径无效",
     )
-    key = str(file.relative_to(paths.lib))
+    key = str(file.relative_to(lib_root))
     states = trusted_states(paths.config, paths.info["states"])
     data = file.read_bytes()
     require(hashlib.sha256(data).hexdigest() == states.get(key), "初始状态校验失败")

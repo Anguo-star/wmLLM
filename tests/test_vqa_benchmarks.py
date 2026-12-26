@@ -793,3 +793,148 @@ def test_switch_single_rank_contract(monkeypatch):
         switch.run_evaluation(Mock(side_effect=RuntimeError("interrupted")), training_pause=pause(),
                               group=None, replica=replica())
     assert events[-4:] == ["pause", "start", "stop", "restore"]
+
+
+def test_serving_restarts_crashed_backend_and_sets_empty_cache_interval(tmp_path, fake_server, port):
+    import time
+
+    ready = tmp_path / "endpoint"
+    crash_once = tmp_path / "crash_once"
+    crash_once.touch()
+    server_bin = tmp_path / "envs/areal-py312/bin/python"
+    server_bin.write_text(
+        f"#!{sys.executable}\n"
+        + r"""
+import os, signal, sys, threading, time
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+
+root = Path(os.environ["TMPDIR"])
+args = sys.argv[1:]
+if args[0] == "-c":
+    print(root / "empty")
+    sys.exit()
+if args[:2] == ["-m", "wmllm.serving"]:
+    os.execv(sys.executable, [sys.executable, *args])
+
+count_file = root / "starts"
+starts = int(count_file.read_text()) + 1 if count_file.exists() else 1
+count_file.write_text(str(starts))
+(root / "sglang_env").write_text(os.environ.get("SGLANG_EMPTY_CACHE_INTERVAL", ""))
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+    def do_GET(self):
+        self.send_response(200)
+        self.end_headers()
+        if starts >= 2:
+            (root / "recovered_health").touch()
+        if (root / "crash_once").exists():
+            (root / "crash_once").unlink()
+            def boom():
+                time.sleep(0.2)
+                print("CUDA out of memory simulated", flush=True)
+                os._exit(1)
+            threading.Thread(target=boom, daemon=True).start()
+
+server = HTTPServer(("127.0.0.1", int(args[args.index("--port") + 1])), Handler)
+signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+server.serve_forever()
+"""
+    )
+    server_bin.chmod(0o755)
+
+    proc = subprocess.Popen(
+        [
+            sys.executable,
+            "-m",
+            "wmllm.serving",
+            f"--MODEL_DIR={tmp_path}",
+            f"--PORT={port}",
+            f"--READY_FILE={ready}",
+        ],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        deadline = time.time() + 15
+        while time.time() < deadline:
+            if (tmp_path / "recovered_health").exists():
+                time.sleep(0.15)
+                break
+            time.sleep(0.05)
+        assert (tmp_path / "starts").read_text() == "2"
+        assert (tmp_path / "sglang_env").read_text() == "15"
+        assert ready.is_file()
+    finally:
+        proc.terminate()
+        out, err = proc.communicate(timeout=10)
+    assert "recovered at" in out
+    assert "CUDA out of memory simulated" in err
+
+
+def test_resident_control_token_disables_auto_restart_to_prevent_stale_weights(tmp_path, fake_server, port, monkeypatch):
+    import time
+
+    ready = tmp_path / "endpoint"
+    (tmp_path / "crash_once").touch()
+    server_bin = tmp_path / "envs/areal-py312/bin/python"
+    server_bin.write_text(
+        f"#!{sys.executable}\n"
+        + r"""
+import os, signal, sys, threading, time
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+
+root = Path(os.environ["TMPDIR"])
+args = sys.argv[1:]
+if args[0] == "-c":
+    print(root / "empty")
+    sys.exit()
+if args[:2] == ["-m", "wmllm.serving"]:
+    os.execv(sys.executable, [sys.executable, *args])
+
+count_file = root / "starts"
+starts = int(count_file.read_text()) + 1 if count_file.exists() else 1
+count_file.write_text(str(starts))
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+    def do_GET(self):
+        self.send_response(200)
+        self.end_headers()
+        if (root / "crash_once").exists():
+            (root / "crash_once").unlink()
+            def boom():
+                time.sleep(0.15)
+                os._exit(7)
+            threading.Thread(target=boom, daemon=True).start()
+
+server = HTTPServer(("127.0.0.1", int(args[args.index("--port") + 1])), Handler)
+signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+server.serve_forever()
+"""
+    )
+    server_bin.chmod(0o755)
+    env = dict(os.environ, WM_EVAL_CONTROL_TOKEN="resident-secret")
+    proc = subprocess.Popen(
+        [
+            sys.executable,
+            "-m",
+            "wmllm.serving",
+            f"--MODEL_DIR={tmp_path}",
+            f"--PORT={port}",
+            f"--READY_FILE={ready}",
+        ],
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    out, err = proc.communicate(timeout=15)
+    assert proc.returncode == 7
+    assert (tmp_path / "starts").read_text() == "1"
+    assert "Restarting" not in out

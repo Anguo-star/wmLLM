@@ -1,5 +1,6 @@
 """Distribute Swift streams without changing the samples in each optimizer step."""
 
+import heapq
 import os
 import pickle
 import traceback
@@ -24,8 +25,8 @@ def node_size(group_by_length=False):
     enabled = os.environ.get("WM_NODE_DISPATCH", "1").lower() not in {"0", "false"}
     if not enabled or os.environ.get("TRAIN_BACKEND", "swift") != "swift":
         return None
-    world = dist.get_world_size() if dist.is_initialized() else int(os.environ.get("WORLD_SIZE", 1))
-    local = int(os.environ.get("LOCAL_WORLD_SIZE", world))
+    world = dist.get_world_size() if dist.is_initialized() else int(os.environ.get("WORLD_SIZE", "1"))
+    local = int(os.environ.get("LOCAL_WORLD_SIZE", str(world)))
     if world == 1 or (local == world and not group_by_length):
         return None
     return local if 0 < local <= world and world % local == 0 else None
@@ -50,7 +51,7 @@ def _scatter_rows(source, pending, width, rounds, group, times):
             else:
                 count = complete * width
                 chunks = [pending[i:i + count] for i in range(0, size * count, count)]
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - report sampler errors to every rank before raising
             chunks = [f"{type(exc).__name__}: {exc}"] * size
         times["sample_wait_s"] += perf_counter() - start
     received = [None]
@@ -59,22 +60,40 @@ def _scatter_rows(source, pending, width, rounds, group, times):
     if chunks is not None:
         times["dispatch_s"] += perf_counter() - start
     if isinstance(received[0], str):
-        raise RuntimeError(f"Sampling failed: {received[0]}")
+        raise RuntimeError(f"Sampling failed: {received[0]}")  # noqa: TRY004 - remote failure message
     return received[0]
 
 
-def _length_batches(samples, width, group):
+def _batch_order(rows, width, padding_free):
+    """Padded groups minimize padding. Concatenated groups balance total tokens at fixed cardinality."""
+    order = sorted(rows, key=lambda row: row[0], reverse=True)
+    if not padding_free or width == 1:
+        return order
+    # Every rank computes the same routing from metadata, with no extra collective.
+    groups = [[] for _ in range(len(order) // width)]
+    available = [(0, i) for i in range(len(groups))]
+    for row in order:
+        tokens, i = heapq.heappop(available)
+        groups[i].append(row)
+        if len(groups[i]) < width:
+            heapq.heappush(available, (tokens + row[0], i))
+    # Adjacent groups run in the same synchronization round.
+    groups.sort(key=lambda group: sum(r[0] for r in group), reverse=True)
+    return [row for group in groups for row in group]
+
+
+def _length_batches(samples, width, group, padding_free=False):
     """Sort one update globally. Share only lengths and byte counts, then send each row to its owner."""
     rank, world = dist.get_rank(group), dist.get_world_size(group)
     metadata = [None] * world
     dist.all_gather_object(metadata, [(length, len(data)) for length, data in samples], group=group)
-    order = [(length, src, i, size) for src, rows in enumerate(metadata)
-             for i, (length, size) in enumerate(rows)]
-    order.sort(key=lambda row: row[0], reverse=True)
+    entries = [(length, src, i, size) for src, rows in enumerate(metadata)
+               for i, (length, size) in enumerate(rows)]
+    order = _batch_order(entries, width, padding_free)
 
     incoming, transfers = [], []
     for slot, (_, src, i, size) in enumerate(order):
-        dst = slot // width % world  # Adjacent lengths share a microbatch and a synchronization round.
+        dst = slot // width % world
         if src == dst == rank:
             incoming.append(samples[i][1])
         elif src == rank:
@@ -108,16 +127,18 @@ class NodeDispatcher(DataLoaderDispatcher):
 
     position = None
 
-    def __init__(self, loader, local, depth, *, group_steps=None):
+    def __init__(self, loader, local, depth, *, group_steps=None, padding_free=False):
         super().__init__(loader.base_dataloader, loader.device, loader.skip_batches)
         self.depth = depth
         self.group_by_length = group_steps is not None
+        self.padding_free = padding_free
         self.rounds = group_steps or 1
         self.batch_times = Counter()
         self.cpu_group = _data_group(dist.group.WORLD)
         if self.rank == 0:
             print(f"[wm-data] node dispatch: {self.world_size // local} nodes x {local} ranks, "
-                  f"local encoding, prefetch={depth} rounds, group_by_length={self.group_by_length}", flush=True)
+                  f"local encoding, prefetch={depth} rounds, group_by_length={self.group_by_length}, "
+                  f"padding_free={padding_free}", flush=True)
 
     def set_epoch(self, epoch):
         super().set_epoch(epoch)
@@ -158,7 +179,7 @@ class NodeDispatcher(DataLoaderDispatcher):
                         payloads = [(len(row["input_ids"]), bytearray(pickle.dumps(row, protocol=5))) for row in local]
                     else:
                         batches = [reader.collate_fn([row.copy() for row in local])]
-            except Exception:
+            except Exception:  # noqa: BLE001 - propagate failures through the next collective
                 error = f"rank {self.rank} {traceback.format_exc()}"
 
             times["encode_s"] += perf_counter() - start
@@ -171,9 +192,9 @@ class NodeDispatcher(DataLoaderDispatcher):
             if self.group_by_length:
                 start = perf_counter()
                 try:
-                    groups = _length_batches(payloads, reader.batch_size, self.cpu_group)
+                    groups = _length_batches(payloads, reader.batch_size, self.cpu_group, self.padding_free)
                     batches = [reader.collate_fn(group) for group in groups]
-                except Exception:
+                except Exception:  # noqa: BLE001 - all ranks must reach the error check
                     error = f"rank {self.rank} {traceback.format_exc()}"
                 _check_ranks(self.cpu_group, error)
                 times["dispatch_s"] += perf_counter() - start
@@ -190,9 +211,12 @@ class NodeDispatcher(DataLoaderDispatcher):
     def __iter__(self):
         # Never run collectives in forked DataLoader workers.
         _, _, workers = self.base_dataloader.dataset._wm_stream
-        with ThreadPoolExecutor(max_workers=workers) as files:
-            # Drain queued collectives before shutting down their image readers.
-            with closing(prefetch(self._batches(files), self.depth)) as batches:
-                for batch, times, self.position in islice(batches, self.skip_batches, None):
-                    self.batch_times.update(times)
-                    yield to_device(batch, self.device) if self.device else batch
+        # Drain queued collectives before shutting down their image readers.
+        with (
+            ThreadPoolExecutor(max_workers=workers) as files,
+            closing(prefetch(self._batches(files), self.depth)) as batches,
+        ):
+            for batch, times, position in islice(batches, self.skip_batches, None):
+                self.position = position
+                self.batch_times.update(times)
+                yield to_device(batch, self.device) if self.device else batch

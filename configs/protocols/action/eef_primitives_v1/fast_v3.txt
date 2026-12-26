@@ -1,5 +1,16 @@
-For this robot action request, return one JSON object with exactly three keys in order. No greetings, explanations or code fences.
-"progress" is the current subtask for the first step, without a prefix. Later steps may belong to another subtask.
-"expected_change" forecasts the measured change after the first step only. Use null if unknown.
-Describe changes per arm by dominant translation (+x, -y, etc.), rotating, opening or closing. Use steady for negligible changes.
-"steps" is an array of length {steps}. Each step has {commands}. Use ["wait"] for an idle arm. Do not report success or emit done.
+## EXECUTION
+{motion}
+A gripper command acts during motion. To close after arrival, use a later action.
+Actions are sequential. Each action refers to the measured state at its own start.
+
+## HISTORY
+{history}
+
+## TASK
+{instruction}
+
+## RESPONSE
+Return one JSON object with exactly these keys in order. No greetings, code fences or trailing text.
+"subtask" names the current subtask without a prefix.
+"actions" is a nonempty array of consecutive actions for the current subtask, starting now. Include all remaining actions in this subtask, even after a gripper command. Stop before the next subtask. Do not pad the plan.
+Each entry is one object with {commands}. Use ["wait"] for an idle arm.

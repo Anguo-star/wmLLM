@@ -15,6 +15,7 @@ from .. import libero_runtime as lib
 from .. import manifest, results
 from ..availability import digest, path_check, supported
 from ..distributed import episode_units, selection_units
+from ..model_protocol import SPAR_PROTOCOLS, policy_fingerprint
 from ..models import complete, models
 from ..recording import EpisodeRecorder
 from ..registry import SUITES
@@ -40,6 +41,21 @@ def protocol_interpreter(protocol):
     return paths(protocol).python
 
 
+def _local_temp_dir():
+    """Avoid TMPDIR on shared/read-only NFS mounts for node-local configs and caches."""
+    return Path("/tmp") if os.name == "posix" else Path(tempfile.gettempdir())
+
+
+def _local_cache_dir(name, slot=None):
+    uid = os.getuid() if hasattr(os, "getuid") else "user"
+    base = _local_temp_dir() / f"wm-libero-cache-{uid}"
+    if slot and re.fullmatch(r"[A-Za-z0-9_.-]{1,32}", str(slot)):
+        base = base / f"slot-{slot}"
+    directory = base / name
+    directory.mkdir(parents=True, exist_ok=True)
+    return directory
+
+
 def _config_dir(p):
     """Rewrite a node-local LIBERO config when mounted under a different shared prefix."""
     expected = {
@@ -59,7 +75,7 @@ def _config_dir(p):
         pass
     key = hashlib.sha256(json.dumps(expected, sort_keys=True).encode()).hexdigest()[:16]
     uid = os.getuid() if hasattr(os, "getuid") else "user"
-    directory = Path(tempfile.gettempdir()) / f"wm-libero-config-{uid}" / key
+    directory = _local_temp_dir() / f"wm-libero-config-{uid}" / key
     directory.mkdir(parents=True, exist_ok=True)
     target = directory / "config.yaml"
     if not target.is_file():
@@ -69,14 +85,23 @@ def _config_dir(p):
 
 def worker_env(protocol, env):
     p = paths(protocol)
+    slot = env.get("WM_WORKER_SLOT")
     env.update(
         PYTHONPATH=os.pathsep.join([str(p.root), env["PYTHONPATH"]]),
         LIBERO_CONFIG_PATH=str(_config_dir(p)),
-        MPLCONFIGDIR=str(p.base / "mpl"),
-        NUMBA_CACHE_DIR=str(p.base / "numba"),
+        MPLCONFIGDIR=str(_local_cache_dir("mpl", slot)),
+        NUMBA_CACHE_DIR=str(_local_cache_dir("numba", slot)),
     )
     env.setdefault("MUJOCO_GL", "osmesa")
     env["PYOPENGL_PLATFORM"] = env["MUJOCO_GL"]
+    # Headless node images may lack both the X11 clients and Mesa. Keep them
+    # private to the simulation child, never the training or serving process.
+    libraries = [p.base.parent / "x11-jammy/lib"]
+    if env["MUJOCO_GL"] == "osmesa":
+        libraries.append(p.base.parent / "fineart-mujoco-py310/native/usr/lib/x86_64-linux-gnu")
+    paths_found = [str(path) for path in libraries if path.is_dir()]
+    if paths_found:
+        env["LD_LIBRARY_PATH"] = os.pathsep.join(filter(None, [*paths_found, env.get("LD_LIBRARY_PATH")]))
     env.setdefault("LP_NUM_THREADS", "4")
 
 
@@ -153,7 +178,17 @@ def manifest_selection(key, mapping):
     return tuple(selected)
 
 
+def _check_model_protocol(req):
+    require(req.model_protocol in ("native", *SPAR_PROTOCOLS), "未知 LIBERO 模型协议")
+    if req.model_protocol in SPAR_PROTOCOLS:
+        require(
+            req.protocol in SUITES and req.execution_mode == "native",
+            "SPAR 模型仅支持直接调用模型的 LIBERO 标准套件",
+        )
+
+
 def normalize(req):
+    _check_model_protocol(req)
     mapping = catalog(req.protocol)
     require(req.policy in (None, "model"), "需要模型策略")
     episodes = req.episodes or 1
@@ -183,6 +218,7 @@ def fingerprint(req):
             digest(p.config / "states.json"),
             digest(p.base / "installed.lock"),
             req.budget_profile,
+            *([req.model_protocol, policy_fingerprint(req)] if req.model_protocol != "native" else []),
             *([manifest.digest(req.manifest)] if req.manifest else []),
         ]
     )
@@ -299,6 +335,7 @@ def rollout(req, key, episode, sink=None, preview_only=False, smoke=False):
 
     from ..rua import Episode
 
+    _check_model_protocol(req)
     task, states = task_data(req.protocol, key)
     limit = STEPS[req.budget_profile][task.problem_folder]
     sample_id = f"{key}:{episode}"
@@ -331,8 +368,12 @@ def rollout(req, key, episode, sink=None, preview_only=False, smoke=False):
         if smoke:
             obs, _, done, _ = env.step(NOOP)
             return len(public(obs)["images"]) == 2 and bool(done) == bool(env.check_success())
-        controller = None
-        if req.execution_mode != "native":
+        controller = eef = None
+        if req.model_protocol in SPAR_PROTOCOLS:
+            from ..libero_delta import Controller
+
+            eef = Controller(task.language, req.model_protocol)
+        elif req.execution_mode != "native":
             metadata = shadow_metadata(req)
             shadow = (
                 Shadow(env, replica, lambda result: public(result[0]), CAMERAS)
@@ -359,14 +400,27 @@ def rollout(req, key, episode, sink=None, preview_only=False, smoke=False):
         invalid_error = None
         with EpisodeRecorder(req, sink, sample_id, task.language) as recorder:
             while steps < limit and not success:
-                current = public(obs)
+                # During feedback the low-level controller needs only fresh proprioception.
+                current = (
+                    {"proprio": proprio(obs)}
+                    if eef and eef.target is not None else public(obs)
+                )
                 if controller:
                     actions = controller.actions(current, hold)
                     recorder.reply = controller.last_reply
                 else:
                     try:
-                        actions = native(req.model, task.language, current, recorder)
-                    except (ValueError, KeyError, TypeError, AttributeError, BenchmarkError) as exc:
+                        if eef:
+                            action = eef.action(current, req.model, complete, recorder)
+                            if action is None:
+                                continue  # query again from this same observation
+                            validate_action(action)
+                            actions = [action]
+                        else:
+                            actions = native(req.model, task.language, current, recorder)
+                    except (
+                        ValueError, KeyError, TypeError, AttributeError, OverflowError, BenchmarkError
+                    ) as exc:
                         if isinstance(exc, BenchmarkError) and exc.code in (
                             "MODEL_UNAVAILABLE",
                             "INVALID_RESPONSE",
@@ -401,6 +455,8 @@ def rollout(req, key, episode, sink=None, preview_only=False, smoke=False):
                 if finished_reason
                 else {}
             )
+            if eef:
+                extra.update(model_protocol=req.model_protocol, model_calls=eef.decisions)
             recorder.finish(steps, success, **extra)
         if controller:
             controller.audit(success)
@@ -414,6 +470,8 @@ def rollout(req, key, episode, sink=None, preview_only=False, smoke=False):
         }
         if finished_reason:
             row["finished_reason"] = finished_reason
+        if eef:
+            row.update(model_protocol=req.model_protocol, model_calls=eef.decisions)
         return row
     finally:
         env.close()
@@ -475,6 +533,7 @@ def run_unit(req, selection, sink, unit):
     sink.environment(
         steps=STEPS[req.budget_profile],
         warmup=WARMUP,
+        model_protocol=req.model_protocol,
         source=fingerprint(req),
         **shadow_metadata(req),
     )

@@ -10,6 +10,7 @@ from . import manifest as manifests
 from . import registry, results
 from .availability import CheckCache
 from .execution import JobManager
+from .model_protocol import SPAR_PROTOCOLS
 from .models import models
 from .types import (
     RECORDING,
@@ -32,6 +33,7 @@ TOOL_PROFILES = {
 COMMON = {
     "benchmark",
     "protocol",
+    "model_protocol",
     "purpose",
     "model",
     "timeout",
@@ -67,6 +69,16 @@ def validate(request):
                 "未知抓后配置",
             )
             request = replace(request, config=request.config or protocol.configs[0])
+    if request.model_protocol != "native":
+        require(request.model_protocol in SPAR_PROTOCOLS, "未知模型动作协议 model_protocol")
+        require(
+            (request.benchmark == "robotwin" and protocol.id == "nanoastra" and request.config in (None, "paused"))
+            or (request.benchmark == "libero" and protocol.id in registry.SUITES),
+            "SPAR 模型仅支持 RoboTwin paused 或 LIBERO 标准套件",
+        )
+        require(request.execution_mode == "native" and request.policy in (None, "model"),
+                "SPAR 控制需要直接调用模型")
+        require(request.purpose != "official", "自定义模型动作接口只用于实验")
     allowed = protocol.selectors
     if request.manifest is not None:
         require(request.manifest in protocol.manifests, "当前协议不支持该 manifest")
@@ -161,6 +173,8 @@ def unavailable(check):
 
 
 def eligibility(req, selection, fingerprint):
+    if req.model_protocol != "native":
+        return (f"自定义模型动作协议 {req.model_protocol}",)
     if req.benchmark == "track-b":
         return ("轨道 B 尚待真实环境验收",)
     if req.execution_mode != "native":

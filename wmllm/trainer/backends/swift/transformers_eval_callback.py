@@ -7,8 +7,7 @@ from contextlib import ExitStack, contextmanager, nullcontext
 from functools import wraps
 from itertools import chain
 from pathlib import Path
-from shutil import rmtree
-from tempfile import TemporaryDirectory, mkdtemp
+from tempfile import TemporaryDirectory
 from time import perf_counter
 
 import torch
@@ -23,7 +22,7 @@ from transformers import TrainerCallback
 
 from wmllm.eval.resident_inference import training_inference_service
 from wmllm.trainer import eval_benchmarks as bench
-from wmllm.trainer.checkpoints import has_adapter_weights, has_model_weights
+from wmllm.trainer.checkpoints import has_adapter_weights, has_model_weights, publish_hf
 from wmllm.trainer.train_eval_switch import (
     _across_ranks,
     create_eval_group,
@@ -32,24 +31,8 @@ from wmllm.trainer.train_eval_switch import (
 )
 
 
-@contextmanager
-def _publish_hf(target):
-    # Publish a complete export with a relative link. The cloud mount rejects directory renames.
-    with ExitStack() as cleanup:
-        payload = Path(mkdtemp(prefix=".hf-", dir=target.parent))
-        cleanup.callback(rmtree, payload)
-        yield payload
-        try:
-            target.symlink_to(payload.name, target_is_directory=True)
-        except FileExistsError:
-            if not target.is_dir():
-                raise
-        else:
-            cleanup.pop_all()  # The checkpoint now owns the linked payload.
-
-
 def _export_hf(trainer, weights, target):
-    with _publish_hf(target) as payload:
+    with publish_hf(target) as payload:
         trainer._save(str(payload), state_dict=weights)
 
 
@@ -170,7 +153,7 @@ class TransformersEvalCallback(TrainerCallback):
         with pause_training(trainer) if scoring or export == "lora" else nullcontext():
             if export == "lora" and trainer.is_world_process_zero():
                 started = perf_counter()
-                output = _publish_hf(target) if persistent else nullcontext(target)
+                output = publish_hf(target) if persistent else nullcontext(target)
                 with torch.random.fork_rng(devices=[trainer.args.device]), output as payload:
                     _merge_lora(trainer, self.base, checkpoint, payload)
                 gc.collect()

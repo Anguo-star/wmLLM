@@ -158,6 +158,7 @@ def config_fingerprint(request):
         "budget_profile",
         "tool_profile",
         "policy",
+        "model_protocol",
         "model",
         "episodes",
         "question_type",
@@ -293,4 +294,6 @@ def worker_environment():
     env.pop("PYTHONHOME", None)
     env.pop("LD_LIBRARY_PATH", None)
     env.setdefault("CUDA_VISIBLE_DEVICES", "0")
+    env.setdefault("no_proxy", "127.0.0.1,localhost")
+    env.setdefault("NO_PROXY", "127.0.0.1,localhost")
     return env

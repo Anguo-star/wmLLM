@@ -1,0 +1,86 @@
+# SPAR V3 · Qwen3.8-27B。默认使用 V3 第 3000 步。可用 --MODEL_DIR 指定其他 V3 导出权重。
+# 默认用动作协议和权重路径生成评测标识。同一轮评测的所有节点应使用相同路径。
+ENV:
+  WM_SGLANG_START_TIMEOUT: 1800
+
+model: ${RUNTIME_DIR}/outputs/v3_qwen3_8_27b_fsdp2_bf16_spar_honey_vqa/v1-20261224-234609/checkpoint-3000/hf
+model_family: qwen3_8_27b
+purpose: experiment
+output_dir: ${RUNTIME_DIR}/outputs/eval
+on_unavailable: fail
+
+recording:
+  save_trajectories: true
+  save_videos: false
+  save_logs: true
+
+serving:
+  backend: sglang
+  serve_mode: tp_pool
+  gpus: auto
+  tp: 4
+  mem_fraction: 0.60
+  enable_thinking: false
+  backend_args:
+    sglang:
+      dtype: bfloat16
+      context_length: 16384
+      max_running_requests: 8
+
+distributed:
+  stagger_seconds: 1
+  min_free_gpu_mb: 8192
+  resume: true
+  node_timeout: 1800
+  poll_interval: 1
+
+tasks:
+  # RoboTwin 沿用 nanoAstra 的任务、种子和判定。每轮预测一个子任务的连续动作，使用 subtask 和 actions。
+  - task: robotwin
+    protocol: nanoastra
+    model_protocol: spar_actions_v3
+    config: paused
+    all: true
+    episodes: 10
+    timeout: 86400
+  - task: libero
+    protocol: libero_spatial
+    model_protocol: spar_actions_v3
+    all: true
+    episodes: 50
+    seed: 42
+    budget_profile: openvla-oft
+    timeout: 86400
+  - task: libero
+    protocol: libero_object
+    model_protocol: spar_actions_v3
+    all: true
+    episodes: 50
+    seed: 42
+    budget_profile: openvla-oft
+    timeout: 86400
+  - task: libero
+    protocol: libero_goal
+    model_protocol: spar_actions_v3
+    all: true
+    episodes: 50
+    seed: 42
+    budget_profile: openvla-oft
+    timeout: 86400
+  - task: libero
+    protocol: libero_10
+    model_protocol: spar_actions_v3
+    all: true
+    episodes: 50
+    seed: 42
+    budget_profile: openvla-oft
+    timeout: 86400
+  - task: erqa
+    protocol: official
+    all: true
+  - task: cv-bench
+    protocol: test
+    all: true
+  - task: mmmu
+    protocol: validation
+    all: true

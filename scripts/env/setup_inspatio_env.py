@@ -179,6 +179,60 @@ def main():
         )
 
 
+def relocate_venv(venv: Path, runtime_root: Path, src_root: Path):
+    """Keep shared-disk venvs mount-prefix independent across explorer and cloud nodes."""
+    if os.name == "posix":
+        py = venv / "bin/python"
+        if py.is_symlink():
+            target = py.resolve()
+            if target.is_file() and target.is_relative_to(runtime_root.resolve()):
+                rel = os.path.relpath(target, py.parent.resolve())
+                if os.readlink(py) != rel:
+                    tmp_link = py.parent / f".python.relocate.{os.getpid()}"
+                    tmp_link.unlink(missing_ok=True)
+                    tmp_link.symlink_to(rel)
+                    os.replace(tmp_link, py)
+                cfg = venv / "pyvenv.cfg"
+                if cfg.is_file():
+                    lines = [
+                        line
+                        for line in cfg.read_text(encoding="utf-8").splitlines()
+                        if not line.startswith("home = ")
+                    ]
+                    if not any(line.strip() == "relocatable = true" for line in lines):
+                        lines.append("relocatable = true")
+                    cfg.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        shebang = (
+            b"#!/bin/sh\n"
+            b"'''exec' \"$(dirname -- \"$(realpath -- \"$0\")\")\"/'python' \"$0\" \"$@\"\n"
+            b"' '''"
+        )
+        marker = f"/{venv.name}/bin/python".encode()
+        bin_dir = venv / "bin"
+        if bin_dir.is_dir():
+            for script in bin_dir.iterdir():
+                if not script.is_file() or script.is_symlink():
+                    continue
+                raw = script.read_bytes()
+                if not raw.startswith(b"#!"):
+                    continue
+                first, sep, rest = raw.partition(b"\n")
+                if marker in first:
+                    script.write_bytes(shebang + sep + rest)
+                elif first.strip() == b"#!/bin/sh" and rest.startswith(b"'''exec' "):
+                    end = rest.find(b"' '''")
+                    if end >= 0:
+                        trampoline = rest[: end + len(b"' '''")]
+                        if marker in trampoline:
+                            script.write_bytes(shebang + rest[end + len(b"' '''") :])
+    expected_src = (src_root / "src").resolve()
+    for pth in venv.glob("lib*/python*/site-packages/_editable_impl_inspatio_r2s2r.pth"):
+        if pth.is_file() and expected_src.is_dir():
+            rel_src = Path(os.path.relpath(expected_src, pth.parent.resolve())).as_posix()
+            if pth.read_text(encoding="utf-8").strip() != rel_src:
+                pth.write_text(rel_src + "\n", encoding="utf-8")
+
+
 def sync(uv):
     run(
         uv,
@@ -189,14 +243,16 @@ def sync(uv):
         "--inexact",
         UV_PROJECT_ENVIRONMENT=str(PYTHON.parent.parent),
     )
-    if subprocess.run(
-        [PYTHON, "-c", "import r2s2r; print(r2s2r.__file__)"],
+    installed = subprocess.run(
+        [PYTHON, "-c", "import pathlib, r2s2r; print(pathlib.Path(r2s2r.__file__).resolve())"],
         check=False,
         capture_output=True,
         text=True,
         encoding="utf-8",
-    ).stdout.strip() != str(SRC / "src/r2s2r/__init__.py"):
+    ).stdout.strip()
+    if installed != str((SRC / "src/r2s2r/__init__.py").resolve()):
         run(uv, "pip", "install", "--python", PYTHON, "--no-deps", "-e", SRC)
+    relocate_venv(PYTHON.parent.parent, RUNTIME, SRC)
 
 
 if __name__ == "__main__":

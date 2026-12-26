@@ -31,6 +31,13 @@ if not video:
     args.remove("--no_video")
 opts = dict(zip(args[::2], args[1::2]))
 assert "aloha-agilex-" in os.environ["TMPDIR"]
+arm = Path(os.environ["ROBOTWIN_ROOT"]) / "assets/embodiments/aloha-agilex"
+for side in ("left", "right"):
+    config = arm / f"curobo_{side}.yml"
+    assert not config.is_symlink()
+    assert "/build-host/" not in config.read_text()
+    assert str((arm / f"collision_{side}.yml").resolve()) in config.read_text()
+    assert str((arm / "robot.urdf").resolve()) in config.read_text()
 assert opts["--model"] == "second"
 assert opts["--api_base"] == "http://localhost:1234/v1"
 task = opts["--task"]
@@ -74,6 +81,17 @@ def service(monkeypatch, tmp_path):
     write(robotwin.root() / "env_cfg/task_config/demo_randomized.yml")
     for name in ("objects", "embodiments", "background_texture"):
         (robotwin.root() / "assets" / name).mkdir(parents=True)
+    arm = robotwin.root() / "assets/embodiments/aloha-agilex"
+    write(arm / "robot.urdf")
+    base = "${ASSETS_PATH}/assets/embodiments/aloha-agilex"
+    for side in ("left", "right"):
+        write(arm / f"collision_{side}.yml")
+        template = (
+            f"robot_cfg:\n  kinematics:\n    urdf_path: {base}/robot.urdf\n"
+            f"    collision_spheres: {base}/collision_{side}.yml\n"
+        )
+        write(arm / f"curobo_{side}_tmp.yml", template)
+        write(arm / f"curobo_{side}.yml", template.replace("${ASSETS_PATH}", "/build-host"))
     for name in ["click_bell"] + [f"task_{i}" for i in range(49)]:
         file = name + ".json"
         write(
@@ -84,6 +102,27 @@ def service(monkeypatch, tmp_path):
             robotwin.root() / "description/task_instruction" / file, '{"full_description":"click"}'
         )
     return BenchmarkService()
+
+
+def test_nanoastra_checks_both_arms_before_launch(service):
+    arm = robotwin.root() / "assets/embodiments/aloha-agilex"
+    (arm / "collision_right.yml").unlink()
+    items = robotwin.quick("nanoastra").checks
+    check = next(item for item in items if item.name == "cuRobo ALOHA")
+    assert not check.ok and "curobo_right.yml" in check.detail
+    assert "/build-host/" in (arm / "curobo_left.yml").read_text()
+
+
+def test_invalid_planner_cannot_fall_back_to_build_host(service):
+    arm = robotwin.root() / "assets/embodiments/aloha-agilex"
+    template = arm / "curobo_left_tmp.yml"
+    template.write_text("robot_cfg: {kinematics: {}}")
+    with pytest.raises(ValueError, match="curobo_left.yml: invalid urdf_path"):
+        robotwin.planner_configs(robotwin.root())
+    template.unlink()
+    (arm / "curobo_left.yml").unlink()
+    with pytest.raises(ValueError, match="curobo_left.yml: missing planner config"):
+        robotwin.planner_configs(robotwin.root())
 
 
 @pytest.mark.parametrize("config,episodes", [("paused", 10), ("blocking", 5), ("streaming", 5)])
@@ -158,9 +197,16 @@ def test_checks_and_fingerprint(service):
 
 
 def test_preview_one_fixed_seed(monkeypatch, service):
+    views = []
+
     class Camera:
         def __init__(self, root):
-            assert root == robotwin.root()
+            views.append(root)
+            assert root != robotwin.root()
+            arm = root / "assets/embodiments/aloha-agilex"
+            assert (root / "env_cfg").samefile(robotwin.root() / "env_cfg")
+            assert (arm / "robot.urdf").is_symlink()
+            assert "/build-host/" not in (arm / "curobo_right.yml").read_text()
 
         def reset(self, task):
             assert task.seed == SEEDS[0] and task.init_kwargs["task_config"] == "demo_randomized"
@@ -174,6 +220,7 @@ def test_preview_one_fixed_seed(monkeypatch, service):
     monkeypatch.setattr(Job, "worker", lambda self: wire(robotwin.preview(self.req)))
     preview = service.preview({**REQUEST, "task": "click_bell", "config": "blocking"})
     assert preview.protocol == "nanoastra" and len(preview.content) == 3
+    assert len(views) == 1 and not views[0].exists()
 
 
 def test_calibrated_worker_and_separate_scores(service):
@@ -303,3 +350,227 @@ def test_missing_or_empty_video_fails(service, replacement):
     script.write_text(EVALUATOR.replace('(path / "video.mp4").write_bytes(b"movie")', replacement))
     with pytest.raises(BenchmarkError, match="video.mp4"):
         service.run(dict(REQUEST, model="local:second", episodes=1, save_videos=True))
+
+
+def test_frozen_seed_clutter_stabilization_and_hook(service, tmp_path):
+    from wmllm.eval.benchmarks.robotwin_assets import stabilize_base_task
+
+    class FakeActor:
+        def __init__(self, name, scene):
+            self._name = name
+            self._scene = scene
+
+        def get_name(self):
+            return self._name
+
+        def remove_from_scene(self):
+            self._scene.actors.remove(self)
+
+    class FakeScene:
+        def __init__(self):
+            self.actors = []
+
+        def get_all_actors(self):
+            return list(self.actors)
+
+    class FakeBaseTask:
+        def __init__(self, clutter_names, checks):
+            self.scene = FakeScene()
+            self.task_actor = FakeActor("063_tabletrashbin", self.scene)
+            self.scene.actors.append(self.task_actor)
+            self._clutter_names = clutter_names
+            self._checks = list(checks)
+            self.check_calls = 0
+            self.record_cluttered_objects = []
+
+        def get_cluttered_table(self):
+            for idx, name in enumerate(self._clutter_names):
+                self.scene.actors.append(FakeActor(name, self.scene))
+                self.record_cluttered_objects.append({"object_type": name, "object_index": str(idx)})
+
+        def check_stable(self):
+            self.check_calls += 1
+            return self._checks.pop(0)
+
+    stabilize_base_task(FakeBaseTask)
+    stabilize_base_task(FakeBaseTask)  # idempotent
+
+    # 1. Passing scene: single check_stable call, zero removals.
+    ok_task = FakeBaseTask(["088_wineglass"], [(True, [])])
+    ok_task.get_cluttered_table()
+    assert ok_task.check_stable() == (True, [])
+    assert ok_task.check_calls == 1
+    assert [a.get_name() for a in ok_task.scene.actors] == ["063_tabletrashbin", "088_wineglass"]
+
+    # 2. Multi-pass unstable clutter (e.g. put_bottles_dustbin seed 100002): removes only unstable clutter.
+    multi = FakeBaseTask(
+        ["066_vinegar", "029_olive-oil", "050_bell"],
+        [(False, ["066_vinegar"]), (False, ["029_olive-oil"]), (True, [])],
+    )
+    multi.get_cluttered_table()
+    assert multi.check_stable() == (True, [])
+    assert multi.check_calls == 3
+    assert [a.get_name() for a in multi.scene.actors] == ["063_tabletrashbin", "050_bell"]
+    assert [r["object_type"] for r in multi.record_cluttered_objects] == ["050_bell"]
+
+    # 3. Settle-only pass on task particles (e.g. dump_bin_bigbin garbage spheres): settles without removing task actors.
+    settle = FakeBaseTask(["050_bell"], [(False, ["garbage", "garbage"]), (True, [])])
+    settle.get_cluttered_table()
+    assert settle.check_stable() == (True, [])
+    assert settle.check_calls == 2
+    assert [a.get_name() for a in settle.scene.actors] == ["063_tabletrashbin", "050_bell"]
+
+    # 4. Persistent primary task actor instability still fails check_stable rather than masking real bugs.
+    broken = FakeBaseTask(["050_bell"], [(False, ["063_tabletrashbin"]), (False, ["063_tabletrashbin"])])
+    broken.get_cluttered_table()
+    assert broken.check_stable() == (False, ["063_tabletrashbin"])
+    assert broken.check_calls == 2
+
+    # 5. End-to-end import hook through run_robotwin_calibrated.py child process.
+    envs_dir = robotwin.root() / "envs"
+    envs_dir.mkdir(parents=True, exist_ok=True)
+    (envs_dir / "__init__.py").write_text("", encoding="utf8")
+    (envs_dir / "_base_task.py").write_text(
+        "class Base_Task:\n"
+        "    def __init__(self):\n"
+        "        class _S:\n"
+        "            def __init__(self):\n"
+        "                self.items = []\n"
+        "            def get_all_actors(self):\n"
+        "                return list(self.items)\n"
+        "        self.scene = _S()\n"
+        "        self.record_cluttered_objects = [{'object_type': '088_wineglass', 'object_index': '0'}]\n"
+        "        self._calls = 0\n"
+        "    def get_cluttered_table(self):\n"
+        "        class _A:\n"
+        "            def __init__(self, s):\n"
+        "                self._s = s\n"
+        "            def get_name(self):\n"
+        "                return '088_wineglass'\n"
+        "            def remove_from_scene(self):\n"
+        "                self._s.items.remove(self)\n"
+        "        self.scene.items.append(_A(self.scene))\n"
+        "    def check_stable(self):\n"
+        "        self._calls += 1\n"
+        "        return (False, ['088_wineglass']) if self.scene.items else (True, [])\n",
+        encoding="utf8",
+    )
+    script = nanoastra.root() / "scripts/eval_robotwin.py"
+    script.write_text(
+        EVALUATOR
+        + "\nsys.path.insert(0, os.environ['ROBOTWIN_ROOT'])\n"
+        + "from envs._base_task import Base_Task\n"
+        + "assert getattr(Base_Task, '_wm_frozen_seed_stabilized', False)\n"
+        + "_t = Base_Task(); _t.get_cluttered_table()\n"
+        + "assert _t.check_stable() == (True, []) and not _t.scene.items\n",
+        encoding="utf8",
+    )
+    summary = service.run(dict(REQUEST, model="local:second", episodes=1))
+    assert summary["status"] == "completed"
+
+    log = tmp_path / "unstable.log"
+    log.write_text(
+        "envs.utils.create_actor.UnStableError: Objects is unstable in seed(100032), unstable objects: 088_wineglass\n",
+        encoding="utf8",
+    )
+    assert nanoastra._failure_hint(log) == "种子 100032 初始场景物体失稳 (088_wineglass)"
+
+    # 6. close_env clears SAPIEN cache while keeping self.robot intact for Base_Task.load_robot's self.robot.reset()!
+    from wmllm.eval.benchmarks.robotwin_assets import worker_cache_env
+
+    class FakeClosableTask:
+        def __init__(self):
+            self.closed_with_clear = None
+            self.play_once_tag = "keep_me"
+            self.reset_called = 0
+
+            class _R:
+                def __init__(self, outer):
+                    self._outer = outer
+                    self.left_planner = "curobo_left"
+                    self.right_planner = "curobo_right"
+                    self.left_mplib_planner = "mplib_left"
+
+                def reset(self, *args, **kwargs):
+                    self._outer.reset_called += 1
+
+            self.robot = _R(self)
+            self.scene = type("S", (), {"get_all_actors": lambda s: []})()
+
+        def get_cluttered_table(self):
+            pass
+
+        def check_stable(self):
+            return True, []
+
+        def load_robot(self):
+            if not hasattr(self, "robot"):
+                raise AssertionError("self.robot disappeared")
+            self.robot.reset(self.scene)
+
+        def close_env(self, clear_cache=False):
+            self.closed_with_clear = clear_cache
+
+    stabilize_base_task(FakeClosableTask)
+    closable = FakeClosableTask()
+    closable.close_env(clear_cache=False)
+    assert closable.closed_with_clear is True
+    assert closable.robot is not None and closable.robot.left_planner == "curobo_left"
+    closable.load_robot()
+    assert closable.reset_called == 1
+    assert closable.play_once_tag == "keep_me"
+
+    c0 = worker_cache_env({"WM_WORKER_SLOT": "0"})
+    c1 = worker_cache_env({"WM_WORKER_SLOT": "1"})
+    assert c0["WARP_CACHE_PATH"] != c1["WARP_CACHE_PATH"]
+    assert Path(c0["WARP_CACHE_PATH"]).is_dir() and Path(c1["MPLCONFIGDIR"]).is_dir()
+
+
+def test_nanoastra_retries_signal_crash_and_transient_model_outage(service, monkeypatch, tmp_path):
+    import http.server
+    import socketserver
+    import threading
+
+    health_hits = []
+
+    class HealthHandler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            health_hits.append(self.path)
+            self.send_response(200)
+            self.end_headers()
+
+    monkeypatch.setenv("WM_BENCHMARK_SIGNAL_RETRY_DELAY", "0.01")
+    with socketserver.ThreadingTCPServer(("127.0.0.1", 0), HealthHandler) as httpd:
+        port = httpd.server_address[1]
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        monkeypatch.setenv("WM_BENCHMARK_BASE_URL", f"http://127.0.0.1:{port}/v1")
+
+        script = nanoastra.root() / "scripts/eval_robotwin.py"
+        counter = tmp_path / "attempts.txt"
+        script.write_text(
+            "import argparse, json, os, sys\n"
+            "from pathlib import Path\n"
+            f"counter = Path({str(counter)!r})\n"
+            "n = int(counter.read_text()) + 1 if counter.exists() else 1\n"
+            "counter.write_text(str(n))\n"
+            "p = argparse.ArgumentParser()\n"
+            "p.add_argument('--task'); p.add_argument('--output'); p.add_argument('--mode')\n"
+            "p.add_argument('--start_episode', type=int, default=0); p.add_argument('--episodes', type=int, default=1)\n"
+            "args, _ = p.parse_known_args()\n"
+            "if n == 1:\n"
+            "    os.kill(os.getpid(), 11)  # SIGSEGV -> exit 245 via calibrated wrapper\n"
+            "ep = Path(args.output) / f'episode_{args.start_episode:03d}'\n"
+            "ep.mkdir(parents=True, exist_ok=True)\n"
+            "(ep / 'trace.json').write_text('[]')\n"
+            "reason = 'model_error' if n == 2 else 'stop_requested'\n"
+            "seeds = json.loads((Path(os.environ['NANOASTRA_ROOT']) / 'nanoastra/robotwin/seeds' / f'{args.task}.json').read_text())['seeds']\n"
+            "(ep / 'result.json').write_text(json.dumps({'task': args.task, 'mode': args.mode, 'episode': args.start_episode, 'seed': seeds[args.start_episode], 'success': n == 3, 'finished_reason': reason}))\n",
+            encoding="utf8",
+        )
+        summary = service.run(dict(REQUEST, model="local:second", episodes=1, save_videos=False))
+    assert summary["status"] == "completed" and summary["score"] == 1.0
+    assert counter.read_text() == "3"
+    assert health_hits == ["/health"]

@@ -112,7 +112,18 @@ def plan(recipe, calibration=None, *, global_batch_size=None):
                 count = source.window_count()
                 if count is not None:
                     row["windows"] = count
-                    capacity = min(capacity or count, count)
+                else:
+                    count = source.window_count(lower_bound=True)
+                    if count is not None:
+                        row["min_windows"] = count
+                if count is not None:
+                    if source.max_passes > 1:
+                        row["max_passes"] = source.max_passes
+                        if count:
+                            key = "expected_passes_upper" if "min_windows" in row else "expected_passes"
+                            row[key] = round(budget * probability / count, 4)
+                    available = count * source.max_passes
+                    capacity = min(capacity or available, available)
             if capacity:
                 capacities[name] = (capacity, probability)
             if calibration is not None:
@@ -166,9 +177,6 @@ def check(recipe, samples, *, batch_size=None):
 
 
 def _check(recipe, samples, batch_size, stack):
-    if batch_size and recipe.get("padding_free"):
-        raise ValueError("--batch-size verification requires padding_free: false")
-
     from swift.dataset import load_dataset
 
     from wmllm.trainer.backends.swift.dataset_bridge import (
@@ -198,7 +206,8 @@ def _check(recipe, samples, batch_size, stack):
     model = expand_vars(recipe["model"], os.environ)
     template = load_train_template(model, model_type=recipe.get("model_type"), template_type=recipe.get("template"),
                                    max_length=recipe["max_length"], enable_thinking=recipe["enable_thinking"],
-                                   add_non_thinking_prefix=recipe["add_non_thinking_prefix"])
+                                   add_non_thinking_prefix=recipe["add_non_thinking_prefix"],
+                                   padding_free=recipe.get("padding_free", False))
     encode = _CoveragePreprocessor(template).preprocess
     pending = []
     accepted = 0

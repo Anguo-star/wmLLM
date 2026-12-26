@@ -858,18 +858,29 @@ def _check_node_dispatch(rank, rendezvous):
                 sample["input_ids"] = [1] * tokens(row["i"])
             return sample
 
-        for width in (1, 2, 4):
+        from wmllm.trainer.backends.swift.node_dispatch import _batch_order
+
+        for width, padding_free in ((1, False), (2, False), (4, False), (2, True), (4, True)):
             raw = Dataset.from_dict({"i": list(range(33))}).to_iterable_dataset()
             dataset._wm_stream = raw, encoded, 2
             reader.batch_size = width
-            loader = NodeDispatcher(DataLoaderDispatcher(reader), 2, 3, group_steps=4 // width)
+            loader = NodeDispatcher(DataLoaderDispatcher(reader), 2, 3, group_steps=4 // width,
+                                    padding_free=padding_free)
             cursor.loader = loader
             batches = iter(loader)
-            first = sorted(expected[:16], key=tokens, reverse=True)
+
+            def ordered(ids, padding_free=padding_free, width=width):
+                if not padding_free:
+                    return sorted(ids, key=tokens, reverse=True)
+                order = _batch_order([(tokens(i), i) for i in ids], width, True)
+                assert sorted(i for _, i in order) == sorted(ids)
+                return [i for _, i in order]
+
+            first = ordered(expected[:16])
             for i in range(rank * width, 16, width * 4):
                 assert next(batches) == first[i:i + width]
             saved = SimpleNamespace(global_step=1, stateful_callbacks={"StreamCursor": cursor.state()})
-            tail = sorted(expected[16:len(expected) // (4 * width) * (4 * width)], key=tokens, reverse=True)
+            tail = ordered(expected[16:len(expected) // (4 * width) * (4 * width)])
             remaining = [tail[i:i + width] for i in range(rank * width, len(tail), width * 4)]
             assert list(batches) == remaining
             loader.skip_batches = 4 // width
@@ -909,6 +920,19 @@ def _check_node_dispatch(rank, rendezvous):
         dist.destroy_process_group()
 
 
+def test_padding_free_balances_token_sums_without_changing_sample_count():
+    pytest.importorskip("swift")
+    from wmllm.trainer.backends.swift.node_dispatch import _batch_order
+
+    rows = [(size, i) for i, size in enumerate((2, 8, 1, 7, 8, 1, 2, 7))]
+    padded = _batch_order(rows, 2, False)
+    assert [s for s, _ in padded] == [8, 8, 7, 7, 2, 2, 1, 1]
+    merged = _batch_order(rows, 2, True)
+    assert sorted(merged) == sorted(rows)
+    assert [a[0] + b[0] for a, b in zip(merged[::2], merged[1::2], strict=True)] == [9] * 4
+    assert _batch_order(rows, 1, True) == padded
+
+
 def test_node_dispatch_preserves_filtered_global_order_and_resume(tmp_path, monkeypatch):
     pytest.importorskip("swift")
     import torch.multiprocessing as mp
@@ -938,7 +962,8 @@ def test_step_log_json_layout_and_units():
         assert all(type(values[key]) is int and values[key] == 4 for key in counts)
 
 
-def test_multinode_step_details_stay_out_of_trainer_metrics(monkeypatch):
+@pytest.mark.parametrize("nodes,mode", [(2, "1"), (1, "detail")])
+def test_step_details_stay_out_of_trainer_metrics(monkeypatch, nodes, mode):
     pytest.importorskip("swift")
     from collections import Counter
 
@@ -1004,3 +1029,30 @@ def test_step_timing_tracks_consumed_rounds_and_rebuilt_loader(monkeypatch):
         validation = {"eval_loss": 1}
         timer.on_log(args, None, None, validation)
         assert validation == {"eval_loss": 1}
+
+
+@pytest.mark.parametrize("with_denominator", [False, True])
+def test_flash_ce_uses_only_causal_targets_and_global_token_count(with_denominator):
+    pytest.importorskip("swift")
+    torch = pytest.importorskip("torch")
+    from wmllm.loss.flash_ce_sft import FlashCrossEntropy
+
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    if device == "cuda":
+        pytest.importorskip("flash_attn")
+    trainer = SimpleNamespace(template=SimpleNamespace(sequence_parallel_size=1))
+    criterion = FlashCrossEntropy(SimpleNamespace(), trainer)
+    logits = torch.randn(1, 10, 73, device=device, requires_grad=True)
+    saved = logits.detach().clone()
+    reference = saved.clone().requires_grad_(True)
+    labels = torch.tensor([[-100, -100, 3, 5, -100, -100, 4, 72, 11, -100]], device=device)
+    denominator = 23 if with_denominator else None
+    result = criterion(SimpleNamespace(logits=logits), labels, num_items_in_batch=denominator)
+    expected = torch.nn.functional.cross_entropy(
+        reference[0, :-1], labels[0, 1:], reduction="sum",
+    ) / (denominator or 5)
+    result.backward()
+    expected.backward()
+    torch.testing.assert_close(logits, saved)
+    torch.testing.assert_close(result, expected)
+    torch.testing.assert_close(logits.grad, reference.grad)

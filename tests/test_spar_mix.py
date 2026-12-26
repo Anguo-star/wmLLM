@@ -11,7 +11,7 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
-from tools.data.check_spar_mix import check, plan, sampling
+from tools.data.check_spar_mix import plan, sampling
 from tools.data.check_spar_template import check_batch, checked_spans
 from wmllm._yaml import UniqueKeyLoader
 from wmllm.dataset import create_dataset_source, parse_datasets_config
@@ -69,6 +69,97 @@ def test_sft_loss_mask_diagram():
         else:
             assert len(counts) == 1 and f'<small>{counts[0]} / ' in row
             assert row.count("<b>1</b>") == 1 and "mask-t1" not in row
+
+
+def test_sft_v3_review_matches_training_views():
+    from tools.data.export_spar_review import (
+        V3_RECIPE,
+        decision_examples,
+        overview_masks,
+        system_prompts,
+    )
+    from wmllm.api.action_response import parse_action_response
+    from wmllm.dataset.spar import V3_TASK_TAGS, render_spar_prompt
+    from wmllm.protocols.robot_profile import robot_profiles
+
+    html = (CONFIG.parents[4] / "docs/sft.html").read_text()
+
+    def snapshot(name):
+        return json.loads(html.split(f'<script type="application/json" id="{name}">')[1].split("</script>")[0])
+
+    current, old = snapshot("v3-data"), snapshot("data")
+    recipe = html.split('<pre id="v3-recipe-yaml">', 1)[1].split("</pre>", 1)[0]
+    assert unescape(recipe) == (CONFIG.parents[4] / V3_RECIPE).read_text()
+    assert current["model"] == "Qwen3.8-27B" and current["version"] == "V3"
+    assert html.index('id="v3-sample-01"') < html.index('<details class="archive" id="old-samples">')
+    assert html.index('id="v2-archive"') < html.index('id="sample-01"')
+    assert overview_masks(current) in html and system_prompts(current) in html
+    diagram = decision_examples(current)
+    assert diagram in html and diagram.count('含 &lt;|im_end|&gt;') == 2
+    key = current["cases"][0]
+    assert key["control_starts"] == [0, 2] and key["future_action_starts"] == [1, 3, 4, 5]
+    assert current["cases"][3]["control_starts"] == [0, 2, 3]
+    for case in current["cases"][:5]:
+        assert "next_state" not in case["samples"]
+        turns = case["turns"]
+        row, = case["samples"]["control"]
+        times = case["control_starts"]
+        assert row["images"] == [ref[2] for i in times for ref in turns[i]["frames"]]
+        assert len(times) == len(row["spans"]) == len(row["messages"][2::2])
+        for i, start in enumerate(times):
+            reply = row["messages"][2*i+2]
+            assert reply.get("loss", True)
+            stop = times[i+1] if i+1 < len(times) else len(turns)
+            assert json.loads(reply["content"])["actions"] == [t["step"] for t in turns[start:stop]]
+        if case["kind"] == "rotation":
+            assert set(case["samples"]) == {"control"}
+            continue
+        rest = case["future_action_starts"]
+        assert sorted(times + rest) == list(range(len(turns)))
+        for start, row in zip(rest, case["samples"]["future_action"], strict=True):
+            assert row["images"] == [ref[2] for ref in turns[start]["frames"]]
+            end = next((idx for idx in times if idx > start), len(turns))
+            assert json.loads(row["messages"][2]["content"])["actions"] == [t["step"] for t in turns[start:end]]
+    frames = set(re.findall(r'data-frame="([a-f0-9]{64})"', html))
+    tags = set()
+    for i, case in enumerate(current["cases"], 1):
+        for view, rows in case["samples"].items():
+            section = html.split(f'id="v3-sample-{i:02d}-{view}"', 1)[1].split("</section>", 1)[0]
+            train = view == "control" or view == case["kind"] or (
+                case["kind"] == "control" and view in ("future_action", "transition_idm")
+            )
+            assert ("训练 · " if train else "可选对照 · ") in section
+            for row in rows:
+                messages = row["messages"]
+                camera = case["turns"][0]["names"][0] if view == "grounding_2d3d" else None
+                system = render_spar_prompt(case, view, horizon=3, camera=camera, v3=True)
+                assert messages[0] == {"role": "system", "content": system}
+                task = "idm" if view == "transition_idm" else view
+                assert system.startswith(V3_TASK_TAGS[task] + "\n")
+                tags.add(system.splitlines()[0])
+                assert set(row["images"]) <= frames
+                answers = [m for m in messages[2::2] if m.get("loss", True)]
+                for span, answer in zip(row["spans"], answers, strict=True):
+                    assert 0 <= span["start"] < span["stop"] <= row["tokens"]
+                    assert answer["content"] in span["text"]
+                    assert span["text"].count("<|im_end|>") == 1
+                    assert span["text"].rstrip().endswith(answer["content"] + "<|im_end|>")
+                    if view in ("control", "future_action"):
+                        assert list(json.loads(answer["content"])) == ["subtask", "actions"]
+                        arms = robot_profiles()[case["embodiment"]]["arms"]
+                        response = parse_action_response(answer["content"], view=view, arms=arms)
+                        assert response.to_action_batch().steps == response.actions[:1]
+    assert tags == set(V3_TASK_TAGS.values())
+    # The side-by-side example uses the same real turn and physical command.
+    a, b = key["samples"]["control"][0], old["cases"][3]["samples"]["control"][0]
+    assert len(json.loads(current["cases"][2]["samples"]["control"][0]["messages"][2]["content"])["actions"]) == 9
+    assert a["images"] == b["images"][:3] + b["images"][6:9]
+    assert a["messages"][1::2] == [b["messages"][1], b["messages"][5]]
+    v2, v3 = json.loads(b["messages"][6]["content"]), json.loads(a["messages"][4]["content"])
+    assert v2["steps"] == v3["actions"][:1] and v2["progress"] != v3["subtask"]
+    example = html.split('id="v3-compare"', 1)[1].split('id="v3-result"', 1)[0]
+    displayed = [json.loads(unescape(body)) for body in re.findall(r'<pre>(.*?)</pre>', example, re.DOTALL)]
+    assert displayed == [v2, v3]
 
 
 def test_handbook_navigation_and_sft_chapters():
@@ -462,9 +553,67 @@ def test_template_specific_supervision_boundaries(suffix, prefix):
             checked_spans(template, row)
 
 
-def test_batch_check_requires_padded_recipe(recipe):
-    with pytest.raises(ValueError, match="padding_free"):
-        check(dict(recipe, padding_free=True), 2, batch_size=2)
+@pytest.mark.parametrize("model,tp", [("3_5_9b", 1), ("3_8_27b", 4)])
+def test_v4_uses_full_spar_recipe_and_preserves_evaluation(model, tp):
+    baseline = CONFIG.with_name("v3_qwen3_8_27b_fsdp2_bf16_spar_honey_vqa.yaml")
+    v3 = yaml.load(baseline.read_text(), Loader=UniqueKeyLoader)
+    path = CONFIG.with_name(f"v4_qwen{model}_fsdp2_bf16_spar_honey_vqa.yaml")
+    v4 = yaml.load(path.read_text(), Loader=UniqueKeyLoader)
+    page = (CONFIG.parents[4] / "docs/sft.html").read_text()
+    anchor = "v4-v9-yaml" if tp == 1 else "v4-v27-yaml"
+    assert unescape(page.split(f'<pre id="{anchor}">', 1)[1].split("</pre>", 1)[0]) == path.read_text()
+    entry, = v4["datasets"]["train"]
+    assert entry["type"] == "spar_v4" and entry["path"].endswith("SPAR-SFT-RoboDesk/v4")
+    assert entry["options"]["robot_percent"] == 35
+    assert entry["options"]["anneal_after"] == 1400
+    assert v4["padding_free"] and not v4["group_by_length"] and not v4["packing"]
+    assert v4["streaming"] and v4["strict"] and not v4["train_dataloader_shuffle"]
+    assert v4["per_device_train_batch_size"] == 1
+    assert v4["dataloader_num_workers"] == 1 and v4["dataloader_prefetch_factor"] == 27
+    assert v4["loss_type"] == "flash_ce" and v4["external_plugins"] == ["${CODE_DIR}/wmllm/loss/flash_ce_sft.py"]
+    assert v4["max_global_batch_size"] == 1296
+    assert v4["max_length"] == 16384 and v4["max_steps"] == 2200
+    assert v4["warmup_steps"] == 0.03 * v4["max_steps"]
+    assert v4["vit_lr"] == v4["learning_rate"] / 4 == 3.75e-6
+    assert v4["lr_scheduler_kwargs"] == {"min_lr_rate": 0.1}
+    assert v4["adam_beta2"] == 0.95 and v4["weight_decay"] == 0.1
+    assert v4["run_name"] == v4["swanlab_exp_name"] == path.stem
+    assert Path(v4["output_dir"]).name == path.stem
+    assert v4["model"].endswith("Qwen3.5-9B" if model == "3_5_9b" else "Qwen3.8-27B")
+    evaluation = v4["evaluation"]
+    assert evaluation["enabled"] and evaluation["after_train"] and not evaluation["before_train"]
+    assert evaluation["interval"] == 0
+    for previous, task in zip(v3["evaluation"]["tasks"], evaluation["tasks"], strict=True):
+        if task["task"] in {"robotwin", "libero"}:
+            assert previous["model_protocol"] == "spar_actions_v3"
+            assert task == dict(previous, model_protocol="eef_delta_cm_rad_v1")
+        else:
+            assert task == previous and "model_protocol" not in task
+    assert evaluation["after_train_options"]["serving"]["tp"] == tp
+    assert evaluation["backend_args"]["sglang"]["tp_size"] == tp
+
+
+def test_padding_free_checks_isolated_sequences_and_masks():
+    torch = pytest.importorskip("torch")
+    rows = [{"input_ids": [7, 8], "labels": [-100, 8]}, {"input_ids": [9, 10, 11], "labels": [-100, -100, 11]}]
+    batch = {
+        "input_ids": torch.tensor([[7, 8, 9, 10, 11]]),
+        "labels": torch.tensor([[-100, 8, -100, -100, 11]]),
+        "text_position_ids": torch.tensor([[0, 1, 0, 1, 2]]),
+        "cu_seq_lens_q": torch.tensor([0, 2, 5]),
+        "cu_seq_lens_k": torch.tensor([0, 2, 5]),
+    }
+    template = SimpleNamespace(padding_free=True, data_collator=lambda _: batch)
+    check_batch(template, rows)
+    for key, pattern in (("cu_seq_lens_q", "boundaries"), ("cu_seq_lens_k", "boundaries"),
+                         ("text_position_ids", "positions"), ("labels", "labels")):
+        batch[key].view(-1)[1] += 1
+        with pytest.raises(ValueError, match=pattern):
+            check_batch(template, rows)
+        batch[key].view(-1)[1] -= 1
+    rows[1]["labels"][0] = 9
+    with pytest.raises(ValueError, match="cross-sample"):
+        check_batch(template, rows)
 
 
 def test_collator_preserves_images_labels_and_padding():
@@ -586,3 +735,39 @@ def test_interleave_plan_and_calibration(recipe):
 def test_duplicate_task_key_rejected():
     with pytest.raises(ValueError, match="Duplicate YAML key"):
         yaml.load("tasks: {control: 1, control: 2}", Loader=UniqueKeyLoader)
+
+
+def test_robot_only_uses_the_same_v4_trainer_and_separate_checkpoints():
+    base = CONFIG.with_name("v4_qwen3_5_9b_fsdp2_bf16_spar_honey_vqa.yaml")
+    path = CONFIG.with_name("v4_qwen3_5_9b_fsdp2_bf16_spar_only.yaml")
+    mixed, pure = [yaml.load(p.read_text(), Loader=UniqueKeyLoader) for p in (base, path)]
+    page = (CONFIG.parents[4] / "docs/sft.html").read_text()
+    assert unescape(page.split('<pre id="v4-pure-yaml">', 1)[1].split("</pre>", 1)[0]) == path.read_text()
+    entry, = pure["datasets"]["train"]
+    assert entry["type"] == "spar_v4"
+    assert entry["options"] == {"robot_percent": 100, "shards_root": mixed["datasets"]["train"][0]["options"]["shards_root"]}
+    assert pure["max_steps"] == 2000 and pure["warmup_steps"] == 60
+    assert pure["save_strategy"] == "steps" and pure["save_interval"] == 400
+    assert pure["save_total_limit"] == 5 and pure["resume"] == "auto"
+    assert pure["eval_strategy"] == "no"
+    assert pure["evaluation"] == dict(
+        mixed["evaluation"], enabled=False, before_train=False, interval=0, after_train=False
+    )
+    assert pure["run_name"] == pure["swanlab_exp_name"] == path.stem
+    assert pure["output_dir"] == mixed["output_dir"].replace(base.stem, path.stem)
+    for key in ("loss_type", "model", "fsdp", "max_global_batch_size", "learning_rate", "vit_lr"):
+        assert pure[key] == mixed[key]
+
+
+def test_pure_spar_saves_without_evaluation_handoff():
+    from wmllm.trainer import sft
+
+    path = CONFIG.with_name("v4_qwen3_5_9b_fsdp2_bf16_spar_only.yaml")
+    env = {"TRAIN_CONFIG": str(path), "NPROC_PER_NODE": "8", "NNODES": "6"}
+    _, _, native, _, _ = sft.read_recipe(env, CONFIG.parents[4])
+    assert "WM_TRAIN_BENCHMARKS" not in env and "WM_AFTER_TRAIN_HANDOFF" not in env
+    assert env["EVALUATION_ENABLED"] == "false"
+    assert list(range(native["save_steps"], native["max_steps"] + 1, native["save_steps"])) == [
+        400, 800, 1200, 1600, 2000
+    ]
+    assert native["save_total_limit"] == 5

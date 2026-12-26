@@ -310,8 +310,13 @@ def test_video_failure_is_fatal(tmp_path, monkeypatch, opened, empty):
 
 
 def test_libero_worker_env_relocates_mount_prefix(tmp_path, monkeypatch):
+    import hashlib
+    import io
+    import os
     from pathlib import Path
+    from types import SimpleNamespace
 
+    from wmllm.eval.benchmarks import libero_runtime
     from wmllm.eval.benchmarks.adapters import libero
 
     shared = tmp_path / "cloud/wm_runtime"
@@ -321,10 +326,17 @@ def test_libero_worker_env_relocates_mount_prefix(tmp_path, monkeypatch):
         json.dumps({"benchmark_root": "/old/dev/prefix/libero"}), encoding="utf8"
     )
     monkeypatch.setenv("WM_RUNTIME", str(shared))
+    monkeypatch.setenv("TMPDIR", str(tmp_path / "nonexistent-readonly-nfs-tmpdir"))
     env = {"PYTHONPATH": ""}
     libero.worker_env("libero_spatial", env)
     relocated = Path(env["LIBERO_CONFIG_PATH"])
     assert relocated != cfg
+    if os.name == "posix":
+        assert str(relocated).startswith("/tmp/")
+        assert env["MPLCONFIGDIR"].startswith("/tmp/")
+        assert env["NUMBA_CACHE_DIR"].startswith("/tmp/")
+    assert Path(env["MPLCONFIGDIR"]).is_dir()
+    assert Path(env["NUMBA_CACHE_DIR"]).is_dir()
     data = json.loads((relocated / "config.yaml").read_text(encoding="utf8"))
     assert data["benchmark_root"] == str(shared / "simulators/libero/libero/libero")
     assert data["assets"] == str(shared / "simulators/libero/libero/libero/assets")
@@ -333,6 +345,40 @@ def test_libero_worker_env_relocates_mount_prefix(tmp_path, monkeypatch):
     env2 = {"PYTHONPATH": ""}
     libero.worker_env("libero_spatial", env2)
     assert Path(env2["LIBERO_CONFIG_PATH"]) == cfg
+    assert "LD_LIBRARY_PATH" not in env2
+    x11 = shared / "envs/x11-jammy/lib"
+    mesa = shared / "envs/fineart-mujoco-py310/native/usr/lib/x86_64-linux-gnu"
+    for folder in (x11, mesa):
+        folder.mkdir(parents=True)
+    for renderer, expected in (("osmesa", [x11, mesa]), ("egl", [x11])):
+        worker = {"PYTHONPATH": "", "MUJOCO_GL": renderer}
+        libero.worker_env("libero_spatial", worker)
+        assert worker["LD_LIBRARY_PATH"].split(":") == list(map(str, expected))
+
+    # Symlinked WM_RUNTIME mount must resolve relative init_files key cleanly in load_state.
+    real_lib = shared / "simulators/libero/libero/libero"
+    init_file = real_lib / "init_files/libero_spatial/demo.pruned_init"
+    init_file.parent.mkdir(parents=True)
+    payload = b"trusted-state-bytes"
+    init_file.write_bytes(payload)
+    states = {"init_files/libero_spatial/demo.pruned_init": hashlib.sha256(payload).hexdigest()}
+    (cfg / "states.json").write_text(json.dumps(states), encoding="utf8")
+    alias_rt = tmp_path / "symlink_mount/wm_runtime"
+    alias_rt.parent.mkdir(parents=True)
+    alias_rt.symlink_to(shared, target_is_directory=True)
+    monkeypatch.setenv("WM_RUNTIME", str(alias_rt))
+    libero_runtime.trusted_states.cache_clear()
+    monkeypatch.setitem(
+        __import__("sys").modules,
+        "torch",
+        SimpleNamespace(load=lambda buf, **kw: buf.read()),
+    )
+    alias_paths = SimpleNamespace(
+        lib=alias_rt / "simulators/libero/libero/libero",
+        config=alias_rt / "envs/libero-py310/libero-config",
+        info={"states": libero_runtime.manifest_hash(states)},
+    )
+    assert libero_runtime.load_state(alias_paths, alias_paths.lib / "init_files/libero_spatial/demo.pruned_init") == payload
 
 
 def test_libero_native_parses_fenced_json_and_handles_invalid_reply(tmp_path, monkeypatch):

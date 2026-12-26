@@ -11,7 +11,7 @@ from collections import OrderedDict, deque
 from contextlib import contextmanager
 from fractions import Fraction
 from functools import lru_cache
-from itertools import accumulate, islice
+from itertools import accumulate, chain, islice
 from pathlib import Path
 from threading import Lock
 from typing import NamedTuple
@@ -24,6 +24,13 @@ KIND_VIEWS = {"control": _SEQUENCE_VIEWS, "rotation": _SEQUENCE_VIEWS,
               "idm": ("idm",), "grounding_2d3d": ("grounding_2d3d",)}
 V3_FORMAT = "spar-fast-v3"
 V3_FILES = ("control.jsonl", "rotation.jsonl")
+V3_ACTION_VIEWS = ("control", "future_action")
+V3_TASK_TAGS = {
+    "control": "[ROBOT_CONTROL]",
+    "future_action": "[FUTURE_ACTION]",
+    "idm": "[INVERSE_DYNAMICS]",
+    "grounding_2d3d": "[GROUNDING]",
+}
 
 
 def _kinds(source, embodiment):
@@ -97,61 +104,99 @@ def _normalized_goal(text):
 def valid_subgoal(task, label):
     return (isinstance(label, str) and 0 < len(label) <= 200 and label.isprintable()
             and not any(token in label for token in ("<", ">", "`", "Subtask:", "Action plan:"))
-            and _normalized_goal(label) not in ("", _normalized_goal(task)))
+            and _normalized_goal(label) not in ("", "done", _normalized_goal(task)))
 
 
-def _v3_template():
+def _v3_template(name):
     from wmllm.protocols.robot_system_prompt import PROTOCOL
 
-    return PROTOCOL / "fast_v3.txt"
+    return PROTOCOL / name
 
 
-@lru_cache(maxsize=1)
-def _v3_response():
-    return _v3_template().read_text(encoding="utf-8").strip()
+@lru_cache(maxsize=2)
+def _v3_response(name):
+    return _v3_template(name).read_text(encoding="utf-8").strip()
 
 
 def _revision(v3):
     from wmllm.protocols.robot_system_prompt import prompt_revision
 
     legacy = prompt_revision()
-    return hashlib.sha256(legacy.encode() + _v3_template().read_bytes()).hexdigest() if v3 else legacy
+    if not v3:
+        return legacy
+    from wmllm.api import action_response
+
+    digest = hashlib.sha256(legacy.encode() + compact(V3_TASK_TAGS).encode())
+    for path in (_v3_template("fast_v3.txt"),
+                 Path(action_response.__file__), Path(__file__)):
+        digest.update(path.read_bytes())
+    return digest.hexdigest()
 
 
-def _measured_change(before, after, arms):
-    """Describe an observed transition in the robot frame, independent of the command."""
-    from wmllm.protocols.action_primitives import rotation, validate_state
+def render_spar_prompt(doc, view, *, horizon=None, camera=None, v3=False):
+    """Build the system message for training or inference from public robot metadata only."""
+    from wmllm.protocols.robot_profile import robot_profiles
+    from wmllm.protocols.robot_system_prompt import render_system_prompt
 
-    if after["index"] != before["index"] + 1 or before["names"] != after["names"]:
-        raise ValueError("Mismatched adjacent SPAR observations")
-    validate_state(after["state"], arms)
-    descriptions = []
-    for arm in arms:
-        start, end = before["state"][arm], after["state"][arm]
-        delta = [b - a for a, b in zip(start["position_cm"], end["position_cm"], strict=True)]
-        axis = max(range(3), key=lambda i: abs(delta[i]))
-        changes = []
-        if abs(delta[axis]) >= 0.5 - 1e-8:
-            changes.append(("+" if delta[axis] > 0 else "-") + "xyz"[axis])
-        angle = (rotation(end["rpy_deg"]) * rotation(start["rpy_deg"]).inv()).magnitude()
-        if math.degrees(angle) >= 1 - 1e-8:
-            changes.append("rotating")
-        opening = end["measured_opening"] - start["measured_opening"]
-        if abs(opening) >= 0.01 - 1e-8:
-            changes.append("opening" if opening > 0 else "closing")
-        descriptions.append(arm + " " + (" ".join(changes) or "steady"))
-    return ", ".join(descriptions)
+    if view == "transition_idm":
+        view = "idm"
+    elif view == "rotation":
+        view = "control"
+    # V3 shares the robot and action header. The legacy planning prompt requires a fixed length.
+    base = "control" if v3 and view == "future_action" else view
+    system = render_system_prompt(doc, base, horizon=horizon, camera=camera)
+    if not v3:
+        return system
+    if view not in V3_TASK_TAGS:
+        raise ValueError(f"Unsupported V3 view: {view}")
+    if view in V3_ACTION_VIEWS:
+        header, sep, _ = system.rpartition("\n## EXECUTION\n")
+        if not sep:
+            raise ValueError("Missing SPAR execution section")
+        arms = robot_profiles()[doc["embodiment"]]["arms"]
+        single = len(arms) == 1
+        history = ("Each prior reply describes one subtask. The following observation was recorded "
+                   "after its entire action sequence. Use it to decide the next subtask.")
+        instruction = "Identify the current subtask and predict its complete action sequence."
+        if view == "future_action":
+            history = "Only the current observation is given."
+            instruction = "Predict the remaining actions of the current subtask from this observation."
+        system = header + "\n" + _v3_response("fast_v3.txt").format(
+            motion=("Combine the arm's motions into one target." if single else
+                    "Both arms act in parallel. Combine each arm's motions into one target."),
+            commands='one "arm" command array' if single else '"left" and "right" command arrays',
+            history=history, instruction=instruction,
+        )
+    return V3_TASK_TAGS[view] + "\n" + system
 
 
-def _v3_answer(segment, turn, arms, steps):
-    # Pair within the original continuous segment, including the edge of a four-turn window.
-    offset = turn["index"] - segment[0]["index"]
-    if not 0 <= offset < len(segment) or segment[offset] != turn:
+def _stage_end(turns, start):
+    """Exclusive endpoint shared by full subtask control and remaining-action forecasts."""
+    goal = _normalized_goal(turns[start]["subgoal"])
+    end = start + 1
+    while end < len(turns):
+        turn = turns[end]
+        if not turn["supervise"]:
+            break
+        if turn["index"] != turns[end - 1]["index"] + 1 or turn["names"] != turns[start]["names"]:
+            raise ValueError("Non-adjacent SPAR observations")
+        if _normalized_goal(turn["subgoal"]) != goal:
+            break
+        end += 1
+    return end
+
+
+def _v3_answer(segment, turn, arms):
+    from wmllm.protocols.action_primitives import parse_step
+
+    start = turn["index"] - segment[0]["index"]
+    if not 0 <= start < len(segment) or segment[start] != turn:
         raise ValueError("Mismatched V3 window")
-    change = None
-    if offset + 1 < len(segment):
-        change = _measured_change(turn, segment[offset + 1], arms)
-    return {"progress": turn["subgoal"], "expected_change": change, "steps": steps}
+    end = _stage_end(segment, start)
+    actions = [t["step"] for t in segment[start:end]]
+    for step in actions[1:]:
+        parse_step(step, arms)
+    return {"subtask": turn["subgoal"], "actions": actions}
 
 
 def sample(doc, view, turns, *, v3=False):
@@ -162,12 +207,12 @@ def sample(doc, view, turns, *, v3=False):
         validate_state,
     )
     from wmllm.protocols.robot_profile import robot_profiles
-    from wmllm.protocols.robot_system_prompt import render_system_prompt, task_config
+    from wmllm.protocols.robot_system_prompt import task_config
 
     if view in ("next_state", "transition_idm"):
         before, after = turns
         if after["index"] != before["index"] + 1 or before["names"] != after["names"]:
-            raise ValueError("Mismatched adjacent SPAR observations")
+            raise ValueError("Mismatched SPAR subtask endpoint")
     if view == "transition_idm":
         # Use the same pair as next_state without passing the second pose or command.
         names = [f"{phase}:{camera}" for phase in ("before", "after") for camera in before["names"]]
@@ -179,33 +224,27 @@ def sample(doc, view, turns, *, v3=False):
         if len(turns) != 1 or len(turns[0]["names"]) != 1:
             raise ValueError("Expected one grounding observation")
         camera = turns[0]["names"][0]
-    system = render_system_prompt(doc, view, horizon=len(turns), camera=camera)
+    system = render_spar_prompt(doc, view, horizon=len(turns), camera=camera, v3=v3)
     robot = robot_profiles()[doc["embodiment"]]
     arms = tuple(robot["arms"])
-    if v3:
-        # Keep the legacy prompt and its snapshot unchanged. Only replace the response schema.
-        header, sep, _ = system.rpartition("\n## RESPONSE\n")
-        if not sep or view not in ("control", "future_action"):
-            raise ValueError("V3 supervision requires control or future_action")
-        commands = 'one "arm" command array' if len(arms) == 1 else '"left" and "right" command arrays'
-        system = header + sep + _v3_response().format(
-            steps=1 if view == "control" else len(turns), commands=commands
-        )
+    v3_action = v3 and view in V3_ACTION_VIEWS
     messages = [{"role": "system", "content": system}]
     cameras = [camera] if camera else [c["name"] for c in robot["cameras"]]
     for turn in turns:
         validate_state(turn["state"], arms)
-        parse_step(turn["step"], arms)
+    # A forward target uses only the successor measurement, never its command.
+    for t in (turns[:1] if view == "next_state" else turns):
+        parse_step(t["step"], arms)
     observations = turns if view == "control" else turns[:1]
-    if v3:
-        if any(t["index"] != turns[0]["index"] + i for i, t in enumerate(turns)):
-            raise ValueError("Non-adjacent SPAR history")
-        if any(not valid_subgoal(doc["task"], t.get("subgoal")) for t in observations):
+    if v3_action:
+        if any(not valid_subgoal(doc["task"], t.get("subgoal")) for t in turns):
             raise ValueError("Invalid SPAR subgoal")
+        if not all(t["supervise"] for t in turns):
+            raise ValueError("Masked SPAR forecast")
     if view == "idm":
         cameras = [f"{phase}:{name}" for phase in ("before", "after") for name in cameras]
     refs = []
-    for turn in observations:
+    for i, turn in enumerate(observations):
         names = turn["names"]
         if names != cameras or len(turn["frames"]) != len(cameras):
             raise ValueError("Image order disagrees with robot profile")
@@ -220,15 +259,16 @@ def sample(doc, view, turns, *, v3=False):
             answer = turns[1]["state"]
         elif view == "grounding_2d3d":
             answer = {**grounding_points(turn), "action": {"steps": [turn["step"]]}}
+        elif v3_action:
+            answer = _v3_answer(doc["turns"], turn, arms)
+            if i + 1 < len(observations) and observations[i + 1]["index"] != turn["index"] + len(answer["actions"]):
+                raise ValueError("Non-adjacent SPAR stages")
         else:
             steps = [turn["step"]]
             if view == "future_action":
                 user += f"\nPredict {len(turns)} steps."
                 steps = [t["step"] for t in turns]
-            if v3:
-                answer = _v3_answer(doc["turns"], turn, arms, steps)
-            else:
-                answer = {"progress": ", then ".join(map(motion, steps)) + ".", "steps": steps}
+            answer = {"progress": ", then ".join(map(motion, steps)) + ".", "steps": steps}
         messages.append({"role": "user", "content": user})
         reply = {"role": "assistant", "content": compact(answer)}
         if not turn["supervise"]:
@@ -240,7 +280,36 @@ def sample(doc, view, turns, *, v3=False):
 def windows(doc, view, max_turns, horizon):
     """No joining documents, rejected steps, unknown transitions or masked auxiliary labels."""
     turns = doc["turns"]
-    if view == "control":
+    if horizon is None and view == "control":
+        # A control turn starts at a stage boundary. Never replay a suffix as history.
+        starts = []
+        i = 0
+        while i < len(turns):
+            if not turns[i]["supervise"]:
+                if starts:
+                    yield starts
+                    starts = []
+                i += 1
+                continue
+            starts.append(turns[i])
+            i = _stage_end(turns, i)
+            if len(starts) == max_turns:
+                yield starts
+                starts = []
+        if starts:
+            yield starts
+    elif horizon is None and view == "future_action":
+        # Stage starts are already supervised by control. Only show new observations.
+        i = 0
+        while i < len(turns):
+            if not turns[i]["supervise"]:
+                i += 1
+                continue
+            end = _stage_end(turns, i)
+            for j in range(i + 1, end):
+                yield [turns[j]]
+            i = end
+    elif view == "control":
         for i in range(0, len(turns), max_turns):
             chunk = turns[i:i + max_turns]
             while chunk and not chunk[-1]["supervise"]:
@@ -338,8 +407,9 @@ def _shard_rows(shard, view, max_turns, horizon, seed=None, v3=False):
     if view not in KIND_VIEWS.get(kind, ()):
         raise ValueError("Wrong SPAR view for document")
     seen = 0
-    # Future action and control share control.jsonl. Start at independent, reproducible offsets.
-    offset_seed = f"{seed}/{view}" if seed is not None and view == "future_action" else seed
+    # Different views of control.jsonl use independent, reproducible offsets.
+    separate = view == "future_action" or (v3 and view == "transition_idm")
+    offset_seed = f"{seed}/{view}" if seed is not None and separate else seed
     for line in _lines(filename, offset_seed):
         seen += 1
         doc = strict_json(line)
@@ -358,12 +428,13 @@ def _shard_rows(shard, view, max_turns, horizon, seed=None, v3=False):
         raise ValueError(f"SPAR segment count mismatch: {filename}")
 
 
-def records(shards, view, max_turns, horizon, limit, protocol_revision, interleave=False, seed=None, v3=False):
+def records(shards, view, max_turns, horizon, limit, protocol_revision, interleave=False, seed=None,
+            v3=False, max_passes=1):
     if protocol_revision != _revision(v3):
         raise ValueError("SPAR prompt configuration changed after dataset preparation")
 
-    def generate():
-        streams = deque(_shard_rows(shard, view, max_turns, horizon, seed, v3) for shard in shards)
+    def generate(pass_seed):
+        streams = deque(_shard_rows(shard, view, max_turns, horizon, pass_seed, v3) for shard in shards)
         while streams:
             row = next(streams[0], None)
             if row is None:
@@ -374,7 +445,8 @@ def records(shards, view, max_turns, horizon, limit, protocol_revision, interlea
                 streams.rotate(-1)
 
     try:
-        yield from islice(generate(), limit)
+        passes = (generate(None if seed is None else seed + i) for i in range(max_passes))
+        yield from islice(chain.from_iterable(passes), limit)
     finally:
         _POOL.close(path for shard in shards for path in shard[:2])
 
@@ -391,7 +463,8 @@ def _check_complete(folder, info, entry, kind, view):
             or not conversion_matches(info, source, tag, folder.name)):
         raise ValueError(f"Incomplete or stale SPAR shard: {folder}")
     counts = info.get("views_at_4_turns_horizon_3", {})
-    if info["segments"].get(kind, 0) <= 0 or counts.get(f"{kind}/{view}", 0) <= 0:
+    counted_view = "control" if info["format"] == V3_FORMAT else view
+    if info["segments"].get(kind, 0) <= 0 or counts.get(f"{kind}/{counted_view}", 0) <= 0:
         raise ValueError(f"No usable SPAR {view} windows in {folder}")
     # Publication and resume verify content digests. Avoid rehashing all streams at startup.
     hashes = info.get("sha256", {})
@@ -480,14 +553,17 @@ class SparSource(BaseDatasetSource):
     """One legacy view or a hierarchical mixture of source/embodiment and task."""
 
     def __init__(self, path, *, shards_root, view="control", rotation=False, max_turns=4,
-                 horizon=3, split="train", seed=42, allow_sample=False, interleave_shards=None,
-                 source=None, embodiment=None, tasks=None, sources=None, v3_root=None):
+                 horizon=None, split="train", seed=42, allow_sample=False, interleave_shards=None,
+                 source=None, embodiment=None, tasks=None, sources=None, v3_root=None, max_passes=1):
         super().__init__(path, split=split, seed=seed)
         self.root = Path(shards_root)
         self.view = view
         self.rotation = rotation
+        if type(max_passes) is not int or max_passes < 1:
+            raise ValueError("Expected a positive integer max_passes")
+        self.max_passes = max_passes
         self.max_turns = max_turns
-        self.horizon = horizon
+        self.horizon = 3 if horizon is None and v3_root is None else horizon
         self.allow_sample = allow_sample
         self.interleave_shards = interleave_shards
         self.source = source
@@ -506,6 +582,8 @@ class SparSource(BaseDatasetSource):
             unknown = self.tasks.keys() - {*VIEWS, "rotation"}
             if unknown:
                 raise ValueError(f"Unknown SPAR tasks: {sorted(unknown)}")
+        if self.v3_root is not None and (view == "next_state" or "next_state" in (self.tasks or {})):
+            raise ValueError("Unsupported V3 view: next_state")
         if (source is not None or tasks is not None) and type(seed) is not int:
             raise ValueError("Expected an integer SPAR seed")
         if source is not None and interleave_shards is not None:
@@ -564,7 +642,7 @@ class SparSource(BaseDatasetSource):
                     view="control" if task == "rotation" else task, rotation=task == "rotation",
                     max_turns=self.max_turns, horizon=self.horizon, seed=self.seed, split=self.split,
                     allow_sample=self.allow_sample, interleave_shards=self.interleave_shards,
-                    v3_root=self.v3_root,
+                    v3_root=self.v3_root, max_passes=self.max_passes,
                 )
                 probability = float(shares[task])
                 streams.append(Substream(f"{prefix}/{task}", probability, reader))
@@ -575,14 +653,14 @@ class SparSource(BaseDatasetSource):
         return tuple(streams)
 
     @property
-    def _v3(self):
-        return self.v3_root is not None and self.view in ("control", "future_action")
+    def _uses_v3_index(self):
+        return self.v3_root is not None and self.view in V3_ACTION_VIEWS
 
     @property
     def _root(self):
-        return self.v3_root if self._v3 else self.path
+        return self.v3_root if self._uses_v3_index else self.path
 
-    def _inputs(self):
+    def _inputs(self, *, lower_bound=False):
         from wmllm.protocols.action_primitives import strict_json
 
         kind = self.view if self.view in ("idm", "grounding_2d3d") else ("rotation" if self.rotation else "control")
@@ -607,9 +685,9 @@ class SparSource(BaseDatasetSource):
             reports = self._interleave_reports(root)
         for report in reports:
             info = strict_json(report.read_bytes())
-            if info["shard"] != report.parent.name or info["format"] != (V3_FORMAT if self._v3 else "spar-fast-v1"):
+            if info["shard"] != report.parent.name or info["format"] != (V3_FORMAT if self._uses_v3_index else "spar-fast-v1"):
                 raise ValueError(f"Invalid SPAR manifest {report}")
-            if self._v3:
+            if self._uses_v3_index:
                 parents = {"fast": self.path, "dialogue": safe_path(self.path.parent, "dialogues")}
                 for key, directory in parents.items():
                     original = safe_path(directory, info["shard"], "summary.json")
@@ -623,9 +701,18 @@ class SparSource(BaseDatasetSource):
                 if self.interleave_shards is not None:
                     raise ValueError(f"Frozen SPAR shard lacks {kind} segments: {report}")
                 continue
-            stats = info.get(f"views_at_{self.max_turns}_turns_horizon_{self.horizon}", {})
-            if count is not None:
-                count = count + stats[count_key] if count_key in stats else None
+            if self._uses_v3_index:
+                if self.view == "control":
+                    stats = info.get("dialogues_at_4_stages", {}) if self.max_turns == 4 else {}
+                    # A segment always yields at least one dialogue, including on legacy indexes.
+                    size = stats.get(kind, info["segments"][kind] if lower_bound else None)
+                else:
+                    size = info.get("interior_starts", {}).get(kind)
+            else:
+                key = "views_at_4_turns_horizon_3" if self.v3_root else (
+                    f"views_at_{self.max_turns}_turns_horizon_{self.horizon}")
+                size = info.get(key, {}).get(count_key)
+            count = None if count is None or size is None else count + size
             path = safe_path(report.parent, f"{kind}.jsonl")
             container = safe_path(self.root, info["shard"], "part-0000_frames.bin")
             if selected:
@@ -642,11 +729,11 @@ class SparSource(BaseDatasetSource):
             raise ValueError(f"No completed SPAR {kind} in {root}")
         return files, count
 
-    def window_count(self):
-        """Return the compiler's exact count, or None for an unmeasured window size."""
+    def window_count(self, *, lower_bound=False):
+        """Return the exact count when known, optionally a conservative sampling bound."""
         if self.tasks is None:
-            return self._inputs()[1]
-        counts = [s.reader.window_count() for s in self.substreams()]
+            return self._inputs(lower_bound=lower_bound)[1]
+        counts = [s.reader.window_count(lower_bound=lower_bound) for s in self.substreams()]
         return None if None in counts else sum(counts)
 
     def validate(self):
@@ -657,11 +744,13 @@ class SparSource(BaseDatasetSource):
         if self.split != "train":
             raise ValueError("SPAR packs lack verified episode splits. Use a separate held-out source.")
         if (self.view not in VIEWS or type(self.max_turns) is not int or self.max_turns < 1
-                or type(self.horizon) is not int or self.horizon not in (2, 3, 4)
+                or (self.v3_root is None and (type(self.horizon) is not int or self.horizon not in (2, 3, 4)))
                 or type(self.rotation) is not bool):
             raise ValueError("Invalid SPAR view, window or horizon")
         if self.rotation and self.view == "idm":
             raise ValueError("IDM has its own source documents")
+        if self._uses_v3_index and self.horizon is not None:
+            raise ValueError("SPAR V3 uses subtask boundaries. Set horizon: null.")
         if self.window_count() == 0:
             raise ValueError(f"No usable SPAR {self.view} windows in {self._root}")
 
@@ -675,9 +764,12 @@ class SparSource(BaseDatasetSource):
             }
         files, _ = self._inputs()
         interleave = self.interleave_shards is not None or self.source is not None
+        # Auxiliary tasks use V3 prompts with their original, unfiltered shards.
+        v3 = self.v3_root is not None
         # Keep an explicit round-robin mix as one logical stream, including its global sample limit.
         return records, {"shards": tuple(files) if interleave else files, "interleave": interleave,
-                             **({"v3": True} if self._v3 else {}),
+                             **({"v3": True} if v3 else {}),
+                             **({"max_passes": self.max_passes} if self.max_passes > 1 else {}),
                              "view": self.view, "max_turns": self.max_turns, "horizon": self.horizon,
                              "seed": self.seed if self.source is not None else None,
-                             "limit": limit, "protocol_revision": _revision(self._v3)}
+                             "limit": limit, "protocol_revision": _revision(v3)}

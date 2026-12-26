@@ -491,6 +491,22 @@ def test_manifest_validation_and_episode_start(tmp_path, monkeypatch):
     assert sink.samples[-1]["id"] == "a-12"
 
 
+def test_nanoastra_failure_exposes_soname_only(tmp_path):
+    from wmllm.eval.benchmarks.adapters import nanoastra
+
+    log = tmp_path / "worker.log"
+    assert "worker.log" in nanoastra._failure_hint(log)
+    log.write_text("private endpoint\nImportError: libX11.so.6: cannot open shared object file\n")
+    assert nanoastra._failure_hint(log) == "缺少动态库 libX11.so.6"
+    log.write_text("OSError: /private/dir/libX11.so: cannot open shared object file")
+    assert "private" not in nanoastra._failure_hint(log)
+    log.write_text(
+        "FileNotFoundError: [Errno 2] No such file or directory: '/private/collision_aloha_left.yml'\n"
+        "FileNotFoundError: [Errno 2] No such file or directory: '/private/results.json'\n"
+    )
+    assert nanoastra._failure_hint(log) == "缺少 RoboTwin 资源 collision_aloha_left.yml"
+
+
 def test_suite_cli_and_ordered_execution(tmp_path, monkeypatch, capsys):
     groups = BenchmarkService().collections()["collections"]
     assert [g["id"] for g in groups] == ["open-lite", "open-full", "own-suite"]
@@ -1023,6 +1039,44 @@ def test_safe_recipe_directories(monkeypatch, tmp_path):
     assert names == [recipe_summary.recipe_dir(k) for k in keys]
 
 
+@pytest.mark.parametrize("terminal", [False, True])
+def test_recipe_progress_logs_only_on_change_and_keeps_json_stdout(cluster, capsys, monkeypatch, terminal):
+    from wmllm.eval.benchmarks.types import wire
+
+    now = [0]
+    monkeypatch.setattr(recipe_summary, "time", type("Clock", (), {"monotonic": lambda: now[0]}))
+    monkeypatch.setattr(sys.stderr, "isatty", lambda: terminal)
+    options = cluster.options
+    requests = [(wire(cluster.plan.request), "fail")]
+    with recipe_summary.publication(requests, replace(options, node_rank=1), False) as follower:
+        assert follower is None
+    with pytest.raises(BenchmarkError), recipe_summary.publication(requests, options, False) as report:
+        report.start(0, 10, "test")
+        now[0] = 59.9
+        report.progress(0)
+        report.progress(2)
+        report.progress(2)
+        report.progress(1)
+        now[0] = 60
+        report.progress(5)
+        now[0] = 240
+        report.progress(5)
+        raise BenchmarkError("missing library", "WORKER_EXIT")
+    out, err = capsys.readouterr()
+    assert not out
+    if terminal:
+        assert err.count("\n") == 1 and err.endswith("\n")
+        assert err.startswith("\r\033[K")
+        lines = err.rstrip("\n").split("\r\033[K")[1:]
+    else:
+        assert "\r" not in err and "\033" not in err
+        lines = err.splitlines()
+    assert len(lines) == 4
+    assert "0/10" in lines[0] and "ETA" not in lines[0] and "2/10" in lines[1]
+    assert "5/10" in lines[2] and "5.0 samples/min" in lines[2] and "ETA 1.0 min" in lines[2]
+    assert "failed" in lines[3] and "5/10" in lines[3] and "WORKER_EXIT" in lines[3]
+
+
 @pytest.mark.parametrize("code,status", [("TEST", "failed"), ("CANCELLED", "cancelled")])
 def test_recipe_sample_progress_and_partial_results(cluster, monkeypatch, code, status):
     from wmllm.eval.benchmarks.types import wire
@@ -1405,3 +1459,52 @@ def test_cloud_nfs_no_nonempty_dir_rename_and_rollbacks(cluster, tmp_path, monke
         dp._publish_tree(tmp_path / "empty_src", shard, commit_last=())
     assert (shard / "done.json").is_file()
     assert violations == []
+
+
+def test_gpu_check_retries_transient_driver_stall_and_reclamation(cluster, monkeypatch):
+    # 1. Transient nvidia-smi timeout + temporary low VRAM (<8192 MB) recovers cleanly.
+    samples = iter(
+        [
+            subprocess.TimeoutExpired("nvidia-smi", 30),
+            subprocess.CalledProcessError(1, "nvidia-smi"),
+            "4096\n",
+            "12288\n",
+        ]
+    )
+
+    def flaky_smi(*args, **kwargs):
+        item = next(samples)
+        if isinstance(item, BaseException):
+            raise item
+        return item
+
+    monkeypatch.setattr(subprocess, "check_output", flaky_smi)
+    dp._check_gpu({"CUDA_VISIBLE_DEVICES": "6"}, 8192, interval=0.01)
+
+    # 2. Missing nvidia-smi binary fails immediately without retry loops.
+    calls = []
+
+    def missing_smi(*args, **kwargs):
+        calls.append(1)
+        raise FileNotFoundError("nvidia-smi")
+
+    monkeypatch.setattr(subprocess, "check_output", missing_smi)
+    with pytest.raises(BenchmarkError, match="无法检查 GPU 6") as exc:
+        dp._check_gpu({"CUDA_VISIBLE_DEVICES": "6"}, 8192, interval=0.01)
+    assert exc.value.code == "GPU_UNAVAILABLE" and len(calls) == 1
+
+    # 3. Transient native signal exit (e.g. SIGSEGV returncode=-11 / 245) in a worker shard retries and succeeds.
+    flaky_units = {}
+
+    def signal_once(req, data, files, monitor, overrides=None):
+        uid = data["unit"]["unit_id"]
+        count = flaky_units.get(uid, 0)
+        flaky_units[uid] = count + 1
+        if uid == "unit_000001" and count == 0:
+            raise BenchmarkError("运行时退出 (245)", "WORKER_EXIT", 500, returncode=245)
+        return cluster.launch(req, data, files, monitor, overrides)
+
+    monkeypatch.setattr(execution, "launch_worker", signal_once)
+    summary = cluster.run(replace(cluster.options, resume=False))
+    assert summary["status"] == "completed" and summary["completed"] == cluster.plan.expected
+    assert flaky_units["unit_000001"] == 2

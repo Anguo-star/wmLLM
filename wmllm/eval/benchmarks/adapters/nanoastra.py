@@ -4,17 +4,23 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
+import time
 from dataclasses import replace
 from pathlib import Path
+from urllib.error import HTTPError
+from urllib.request import ProxyHandler, build_opener
 
 from .. import manifest
 from ..availability import ROOT, digest, path_check
 from ..distributed import episode_units, selection_units
+from ..model_protocol import SPAR_PROTOCOLS
 from ..models import api_base, models
 from ..recording import require_file
 from ..registry import protocol
+from ..robotwin_assets import worker_cache_env
 from ..types import BenchmarkError, CheckItem, require
 
 SPEC = protocol("robotwin", "nanoastra")
@@ -92,6 +98,8 @@ def normalize(req):
     require(req.policy in (None, "model"), "nanoAstra 需要模型策略")
     config = req.config or SPEC.configs[0]
     require(config in SPEC.configs, "未知 nanoAstra 配置")
+    require(req.model_protocol in ("native", *SPAR_PROTOCOLS), "未知 RoboTwin 模型协议")
+    require(req.model_protocol == "native" or config == "paused", "SPAR 模型策略只支持 paused")
     episodes = SPEC.episode_defaults[config] if req.episodes is None else req.episodes
     field = SPEC.numbers[0]
     require(type(episodes) is int and field.minimum <= episodes <= field.maximum, "局数超出范围")
@@ -138,7 +146,7 @@ def fingerprint(robotwin, key=None):
     return value + "/" + manifest.digest(key) if key else value
 
 
-def samples(output, task, mode, expected, start=0):
+def samples(output, task, mode, expected, start=0, *, model_protocol="native"):
     for index, seed in enumerate(expected, start):
         path = output / f"episode_{index:03d}/result.json"
         try:
@@ -153,6 +161,7 @@ def samples(output, task, mode, expected, start=0):
             and type(record.get("episode")) is int
             and type(record.get("seed")) is int
             and record.get("mode") == mode
+            and record.get("model_protocol", "native") == model_protocol
             and record["episode"] == index
             and record["seed"] == seed
             and type(record.get("success")) is bool,
@@ -207,47 +216,137 @@ def batches(req, selection, files, upstream, unit=None):
             yield task, upstream / task, seeds(files[task])[: req.episodes], None
 
 
+def _failure_hint(log):
+    # Only surface known library/asset names, never arbitrary stderr or credentials.
+    try:
+        with log.open("rb") as stream:
+            stream.seek(max(0, log.stat().st_size - 16384))
+            tail = stream.read()
+    except OSError:
+        tail = b""
+    match = re.search(
+        rb"(?:ImportError|OSError): (lib[\w.+-]{1,96}\.so(?:\.\d+)*): cannot open shared object file",
+        tail,
+    )
+    if match:
+        return f"缺少动态库 {match[1].decode('ascii')}"
+    match = re.search(
+        rb"FileNotFoundError:[^\n]*/(collision_aloha_(?:left|right)\.yml|arx5_description_isaac\.urdf)'",
+        tail,
+    )
+    if match:
+        return f"缺少 RoboTwin 资源 {match[1].decode('ascii')}"
+    match = re.search(
+        rb"ValueError: (curobo_(?:left|right)\.yml: (?:missing planner config|"
+        rb"invalid (?:urdf_path|collision_spheres|robot_cfg\.kinematics)))",
+        tail,
+    )
+    if match:
+        return f"RoboTwin 路径无效 {match[1].decode('ascii')}"
+    match = re.search(
+        rb"UnStableError: Objects is unstable in seed\((\d+)\), unstable objects: ([\w, -]{1,120})",
+        tail,
+    )
+    if match:
+        seed_id = match[1].decode("ascii")
+        objects = match[2].decode("ascii").strip()
+        return f"种子 {seed_id} 初始场景物体失稳 ({objects})"
+    return "请检查失败分片的 worker.log"
+
+
+def _is_signal_exit(returncode):
+    return isinstance(returncode, int) and (returncode < 0 or returncode >= 128)
+
+
+def _wait_for_endpoint(base_url, *, timeout=90.0, interval=2.0):
+    opener = build_opener(ProxyHandler({}))
+    root_url = base_url.rstrip("/")
+    probes = (root_url.removesuffix("/v1") + "/health", root_url + "/models")
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        for probe in probes:
+            try:
+                with opener.open(probe, timeout=5):
+                    return True
+            except HTTPError as exc:
+                if exc.code < 500:
+                    return True
+            except OSError:
+                pass
+        time.sleep(interval)
+    return False
+
+
 def run(req, selection, sink, robotwin, *, unit=None):
     files = seed_files()
     sink.environment(
         protocol=SPEC.id,
+        model_protocol=req.model_protocol,
         version=SPEC.version,
         config=req.config,
         task_config="demo_randomized",
         seed_fingerprint=seed_fingerprint(files),
     )
+    max_attempts = 3
     for task, output, expected, entry in batches(req, selection, files, sink.upstream, unit):
         start = entry["episode"] if entry else 0
-        process = subprocess.run(
-            [
-                sys.executable,
-                str(CALIBRATED),
-                "--task",
-                task,
-                "--mode",
-                req.config,
-                *(["--start_episode", str(start)] if entry else []),
-                "--episodes",
-                str(len(expected)),
-                "--output",
-                str(output),
-                "--api_base",
-                api_base(),
-                "--model",
-                req.model.removeprefix("local:"),
-                *([] if req.save_videos else ["--no_video"]),
-            ],
-            env=dict(os.environ, NANOASTRA_ROOT=str(root()), ROBOTWIN_ROOT=str(robotwin)),
-            check=False,
-        )
-        if process.returncode:
-            # Keep the operator's endpoint out of the HTTP error and status journal.
-            raise BenchmarkError(
-                f"nanoAstra {task} 校准评测退出（{process.returncode}），请检查 upstream/worker.log",
-                "EVALUATOR_FAILED",
-                500,
+        endpoint = api_base()
+        child_env = {
+            **os.environ,
+            **worker_cache_env(),
+            "NANOASTRA_ROOT": str(root()),
+            "ROBOTWIN_ROOT": str(robotwin),
+        }
+        rows = None
+        for attempt in range(1, max_attempts + 1):
+            if attempt > 1:
+                shutil.rmtree(output, ignore_errors=True)
+            process = subprocess.run(
+                [
+                    sys.executable,
+                    str(CALIBRATED),
+                    "--task",
+                    task,
+                    "--mode",
+                    req.config,
+                    "--model_protocol",
+                    req.model_protocol,
+                    *(["--start_episode", str(start)] if entry else []),
+                    "--episodes",
+                    str(len(expected)),
+                    "--output",
+                    str(output),
+                    "--api_base",
+                    endpoint,
+                    "--model",
+                    req.model.removeprefix("local:"),
+                    *([] if req.save_videos else ["--no_video"]),
+                ],
+                env=child_env,
+                check=False,
             )
-        rows = list(samples(output, task, req.config, expected, start))
+            if process.returncode:
+                if attempt < max_attempts and _is_signal_exit(process.returncode):
+                    delay = float(os.getenv("WM_BENCHMARK_SIGNAL_RETRY_DELAY", "2.0"))
+                    time.sleep(delay * attempt)
+                    continue
+                # Keep the operator's endpoint out of the HTTP error and status journal.
+                raise BenchmarkError(
+                    f"nanoAstra {task} 校准评测退出（{process.returncode}），"
+                    + _failure_hint(sink.upstream / "worker.log"),
+                    "EVALUATOR_FAILED",
+                    500,
+                )
+            try:
+                rows = list(
+                    samples(output, task, req.config, expected, start, model_protocol=req.model_protocol)
+                )
+                break
+            except BenchmarkError as exc:
+                if attempt < max_attempts and exc.code == "MODEL_UNAVAILABLE":
+                    _wait_for_endpoint(endpoint)
+                    continue
+                raise
         for index, row in enumerate(rows, start):
             episode = output / f"episode_{index:03d}"
             require(not episode.is_symlink(), "禁止使用符号链接作为录制目录")

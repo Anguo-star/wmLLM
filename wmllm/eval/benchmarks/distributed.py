@@ -97,6 +97,7 @@ def resolve_run_id(plan, options):
             options.run_key,
             r.benchmark,
             r.protocol,
+            *((r.model_protocol,) if r.model_protocol != "native" else ()),
             r.config,
             r.manifest,
             r.execution_mode,
@@ -253,7 +254,7 @@ def assign_nodes(units, nnodes):
 
 
 def _slot_environment(options, slot):
-    env = {}
+    env = {"WM_WORKER_SLOT": str(slot)}
     gpu = options.gpus[slot % len(options.gpus)] if options.gpus else None
     if gpu:
         env["CUDA_VISIBLE_DEVICES"] = gpu
@@ -265,23 +266,60 @@ def _slot_environment(options, slot):
     return env
 
 
-def _check_gpu(env, minimum):
+_GPU_CHECK_LOCK = threading.Lock()
+_GPU_RETRY_MULTIPLIERS = (1.0, 2.0, 4.0, 8.0, 8.0, 8.0)
+
+
+def _is_signal_exit(returncode):
+    return isinstance(returncode, int) and (returncode < 0 or returncode >= 128)
+
+
+def _sleep_or_abort(seconds, wait):
+    if wait is not None:
+        if wait(seconds):
+            raise _Aborted
+    else:
+        time.sleep(seconds)
+
+
+def _check_gpu(env, minimum, *, interval=1.0, wait=None):
     if not minimum:
         return
-    gpu = env.get("CUDA_VISIBLE_DEVICES") or os.getenv("CUDA_VISIBLE_DEVICES", "0").split(",")[0]
-    try:
-        value = subprocess.check_output(
-            ["nvidia-smi", "-i", gpu, "--query-gpu=memory.free", "--format=csv,noheader,nounits"],
-            text=True,
-            timeout=10,
-        )
-        free = int(value.strip())
-    except (OSError, ValueError, subprocess.SubprocessError) as exc:
-        raise BenchmarkError(f"无法检查 GPU {gpu}", "GPU_UNAVAILABLE", 503) from exc
-    if free < minimum:
-        raise BenchmarkError(
-            f"GPU {gpu} 空闲显存不足 ({free} < {minimum} MB)", "GPU_UNAVAILABLE", 503
-        )
+    gpu = (env.get("CUDA_VISIBLE_DEVICES") or os.getenv("CUDA_VISIBLE_DEVICES", "0")).split(",")[0].strip()
+    step = max(0.01, float(interval))
+    for idx in range(len(_GPU_RETRY_MULTIPLIERS) + 1):
+        try:
+            with _GPU_CHECK_LOCK:
+                value = subprocess.check_output(
+                    [
+                        "nvidia-smi",
+                        "-i",
+                        gpu,
+                        "--query-gpu=memory.free",
+                        "--format=csv,noheader,nounits",
+                    ],
+                    stdin=subprocess.DEVNULL,
+                    text=True,
+                    timeout=30,
+                )
+            lines = [line.strip() for line in str(value).splitlines() if line.strip()]
+            if not lines:
+                raise ValueError("empty nvidia-smi output")
+            free = int(lines[0])
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            if isinstance(exc, FileNotFoundError) or idx == len(_GPU_RETRY_MULTIPLIERS):
+                raise BenchmarkError(
+                    f"无法检查 GPU {gpu} ({type(exc).__name__})", "GPU_UNAVAILABLE", 503
+                ) from exc
+            _sleep_or_abort(_GPU_RETRY_MULTIPLIERS[idx] * step, wait)
+            continue
+        if free >= minimum:
+            return
+        if idx == len(_GPU_RETRY_MULTIPLIERS):
+            raise BenchmarkError(
+                f"GPU {gpu} 空闲显存不足 ({free} < {minimum} MB)", "GPU_UNAVAILABLE", 503
+            )
+        _sleep_or_abort(_GPU_RETRY_MULTIPLIERS[idx] * step, wait)
 
 
 def _metadata(path, unit, identity, req):
@@ -597,7 +635,32 @@ class _Supervisor:
                 raise BenchmarkError("作业已取消", "CANCELLED", 409)
 
     def _execute(self, unit, env, target):
-        _check_gpu(env, self.options.min_free_gpu_mb)
+        max_attempts = 3
+        for attempt in range(1, max_attempts + 1):
+            try:
+                _check_gpu(
+                    env,
+                    self.options.min_free_gpu_mb,
+                    interval=self.interval,
+                    wait=self.abort.wait,
+                )
+            except _Aborted:
+                return
+            try:
+                return self._execute_once(unit, env, target)
+            except BenchmarkError as exc:
+                if (
+                    attempt < max_attempts
+                    and not self.abort.is_set()
+                    and exc.code == "WORKER_EXIT"
+                    and _is_signal_exit(exc.details.get("returncode"))
+                ):
+                    if self.abort.wait(min(5.0, self.interval * 2 * attempt)):
+                        return
+                    continue
+                raise
+
+    def _execute_once(self, unit, env, target):
         with tempfile.TemporaryDirectory(dir=self.base / "tmp") as tmp:
             path = Path(tmp) / "shard"
             files = results.RunFiles(path)

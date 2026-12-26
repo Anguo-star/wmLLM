@@ -1119,3 +1119,37 @@ def test_after_train_env_overrides_training_recipe_but_keeps_explicit_outer_env(
     for outer in ("1200", "2400"):
         from_outer, _ = resolve_via_run_after_train({"WM_SGLANG_START_TIMEOUT": outer})
         assert from_outer["WM_SGLANG_START_TIMEOUT"] == outer
+
+
+def test_inline_after_train_and_periodic_inherit_backend_args_and_safe_memory(tmp_path):
+    evaluation = {
+        "before_train": True,
+        "interval": 500,
+        "after_train": True,
+        "tasks": [{"task": "erqa"}],
+        "distributed": {"min_free_gpu_mb": 8192},
+        "backend_args": {
+            "sglang": {
+                "dtype": "bfloat16",
+                "context_length": "${max_length}",
+                "tp_size": 4,
+                "max_running_requests": 8,
+            },
+            "vllm": {
+                "gpu_memory_utilization": 0.75,
+                "tensor_parallel_size": 4,
+                "max_model_len": "${max_length}",
+            },
+        },
+    }
+    env, plan = launch(tmp_path, evaluation, max_length=16384)
+    flags = json.loads(env["WM_EVAL_BACKEND_ARGS"])["sglang"]
+    assert flags[flags.index("--mem-fraction-static") + 1] == "0.75"
+    post_serving = plan["after_train"]["serving"]
+    assert post_serving["tp"] == 4
+    assert post_serving["mem_fraction"] == 0.75
+    resolved_post = recipe.resolve_recipe_data(plan["after_train"], environ={})
+    assert resolved_post.environment["TP"] == "4"
+    assert resolved_post.environment["MEM_FRACTION"] == "0.75"
+    assert "--context-length" in resolved_post.server_args
+    assert resolved_post.server_args[resolved_post.server_args.index("--context-length") + 1] == "16384"

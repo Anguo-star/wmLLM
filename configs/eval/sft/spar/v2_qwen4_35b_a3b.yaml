@@ -1,0 +1,92 @@
+# SPAR V1 / V2 · Qwen4-35B-A3B。用 --MODEL_DIR 指定本次训练导出的 HF 权重目录。
+# 默认用动作协议和权重路径生成评测标识。同一轮评测的所有节点应使用相同路径。
+ENV:
+  WM_SGLANG_START_TIMEOUT: 1800
+
+model: null
+model_family: qwen4_35b_a3b
+purpose: experiment
+output_dir: ${RUNTIME_DIR}/outputs/eval
+on_unavailable: fail
+
+recording:
+  save_trajectories: true
+  save_videos: false
+  save_logs: true
+
+serving:
+  backend: sglang
+  serve_mode: tp_pool
+  gpus: auto
+  tp: 4
+  mem_fraction: 0.60
+  enable_thinking: false
+  backend_args:
+    sglang:
+      dtype: bfloat16
+      context_length: 16384
+      max_running_requests: 8
+      trust_remote_code: true
+      reasoning_parser: qwen4
+      default_chat_template_kwargs: {reasoning_effort: "off"}
+      ple_offload_embedding: false
+      disable_decode_cuda_graph: true
+      disable_prefill_cuda_graph: true
+
+distributed:
+  stagger_seconds: 1
+  min_free_gpu_mb: 8192
+  resume: true
+  node_timeout: 600
+  poll_interval: 1
+
+tasks:
+  # RoboTwin 沿用 nanoAstra 的任务、种子和判定。每轮预测一个原语步骤，使用 progress 和 steps。
+  - task: robotwin
+    protocol: nanoastra
+    model_protocol: spar_steps_v1
+    config: paused
+    all: true
+    episodes: 10
+    timeout: 86400
+  - task: libero
+    protocol: libero_spatial
+    model_protocol: spar_steps_v1
+    all: true
+    episodes: 50
+    seed: 42
+    budget_profile: openvla-oft
+    timeout: 86400
+  - task: libero
+    protocol: libero_object
+    model_protocol: spar_steps_v1
+    all: true
+    episodes: 50
+    seed: 42
+    budget_profile: openvla-oft
+    timeout: 86400
+  - task: libero
+    protocol: libero_goal
+    model_protocol: spar_steps_v1
+    all: true
+    episodes: 50
+    seed: 42
+    budget_profile: openvla-oft
+    timeout: 86400
+  - task: libero
+    protocol: libero_10
+    model_protocol: spar_steps_v1
+    all: true
+    episodes: 50
+    seed: 42
+    budget_profile: openvla-oft
+    timeout: 86400
+  - task: erqa
+    protocol: official
+    all: true
+  - task: cv-bench
+    protocol: test
+    all: true
+  - task: mmmu
+    protocol: validation
+    all: true
