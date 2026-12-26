@@ -537,7 +537,7 @@ a:hover{color:white}.reference pre{white-space:pre-wrap;overflow-wrap:anywhere}
 </table></div>
 <h2 id="results-spar-v5">SPAR V5</h2>
 <p><strong>实验问题</strong>　去掉数值动作计划、保留可靠的阶段描述，能否减少控制延迟，同时保持非零动作召回率和任务成功率？V4 和 V5 都只训练 SPAR。混入 VQA 的对照留到后续版本（如 V6），便于先比较两种动作输出协议。</p>
-<p><strong>整段选择控制指令</strong>　首轮明确标注阶段时，保留原文，即使阶段与整个任务相同。后续仅有动作计划就沿用上一阶段，出现新阶段时更新。若首轮缺失阶段，或任一轮为空或无效，整段只问动作。全部 1,387,569 份控制对话中，68.85% 按指令先写 <code>subtask</code> 再写增量，31.15% 只写增量。<a href="sft.html#v5-samples">六份原图与问答</a>覆盖这两种指令和三类辅助任务。</p>
+<p><strong>整段选择控制指令</strong>　首轮明确标注阶段时，保留原文，即使阶段与整个任务相同。后续仅有动作计划就沿用上一阶段，出现新阶段时更新。若首轮缺失阶段，或任一轮为空或无效，整段只问动作。全部 1,387,569 份控制对话中，68.85% 按指令先写 <code>subtask</code> 再写 <code>action</code>，31.15% 只写 <code>action</code>。<a href="sft.html#v5-samples">六份原图与问答</a>覆盖这两种指令和三类辅助任务。</p>
 <p><strong>监督边界</strong>　审计的 6,411,091 轮非空 <code>&lt;think&gt;</code> 中，223,460 轮写了 <code>hold position.</code>，却有非零增量。<a href="sft.html#v5-last">抓杯入袋第 7 轮</a>就有六个右臂增量。V5 保留真实动作，移除推理正文、数值计划和 Markdown 围栏。</p>
 <div class="tablebox"><table>
 <thead>
@@ -560,7 +560,7 @@ a:hover{color:white}.reference pre{white-space:pre-wrap;overflow-wrap:anywhere}
 </tr>
 </tbody>
 </table></div>
-<p>逐轮分词并计入每轮结束符，<strong>全库监督 token 减少 190,029,729（22.68%）</strong>。图像和实测状态仍作上下文，不计入下表。</p>
+<p>逐轮分词并计入每轮结束符，<strong>全库监督 token 减少 170,802,290（20.38%）</strong>。Qwen3.5-9B 和 Qwen3.8-27B 的分词器在全部 211 个分片上得到相同的 V5 计数。图像和实测状态仍作上下文，不计入下表。</p>
 <div class="tablebox"><table>
 <thead>
 <tr>
@@ -578,37 +578,54 @@ a:hover{color:white}.reference pre{white-space:pre-wrap;overflow-wrap:anywhere}
 <td style="text-align:right">955,347</td>
 <td style="text-align:right">5,936,384</td>
 <td style="text-align:right">537,646,325</td>
-<td style="text-align:right">393,759,163</td>
-<td style="text-align:right">26.76%</td>
+<td style="text-align:right">405,631,931</td>
+<td style="text-align:right">24.55%</td>
 </tr>
 <tr>
 <td>控制 · 纯动作</td>
 <td style="text-align:right">432,222</td>
 <td style="text-align:right">2,664,206</td>
 <td style="text-align:right">150,972,640</td>
-<td style="text-align:right">126,877,110</td>
-<td style="text-align:right">15.96%</td>
+<td style="text-align:right">132,205,522</td>
+<td style="text-align:right">12.43%</td>
 </tr>
 <tr>
-<td>四步规划、逆动力学、定位</td>
-<td style="text-align:right">1,297,369</td>
-<td style="text-align:right">1,297,369</td>
-<td style="text-align:right">149,390,283</td>
-<td style="text-align:right">127,343,246</td>
-<td style="text-align:right">14.76%</td>
+<td>四步规划</td>
+<td style="text-align:right">460,707</td>
+<td style="text-align:right">460,707</td>
+<td style="text-align:right">90,372,407</td>
+<td style="text-align:right">87,147,458</td>
+<td style="text-align:right">3.57%</td>
+</tr>
+<tr>
+<td>逆动力学</td>
+<td style="text-align:right">782,776</td>
+<td style="text-align:right">782,776</td>
+<td style="text-align:right">54,738,257</td>
+<td style="text-align:right">38,373,516</td>
+<td style="text-align:right">29.90%</td>
+</tr>
+<tr>
+<td>2D–3D 定位</td>
+<td style="text-align:right">53,886</td>
+<td style="text-align:right">53,886</td>
+<td style="text-align:right">4,279,619</td>
+<td style="text-align:right">3,848,531</td>
+<td style="text-align:right">10.07%</td>
 </tr>
 <tr>
 <td>全库</td>
 <td style="text-align:right">2,684,938</td>
 <td style="text-align:right">9,897,959</td>
 <td style="text-align:right">838,009,248</td>
-<td style="text-align:right">647,979,519</td>
-<td style="text-align:right">22.68%</td>
+<td style="text-align:right">667,206,958</td>
+<td style="text-align:right">20.38%</td>
 </tr>
 </tbody>
 </table></div>
-<p>V5 统一使用 <code>enable_thinking: false</code>，训练设置 <code>add_non_thinking_prefix: true</code>。例如 <code>{"subtask":"Reach the cup","left_arm":{"x":2}}</code> 表示左臂的 x 坐标增加 2 cm。角度沿用欧拉角弧度，夹爪增量用 cm。省略项补零。全零时按指令回答 <code>{"subtask":"Reach the cup"}</code> 或 <code>{}</code>。单轮辅助任务均不带阶段，规划保留四步，定位保留两个点的零坐标。</p>
-<p><strong>机器人评测</strong>　LIBERO 与 RoboTwin 始终要求阶段与动作。缺失或空白的阶段、非空推理和围栏均判为非法。历史保留完整 JSON，执行时只取增量。9B 显式补历史空前缀，27B 由模型模板补齐。</p>
+<p>V5 统一使用 <code>enable_thinking: false</code>，训练设置 <code>add_non_thinking_prefix: true</code>。例如 <code>{"subtask":"Reach the cup","action":{"left_arm":{"x":2}}}</code> 表示左臂的 x 坐标增加 2 cm。角度沿用欧拉角弧度，夹爪增量用 cm。省略项补零。全零时按指令回答 <code>{"subtask":"Reach the cup","action":{}}</code> 或 <code>{"action":{}}</code>。</p>
+<p>三类单轮辅助任务共 1,297,369 份，监督 token 从 149,390,283 降至 129,369,505，减少 13.40%。三类回答均不带阶段。四步规划把四个增量对象按顺序放入 <code>actions</code> 数组，保持时保留对应的 <code>{}</code>。逆动力学只给 <code>action</code>。定位在 <code>action</code> 外另给 <code>current_point_2d</code> 和 <code>target_point_2d</code>，保留零坐标。</p>
+<p><strong>机器人评测</strong>　LIBERO 与 RoboTwin 默认要求 <code>subtask</code> 和 <code>action</code>。缺少任一字段、阶段为空、非空推理和围栏均判为非法。历史保留完整 JSON，执行时只取 <code>action</code>。9B 显式补历史空前缀，27B 由模型模板补齐。</p>
 <p><strong>数据与运行</strong>　使用 <a href="sft.html#v5-prepare">V5 索引命令</a> 校验 211 个分片，写入 <code>SPAR-SFT-RoboDesk/v5/index.json</code>。读取器 <code>spar_v5</code> 每 64 份对话一块，各卡独立装入 16K 包。两种模型均训练 2,000 步，预热 60 步。每 400 步保存断点，单独导出评测。对照相同步数时，也要报告实际消耗的对话数和监督长度。</p>
 <div class="tablebox"><table>
 <thead>
@@ -876,7 +893,7 @@ a:hover{color:white}.reference pre{white-space:pre-wrap;overflow-wrap:anywhere}
 </tr>
 </tbody>
 </table></div>
-<p><strong>模型如何回答</strong>　V1/V2 给 <code>progress</code> 和单步 <code>steps</code>。V3 给 <code>subtask</code> 和当前阶段的 <code>actions</code>，失败会中止序列并重新观察。V4 和 V5 按训练中的控制题作答，用厘米与欧拉角弧度增量更新实测值，夹爪也是厘米增量。缺项补零。保持位置时，V4 给空对象，V5 给仅含 <code>subtask</code> 的对象。模型每轮一个目标，历史最多保留三个有效问答及对应图片。四步规划单独监督。两个环境使用贪心解码，V1/V2、V4 和 V5 最多生成 512 个 token，V3 为 1,536 个。评测时由环境裁定成功。与 nanoAstra 的原生成绩对比时要注明提示、策略、历史和解码差异。</p>
+<p><strong>模型如何回答</strong>　V1/V2 给 <code>progress</code> 和单步 <code>steps</code>。V3 给 <code>subtask</code> 和当前阶段的 <code>actions</code>，失败会中止序列并重新观察。V4 和 V5 按训练中的控制题作答，用厘米与欧拉角弧度增量更新实测值，夹爪也是厘米增量。缺项补零。保持位置时，V4 给空对象，V5 给 <code>{"subtask":"...","action":{}}</code>。模型每轮一个目标，历史最多保留三个有效问答及对应图片。四步规划单独监督。两个环境使用贪心解码，V1/V2、V4 和 V5 最多生成 512 个 token，V3 为 1,536 个。评测时由环境裁定成功。与 nanoAstra 的原生成绩对比时要注明提示、策略、历史和解码差异。</p>
 <p><strong>为什么不能直接套用原解析器</strong>　从 155 个双臂分片各取首份控制或旋转增强对话，1,129 个真实 V4 答案均可还原。相同文本交给 nanoAstra 的 <code>parse_reply</code> 和 <code>parse_steps</code> 均返回空步骤。另抽 AgiBot、DROID 两种本体的真实回答，三套接口正确配对通过 678/678，交叉错配拒绝 1,356/1,356。格式可解仍要检查漏报非零分量、静止分量误动、夹爪开合方向和真实成功率。</p>
 <p><strong>验证边界</strong>　按训练版本与模型规模检查独立评测配方、训练内评测任务和权重元数据。两条入口应使用相同模型协议，跨版本或模型规模不符时拒绝启动。预检通过不能代替真实闭环评测。</p>
 <h2 id="results-spar-v3">SPAR V3</h2>

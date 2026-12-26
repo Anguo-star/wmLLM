@@ -14,12 +14,16 @@ import pytest
 from wmllm.dataset.spar_v5 import SparV5Source, encoded_v5_dialogue, read_record, v5_sample
 from wmllm.eval.benchmarks.fast_delta_policy import FAST_DELTA_CHAT_KWARGS, FastDeltaPolicy
 from wmllm.protocols.eef_delta.fast import (
-    CONTROL_ACTION_REPLY, CONTROL_SUBTASK_REPLY, parse_fast_delta_reply, subtask_update,
+    CONTROL_ACTION_REPLY, CONTROL_SUBTASK_REPLY, FUTURE_ACTION_REPLY, IDM_REPLY, parse_fast_delta_reply,
+    subtask_update,
 )
 from wmllm.protocols.robot_profile import robot_profiles
 
 PREFIX = "<think>\n\n</think>\n\n"
 ORIGINAL = "End your response with one json block containing the next action."
+FUTURE = "Plan the next 4 actions."
+IDM = "Output the exact incremental action JSON that moved the robot from BEFORE to AFTER."
+GROUNDING = "Output JSON with keys current_point_2d, target_point_2d, and action."
 OBSERVE = "\n\nThe current camera frames follow. "
 CAMERAS = {"ext1": "left", "ext2": "right", "wrist": "gripper"}
 
@@ -38,15 +42,17 @@ def _dialogue(kind="subtask_multiturn", thoughts=None):
     for i in range(3 if kind.endswith("multiturn") else 1):
         names = list(CAMERAS)
         action = _dense(2 - i)
-        instruction = "Reply in JSON."
         if kind.endswith("multiturn"):
             instruction = OBSERVE + ORIGINAL
         elif kind == "idm":
+            instruction = IDM
             names = [phase + ":" + name for phase in ("before", "after") for name in names]
         elif kind == "grounding_2d3d":
+            instruction = GROUNDING
             names = ["ext1"]
             action = {"current_point_2d": [0, 1], "target_point_2d": [2, 0], "action": action}
         else:
+            instruction = FUTURE
             action = [action, _dense(0), _dense(-1), _dense(0)]
         user = json.dumps(_dense(i)) + instruction + "".join(f"[{name}]<image>" for name in names)
         thought = thoughts[i] if thoughts else "Action plan: hold position."
@@ -65,20 +71,35 @@ def test_v5_wire(kind):
     messages, images = v5_sample(doc)
     assert doc == original and images == doc["images"]
     assert "Reply with compact JSON only, with no thinking block or markdown fences." in messages[0]["content"]
-    expected = ['{"arm":{"z":2}}']
+    expected = ['{"action":{"arm":{"z":2}}}']
     if kind.endswith("multiturn"):
-        expected += ['{"arm":{"z":1}}', '{}']
+        expected += ['{"action":{"arm":{"z":1}}}', '{"action":{}}']
         for message in messages[1::2]:
             assert ORIGINAL not in message["content"]
-            assert OBSERVE + "Reply with compact JSON only, containing the next action." in message["content"]
+            assert OBSERVE + CONTROL_ACTION_REPLY in message["content"]
+    elif kind == "multistep_waypoints":
+        assert messages[1]["content"] == original["messages"][1]["content"].replace(FUTURE, FUTURE_ACTION_REPLY)
+        expected = ['{"actions":[{"arm":{"z":2}},{},{"arm":{"z":-1}},{}]}']
+    elif kind == "idm":
+        assert messages[1]["content"] == original["messages"][1]["content"].replace(IDM, IDM_REPLY)
     else:
         assert messages[1] == original["messages"][1]
-        if kind == "multistep_waypoints":
-            expected = ['[{"arm":{"z":2}},{},{"arm":{"z":-1}},{}]']
-        elif kind == "grounding_2d3d":
-            assert "- ext2:" not in messages[0]["content"]
-            expected = ['{"current_point_2d":[0,1],"target_point_2d":[2,0],"action":{"arm":{"z":2}}}']
+        assert "- ext2:" not in messages[0]["content"]
+        expected = ['{"current_point_2d":[0,1],"target_point_2d":[2,0],"action":{"arm":{"z":2}}}']
     assert messages[2::2] == [{"role": "assistant", "content": text} for text in expected]
+
+
+@pytest.mark.parametrize("kind,original", [
+    ("subtask_multiturn", ORIGINAL), ("rot_multiturn", ORIGINAL), ("multistep_waypoints", FUTURE),
+    ("idm", IDM), ("grounding_2d3d", GROUNDING),
+])
+@pytest.mark.parametrize("copies", [0, 2])
+def test_v5_requires_exactly_one_instruction(kind, original, copies):
+    doc = _dialogue(kind)
+    user = doc["messages"][-2]
+    user["content"] = user["content"].replace(original, original * copies)
+    with pytest.raises(ValueError, match="instruction"):
+        v5_sample(doc)
 
 
 PLAN = "Action plan: move arm (+z 2.0cm)."
@@ -91,9 +112,9 @@ def test_v5_control_stage_updates(kind):
     messages, _ = v5_sample(doc)
     assert all(OBSERVE + CONTROL_SUBTASK_REPLY in m["content"] for m in messages[1::2])
     assert [m["content"] for m in messages[2::2]] == [
-        '{"subtask":"Reach the 杯子","arm":{"z":2}}',
-        '{"subtask":"Reach the 杯子","arm":{"z":1}}',
-        '{"subtask":"Lift"}',
+        '{"subtask":"Reach the 杯子","action":{"arm":{"z":2}}}',
+        '{"subtask":"Reach the 杯子","action":{"arm":{"z":1}}}',
+        '{"subtask":"Lift","action":{}}',
     ]
 
 
@@ -111,7 +132,9 @@ def test_v5_atomic_task_is_a_valid_stage():
 def test_v5_unreliable_stage_falls_back_for_entire_dialogue(thoughts):
     messages, _ = v5_sample(_dialogue(thoughts=thoughts))
     assert all(OBSERVE + CONTROL_ACTION_REPLY in m["content"] for m in messages[1::2])
-    assert [m["content"] for m in messages[2::2]] == ['{"arm":{"z":2}}', '{"arm":{"z":1}}', '{}']
+    assert [m["content"] for m in messages[2::2]] == [
+        '{"action":{"arm":{"z":2}}}', '{"action":{"arm":{"z":1}}}', '{"action":{}}',
+    ]
 
 
 @pytest.mark.parametrize("label", ["", "...", "DoNe..", "x" * 241, "a\x00", "<bad", "bad>", "`bad`",
@@ -128,10 +151,12 @@ def test_v5_stage_wrapper_and_continuation():
 
 def test_v5_parse_modes_and_auxiliary_views():
     arms = robot_profiles()["oxe_droid"]["arms"]
-    assert parse_fast_delta_reply(PREFIX + '{"subtask":"Lift"}', arms=arms) == _dense(0)
-    assert parse_fast_delta_reply('{}', arms=arms, require_subtask=False) == _dense(0)
+    hold = '{"subtask":"Lift","action":{}}'
+    assert parse_fast_delta_reply(PREFIX + hold, arms=arms) == _dense(0)
+    assert parse_fast_delta_reply('{"action":{}}', arms=arms, require_subtask=False) == _dense(0)
+    assert parse_fast_delta_reply('{"action":{}}', arms=arms, view="idm") == _dense(0)
     with pytest.raises(ValueError):
-        parse_fast_delta_reply('{"subtask":"Lift"}', arms=arms, require_subtask=False)
+        parse_fast_delta_reply(hold, arms=arms, require_subtask=False)
     for kind, view in [("idm", "idm"), ("multistep_waypoints", "future_action"),
                        ("grounding_2d3d", "grounding_2d3d")]:
         doc = _dialogue(kind)
@@ -140,10 +165,24 @@ def test_v5_parse_modes_and_auxiliary_views():
         assert parse_fast_delta_reply(reply, view=view, arms=arms) == dense
 
 
-@pytest.mark.parametrize("label", [None, 1, [], "", "   ", "x" * 241, "a\nb", "<think>", "</think>", "```"])
+@pytest.mark.parametrize("view,bad", [
+    ("control", '{"subtask":"Lift"}'), ("control", '{"subtask":"Lift","arm":{"x":2}}'),
+    ("idm", '{"arm":{"x":2}}'), ("idm", '{"subtask":"Lift","action":{}}'),
+    ("future_action", '[{},{},{},{}]'), ("future_action", '{"actions":[{},{},{}]}'),
+    ("future_action", '{"actions":[{},{},{},{},{}]}'), ("future_action", '{"action":[{},{},{},{}]}'),
+    ("grounding_2d3d", '{"action":{}}'),
+    ("grounding_2d3d", '{"current_point_2d":[0,0],"target_point_2d":[1,1],"action":{},"extra":0}'),
+])
+def test_v5_rejects_wrong_schema(view, bad):
+    with pytest.raises(ValueError):
+        parse_fast_delta_reply(bad, arms=("arm",), view=view)
+
+
+@pytest.mark.parametrize("label", [None, 1, [], "", "   ", "x" * 241, " " + "x" * 240,
+                                   "a\nb", "<think>", "</think>", "```"])
 def test_v5_invalid_reply_stage(label):
     with pytest.raises(ValueError):
-        parse_fast_delta_reply(json.dumps({"subtask": label}), arms=("arm",))
+        parse_fast_delta_reply(json.dumps({"subtask": label, "action": {}}), arms=("arm",))
 
 
 @pytest.mark.parametrize("turn,key,value", [
@@ -193,7 +232,8 @@ def test_v5_strict_control_and_template_settings():
 
 
 @pytest.mark.parametrize("model", ["Qwen3.5-9B", "Qwen3.8-27B"])
-def test_real_qwen_train_and_serve(monkeypatch, model):
+@pytest.mark.parametrize("include_subtask", [True, False])
+def test_real_qwen_train_and_serve(monkeypatch, model, include_subtask):
     pytest.importorskip("swift")
     from PIL import Image
 
@@ -205,13 +245,14 @@ def test_real_qwen_train_and_serve(monkeypatch, model):
     monkeypatch.setenv("MODEL_DIR", str(folder))
     template = load_train_template(folder, max_length=16384, padding_free=True)
     tokenizer = template.tokenizer
-    messages, refs = v5_sample(_dialogue(thoughts=[LIFT, PLAN, "Subtask: Release. " + PLAN]))
+    thoughts = [LIFT, PLAN, "Subtask: Release. " + PLAN] if include_subtask else None
+    messages, refs = v5_sample(_dialogue(thoughts=thoughts))
     row = {"messages": messages, "images": [Image.new("RGB", (64, 64)) for _ in refs]}
     encoded = encoded_v5_dialogue(template, row)
     ids = encoded["input_ids"]
     assert len(encoded["image_grid_thw"]) == len(refs) == 9
     profile = robot_profiles()["oxe_droid"]
-    policy = FastDeltaPolicy(task="Lift.", width_cm=8, cameras=CAMERAS, **{
+    policy = FastDeltaPolicy(task="Lift.", width_cm=8, cameras=CAMERAS, include_subtask=include_subtask, **{
         k: profile[k] for k in ("embodiment", "arms", "frame", "reference_point", "camera_rules")
     })
     assert policy.explicit_prefix == (model == "Qwen3.5-9B")
@@ -238,7 +279,8 @@ def test_real_qwen_train_and_serve(monkeypatch, model):
         labels[first:first + len(body)] = body
         if i == 1:
             middle = slice(first, first + len(body))
-        policy.parse(reply["content"])
+        assert policy.parse(reply["content"]) == _dense(2 - i)
+        assert policy.history[-1][1] == reply
     assert encoded["labels"] == labels
     if "loss_scale" in encoded:
         assert encoded["loss_scale"] == [float(x != -100) for x in labels]
@@ -291,7 +333,7 @@ def test_v5_real_swift_pack_and_launch(real_source, model, tmp_path):
             if n == 21:
                 # The last upstream plan says hold, but the recorded arm moved.
                 assert "hold position." in doc["messages"][-1]["content"]
-                assert json.loads(replies[-1])["right_arm"]["x"] == 0.9
+                assert json.loads(replies[-1])["action"]["right_arm"]["x"] == 0.9
             encoded = encoded_v5_dialogue(template, row)
             supervised = [t for t in encoded["labels"] if t != -100]
             assert template.tokenizer.decode(supervised) == "".join(r + "<|im_end|>" for r in replies)

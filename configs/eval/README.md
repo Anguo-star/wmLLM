@@ -38,14 +38,16 @@ bash scripts/eval/run_eval.sh --EVAL_CONFIG=configs/eval/sft/fast_action/v9_qwen
 
 | SPAR 训练版本 | 五项机器人任务的 `model_protocol` | 独立评测 YAML |
 |---|---|---|
-| V5 纯 SPAR | `eef_delta_cm_rad_v2` 无围栏的紧凑 JSON，先写 `subtask` 再写非零增量 | [9B](sft/spar/v5_qwen3_5_9b.yaml) · [27B](sft/spar/v5_qwen3_8_27b.yaml) |
+| V5 纯 SPAR | `eef_delta_cm_rad_v2` 无围栏的紧凑 JSON，先写 `subtask`，再将非零增量写入 `action` | [9B](sft/spar/v5_qwen3_5_9b.yaml) · [27B](sft/spar/v5_qwen3_8_27b.yaml) |
 | V4 纯 SPAR | `eef_delta_cm_rad_v1` 每轮一个稀疏增量目标，厘米和弧度 | [9B](sft/spar/v4_qwen3_5_9b.yaml) · [27B](sft/spar/v4_qwen3_8_27b.yaml) |
 | V3 | `spar_actions_v3` 当前阶段的 `subtask` 和 `actions` | [27B](sft/spar/v3_qwen3_8_27b.yaml) |
 | V1、V2 | `spar_steps_v1` 单步 `progress` 和 `steps` | [9B](sft/spar/v2_qwen3_5_9b.yaml) · [27B](sft/spar/v2_qwen3_8_27b.yaml) · [35B-A3B](sft/spar/v2_qwen4_35b_a3b.yaml) |
 
 [V5 训练配置](../training/sft/spar) 使用 `v5_*_spar_only.yaml`，训练前用 `python -m tools.data.build_spar_v5 --data "${DATA_DIR}/SPAR-SFT-RoboDesk"` 建索引。V5 机器人与视觉问答统一设置 `enable_thinking: false`。V4 保留上游推理，机器人请求需要思考前缀，`{}` 表示保持。两版均使用厘米、欧拉角弧度增量。VQA 混训留到后续版本（如 V6）。
 
-V5 在 LIBERO 和 RoboTwin 每轮都使用 `Reply with compact JSON only, containing "subtask" and the next action.`。例如 `{"subtask":"Reach the cup","arm":{"x":2}}` 表示沿 x 轴增加 2 cm，`{"subtask":"Reach the cup"}` 表示保持。缺失或空白阶段、非空推理和代码围栏均判为非法。控制器仅执行动作，最近三轮历史保留阶段和动作。9B 显式补历史空思考前缀，27B 由模板补齐。[训练中的纯动作指令](../../docs/sft.html#v5-control-direct)允许用 `{}` 保持，V5 机器人评测不接受该回答。
+V5 在 LIBERO 和 RoboTwin 每轮都使用 `Reply with compact JSON only, containing "subtask" and "action".`。例如 `{"subtask":"Reach the cup","action":{"arm":{"x":2}}}` 表示沿 x 轴增加 2 cm，`{"subtask":"Reach the cup","action":{}}` 表示保持。缺少任一字段、阶段为空、非空推理和代码围栏均判为非法。控制器仅执行动作，最近三轮历史保留阶段和动作。9B 显式补历史空思考前缀，27B 由模板补齐。
+
+`FastDeltaPolicy(include_subtask=False)` 使用[纯动作指令](../../docs/sft.html#v5-control-direct)，只接受 `action`，保持时回答 `{"action":{}}`。LIBERO 和 RoboTwin 沿用默认的 `include_subtask=True`。训练中的四步规划用 `actions` 数组。V5 全库监督共 667,206,958 个 token，比 V4 少 20.38%，[统计含每轮结束符](../../docs/sft.html#v5-mask)。
 
 V4、V5 的 9B 和 27B 配置将训练和评测分开。每 400 步保存原生断点，最多保留最近 5 份。默认 2,000 步训练可对比第 400、800、1,200、1,600、2,000 步。导出只用单机 CPU，在仓库根目录用训练环境执行。把 `RUN_DIR` 指向包含 `wm_launch.json` 的训练版本目录。
 

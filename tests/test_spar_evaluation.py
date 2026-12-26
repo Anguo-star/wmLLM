@@ -407,33 +407,48 @@ def test_pure_recipe_follows_training_experiment(tmp_path, version, step):
 
 
 @pytest.mark.parametrize("family", CONFIGS)
-def test_v5_strict_control_and_history(family):
+@pytest.mark.parametrize("include_subtask", [True, False])
+def test_v5_strict_control_and_history(family, include_subtask):
     from wmllm.eval.benchmarks.fast_delta_policy import FAST_DELTA_CHAT_KWARGS, FastDeltaPolicy
 
-    policy = FastDeltaPolicy(**_profile(), model_family=family)
+    options = {} if include_subtask else {"include_subtask": False}
+    policy = FastDeltaPolicy(**_profile(), model_family=family, **options)
+    assert policy.include_subtask is include_subtask
     assert FAST_DELTA_CHAT_KWARGS == {"enable_thinking": False}
     assert "with no thinking block or markdown fences" in policy.system
-    body = '{"subtask":"Reach the cup","arm":{"x":2}}'
+    staged = '{"subtask":"Reach the cup","action":{"arm":{"x":2}}}'
+    direct = '{"action":{"arm":{"x":2}}}'
+    body, other = (staged, direct) if include_subtask else (direct, staged)
+    keys = '"subtask" and "action"' if include_subtask else '"action" only'
     for i in range(5):
         messages = policy.messages(_state(), _images())
         assert len(messages) == 2 + 2 * min(i, 3)
         assert messages[-1]["content"][0]["text"].endswith(
-            'Reply with compact JSON only, containing "subtask" and the next action.[ext1]')
+            f'Reply with compact JSON only, containing {keys}.[ext1]')
+        if i:
+            previous = {"role": "assistant", "content": body}
+            if family == "qwen3_5_9b":
+                previous.update(content="<think>\n\n</think>\n\n" + body, reasoning_content="")
+            assert messages[-2] == previous
         assert policy.parse("<think> \n</think>\n" + body)["arm"]["x"] == 2
-        answer = policy.history[-1][1]
-        if family == "qwen3_5_9b":
-            assert answer == {"role": "assistant", "content": "<think>\n\n</think>\n\n" + body, "reasoning_content": ""}
-        else:
-            assert answer == {"role": "assistant", "content": body}
+        assert policy.history[-1][1] == {"role": "assistant", "content": body}
     before = list(policy.history)
     for bad in ("<think>move</think>" + body, "<think>" + body, f"```json\n{body}\n```", "ok " + body, "[]",
-                "{}", '{"subtask":""}', '{"arm":{"x":2}}', '{"subtask":"a","subtask":"b"}',
-                '{"subtask":"a","arm":{"x":1,"x":2}}', '{"subtask":"a","arm":{"x":NaN}}',
-                '{"subtask":"a","arm":{"a":0}}'):
+                "{}", other, '{"subtask":"Reach"}', '{"arm":{"x":2}}', '{"subtask":"a","subtask":"b","action":{}}',
+                body.replace('"x":2', '"x":1,"x":2'), body.replace('"x":2', '"x":NaN'),
+                body.replace('"x":2', '"a":0'), body[:-1] + ',"extra":0}'):
         policy.messages(_state(), _images())
         with pytest.raises(ValueError):
             policy.parse(bad)
     assert list(policy.history) == before
+
+
+@pytest.mark.parametrize("invalid", [0, 1, "false", None])
+def test_v5_rejects_non_boolean_mode(invalid):
+    from wmllm.eval.benchmarks.fast_delta_policy import FastDeltaPolicy
+
+    with pytest.raises(ValueError, match="include_subtask"):
+        FastDeltaPolicy(**_profile(), include_subtask=invalid)
 
 
 @pytest.mark.parametrize("benchmark,original", [
@@ -469,7 +484,7 @@ def test_v5_standalone_dry_run(tmp_path, family, tp):
     hf = _weights(tmp_path / "run", family, data, step=400)
     path = EVAL / f"v5_{family}.yaml"
     env = dict(PATH=os.environ["PATH"], HOME=os.environ["HOME"], MODEL_DIR=hf,
-               WM_DOWNLOAD_DIR=str(tmp_path), NPROC_PER_NODE="8")
+               WM_DOWNLOAD_DIR=str(tmp_path), NPROC_PER_NODE="8", CUDA_VISIBLE_DEVICES="")
     config = recipe.load_recipe(path, environ=env)
     summary = recipe_summary.RecipeSummary(tmp_path, config.items, config.execution)
     assert "V5 robot control uses unified non-thinking compact JSON" in recipe_summary.markdown(

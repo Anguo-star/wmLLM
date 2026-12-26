@@ -13,7 +13,12 @@ from .registry import BaseDatasetSource, register_dataset_class
 from .spar import V3_TASK_TAGS, _POOL
 from .spar_training import SparTrainingSource
 
-_ORIGINAL = "End your response with one json block containing the next action."
+_ORIGINAL = {
+    "control": "End your response with one json block containing the next action.",
+    "future_action": "Plan the next 4 actions.",
+    "idm": "Output the exact incremental action JSON that moved the robot from BEFORE to AFTER.",
+    "grounding_2d3d": "Output JSON with keys current_point_2d, target_point_2d, and action.",
+}
 _PREFIX = "<think>\n"
 _VIEWS = {"subtask_multiturn": "control", "rot_multiturn": "control", "multistep_waypoints": "future_action",
           "idm": "idm", "grounding_2d3d": "grounding_2d3d"}
@@ -45,7 +50,9 @@ def _control_stages(answers):
 
 def v5_sample(doc):
     """Preserve reliable control stages while dropping numeric plans and exact zeros."""
-    from wmllm.protocols.eef_delta.fast import CONTROL_ACTION_REPLY, CONTROL_SUBTASK_REPLY, fast_delta_reply
+    from wmllm.protocols.eef_delta.fast import (
+        CONTROL_ACTION_REPLY, CONTROL_SUBTASK_REPLY, FUTURE_ACTION_REPLY, IDM_REPLY, fast_delta_reply,
+    )
     from wmllm.protocols.robot_profile import robot_profiles, source_embodiment_policy
 
     kind, tag = doc["task_type"], doc["embodiment"]
@@ -79,7 +86,13 @@ def v5_sample(doc):
     messages = [{"role": "system", "content": prompt}]
     answers = body[1::2]
     stages = _control_stages(answers) if view == "control" else None
-    instruction = CONTROL_SUBTASK_REPLY if stages is not None else CONTROL_ACTION_REPLY
+    original = _ORIGINAL[view]
+    instruction = {
+        "control": CONTROL_SUBTASK_REPLY if stages is not None else CONTROL_ACTION_REPLY,
+        "future_action": FUTURE_ACTION_REPLY,
+        "idm": IDM_REPLY,
+        "grounding_2d3d": original,
+    }[view]
     for i, (user, answer) in enumerate(zip(body[::2], answers, strict=True)):
         if (user["role"] != "user" or _MEDIA.findall(user["content"]) != names
                 or user["content"].count("<image>") != len(names)):
@@ -87,13 +100,12 @@ def v5_sample(doc):
         if (answer["role"] != "assistant" or not answer["content"].startswith(_PREFIX)
                 or answer.get("supervised_from") != len(_PREFIX) or answer.get("supervise_end") is not True):
             raise ValueError("Unsupported SPAR supervision boundary")
-        if view == "control":
-            if user["content"].count(_ORIGINAL) != 1:
-                raise ValueError("Unexpected SPAR control instruction")
-            user = dict(user, content=user["content"].replace(_ORIGINAL, instruction))
+        if user["content"].count(original) != 1:
+            raise ValueError(f"Unexpected SPAR {view} instruction")
+        user = dict(user, content=user["content"].replace(original, instruction))
         reply = fast_delta_reply(answer["content"], view=view, arms=robot_profiles()[tag]["arms"],
                                  subtask=stages[i] if stages is not None else None)
-        messages.extend((dict(user), {"role": "assistant", "content": reply}))
+        messages.extend((user, {"role": "assistant", "content": reply}))
     return messages, doc["images"]
 
 

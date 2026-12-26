@@ -7,7 +7,8 @@ from pathlib import Path
 
 from wmllm.protocols.action_primitives import exact, finite
 from wmllm.protocols.eef_delta.fast import (
-    CONTROL_SUBTASK_REPLY, EMPTY_THINK, bare_reply, parse_fast_delta_reply, render_fast_delta_system,
+    CONTROL_ACTION_REPLY, CONTROL_SUBTASK_REPLY, EMPTY_THINK, bare_reply, parse_fast_delta_reply,
+    render_fast_delta_system,
 )
 from wmllm.protocols.robot_profile import ARMS, SINGLE
 
@@ -15,7 +16,7 @@ from .delta_policy import DeltaPolicy
 from .model_protocol import identify_family
 
 FAST_DELTA_CHAT_KWARGS = {"enable_thinking": False}
-_OBSERVE = "\n\nThe current camera frames follow. " + CONTROL_SUBTASK_REPLY
+_OBSERVE = "\n\nThe current camera frames follow. "
 
 
 class FastDeltaPolicy(DeltaPolicy):
@@ -23,9 +24,12 @@ class FastDeltaPolicy(DeltaPolicy):
 
     def __init__(
         self, *, task, embodiment, arms, frame, reference_point, width_cm, cameras,
-        model_family=None,
+        model_family=None, include_subtask: bool = True,
         camera_rules="Use the listed camera order. Do not assume a fixed projection for wrist cameras.",
     ):
+        if not isinstance(include_subtask, bool):
+            raise ValueError("include_subtask must be a bool")
+        self.include_subtask = bool(include_subtask)
         self.arms = tuple(arms)
         if self.arms not in (ARMS, SINGLE) or not finite(width_cm) or width_cm <= 0 or not cameras:
             raise ValueError("Invalid EEF control profile")
@@ -49,25 +53,26 @@ class FastDeltaPolicy(DeltaPolicy):
     def messages(self, state, images):
         self.pending = None
         exact(images, *self.cameras)
-        prefix = json.dumps(self._state(state), allow_nan=False) + _OBSERVE
+        instruction = CONTROL_SUBTASK_REPLY if self.include_subtask else CONTROL_ACTION_REPLY
+        prefix = json.dumps(self._state(state), allow_nan=False) + _OBSERVE + instruction
         content = []
         for name in self.cameras:
             content.extend([{"type": "text", "text": prefix + f"[{name}]"}, images[name]])
             prefix = ""
         self.pending = {"role": "user", "content": content}
-        return [
-            {"role": "system", "content": self.system},
-            *(message for pair in self.history for message in pair),
-            self.pending,
-        ]
+        messages = [{"role": "system", "content": self.system}]
+        for user, answer in self.history:
+            # Only the 27B template inserts the empty thinking prefix for past turns.
+            if self.explicit_prefix:
+                answer = dict(answer, content=EMPTY_THINK + answer["content"], reasoning_content="")
+            messages.extend((user, answer))
+        messages.append(self.pending)
+        return messages
 
     def parse(self, reply):
-        delta = parse_fast_delta_reply(reply, view="control", arms=self.arms, require_subtask=True)
+        delta = parse_fast_delta_reply(reply, view="control", arms=self.arms, require_subtask=self.include_subtask)
         if self.pending is not None:
-            text = bare_reply(reply)
-            answer = {"role": "assistant", "content": text}
-            if self.explicit_prefix:
-                answer.update(content=EMPTY_THINK + text, reasoning_content="")
+            answer = {"role": "assistant", "content": bare_reply(reply)}
             self.history.append((self.pending, answer))
             self.pending = None
         return delta

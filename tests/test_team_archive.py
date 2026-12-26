@@ -1,6 +1,7 @@
 """Offline checks for the team workbook and its linked version snapshots."""
 
 import json
+import os
 import re
 from html.parser import HTMLParser
 from pathlib import Path
@@ -607,29 +608,34 @@ def test_pure_spar_snapshots(version, sample_payload):
         assert Snapshot(page).fallback and conf["sha256"] in page.read_text()
         assert unescape(page.read_text().split("<pre>", 1)[1].split("</pre>", 1)[0]) == config.read_text()
     if version == 5:
-        from wmllm.protocols.eef_delta.fast import CONTROL_SUBTASK_REPLY
+        from wmllm.protocols.eef_delta.fast import CONTROL_SUBTASK_REPLY, FUTURE_ACTION_REPLY, IDM_REPLY
 
         for name, example in sample_payload["samples"].items():
             for i, turn in enumerate(example["turns"]):
                 answer = json.loads(turn["v5_answer"])
                 if name in ("control", "rotation"):
                     assert CONTROL_SUBTASK_REPLY in turn["v5_user"]
-                    assert next(iter(answer)) == "subtask"
+                    assert list(answer) == ["subtask", "action"]
                     stage = example["instruction"].rstrip(".") if name == "control" else (
                         "Grab the blue toothbrush cup on the table with the right arm" if i < 3
                         else "Place the held blue toothbrush cup into white plastic bag"
                     )
-                    assert answer.pop("subtask") == stage
-                assert answer == turn["sparse"]
+                    assert answer == {"subtask": stage, "action": turn["sparse"]}
+                elif name == "future":
+                    assert FUTURE_ACTION_REPLY in turn["v5_user"]
+                    assert answer == {"actions": turn["sparse"]} and len(answer["actions"]) == 4
+                elif name == "idm":
+                    assert IDM_REPLY in turn["v5_user"]
+                    assert answer == {"action": turn["sparse"]}
+                else:
+                    assert name == "grounding" and turn["v5_user"] == turn["user"]
+                    assert answer == turn["sparse"]
                 assert "one json block" not in turn["v5_user"]
         assert sample_payload["samples"]["control"]["turns"][0]["v5_answer"] in data.read_text()
 
 
-def test_v5_handbook_cards(sample_payload):
-    from html import unescape
-
-    from wmllm.protocols.eef_delta.fast import CONTROL_ACTION_REPLY
-
+@pytest.fixture(scope="module")
+def v5_cards():
     page = (DOCS / "sft.html").read_text()
     samples, archive = page.split('<details class="archive" id="v4-archive">')
     samples = samples.split('<section id="v5-samples"')[1]
@@ -638,23 +644,57 @@ def test_v5_handbook_cards(sample_payload):
     parts = re.split(r'<details id="v5-([\w-]+)" class="v4-case"', samples)
     cases = dict(zip(parts[1::2], parts[2::2], strict=True))
     assert len(cases) == 6 and archive.count('class="v4-case"') == 5
+    return cases, archive
+
+
+def _card_text(card):
+    from html import unescape
+
+    system = unescape(card.split("<pre>", 1)[1].split("</pre>")[0])
+    users = re.findall(r'输入 · User</b><pre>(.*?)</pre>', card, re.S)
+    replies = re.findall(r'<pre class="v4-reply">(.*?)&lt;\|im_end\|&gt;</pre>', card)
+    return system, list(map(unescape, users)), list(map(unescape, replies))
+
+
+def test_v5_handbook_cards(sample_payload, v5_cards):
+    from wmllm.protocols.eef_delta.fast import CONTROL_ACTION_REPLY
+
+    cases, archive = v5_cards
     examples = sample_payload["samples"]
     images = r'src="(data:image/jpeg;base64,[^"]+)"'
     for name, turns, count in [("control", 4, 12), ("rotation", 7, 21), ("control-direct", 2, 6),
                                ("future", 1, 3), ("idm", 1, 6), ("grounding", 1, 1)]:
         card = cases[name]
         assert len(re.findall(images, card)) == count
-        users = re.findall(r'输入 · User</b><pre>(.*?)</pre>', card, re.S)
-        replies = re.findall(r'<pre class="v4-reply">(.*?)&lt;\|im_end\|&gt;</pre>', card)
+        system, users, replies = _card_text(card)
         assert len(replies) == len(users) == turns
-        system = unescape(card.split("<pre>", 1)[1].split("</pre>")[0])
         if name == "control-direct":
             assert all(CONTROL_ACTION_REPLY in user for user in users)
-            assert all("subtask" not in json.loads(unescape(reply)) for reply in replies)
+            assert all(list(json.loads(reply)) == ["action"] for reply in replies)
         else:
             example = examples[name]
             assert system == example["v5_system"]
-            assert list(map(unescape, users)) == [t["v5_user"] for t in example["turns"]]
-            assert list(map(unescape, replies)) == [t["v5_answer"] for t in example["turns"]]
+            assert users == [t["v5_user"] for t in example["turns"]]
+            assert replies == [t["v5_answer"] for t in example["turns"]]
             assert re.findall(images, card) == [src for t in example["turns"] for src in t["cameras"].values()]
     assert re.findall(images, archive) == [src for key in examples for src in re.findall(images, cases[key])]
+
+
+def test_v5_cards_match_restored_dialogues(v5_cards):
+    from itertools import islice
+
+    from wmllm.dataset.spar_v5 import v5_sample
+
+    root = Path(os.getenv("DATA_DIR", "")) / "SPAR-SFT-RoboDesk/dialogues"
+    if not root.is_dir():
+        pytest.skip("Set DATA_DIR to the restored SPAR corpus")
+    cases, _ = v5_cards
+    for card in cases.values():
+        shard, line = re.search(r"<code>(chunk_[\w-]+)</code>.*?还原文件第 (\d+) 行", card).groups()
+        with (root / shard / "dialogues.jsonl").open("rb") as stream:
+            doc = json.loads(next(islice(stream, int(line) - 1, None)))
+        messages, _ = v5_sample(doc)
+        system, users, replies = _card_text(card)
+        assert system == messages[0]["content"]
+        assert users == [m["content"] for m in messages[1::2]]
+        assert replies == [m["content"] for m in messages[2::2]]

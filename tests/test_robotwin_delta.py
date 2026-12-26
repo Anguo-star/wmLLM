@@ -165,8 +165,8 @@ def test_multiturn_uses_new_measurements_images_and_upstream_judge(runner, tmp_p
     reply = "Close now.</think>\n\n" + fence + 'json\n{"right_gripper":{"width":-3.1}}\n' + fence
     hold = "{}"
     if protocol != PROTOCOL:
-        hold = '{"subtask":"Reach the cup"}'
-        reply = '{"subtask":"Grab the cup","right_gripper":{"width":-3.1}}'
+        hold = '{"subtask":"Reach the cup","action":{}}'
+        reply = '{"subtask":"Grab the cup","action":{"right_gripper":{"width":-3.1}}}'
     client = Client([hold] * 4 + [reply])
     result = runner.SparAgent(client, "paused", model_protocol=protocol).run_episode(
         Environment(), "Test task", tmp_path
@@ -183,7 +183,7 @@ def test_multiturn_uses_new_measurements_images_and_upstream_judge(runner, tmp_p
     assert "radians" in messages[0]["content"]
     if protocol != PROTOCOL:
         assert all(m["content"].endswith(hold) for m in messages[2::2])
-        assert all('containing "subtask" and the next action.' in m["content"][0]["text"] for m in messages[1::2])
+        assert all('containing "subtask" and "action".' in m["content"][0]["text"] for m in messages[1::2])
     for message in messages[1::2]:
         images = [p for p in message["content"] if p["type"] == "image_url"]
         assert len(images) == 3 and len({p["image_url"]["url"] for p in images}) == 3
@@ -205,7 +205,9 @@ def test_multiturn_uses_new_measurements_images_and_upstream_judge(runner, tmp_p
         (PROTOCOL, None, "model_error"),
         ("eef_delta_cm_rad_v2", "<think>go</think>{}", "parse_failure"),
         ("eef_delta_cm_rad_v2", "{}", "parse_failure"),
-        ("eef_delta_cm_rad_v2", '{"subtask":" "}', "parse_failure"),
+        ("eef_delta_cm_rad_v2", '{"subtask":"Hold"}', "parse_failure"),
+        ("eef_delta_cm_rad_v2", '{"action":{}}', "parse_failure"),
+        ("eef_delta_cm_rad_v2", '{"subtask":" ","action":{}}', "parse_failure"),
         (PROTOCOL, '{"steps":[{"left":["wait"],"right":["wait"]}]}', "parse_failure"),
         (
             "spar_steps_v1",
@@ -342,6 +344,6 @@ def test_v5_dispatch_without_simulator(monkeypatch):
     state = runner.measured_state(observation(), grip)
     with pytest.raises(ValueError):
         policy.parse('{"left_arm":{"x":2}}')
-    reply = '{"subtask":"Grab","left_arm":{"x":2},"right_gripper":{"width":-4}}'
+    reply = '{"subtask":"Grab","action":{"left_arm":{"x":2},"right_gripper":{"width":-4}}}'
     step, = agent._steps(policy.parse(reply), state, grip)
     assert step.left.motions == [("move", "x", 2)] and step.right.gripper == 0

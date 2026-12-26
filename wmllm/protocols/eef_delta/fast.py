@@ -4,14 +4,16 @@ import json
 import re
 from functools import lru_cache
 
-from ..action_primitives import strict_json
+from ..action_primitives import exact, strict_json
 from ..robot_profile import ROOT, SINGLE, read_config
 from . import _map_actions, _split
 
 EMPTY_THINK = "<think>\n\n</think>\n\n"
-CONTROL_SUBTASK_REPLY = 'Reply with compact JSON only, containing "subtask" and the next action.'
-CONTROL_ACTION_REPLY = "Reply with compact JSON only, containing the next action."
+CONTROL_SUBTASK_REPLY = 'Reply with compact JSON only, containing "subtask" and "action".'
+CONTROL_ACTION_REPLY = 'Reply with compact JSON only, containing "action" only.'
 CONTROL_REPLY = CONTROL_SUBTASK_REPLY
+FUTURE_ACTION_REPLY = 'Plan the next 4 actions. Reply with compact JSON only, containing "actions".'
+IDM_REPLY = 'Reply with compact JSON only, containing "action" for the BEFORE to AFTER transition.'
 
 
 def subtask_update(text):
@@ -40,9 +42,17 @@ def fast_delta_reply(text, *, view, arms, subtask=None):
     if not prefix:
         raise ValueError("SPAR supervision requires a fenced JSON block")
     sparse = _map_actions(obj, view, tuple(arms), pack=True)
-    if subtask is not None:
-        sparse = {"subtask": subtask, **sparse}
-    return json.dumps(sparse, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+    if view == "control" and subtask is not None:
+        reply = {"subtask": subtask, "action": sparse}
+    elif view in ("control", "idm"):
+        reply = {"action": sparse}
+    elif view == "future_action":
+        reply = {"actions": sparse}
+    elif view == "grounding_2d3d":
+        reply = sparse
+    else:
+        raise ValueError("Unknown SPAR V5 view")
+    return json.dumps(reply, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
 
 
 def bare_reply(text):
@@ -52,15 +62,24 @@ def bare_reply(text):
 def parse_fast_delta_reply(text, *, view="control", arms, require_subtask=True):
     """Validate the requested JSON format and return only the physical action."""
     obj = strict_json(bare_reply(text))
-    if view == "control":
-        if not isinstance(obj, dict) or ("subtask" in obj) != require_subtask:
-            raise ValueError("Unexpected or missing control subtask")
-        if require_subtask:
-            label = obj.pop("subtask")
-            if (not isinstance(label, str) or not 0 < len(label.strip()) <= 240
-                    or not label.isprintable() or any(t in label for t in ("<think>", "</think>", "```"))):
-                raise ValueError("Invalid control subtask")
-    return _map_actions(obj, view, tuple(arms), pack=False)
+    if not isinstance(obj, dict):
+        raise ValueError("Expected a SPAR V5 JSON object")
+    if view == "control" and require_subtask:
+        exact(obj, "subtask", "action")
+        label = obj["subtask"]
+        if (not isinstance(label, str) or not label.strip() or len(label) > 240
+                or not label.isprintable() or any(t in label for t in ("<think>", "</think>", "```"))):
+            raise ValueError("Invalid control subtask")
+        payload = obj["action"]
+    elif view in ("control", "idm"):
+        payload = exact(obj, "action")["action"]
+    elif view == "future_action":
+        payload = exact(obj, "actions")["actions"]
+    elif view == "grounding_2d3d":
+        payload = obj
+    else:
+        raise ValueError("Unknown SPAR V5 view")
+    return _map_actions(payload, view, tuple(arms), pack=False)
 
 
 @lru_cache(maxsize=1)

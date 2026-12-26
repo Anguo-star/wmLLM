@@ -26,15 +26,17 @@ tasks:
   control: >-
     Use the latest measurement and images to choose one next action object.
     Check earlier actions against the new observations. A new observation does not prove success.
-    When asked for "subtask" and the next action, put "subtask" first as a brief non-numeric description of the current stage.
-    Include only nonzero part increments in the same object. {"subtask":"..."} means hold.
-    When asked only for the next action, omit "subtask". {} means hold.
+    When asked for "subtask" and "action", return {"subtask":"...","action":{...}}.
+    Write "subtask" first as a brief non-numeric description of the current stage.
+    When asked for "action" only, return {"action":{...}}.
+    In both cases "action" is one incremental action object. {} means hold.
   future_action: >-
-    Given only the initial observation, return a list of four consecutive action objects in order.
-    Each increment refers to the start of its own step. Later measurements are not given. Keep all four steps, including holds.
+    Given only the initial observation, return {"actions":[...]} with exactly four consecutive incremental action objects in order.
+    Each increment refers to the start of its own step. Keep {} for each hold.
   idm: >-
     The first set of views is BEFORE and the second is AFTER. Only the initial state is measured here.
-    Infer one action object explaining the observed transition.
+    Return {"action":{...}} with one incremental action object explaining the BEFORE to AFTER transition.
   grounding_2d3d: >-
-    Return current_point_2d and target_point_2d as [x, y] pairs normalized to [0, 1000] in the displayed image,
-    and action as one incremental action object. Always include both coordinates of both points, even when zero.
+    Return {"current_point_2d":[x,y],"target_point_2d":[x,y],"action":{...}}.
+    Normalize both points to [0, 1000] in the displayed image. Always include zero coordinates.
+    "action" is one incremental action object.

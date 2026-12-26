@@ -181,7 +181,7 @@ def test_multiturn_feedback_and_trajectory(monkeypatch, tmp_path, scene, protoco
     answers = ['move</think>\n\n```json\n{"arm":{"x":12}}\n```', "{}"]
 
     if fast:
-        answers = ['{"subtask":"Reach the bowl","arm":{"x":12}}', '{"subtask":"Reach the bowl"}']
+        answers = ['{"subtask":"Reach the bowl","action":{"arm":{"x":12}}}', '{"subtask":"Reach the bowl","action":{}}']
 
     def post(request):
         calls.append(json.loads(request.data))
@@ -226,7 +226,7 @@ def test_multiturn_feedback_and_trajectory(monkeypatch, tmp_path, scene, protoco
     assert second[:2] == first
     assert "pick bowl" in first[0]["content"] and libero.FORMAT not in first[0]["content"]
     if fast:
-        assert all('containing "subtask" and the next action.' in m["content"][0]["text"] for m in second[1::2])
+        assert all('containing "subtask" and "action".' in m["content"][0]["text"] for m in second[1::2])
         assert second[2] == {"role": "assistant", "content": answers[0]}
     else:
         assert second[2]["reasoning_content"] == "move"
@@ -255,7 +255,9 @@ def test_osc_budget_is_physical(monkeypatch, scene):
 @pytest.mark.parametrize("protocol,reply", [
     ("eef_delta_cm_rad_v1", json.dumps({"action": libero.NOOP})),
     ("eef_delta_cm_rad_v2", '{"arm":{"x":12}}'),
-    ("eef_delta_cm_rad_v2", '{"subtask":""}'),
+    ("eef_delta_cm_rad_v2", '{"subtask":"Reach","arm":{"x":12}}'),
+    ("eef_delta_cm_rad_v2", '{"action":{}}'),
+    ("eef_delta_cm_rad_v2", '{"subtask":"","action":{}}'),
 ])
 def test_wrong_reply_is_invalid_action(monkeypatch, scene, protocol, reply):
     monkeypatch.setattr(libero, "complete", lambda *a, **kw: reply)
