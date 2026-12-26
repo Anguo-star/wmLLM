@@ -18,7 +18,7 @@ ASSETS = DOCS / "assets"
 DEMO = "fineart_cot_demo.html"
 S = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 RID = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
-SHEETS = ["数据源", "数据构建", "训练实验"]
+SHEETS = ["数据源", "CoT 数据构建", "SFT实验记录"]
 
 
 @pytest.fixture(scope="module")
@@ -155,6 +155,8 @@ def test_indexes_only(workbook):
     notebook = json.loads((TEAM / "preview.ipynb").read_text(encoding="utf-8"))
     assert notebook["nbformat"] == 4 and len(notebook["cells"]) == len(SHEETS)
     contents = ["".join(cell["source"]) for cell in notebook["cells"]]
+    contents = contents[1:] + contents[:1]
+    notebook["cells"] = notebook["cells"][1:] + notebook["cells"][:1]
     index = (ASSETS / "index.html").read_text(encoding="utf-8")
     for pos, prefix in enumerate(("src", "build", "run")):
         sheet, cells, _ = workbook[pos]
@@ -168,11 +170,16 @@ def test_indexes_only(workbook):
             and "data:image/" not in source
         )
         assert not list(sheet.iter(S + "drawing"))
-        numbers = row_numbers(cells, "C", 4) if prefix == "run" else row_numbers(cells)
+        numbers = row_numbers(cells, "E", 3) if prefix == "run" else row_numbers(cells)
         for view in (source, index):
             ids = re.findall(rf'<tr\b[^>]*\bid="{prefix}-(\d+)"', view)
             assert sorted(map(int, ids)) == numbers
-        assert all(key in source for key in ("重点能力", "进度", "负责人", "下一步"))
+        fields = (
+            ("训练任务", "起始模型", "Step", "分析结论", "负责人")
+            if prefix == "run"
+            else ("重点能力", "进度", "负责人", "下一步")
+        )
+        assert all(key in source for key in fields)
         for href in re.findall(r'href="([^"]+)"', source):
             target = urlsplit(href)
             if target.scheme:
@@ -188,164 +195,137 @@ def test_indexes_only(workbook):
                 )
 
 
-def test_source_links(workbook):
-    (_, sources, links), (_, builds, build_links), _ = workbook
-    assert sources["A2"] == "类别" and sources["B2"] == "数据源"
-    assert sources["G2"] == "关联构建"
-    names = {}
-    reverse_links = {}
-    scenes = set()
-    for row in row_numbers(sources):
-        if f"A{row}" in sources:
-            category = sources[f"A{row}"]
-        name = sources[f"B{row}"].strip()
-        assert name and name not in names
-        names[name] = row
-        if category == "场景任务":
-            scenes.add(name)
-            assert sources[f"D{row}"] and links[f"D{row}"]
-            assert sources[f"F{row}"] and links[f"B{row}"]
-        reverse = links.get(f"G{row}", "")
-        if reverse.startswith("#"):
-            location = reverse.replace("'", "").replace("$", "")
-            match = re.fullmatch(r"#数据构建![A-K](\d+)", location)
-            assert match and builds["E" + match[1]].strip() == name, (name, reverse)
-            reverse_links[str(row)] = match[1]
+def test_cot_demo_only(workbook):
+    _, sources, source_links = workbook[0]
+    _, cot, links = workbook[1]
+    assert cot["A2"] == "数据源" and cot["G2"] == "正式产出"
+    i = next(str(i) for i in row_numbers(cot) if "EP34542" in cot[f"B{i}"])
+    assert cot["I" + i] == "仅演示" and not cot.get("G" + i)
+    assert cot["J" + i] == "ljx" and cot["F" + i] == "90 个动作"
+    assert cot["A" + i] == "FineART"
+    n = next(str(n) for n in row_numbers(sources) if sources[f"B{n}"] == "FineART")
+    assert links["A" + i] == f"#'数据源'!B{n}"
+    assert source_links["G" + n] == f"#'CoT 数据构建'!B{i}"
+    assert links["B" + i].endswith(DEMO)
+    assert links["E" + i].endswith(DEMO + "#example")
+    assert all(not x.endswith(DEMO) for x in workbook[2][2].values())
+    assert not any("Fast Action" in v or "SPAR V" in v for v in cot.values())
 
-    # Plain text in E is valid for newly added rows. An existing link must agree
-    # with the name, and both previews must resolve it to the same source row.
-    expected = {}
-    linked = set()
-    for row in row_numbers(builds):
-        name = builds[f"E{row}"].strip()
-        assert name in names, (row, name)
-        origin = names[name]
-        expected[str(row)] = str(origin)
-        target = build_links.get(f"E{row}")
-        if target:
-            assert target.replace("'", "").replace("$", "") == f"#数据源!B{origin}"
-            linked.add(name)
-    assert linked and reverse_links
-    simulated = {
-        builds[f"E{i}"]
-        for i in row_numbers(builds)
-        if builds.get(f"C{i}") == "仿真构建"
-    }
-    assert simulated and simulated <= scenes
-    notebook = json.loads((TEAM / "preview.ipynb").read_text(encoding="utf-8"))
-    for view in (
-        "\n".join("".join(cell["source"]) for cell in notebook["cells"]),
-        (ASSETS / "index.html").read_text(encoding="utf-8"),
+
+def test_source_assets():
+    for name, expected in (
+        ("fineart_raw", "fineart_v11"),
+        ("hyumi_raw", "hyumi_v10"),
+        ("spar_raw", "spar_v3"),
     ):
-        rows = dict(
-            re.findall(r'<tr\b[^>]*\bid="([^"]+)"[^>]*>(.*?)</tr>', view, re.DOTALL)
-        )
-        for row, origin in expected.items():
-            assert f'href="#src-{origin}"' in rows[f"build-{row}"], (row, origin)
-        for origin, row in reverse_links.items():
-            assert f'href="#build-{row}"' in rows[f"src-{origin}"], (origin, row)
+        source = Snapshot(ASSETS / "data" / (name + ".html"))
+        assert expected + ".html" in source.links
 
 
-def test_data_groups_and_demo(workbook):
-    (_, sources, _), (sheet, data, links), (_, runs, _) = workbook
-    assert data["A2"] == "数据系列" and data["C2"] == "构建方式"
-    assert data["D2"] == "直接上游" and data["E2"] == "数据源"
-    assert data["G2"] == "来源分布"
-    assert any(
-        "仅演示" in cells.get("F1", "") and refs.get("F1", "").endswith(DEMO)
-        for _, cells, refs in workbook[:2]
+def test_template_and_checkpoints(workbook):
+    sheet, values, _ = workbook[2]
+    merges = {m.get("ref") for m in sheet.iter(S + "mergeCell")}
+    assert "I1:O1" in merges and values["I1"] == "评测指标"
+    assert values["H2"] == "Step" and values["Q2"] == "负责人"
+    tasks = {v: int(c[1:]) for c, v in values.items() if c[0] == "B" and int(c[1:]) > 2}
+    start = tasks["SPAR SFT V4"]
+    count = 0
+    for row in row_numbers(values, "E"):
+        if row >= start and row < tasks["Fast Action V1"]:
+            count += 1
+            assert "H" + str(row) not in values or not values[
+                "P" + str(row)
+            ].startswith("计划")
+    for column in "BCD":
+        assert f"{column}{start}:{column}{start + count - 1}" in merges
+    assert count >= 3
+    assert values["H" + str(tasks["SPAR SFT V1"])] == "2500"
+    for row in (tasks["Fast Action V1"], tasks["Fast Action V1"] + 1):
+        assert values["H" + str(row)] == "3000"
+    assert "SLOW COT" in values.values()
+    assert "FAST" in values.values()
+
+
+def test_task_assets(workbook):
+    _, values, links = workbook[2]
+    for row in row_numbers(values, "E"):
+        if "B" + str(row) in values:
+            task = links.get(f"D{row}", "").split("#")[0]
+        conclusion = urlsplit(links[f"P{row}"])
+        assert not task or conclusion.path == task
+        version = TEAM / conclusion.path
+        doc = version.read_text(encoding="utf-8")
+        assert f'id="{conclusion.fragment}"' in doc
+        if task:
+            assert 'id="data"' in doc and "data:image/" in doc
+        for href in Snapshot(version).links:
+            parsed = urlsplit(href)
+            if parsed.scheme:
+                continue
+            dest = version.parent / parsed.path if parsed.path else version
+            assert dest.is_file(), (version.name, href)
+            if parsed.fragment:
+                assert f'id="{parsed.fragment}"' in dest.read_text(encoding="utf-8")
+
+
+def test_step_comparison_rows():
+    # Two checkpoints for the same configuration must survive synchronization.
+    sheet = {c + "2": (c, "", "") for c in "ABCDEFGHIJKLMNOPQ"}
+    sheet.update(
+        {
+            c + "3": (value, "", "")
+            for c, value in zip(
+                "ABCDEFGH", ["FAST", "V1", "动作", "来源", "9B", "全参", "记录", 3000]
+            )
+        }
     )
-    assert "仅演示" in (ASSETS / "data" / DEMO).read_text(encoding="utf-8")
-    assert not any("fineart-cot@" in v.lower() for v in runs.values())
-    for cells in (sources, data):
-        assert all("演示" not in cells[f"B{i}"] for i in row_numbers(cells))
-
-    spans = {cell.get("ref") for cell in sheet.iter(S + "mergeCell")}
-    series = {}
-    methods = set()
-    for row in row_numbers(data):
-        if f"A{row}" in data:
-            group = data[f"A{row}"]
-            if group not in series and group in {"FineART", "SPAR"}:
-                assert any(span.startswith(f"A{row}:A") for span in spans)
-        series.setdefault(group, []).append(row)
-        methods.add(data[f"C{row}"])
-        if data.get(f"I{row}") not in {"计划中", "构建中", "标注中"}:
-            assert data.get(f"F{row}") and data.get(f"G{row}")
-        if links.get(f"B{row}"):
-            assert links.get(f"G{row}"), row
-    assert {"FineART", "SPAR", "HY-UMI", "双臂仿真", "历史起点"} <= series.keys()
-    assert {"自行处理", "自动标注", "仿真构建"} <= methods
-    # Compare output counts, not the sampling weights of the training recipe.
-    for version in ("V8", "V9", "V10", "V11"):
-        rows = series[f"Fast Action {version}"]
-        names = {data[f"E{i}"] for i in rows}
-        assert {"FineART", "HY-UMI"} <= names
-        assert len(names) == len(rows)
-        total = sum(int(data[f"F{i}"]) for i in rows)
-        for i in rows:
-            assert float(data[f"G{i}"]) == pytest.approx(int(data[f"F{i}"]) / total)
+    sheet["H4"] = (2000, "", "")
+    spans = {c + "4": 0 for c in "ABCDEFG"}
+    for notebook in (True, False):
+        page, count = render(DOCS, (sheet, spans), True, notebook)
+        assert count == 1 and "3,000" in page and "2,000" in page
+        assert 'rowspan="2"' in page
+    sheet["H4"] = (3000, "", "")
+    with pytest.raises(ValueError, match="重复"):
+        render(DOCS, (sheet, spans), True, False)
 
 
-def test_training_hierarchy(workbook):
-    sheet, cells, _ = workbook[2]
-    assert cells["G2"] == "评测指标" and "评测状态" not in cells.values()
-    ranges = {c.get("ref") for c in sheet.iter(S + "mergeCell")}
-    assert "G2:O2" in ranges
-    for col in ("A", "B"):
-        assert any(re.fullmatch(rf"{col}[4-9]\d*:{col}\d+", r) for r in ranges)
-    assert [r for r in ranges if r.startswith("C") and ":C" in r] == ["C2:C3"]
-    seen = set()
-    last = {}
-    for row in row_numbers(cells, "C", 4):
-        i = str(row)
-        for col in ("A", "B", "D"):
-            if col + i in cells:
-                last[col] = cells[col + i]
-        step = int(cells["C" + i])
-        key = (last["A"], last["B"], last["D"], step)
-        assert key not in seen
-        seen.add(key)
-    for name in ("SPAR 单步动作", "SPAR V3"):
-        assert {
-            s
-            for v, m, recipe, s in seen
-            if (v, m, recipe) == (name, "27B", "机器人 90%")
-        } == {3000}
-    assert ("SPAR V4", "27B", "混合测速", 8) not in seen
+def test_step_requires_checkpoint():
+    sheet = {c + "2": (c, "", "") for c in "ABCDEFGHIJKLMNOPQ"}
+    sheet.update(
+        {c + "3": (v, "", "") for c, v in zip("ABEI", ["FAST", "V1", "9B", 0.0])}
+    )
+    with pytest.raises(ValueError, match="checkpoint"):
+        render(DOCS, (sheet, {}), True, False)
 
 
-def test_preview_sync(workbook):
+def test_preview_sync():
     export(check=True)
-    _, values, _ = workbook[2]
-    for row in row_numbers(values, "C", 4):
-        i = str(row)
-        if (
-            values.get("A" + i) == "Fast Action V10"
-            and values.get("P" + i) == "V9 · 3000"
-        ):
-            assert float(values["H" + i]) == -5
-            break
-    else:
-        pytest.fail("Missing paired 3000-step result")
 
 
 @pytest.mark.parametrize("kind", ["source", "build", "run"])
 def test_add_record_and_reject_duplicate(kind):
     runs = kind == "run"
     sources = kind == "source"
-    columns = "ABCDEFGHIPQRST" if runs else "ABCDEFGHIJK"
+    columns = "ABCDEFGHIJKLMNOPQ" if runs else "ABCDEFGHIJK"
     sheet = {col + "2": (col, "", "") for col in columns}
-    if runs:
-        sheet.update({col + "3": (col, "", "") for col in "GHI"})
-    row = 4 if runs else 3
+    row = 3
     values = {
         "A": "Example",
         "B": "9B" if runs else "V1",
         "C": 100 if runs else "人工标注",
     }
     if runs:
-        values.update({"D": "策略 A", "Q": "搬运放置", "S": "甲", "T": "复查 A<B"})
+        values.update(
+            {
+                "D": "策略 A",
+                "E": "9B",
+                "C": "搬运放置",
+                "Q": "甲",
+                "P": "复查 A<B",
+                "H": 100,
+            }
+        )
     else:
         values.update(
             {
@@ -387,18 +367,11 @@ def test_append_to_existing_group():
     assert view.index("V2") < view.index("SPAR")
 
 
-def test_new_build_resolves_each_source_by_name():
-    origins = {"B3": ("轨迹甲", "", ""), "B4": ("轨迹乙", "", "")}
-    builds = {col + "2": (col, "", "") for col in "ABCDEFGHIJK"}
-    for row, name in [(3, "轨迹乙"), (4, "轨迹甲")]:
-        builds[f"A{row}"] = ("动作", "", "")
-        builds[f"B{row}"] = ("V1", "", "")
-        builds[f"E{row}"] = (name, "", "")
-    sheets = [(origins, {}), (builds, {}), ({}, {})]
-    link_sources(sheets)
-    assert builds["E3"][2] == "#src-4" and builds["E4"][2] == "#src-3"
-    view, count = render(DOCS, sheets[1], False, False)
-    assert count == 2 and 'rowspan="2"' in view
+def test_cot_source_lookup():
+    sources = {"B3": ("甲", "", ""), "B4": ("乙", "", "")}
+    batches = {"A3": ("乙", "", ""), "A4": ("甲", "", "")}
+    link_sources([(sources, {}), (batches, {}), ({}, {})])
+    assert batches["A3"][2] == "#src-4" and batches["A4"][2] == "#src-3"
 
 
 @pytest.mark.parametrize(
@@ -414,46 +387,7 @@ def test_reject_unresolved_source(name, target, error):
     if error == "重复":
         origins["B4"] = origins["B3"]
     with pytest.raises(ValueError, match=error):
-        link_sources([(origins, {}), ({"E3": (name, "", target)}, {}), ({}, {})])
-
-
-def test_recipe_links_and_sampling_units(workbook):
-    _, sources, _ = workbook[0]
-    _, builds, _ = workbook[1]
-    _, runs, urls = workbook[2]
-    view = (ASSETS / "index.html").read_text(encoding="utf-8")
-    for group, expected in (
-        (
-            "Fast Action V10",
-            [("FineART", "60%"), ("HY-UMI", "20%"), ("Honey V2", "20%")],
-        ),
-        (
-            "Fast Action V7",
-            [("FineART", "60%"), ("HY-UMI", "20%"), ("Honey V2", "20%")],
-        ),
-    ):
-        row = next(
-            ref[1:] for ref, name in runs.items() if ref[0] == "A" and name == group
-        )
-        markup = view.split(f'id="run-{row}"', 1)[1].split("</tr>", 1)[0]
-        assert "采样配方" in markup
-        for col, (name, weight) in zip("UVW", expected):
-            key = col + row
-            assert name in runs[key] and weight in runs[key]
-            index = urls[key].split("!B")[1]
-            if name == "Honey V2":
-                assert sources["B" + index] == name
-                assert f'href="#src-{index}"' in markup
-            else:
-                assert builds["E" + index] == name
-                assert f'href="#build-{index}"' in markup
-            if group.endswith("V7") and col == "U":
-                assert builds["B" + index].startswith("V6")
-    assert "按包" in next(
-        value
-        for ref, value in runs.items()
-        if ref.startswith("U") and "SPAR V4" in value
-    )
+        link_sources([(origins, {}), ({"A3": (name, "", target)}, {}), ({}, {})])
 
 
 def test_source_previews_catch_missing_formula_value():

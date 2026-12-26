@@ -14,15 +14,10 @@ from zipfile import ZipFile
 DOCS = Path(__file__).resolve().parents[2] / "docs"
 S = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 RID = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
-TABS = ("数据源", "数据构建", "训练实验")
+TABS = ("数据源", "CoT 数据构建", "SFT实验记录")
 PREFIXES = ("src", "build", "run")
 DATA = "ABCDEFGHIJK"
-RUN = "ABCDEFGHIPQRST"  # The six secondary metrics remain expandable in Excel.
-TAGS = {
-    "自行处理": "derived",
-    "自动标注": "label",
-    "人工标注": "label",
-}
+RUN = "ABCDEFGHIJKLMNOPQ"
 
 
 def text(node):
@@ -90,7 +85,7 @@ def link_sources(sheets):
     names = {}
     targets = set()
     for prefix, (cells, _) in zip(PREFIXES, sheets):
-        column, start = ("C", 4) if prefix == "run" else ("B", 3)
+        column, start = ("E", 3) if prefix == "run" else ("B", 3)
         for ref in cells:
             if ref.startswith(column) and int(ref[1:]) >= start:
                 targets.add(f"#{prefix}-{ref[1:]}")
@@ -100,39 +95,19 @@ def link_sources(sheets):
             if name in names:
                 raise ValueError(f"数据源名称重复 {name}")
             names[name] = "#src-" + ref[1:]
-    reverse = {}
-    family = ""
-    for row in sorted(
-        int(k[1:]) for k in builds if k.startswith("E") and int(k[1:]) >= 3
-    ):
-        ref = f"E{row}"
-        value, fmt, url = builds[ref]
+    for ref, (value, fmt, url) in builds.items():
+        if not ref.startswith("A") or int(ref[1:]) < 3:
+            continue
         name = str(value).strip()
         if name not in names:
-            raise ValueError(f"数据构建 {ref} 的来源未登记 {name}")
+            raise ValueError(f"CoT 数据构建 {ref} 的来源未登记 {name}")
         if url and url != names[name]:
-            raise ValueError(
-                f"数据构建 {ref} 的链接与数据源 {name} 不一致，请检查目标行"
-            )
+            raise ValueError(f"CoT 数据构建 {ref} 的链接与数据源 {name} 不一致")
         builds[ref] = (name, fmt, names[name])
-        if f"A{row}" in builds:
-            family = builds[f"A{row}"][0]
-        if f"B{row}" in builds:
-            version = builds[f"B{row}"][0]
-            reverse.setdefault(names[name], []).append(
-                (f"{family} · {version}", f"#build-{row}")
-            )
-    for ref, (_, _, url) in sources.items():
-        if ref.startswith("G") and url.startswith("#build-"):
-            origin = builds.get("E" + url.removeprefix("#build-"))
-            if not origin or origin[2] != "#src-" + ref[1:]:
-                raise ValueError(f"数据源 {ref} 的关联构建未使用该来源，请检查目标行")
     for tab, (cells, _) in zip(TABS, sheets):
         for ref, (_, _, url) in cells.items():
             if url.startswith("#") and url not in targets:
                 raise ValueError(f"{tab} {ref} 的目标行不存在 {url}")
-
-    return reverse
 
 
 def display(column, v, fmt, runs):
@@ -143,16 +118,12 @@ def display(column, v, fmt, runs):
         if column == "G" and "%" in fmt:
             return f"{v:.2%}{literals}"
         return f"{v:,.0f}{literals}" if column in "EF" else f"{v:g}"
-    if column == "C":
-        return literals + f"{v:,.0f}"
-    if column == "G":
-        return f"{v:.2%}"
     if column == "H":
-        return f"{v:+g}" if v else "0"
-    if column == "I":
-        if "%" in fmt:
-            return literals + f"{v:.2%}"
-        return f"{v:.2f}{literals}"
+        return f"{v:,.0f}"
+    if column in "IJKLM":
+        return f"{v:.2%}" if "%" in fmt else f"{v:g}"
+    if column in "NO":
+        return f"{v:.4f}"
     return f"{v:g}"
 
 
@@ -182,105 +153,66 @@ def anchor(docs, url, label, notebook):
     return f'<a href="{html.escape(url)}">{label}</a>'
 
 
-def expand_links(docs, summary, items, notebook):
-    if summary == "采样配方":
-        units = {str(value).rpartition("（按")[2] for value, _ in items}
-        if len(units) == 1 and units <= {"包）", "样本）"}:
-            summary += " · 按" + units.pop()[:-1]
-            items = [(str(value).rpartition("（按")[0], url) for value, url in items]
-    links = [
-        anchor(docs, url, html.escape(str(text)), notebook)
-        if url
-        else html.escape(str(text))
-        for text, url in items
-    ]
-    return f"<details><summary>{summary}</summary>" + "<br>".join(links) + "</details>"
-
-
-def render(docs, sheet, runs, notebook, sources=False, reverse=None):
+def render(docs, sheet, runs, notebook, sources=False):
+    """Preserve the workbook's task merges and explicitly selected comparison steps."""
     cells, spans = sheet
     columns = RUN if runs else DATA
-    start = 4 if runs else 3
     title = "records" if runs else "sources" if sources else "index"
     tab = 2 if runs else 0 if sources else 1
-    headers = []
-    metrics = []
-    for col in columns:
-        if runs and col in "GHI":
-            label = cells[col + "3"][0]
-            metrics.append(f"<th>{html.escape(label)}</th>")
-            if col == "G":
-                headers.append('<th colspan="3">评测指标</th>')
-        else:
-            label = html.escape(cells[col + "2"][0])
-            headers.append(
-                f'<th rowspan="2">{label}</th>' if runs else f"<th>{label}</th>"
-            )
+    table = [f'<table class="{title}"><thead><tr>']
     if runs:
-        headers += ["</tr><tr>", *metrics]
-    table = [f'<table class="{title}"><thead><tr>', *headers, "</tr></thead><tbody>"]
-    numbers = sorted(
-        {int(ref[1:]) for ref in cells if ref[0] in columns and ref[1:].isdigit()}
-    )
-    groups = set()
-    seen = set()
+        table.append(
+            '<th colspan="8"></th><th colspan="7">评测指标</th><th colspan="2"></th></tr><tr>'
+        )
+    for col in columns:
+        table.append(f"<th>{html.escape(cells[col + '2'][0])}</th>")
+    table.append("</tr></thead><tbody>")
     current = {}
-    families = {}
+    seen = set()
+    groups = {}
+    records = set()
+    numbers = sorted(
+        {int(ref[1:]) for ref in cells if ref[0] in columns and int(ref[1:]) >= 3}
+    )
     for row in numbers:
-        if row < start:
-            continue
         for col in columns:
             ref = f"{col}{row}"
             if spans.get(ref, 1):
                 value, fmt, link = cells.get(ref, ("", "", ""))
                 if isinstance(value, str):
                     value = value.strip()
-                    if runs and col == "C" and value.isdecimal():
+                    if runs and col == "H" and value.isdecimal():
                         value = int(value)
                 current[col] = value, fmt, link
-        current["id"] = f"{PREFIXES[tab]}-{row}"
-        if runs and spans.get(f"D{row}", 1):
-            current["recipe"] = [
-                (cells[ref][0], cells[ref][2])
-                for ref in (f"{col}{row}" for col in "UVW")
-                if ref in cells
-            ]
-        key = tuple(
-            current[c][0] for c in ("ABDC" if runs else "AB" if sources else "ABE")
-        )
+        if runs and not any(current[c][0] != "" for c in columns[1:]):
+            # Reserved type, e.g. SLOW COT, with no experiment yet.
+            continue
+        key = tuple(current[c][0] for c in ("ABE" if runs else "AB"))
         if "" in key:
-            raise ValueError(
-                f"{TABS[tab]}第 {row} 行缺少必填项，请检查系列、名称、来源或步数"
-            )
-        if runs and (
-            not isinstance(key[-1], (float, int))
-            or key[-1] < 0
-            or int(key[-1]) != key[-1]
-        ):
-            raise ValueError(f"训练实验第 {row} 行的 Step 须为非负整数")
+            raise ValueError(f"{TABS[tab]}第 {row} 行缺少必填的类型、任务、模型或名称")
+        if runs:
+            step = current["H"][0]
+            if step != "" and (
+                not isinstance(step, (float, int)) or step < 0 or int(step) != step
+            ):
+                raise ValueError(f"第 {row} 行的 Step 须为非负整数")
+            if step == "" and any(current[c][0] != "" for c in "IJKLMNO"):
+                raise ValueError(f"第 {row} 行已有成绩，请填写对应的 checkpoint Step")
+            key += (current["F"][0], current["F"][2])
+            records.add(key)
+            key += (step,)
         if key in seen:
             raise ValueError(f"{TABS[tab]}第 {row} 行重复登记 {key}")
         seen.add(key)
-        groups.add(key[:-1] if runs else key)
-        families.setdefault(key[0], {}).setdefault(key[1] if runs else "", []).append(
-            current.copy()
-        )
+        current["id"] = f"{PREFIXES[tab]}-{row}"
+        groups.setdefault(key[0], []).append(current.copy())
 
-    # Group additions made at the end without reordering or modifying the editable workbook.
-    rows = []
-    for models in families.values():
-        for entries in models.values():
-            if runs:
-                schemes = list(dict.fromkeys(item["D"][0] for item in entries))
-                entries.sort(
-                    key=lambda item: (schemes.index(item["D"][0]), -item["C"][0])
-                )
-            rows.extend(entries)
+    rows = [entry for entries in groups.values() for entry in entries]
     merged = {}
-    for col in "ABDEFQRST" if runs else "A":
+    for col in "ABCD" if runs else "A":
 
         def identity(item, field=col):
-            scope = "A" if field == "A" else "AB" if field == "B" else "ABD"
+            scope = "A" if field == "A" else "AB"
             return tuple(item[k][0] for k in scope), item[field]
 
         for _, group in groupby(enumerate(rows), lambda pair, fn=identity: fn(pair[1])):
@@ -288,7 +220,6 @@ def render(docs, sheet, runs, notebook, sources=False, reverse=None):
             merged[indices[0], col] = len(indices)
             for other in indices[1:]:
                 merged[other, col] = 0
-
     for i, row_data in enumerate(rows):
         table.append(f'<tr id="{row_data["id"]}">')
         for index, col in enumerate(columns):
@@ -299,30 +230,13 @@ def render(docs, sheet, runs, notebook, sources=False, reverse=None):
             label = html.escape(display(col, v, fmt, runs))
             if url:
                 label = anchor(docs, url, label, notebook)
-            if runs and col == "D" and row_data["recipe"]:
-                label += expand_links(docs, "采样配方", row_data["recipe"], notebook)
-            if sources and col == "G" and reverse:
-                matches = reverse.get("#" + row_data["id"], [])
-                if len(matches) > 1:
-                    label = expand_links(
-                        docs, f"{len(matches)} 条构建", matches, notebook
-                    )
-                elif matches:
-                    label = anchor(
-                        docs,
-                        matches[0][1],
-                        html.escape(str(v or matches[0][0])),
-                        notebook,
-                    )
-            if not runs and not sources and col == "C" and not notebook:
-                label = f'<span class="kind {TAGS.get(v, "other")}">{label}</span>'
             if col == "A":
                 label = f"<strong>{label}</strong>"
             size = f' rowspan="{span}"' if span > 1 else ""
             table.append(f'<td class="col{index}"{size}>{label}</td>')
         table.append("</tr>")
     table.append("</tbody></table>")
-    return "".join(table), len(groups)
+    return "".join(table), len(records if runs else seen)
 
 
 def export(docs=DOCS, check=False):
@@ -330,7 +244,7 @@ def export(docs=DOCS, check=False):
     with ZipFile(team / "data_and_training.xlsx") as book:
         tabs = ET.fromstring(book.read("xl/workbook.xml")).find(S + "sheets")
         if tuple(s.get("name") for s in tabs) != TABS:
-            raise ValueError("工作表须为数据源、数据构建、训练实验")
+            raise ValueError("工作表须为数据源、CoT 数据构建、SFT实验记录")
         rels = ET.fromstring(book.read("xl/_rels/workbook.xml.rels"))
         paths = {r.get("Id"): posixpath.basename(r.get("Target")) for r in rels}
         styles = ET.fromstring(book.read("xl/styles.xml"))
@@ -346,31 +260,29 @@ def export(docs=DOCS, check=False):
             ]
         sheets = [read_sheet(book, paths[t.get(RID)], strings, formats) for t in tabs]
 
-    reverse = link_sources(sheets)
+    link_sources(sheets)
     page = docs / "assets/index.html"
     contents = page.read_text(encoding="utf-8")
     notebook = {"cells": [], "metadata": {}, "nbformat": 4, "nbformat_minor": 5}
     headings = [
         (
-            "## 数据源\n\n[数据构建 ↓](#data)　·　[训练实验 ↓](#runs)　·　[Excel](data_and_training.xlsx)"
+            "## 数据源\n\n[CoT 数据构建 ↓](#data)　·　[SFT实验记录 ↑](#runs)　·　[Excel](data_and_training.xlsx)"
             "　·　[按能力和负责人筛选](../assets/index.html#sources)"
         ),
         (
-            "## 数据构建\n\n[数据源 ↑](#sources)　·　[训练实验 ↓](#runs)　·　[CoT 仅演示](../assets/data/fineart_cot_demo.html)"
-            "　·　点来源回查原始包或场景，点占比看明细。训练权重见实验方案。"
+            "## CoT 数据构建\n\n[数据源 ↑](#sources)　·　[SFT实验记录 ↑](#runs)　·　[CoT 仅演示](../assets/data/fineart_cot_demo.html)"
+            "　·　演示不计入正式产出。"
         ),
         (
-            "## 训练实验\n\n[数据构建 ↑](#data)　·　[按能力和负责人筛选](../assets/index.html#runs)"
-            "　·　差值为 RT100 相对对照的百分点变化。空白表示暂无结果。"
+            "## SFT实验记录\n\n[数据源 ↓](#sources)　·　[CoT 数据构建 ↓](#data)　·　[查看 SFT 实验](../assets/index.html#runs)"
+            "　·　Step 取最新已保存权重。点步数查历史，点来源和结论查同一份版本文档。"
         ),
     ]
     for i, (tab, css) in enumerate(
         (("sources", "sources"), ("data", "index"), ("runs", "records"))
     ):
-        web, count = render(
-            docs, sheets[i], i == 2, False, sources=i == 0, reverse=reverse
-        )
-        view, _ = render(docs, sheets[i], i == 2, True, sources=i == 0, reverse=reverse)
+        web, count = render(docs, sheets[i], i == 2, False, sources=i == 0)
+        view, _ = render(docs, sheets[i], i == 2, True, sources=i == 0)
         pattern = f'<table class="{css}">.*?</table>'
         contents, num = re.subn(
             pattern, lambda _, value=web: value, contents, flags=re.DOTALL
@@ -388,6 +300,8 @@ def export(docs=DOCS, check=False):
                 "source": body.splitlines(keepends=True),
             }
         )
+    # Lead with experiments in the read-only preview, as in the workbook.
+    notebook["cells"].insert(0, notebook["cells"].pop())
     preview = team / "preview.ipynb"
     updates = {}
     if contents != page.read_text(encoding="utf-8"):
