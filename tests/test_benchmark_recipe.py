@@ -299,14 +299,14 @@ def test_in_memory_preflight_and_collection_sources(config, monkeypatch):
     for key in ("RESUME", "MODEL", "NNODES", "WM_BENCHMARK_SAVE_LOGS", "WM_EVAL_OUTPUT"):
         monkeypatch.setenv(key, "training-only")
     indices = []
-    recipe = resolve_recipe_data(data, environ={}, indices=indices)
+    recipe = resolve_recipe_data(data, environ={}, indices=indices, recipe_path=path)
     assert recipe == expected
     assert indices == [0] * 9 + [1]
     assert recipe.items[-1][0]["config"] == "offline1"
     assert data == load_recipe_data(path)
     assert os.environ["RESUME"] == "training-only"
     identity = "/model/checkpoint-500#step-500"
-    recipe = resolve_recipe_data(data, environ={"WM_BENCHMARK_CHECKPOINT_IDENTITY": identity})
+    recipe = resolve_recipe_data(dict(data, layout="legacy"), environ={"WM_BENCHMARK_CHECKPOINT_IDENTITY": identity})
     assert recipe.execution.checkpoint_identity == identity
 
 
@@ -501,7 +501,8 @@ def test_cli_recipe_uses_environment_and_restores_signal(config, monkeypatch, ca
     monkeypatch.setattr(BenchmarkService, "_ready", ready)
     assert cli.main(["recipe", str(path), "--dry-run", "--json", "--run-key", "cli"]) == 0
     data = json.loads(capsys.readouterr().out)
-    assert data["items"][0]["run_key"] == "cli/0-erqa-official-"
+    assert data["run_key"] == "cli" and data["name"] == "external" and data["iter"] == "base"
+    assert data["items"][0]["run_key"].endswith("/0-erqa-official-")
     assert signal.getsignal(signal.SIGTERM) == previous
     assert "WM_BENCHMARK_BASE_URL" not in os.environ
 
@@ -756,7 +757,7 @@ def test_recipe_publication_and_read_only_checks(config, tmp_path, monkeypatch, 
     output = tmp_path / "scores"
     path = config(output_dir=str(output), on_unavailable="skip", serving={"enable_thinking": False})
     monkeypatch.setenv("WM_EVAL_OUTPUT", str(output))
-    folder = recipe_summary.recipe_dir("demo")
+    folder = output / "recipe/base"
 
     def unavailable(self, request, action):
         if folder.exists():
@@ -829,7 +830,7 @@ exec python3 "$@"
     for source in ("stdout", "stderr"):
         assert f"{source}-{key}" in process.stdout + process.stderr
     if logs:
-        folder = output / "benchmarks/recipes" / recipe_summary.recipe_dir(key).name
+        folder = output / "fake/base"
         (log,) = (folder / "logs").glob("node-00-*-*.log")
         assert f"stdout-{key}" in log.read_text() and f"stderr-{key}" in log.read_text()
     else:
@@ -861,3 +862,138 @@ def test_http_command_keeps_effective_recording_flags(config, monkeypatch):
     }
     with pytest.raises(BenchmarkError):
         service.plan(dict(QUESTION, save_logs=1))
+
+
+def test_layout_priority_and_fallbacks(config, tmp_path):
+    run = tmp_path / "experiment/v8-20261225-123456"
+    model = run / "checkpoint-400/hf"
+    model.mkdir(parents=True)
+    path = config(model=str(model), model_name="served", name="auto", iter=None)
+    record = run / "wm_launch.json"
+    for metadata, expected in (
+        ({"run_name": "recorded", "save_dir": "/a/run", "recipe": "/b/train.yaml"}, "recorded"),
+        ({"save_dir": "/a/run", "recipe": "/b/train.yaml"}, "run"),
+        ({"recipe": "/b/train.yaml"}, "train"),
+        ({}, "experiment"),
+    ):
+        record.write_text(json.dumps(metadata))
+        options = load_recipe(path).execution
+        assert (options.name, options.iter) == (expected, "iter-400")
+    path = config(model=str(model.parent), name="yaml", iter="sft3000")
+    options = load_recipe(path).execution
+    assert (options.name, options.iter) == ("yaml", "sft3000")
+    options = load_recipe(path, name="override", iter="auto").execution
+    assert (options.name, options.iter) == ("override", "iter-400")
+    for value in (400, "400", "iter-400"):
+        assert load_recipe(config(model=str(model), iter=value)).execution.iter == "iter-400"
+    path = config(model="/models/weights", model_name="served")
+    assert load_recipe(path).execution.name == "served"
+    assert load_recipe(path, model="cli").execution.name == "cli"
+    path = config(model="/models/weights")
+    assert load_recipe(path).execution.name == path.stem
+    assert resolve_recipe_data(load_recipe_data(path)).execution.name == "weights"
+    for path in (CONFIGS / "base").glob("*.yaml"):
+        options = load_recipe(path).execution
+        assert (options.name, options.iter) == (path.stem, "base")
+    assert load_recipe(config(layout="legacy", name="reserved", iter=5)).execution.layout == "legacy"
+    with pytest.raises(BenchmarkError, match="layout"):
+        load_recipe(config(layout="other"))
+
+
+@pytest.mark.parametrize("field", ["name", "iter"])
+@pytest.mark.parametrize("value", [
+    "", "  ", "a/b", "a\\b", "..", ".secret", "a..b", "x" * 129,
+    [], {}, False, True, 1.5, "benchmarks", "runs", "verification", "_comparisons",
+])
+def test_unsafe_recipe_directory(config, field, value):
+    with pytest.raises(BenchmarkError, match=field):
+        load_recipe(config(**{field: value}))
+
+
+def test_named_launcher_overrides_and_prelog_guard(config, tmp_path):
+    output = tmp_path / "output"
+    model = tmp_path / "experiment/checkpoint-800/hf"
+    model.parent.mkdir(parents=True)
+    for target in ("weights1", "weights2"):
+        (model.parent / target).mkdir()
+    model.symlink_to("weights1")
+    path = config(
+        model=str(model), name="yaml", iter="fixed", run_key=None, output_dir=str(output),
+        serving={"serve_mode": "none"}, tasks=[{"task": "roboquiz"}], on_unavailable="skip",
+    )
+
+    def run(*args):
+        return subprocess.run(
+            ["bash", "scripts/eval/run_eval.sh", f"--EVAL_CONFIG={path}", *args],
+            env=dict(os.environ, NAME=" polluted", ITER="42", WM_DOWNLOAD_DIR=str(tmp_path)),
+            cwd=ROOT, capture_output=True, text=True, timeout=30, check=False,
+        )
+
+    overrides = ["--NAME", "chosen", "--ITER=auto"]
+    folder = output / "chosen/iter-800"
+    for mode in ("--dry-run", "--startup-check"):
+        for flags, destination in (([], output / "yaml/fixed"), (overrides, folder)):
+            result = run(mode, *flags)
+            assert result.returncode == 0, result.stderr
+            assert f"directory={destination}" in result.stdout
+            if flags and mode == "--dry-run":
+                assert "--name=chosen --iter=auto" in result.stdout
+    for value in ("400", "iter-400"):
+        mismatch = run(f"--ITER={value}")
+        assert mismatch.returncode and "checkpoint-800" in mismatch.stderr
+    assert not output.exists()
+    result = run(*overrides)
+    assert result.returncode == 0, result.stderr + result.stdout
+    assert len(list((folder / "logs").glob("node-00-*.log"))) == 1
+    binding = results.read(folder / ".identity.json")
+    summary = results.read(folder / "summary.json")
+    assert binding == {
+        "schema": 1, "name": "chosen", "iter": "iter-800", "checkpoint": str(model),
+        "checkpoint_identity": str(model.resolve()), "run_key": summary["run_key"],
+    }
+    assert summary["checkpoint"] == str(model) and summary["status"] == "completed"
+    before = {p: p.stat().st_mtime_ns for p in folder.rglob("*")}
+    model.unlink()
+    model.symlink_to("weights2")
+    result = run(*overrides)
+    assert result.returncode and "CHECKPOINT_MISMATCH" in result.stderr
+    assert "weights1" in result.stderr and "--ITER" in result.stderr and "--NAME" in result.stderr
+    assert before == {p: p.stat().st_mtime_ns for p in folder.rglob("*")}
+    unknown = output / "unknown/base"
+    unknown.mkdir(parents=True)
+    (unknown / "summary.md").write_text("old")
+    result = run("--NAME=unknown", "--ITER=base")
+    assert result.returncode and ".identity.json" in result.stderr
+    assert [p.name for p in unknown.iterdir()] == ["summary.md"]
+
+
+def test_concurrent_first_writers_and_unowned_directory(tmp_path, monkeypatch):
+    from wmllm.eval.benchmarks import recipe_layout
+
+    monkeypatch.setenv("WM_EVAL_OUTPUT", str(tmp_path))
+    folder = tmp_path / "shared/base"
+
+    def claim(checkpoint):
+        options = ExecutionOptions(
+            layout="named", name="shared", iter="base", run_key="same",
+            checkpoint_identity=checkpoint,
+        )
+        recipe_layout.check_identity(folder, options, create=True)
+        return checkpoint
+
+    with ThreadPoolExecutor(8) as pool:
+        claims = [pool.submit(claim, checkpoint) for checkpoint in ["/first", "/second"] * 4]
+    owner = results.read(folder / ".identity.json")["checkpoint_identity"]
+    assert [c.result() for c in claims if not c.exception()] == [owner] * 4
+    assert [c.exception().code for c in claims if c.exception()] == ["CHECKPOINT_MISMATCH"] * 4
+    (folder / ".identity.json").unlink()
+    (folder / "keep").touch()
+    with pytest.raises(BenchmarkError, match="拒绝覆盖"):
+        claim(owner)
+    assert [p.name for p in folder.iterdir()] == ["keep"]
+    alias = tmp_path / "alias"
+    alias.symlink_to(folder.parent)
+    options = ExecutionOptions(layout="named", name="alias", iter="other", checkpoint_identity=owner)
+    with pytest.raises(BenchmarkError, match="符号链接"):
+        recipe_layout.check_identity(alias / "other", options, create=True)
+    assert not (folder.parent / "other").exists()

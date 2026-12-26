@@ -4,6 +4,9 @@
 ENV:
   WM_SGLANG_START_TIMEOUT: 1200
 
+# 结果写入 <output_dir>/<name>/<iter>/，可用 --NAME 和 --ITER 覆盖。
+name: null
+iter: auto
 model: ${MODELS_DIR}/Qwen/Qwen3.8-27B
 model_name: Qwen3.8-27B
 run_key: qwen3.8-27b-example

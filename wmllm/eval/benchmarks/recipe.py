@@ -5,7 +5,6 @@ import math
 import os
 import re
 import sys
-import uuid
 from dataclasses import dataclass, fields
 from pathlib import Path
 
@@ -15,11 +14,11 @@ from wmllm._yaml import UniqueKeyLoader
 from wmllm.eval.serving import normalize_backend_args, recipe_value
 from wmllm.paths import ROOT, path_environment, resolve_paths
 
-from . import registry
+from . import recipe_layout, registry
 from .collections import collection_requests
 from .distributed import validate_execution
 from .model_protocol import check_checkpoint
-from .recipe_summary import expected_count, recipe_dir
+from .recipe_summary import expected_count, report_dir
 from .service import COMMON, BenchmarkService, validate
 from .types import (
     RECORDING,
@@ -32,6 +31,7 @@ from .types import (
 )
 
 TOP = {
+    "layout", "name", "iter",
     "ENV", "model", "model_name", "model_family", "run_key", "purpose", "output_dir", "download_dir",
     "on_unavailable", "serving", "distributed", "recording", "tasks",
 }
@@ -308,9 +308,7 @@ def _execution(data, overrides, environ):
     )
     settings["node_rank"] = int(overrides.get("node_rank", rank or 0))
     settings.update(overrides)
-    if settings["nnodes"] == 1 and settings["run_key"] is None and not settings["run_id"]:
-        settings["run_key"] = uuid.uuid4().hex
-    options = ExecutionOptions(**settings)
+    options = recipe_layout.with_run_key(ExecutionOptions(**settings))
     validate_execution(options)
     return options
 
@@ -425,7 +423,7 @@ def _recording(data, overrides, environ):
 
 
 def load_recipe(path, **overrides):
-    return resolve_recipe_data(load_recipe_data(path), **overrides)
+    return resolve_recipe_data(load_recipe_data(path), recipe_path=path, **overrides)
 
 
 def load_recipe_data(path):
@@ -435,7 +433,7 @@ def load_recipe_data(path):
         raise BenchmarkError(f"评测 YAML 格式错误：{exc}") from exc
 
 
-def resolve_recipe_data(data, *, model=None, environ=None, indices=None, **overrides):
+def resolve_recipe_data(data, *, model=None, environ=None, indices=None, recipe_path=None, **overrides):
     """Resolve in memory. Training can preflight with isolated launcher overrides."""
     environ = os.environ if environ is None else environ
     if isinstance(data, dict) and "benchmarks" in data:
@@ -449,16 +447,42 @@ def resolve_recipe_data(data, *, model=None, environ=None, indices=None, **overr
         env["WM_BENCHMARK_" + key.upper()] = recipe_value(value)
     items, deployment, args = _serving(data, serving, paths, model, recording, environ, indices)
     env.update(deployment)
-    key = check_checkpoint(env["MODEL_DIR"], data.get("model_family"), items)
-    if key and "run_key" not in data and not environ.get("RUN_ID"):
+    checkpoint = env["MODEL_DIR"]
+    layout = data.get("layout", "named")
+    require(layout in ("named", "legacy"), "layout 必须为 named 或 legacy")
+    overrides["layout"] = layout
+    if layout == "named":
+        name, iteration = recipe_layout.resolve_labels(
+            checkpoint,
+            name=overrides.pop("name", data.get("name")),
+            iteration=overrides.pop("iter", data.get("iter")),
+            model_name=model or data.get("model_name"),
+            recipe_path=recipe_path,
+        )
+        overrides.update(name=name, iter=iteration, checkpoint=checkpoint)
+        # A previously exported environment variable must never mask a repointed hf.
+        if checkpoint:
+            overrides["checkpoint_identity"] = str(Path(checkpoint).resolve())
+        else:
+            overrides.setdefault(
+                "checkpoint_identity",
+                environ.get("WM_BENCHMARK_CHECKPOINT_IDENTITY") or f"model:{env['MODEL']}",
+            )
+    else:
+        overrides.pop("name", None)
+        overrides.pop("iter", None)
+        if identity := environ.get("WM_BENCHMARK_CHECKPOINT_IDENTITY"):
+            overrides.setdefault("checkpoint_identity", identity)
+        elif env["SERVE_MODE"] != "none":
+            overrides.setdefault("checkpoint_identity", checkpoint)
+    key = check_checkpoint(checkpoint, data.get("model_family"), items)
+    if layout == "legacy" and key and "run_key" not in data and not environ.get("RUN_ID"):
         data = dict(data, run_key=key)
     if env["GPU"] != "auto":
         overrides.setdefault("gpus", tuple(env["GPU"].split(",")))
-    if identity := environ.get("WM_BENCHMARK_CHECKPOINT_IDENTITY"):
-        overrides.setdefault("checkpoint_identity", identity)
-    elif env["SERVE_MODE"] != "none":
-        overrides.setdefault("checkpoint_identity", env["MODEL_DIR"])
     options = _execution(data, overrides, environ)
+    if options.checkpoint_identity:
+        env["WM_BENCHMARK_CHECKPOINT_IDENTITY"] = options.checkpoint_identity
     if options.run_key:
         env["RUN_KEY"] = options.run_key
     for field in ("workers_per_node", "stagger_seconds", "min_free_gpu_mb"):
@@ -546,22 +570,31 @@ def main():
     """One checked key=value per line. The shell never evaluates YAML as code."""
     parser = argparse.ArgumentParser(allow_abbrev=False)
     parser.add_argument("path")
+    parser.add_argument("--model")
+    parser.add_argument("--name", default=argparse.SUPPRESS)
+    parser.add_argument("--iter", default=argparse.SUPPRESS)
+    parser.add_argument("--prepare-logs", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
     try:
-        recipe = load_recipe(args.path)
+        overrides = {k: v for k, v in vars(args).items() if k in ("model", "name", "iter")}
+        recipe = load_recipe(args.path, **overrides)
         env = recipe.environment
         os.environ.update(env)
+        directory = report_dir(recipe.execution)
+        if args.prepare_logs and not args.dry_run and env["WM_BENCHMARK_SAVE_LOGS"] == "true":
+            recipe_layout.check_identity(directory, recipe.execution, create=True)
         for key, value in env.items():
             print(f"{key}={value}")
-        print(f"@directory={recipe_dir(recipe.execution.run_id or recipe.execution.run_key)}")
+        print(f"@directory={directory}")
         for token in recipe.server_args:
             print(f"@arg={token}")
         if args.dry_run:
             for line in _summary(recipe):
                 print("@summary=" + " ".join(line.splitlines()))
     except (ValueError, OSError, ImportError) as exc:
-        print(f"[benchmark] {exc}", file=sys.stderr)
+        code = f"{exc.code} " if isinstance(exc, BenchmarkError) else ""
+        print(f"[benchmark] {code}{exc}", file=sys.stderr)
         return 1
     return 0
 

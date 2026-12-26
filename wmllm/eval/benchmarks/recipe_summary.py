@@ -8,7 +8,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from html import escape
 
-from . import execution, manifest, registry, results
+from . import execution, manifest, recipe_layout, registry, results
 from .models import enable_thinking
 from .recording import safe_name
 from .types import RECORDING, wire
@@ -16,6 +16,12 @@ from .types import RECORDING, wire
 
 def recipe_dir(run_key):
     return results.root() / "recipes" / safe_name(run_key)
+
+
+def report_dir(options):
+    if options.layout == "named":
+        return recipe_layout.named_dir(options)
+    return recipe_dir(options.run_id or options.run_key)
 
 
 def expected_count(request):
@@ -125,7 +131,10 @@ def markdown(snapshot):
             f"{row['completed']} / {row['expected'] or '—'}",
             f"{seconds:.1f}s" if seconds is not None else "—",
         ]
-        link = f"[{row['run_id']}]({row['artifacts']})" if row.get("run_id") else "—"
+        link = "—"
+        if row.get("artifacts"):
+            label = row["artifacts"].rstrip("/").split("/")[-1]
+            link = f"[{label}]({row['artifacts']})"
         lines.append("| " + " | ".join(map(_cell, cells)) + f" | {link} |")
     return "\n".join(lines) + "\n"
 
@@ -133,6 +142,7 @@ def markdown(snapshot):
 class RecipeSummary:
     def __init__(self, path, items, options):
         self.path = path
+        self.options = options
         self.index = None
         self.started = None
         self.snapshot = {
@@ -163,8 +173,14 @@ class RecipeSummary:
                 for req, policy in items
             ],
         }
+        if options.layout == "named":
+            self.snapshot.update(
+                name=options.name, iter=options.iter, checkpoint=options.checkpoint,
+                checkpoint_identity=options.checkpoint_identity,
+            )
 
     def publish(self):
+        recipe_layout.check_identity(self.path, self.options)
         self.snapshot["updated_at"] = _utc()
         snapshot = wire(self.snapshot)
         results.atomic(self.path / "summary.json", snapshot)
@@ -205,7 +221,11 @@ class RecipeSummary:
         self.started = time.monotonic()
         row = self.snapshot["items"][index]
         row.update(status="running", expected=expected, started_at=_utc(), run_id=run_id)
-        row["artifacts"] = f"../../{row['request']['benchmark']}/{run_id}/"
+        if self.options.layout == "named":
+            recipe_layout.check_identity(self.path, self.options)
+            recipe_layout.link_task(self.path, index, row)
+        else:
+            row["artifacts"] = f"../../{row['request']['benchmark']}/{run_id}/"
         self.publish()
         self._log(index)
 
@@ -264,11 +284,16 @@ def publication(items, options, dry_run):
     if dry_run or options.node_rank:
         yield None
         return
-    path = recipe_dir(options.run_id or options.run_key)
-    path.mkdir(parents=True, exist_ok=True)
+    path = report_dir(options)
+    if options.layout == "named":
+        recipe_layout.check_identity(path, options, create=True)
+    else:
+        path.mkdir(parents=True, exist_ok=True)
     with execution.file_lock(path / ".lock"):
         report = RecipeSummary(path, items, options)
         report.publish()
+        if options.layout == "named":
+            recipe_layout.clear_task_links(path)
         try:
             yield report
         except BaseException as exc:

@@ -3,6 +3,9 @@
 ENV:
   WM_SGLANG_START_TIMEOUT: 1800  # 等待模型服务就绪的最长秒数（多节点同读共享盘需预留冷启余量）
 
+# 结果写入 <output_dir>/<name>/<iter>/，可用 --NAME 和 --ITER 覆盖。
+name: qwen3_8_27b
+iter: base
 model: ${MODELS_DIR}/Qwen/Qwen3.8-27B
 model_name: Qwen3.8-27B-base
 run_key: qwen3.8-27b-base  # 所有节点共用，续跑时保持不变

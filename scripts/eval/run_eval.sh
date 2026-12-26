@@ -4,6 +4,7 @@ set -euo pipefail
 entry_file=$(realpath -- "${BASH_SOURCE[0]}")
 server_args=()
 recipe_env=()
+recipe_args=()
 servers=()
 groups=()
 endpoints=()
@@ -29,6 +30,7 @@ bash scripts/eval/run_eval.sh --dry-run --MODEL_DIR=/checkpoint --SERVE_MODE=sin
 bash scripts/eval/run_eval.sh --startup-check
 
 Use the same --RUN_KEY or --RUN_ID and shared WM_EVAL_OUTPUT on all nodes.
+With --EVAL_CONFIG, use --NAME=experiment --ITER=400 (or --ITER=auto) to override the output directory.
 --GPU=0,1,... --WORKERS_PER_NODE=N --BACKEND=sglang|vllm --SERVE_MODE=auto|tp_pool|single|none
 --SAVE_TRAJECTORIES=true|false --SAVE_VIDEOS=true|false --SAVE_LOGS=true|false
 --MEM_FRACTION=F --SERVER_ARG=TOKEN (repeatable) --STAGGER_SECONDS=S --MIN_FREE_GPU_MB=MB
@@ -84,19 +86,23 @@ detect_topology() {
 prepare_recipe() {
     local table row key value
     local -a flags=()
-    if (( dry )); then flags+=(--dry-run); fi
-    table=$("$py" -m wmllm.eval.benchmarks.recipe "$EVAL_CONFIG" "${flags[@]}") || fail 'Invalid EVAL_CONFIG'
+    if (( dry )); then flags+=(--dry-run)
+    elif (( !startup )); then flags+=(--prepare-logs)
+    fi
+    table=$("$py" -m wmllm.eval.benchmarks.recipe "$EVAL_CONFIG" "${recipe_args[@]}" "${flags[@]}") || fail 'Invalid EVAL_CONFIG'
     while IFS= read -r row; do
         key=${row%%=*}
         value=${row#*=}
         case $key in
-            @directory) recipe_dir=$value ;;
+            @directory)
+                recipe_dir=$value
+                if (( dry || startup )); then printf '[benchmark] directory=%s\n' "$value"; fi ;;
             @arg) server_args+=("$value") ;;
             @summary) printf '[benchmark] %s\n' "$value" ;;
             WM_DOWNLOAD_DIR|WM_AG_DATA|DATA_DIR|WM_RUNTIME|RUNTIME_DIR|MODELS_DIR|CODE_DIR|WM_EVAL_OUTPUT|WM_VQA_DATA_DIR|WM_BENCHMARK_ERQA_DIR|WM_TRACK_B_BUNDLE)
                 export "$row"
                 if (( dry )); then printf '%s\n' "$row"; fi ;;
-            WM_BENCHMARK_SAVE_TRAJECTORIES|WM_BENCHMARK_SAVE_VIDEOS|WM_BENCHMARK_SAVE_LOGS|MODEL_DIR|MODEL|RUN_KEY|BACKEND|SERVE_MODE|TP|GPU|MEM_FRACTION|BASE_URL|WORKERS_PER_NODE|STAGGER_SECONDS|MIN_FREE_GPU_MB|WM_BENCHMARK_ENABLE_THINKING|WM_SGLANG_START_TIMEOUT)
+            WM_BENCHMARK_CHECKPOINT_IDENTITY|WM_BENCHMARK_SAVE_TRAJECTORIES|WM_BENCHMARK_SAVE_VIDEOS|WM_BENCHMARK_SAVE_LOGS|MODEL_DIR|MODEL|RUN_KEY|BACKEND|SERVE_MODE|TP|GPU|MEM_FRACTION|BASE_URL|WORKERS_PER_NODE|STAGGER_SECONDS|MIN_FREE_GPU_MB|WM_BENCHMARK_ENABLE_THINKING|WM_SGLANG_START_TIMEOUT)
                 export "$row" ;;
             *) recipe_env+=("$row") ;;
         esac
@@ -343,6 +349,7 @@ benchmark() {
             --*)
                 key=${1%%=*}; key=${key#--}
                 case $key in
+                    NAME|ITER) ;;
                     work_dir|run_shell_script|MA_NUM_HOSTS|MA_NUM_GPUS|ag_data|np|OUTPUT_DIR|LOG_DIR|wm_share|ag_models_nlp|END_POINT) ;;
                     SAVE_TRAJECTORIES|SAVE_VIDEOS|SAVE_LOGS|EVAL_CONFIG|ENABLE_THINKING|CODE_DIR|DOWNLOAD_DIR|DATA_DIR|MODELS_DIR|RUNTIME_DIR|WM_RUNTIME|WM_VENV|WORKERS_PER_NODE|MODEL_DIR|MODEL|BASE_URL|BACKEND|SERVE_MODE|TP|MEM_FRACTION|GPU|RUN_KEY|RUN_ID|COLLECTION|STAGGER_SECONDS|MIN_FREE_GPU_MB|NNODES|NODE_RANK|NPROC_PER_NODE|MASTER_ADDR|MASTER_PORT) ;;
                     *) fail "Unknown option $1. Use -- before run or suite." ;;
@@ -350,6 +357,8 @@ benchmark() {
                 if [[ $1 == *=* ]]; then value=${1#*=}; else shift; value=${1:-}; fi
                 [[ -n $value && $value != --* ]] || fail "Missing value for $key"
                 case $key in
+                    NAME|ITER) recipe_args+=("--${key,,}=$value") ;;
+                    MODEL) export MODEL="$value"; forwarded_model=1 ;;
                     SAVE_TRAJECTORIES|SAVE_VIDEOS|SAVE_LOGS)
                         [[ ${value,,} =~ ^(true|false)$ ]] || fail "Invalid $key"
                         export "WM_BENCHMARK_$key=${value,,}" ;;
@@ -364,7 +373,12 @@ benchmark() {
     if [[ -n ${EVAL_CONFIG:-} ]]; then
         [[ -z ${COLLECTION:-} && ${#args[@]} == 0 ]] || fail 'EVAL_CONFIG conflicts with COLLECTION or -- run/suite'
         (( !${#server_args[@]} )) || fail 'Use serving.backend_args with EVAL_CONFIG'
-        args=(recipe "$EVAL_CONFIG")
+        if (( forwarded_model )); then recipe_args+=(--model "$MODEL"); fi
+        args=(recipe "$EVAL_CONFIG" "${recipe_args[@]}")
+    elif (( ${#recipe_args[@]} )); then
+        fail 'Use --NAME and --ITER with --EVAL_CONFIG'
+    else
+        forwarded_model=0
     fi
     if [[ -n ${ENABLE_THINKING:-} ]]; then
         [[ ${ENABLE_THINKING,,} =~ ^(true|false)$ ]] || fail 'Invalid ENABLE_THINKING'
@@ -433,7 +447,7 @@ print("[benchmark] startup-check OK", sys.executable)'
 gpus,urls,tp = sys.argv[1:]
 urls = urls.split(",")
 print(json.dumps({g: urls[(i//int(tp)) % len(urls)] for i,g in enumerate(gpus.split(","))}))' "$gpu_list" "$urls" "$TP")
-    if (( !forwarded_model )) && [[ $policy != reference && $policy != empty ]]; then
+    if (( !forwarded_model )) && [[ -z ${EVAL_CONFIG:-} && $policy != reference && $policy != empty ]]; then
         args+=(--model "$MODEL")
     fi
     local -a cmd=("$py" -m wmllm.eval benchmark "${args[@]}"
@@ -443,7 +457,7 @@ print(json.dumps({g: urls[(i//int(tp)) % len(urls)] for i,g in enumerate(gpus.sp
     if [[ -n ${RUN_KEY:-} ]]; then cmd+=(--run-key "$RUN_KEY"); fi
     if [[ -n ${RUN_ID:-} ]]; then cmd+=(--run-id "$RUN_ID"); fi
     if [[ -n ${MODEL_DIR:-} && $SERVE_MODE != none ]]; then
-        if (( !identity )); then cmd+=(--checkpoint-identity "$MODEL_DIR"); fi
+        if (( !identity )); then cmd+=(--checkpoint-identity "${WM_BENCHMARK_CHECKPOINT_IDENTITY:-$MODEL_DIR}"); fi
         if (( !signature )); then
             local flags=
             if (( ${#server_args[@]} )); then

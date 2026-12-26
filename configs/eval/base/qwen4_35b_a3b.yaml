@@ -5,6 +5,9 @@
 ENV:
   WM_SGLANG_START_TIMEOUT: 1800  # 首次需解包 sglang-qwen4-py312 并从共享盘读 106 GiB 权重（V10 实测冷启 644–905s）
 
+# 结果写入 <output_dir>/<name>/<iter>/，可用 --NAME 和 --ITER 覆盖。
+name: qwen4_35b_a3b
+iter: base
 model: ${MODELS_DIR}/Qwen/Qwen4-35B-A3B
 model_name: Qwen4-35B-A3B-base
 run_key: qwen4-35b-a3b-base  # 所有节点共用，续跑时保持不变

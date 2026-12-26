@@ -490,6 +490,7 @@ def test_48_rank_round(tmp_path, monkeypatch, failure, capsys):
         assert not Path(command[-1]).exists() and 0 < timeout <= 7200
         assert "private-key-" not in contents and "OPENAI_API_KEY" not in contents
         assert len(yaml.safe_load(contents)["tasks"]) == 2
+        assert yaml.safe_load(contents)["layout"] == "legacy"
         assert clean["OPENAI_API_KEY"] == f"private-key-{rank}"
         assert clean["BASE_URL"] == f"http://127.0.0.1:{8000 + rank}/v1"
         assert clean["MODEL"] == bench.MODEL and clean["SERVE_MODE"] == "none"
@@ -618,7 +619,10 @@ def test_real_supervisor_skips_missing_data(tmp_path, monkeypatch):
 def test_bound_after_train_retry_and_idempotency(tmp_path, monkeypatch, external, capsys):
     pytest.importorskip("torch")
     path = tmp_path / "external.yaml"
-    path.write_text("model: OLD\nmodel_name: OLD\nrun_key: OLD\ntasks: [{task: erqa}]\n")
+    path.write_text(
+        "layout: named\nname: other\niter: 400\n"
+        "model: OLD\nmodel_name: OLD\nrun_key: OLD\ntasks: [{task: erqa}]\n"
+    )
     post = {
         "serving": {"tp": 2},
         "recording": {"save_logs": False},
@@ -675,6 +679,8 @@ def test_bound_after_train_retry_and_idempotency(tmp_path, monkeypatch, external
     resolved = Path(command[-1].removeprefix("--EVAL_CONFIG="))
     assert "do-not-save" not in resolved.read_text()
     config = recipe.load_recipe(resolved, environ=clean)
+    assert config.execution.layout == "legacy"
+    assert {"name", "iter"}.isdisjoint(recipe.load_recipe_data(resolved))
     assert config.environment["MODEL_DIR"] == str(model)
     assert config.environment["WM_EVAL_OUTPUT"] == str(version)
     assert config.environment["MODEL"] != "OLD" and config.environment["RUN_KEY"] == key

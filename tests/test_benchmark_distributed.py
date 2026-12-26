@@ -1537,3 +1537,90 @@ def test_gpu_check_retries_transient_driver_stall_and_reclamation(cluster, monke
     summary = cluster.run(replace(cluster.options, resume=False))
     assert summary["status"] == "completed" and summary["completed"] == cluster.plan.expected
     assert flaky_units["unit_000001"] == 2
+
+
+def test_named_restart_and_checkpoint_guards(cluster, tmp_path):
+    from wmllm.eval.benchmarks.recipe import resolve_recipe_data
+
+    cluster.local.rank = 0
+    hf = tmp_path / "train/checkpoint-400/hf"
+    hf.parent.mkdir(parents=True)
+    for export in ("first", "second"):
+        (hf.parent / export).mkdir()
+    hf.symlink_to("first")
+    data = {
+        "name": "run", "model": str(hf), "tasks": [{"task": "cv-bench"}],
+        "distributed": {"poll_interval": 0.01, "resume": True},
+    }
+    service = BenchmarkService()
+
+    def run(**overrides):
+        recipe = resolve_recipe_data(data, environ={}, **overrides)
+        result = service.run_recipe(recipe.items, execution=recipe.execution)
+        return result["items"][0]["summary"]["run_id"]
+
+    start = resolve_recipe_data(data, environ={})
+    key = run()
+    output = results.lookup(key).path
+    folder = tmp_path / "run/iter-400"
+    assert output == tmp_path / "benchmarks/cv-bench" / key
+    assert results.read(output / "environment.json")["checkpoint_identity"] == str(hf.resolve())
+    assert len(cluster.calls) == 4
+    assert run(workers_per_node=2) == key and len(cluster.calls) == 4
+    assert run(resume=False) == key and len(cluster.calls) == 8
+    other = run(name="other", run_key="shared")
+    another = run(name="third", run_key="shared")
+    base = run(name="third", iter="base", run_key="shared")
+    assert len({key, other, another, base}) == 4
+    assert len(cluster.calls) == 20
+    assert results.detail(key)["summary"]["run_id"] == key
+    assert {r["run_id"] for r in results.history("cv-bench")} == {key, other, another, base}
+    assert not output.is_symlink() and (folder / "01-cv-bench").samefile(output)
+    marker = folder / ".identity.json"
+    summary = results.read(folder / "summary.json")
+    assert summary["checkpoint"] == str(hf)
+    assert summary["checkpoint_identity"] == str(hf.resolve())
+    assert summary["run_key"] == start.execution.run_key
+    child = replace(start.execution, run_key=summary["items"][0]["run_key"])
+    supervisor = dp._Supervisor(cluster.plan, child)
+    assert supervisor.output == output
+    report = recipe_summary.RecipeSummary(folder, start.items, start.execution)
+    before = {p: p.stat().st_mtime_ns for d in (folder, output, supervisor.base) for p in d.rglob("*")}
+    hf.unlink()
+    hf.symlink_to("second")
+    for operation in (run, report.publish, supervisor._join):
+        with pytest.raises(BenchmarkError, match="first.*second") as exc:
+            operation()
+        assert (exc.value.code, exc.value.status) == ("CHECKPOINT_MISMATCH", 409)
+    assert all(p.stat().st_mtime_ns == mtime for p, mtime in before.items())
+    assert results.read(marker)["checkpoint_identity"].endswith("/first")
+    assert len(cluster.calls) == 20
+
+
+@pytest.mark.parametrize("change", [
+    {"name": "other"}, {"iter": "base"}, {"checkpoint_identity": "/new"}, {"layout": "legacy"},
+])
+def test_layout_consensus(tmp_path, monkeypatch, change):
+    from wmllm.eval.benchmarks.recipe import resolve_recipe_data
+
+    monkeypatch.setenv("WM_EVAL_OUTPUT", str(tmp_path))
+    first = ExecutionOptions(
+        nnodes=2, layout="named", name="same", iter="iter-400", run_key="shared",
+        checkpoint_identity="/old", poll_interval=0.01, node_timeout=2,
+    )
+    second = replace(first, node_rank=1, **change)
+    pairs = [(first, second)]
+    if "name" in change:
+        pairs.append(tuple(
+            resolve_recipe_data(
+                {"model": "/old", "tasks": [{"task": "erqa"}]}, environ={},
+                name=name, nnodes=2, node_rank=rank, poll_interval=0.01, node_timeout=2,
+            ).execution
+            for rank, name in enumerate(("same", "other"))
+        ))
+        leader = pairs[-1][0]
+        pairs.append((leader, replace(leader, node_rank=1, name="changed")))
+    for pair in pairs:
+        with ThreadPoolExecutor(2) as pool:
+            votes = [pool.submit(dp.recipe_consensus, opts, []) for opts in pair]
+            assert [vote.exception().code for vote in votes] == ["PLAN_CHANGED"] * 2

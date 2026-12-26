@@ -379,3 +379,27 @@ def test_detached_export_does_not_publish_partial_or_overwrite_existing(tmp_path
     (target / "model.safetensors").unlink()
     with pytest.raises(ValueError, match="Incomplete"):
         export_hf.export_checkpoint(checkpoint, model)
+
+
+@pytest.mark.parametrize("variant", ["spar_only", "spar_honey_vqa"])
+@pytest.mark.parametrize("step", [400, 800])
+def test_shared_v4_recipe_follows_training_experiment(tmp_path, variant, step):
+    experiment = f"v4_qwen3_5_9b_fsdp2_bf16_{variant}"
+    version = tmp_path / "alias/v0-20261225-173340"
+    datasets = {"train": [{"type": "spar_v4"}]}
+    hf = _weights(version, "qwen3_5_9b", datasets, step)
+    (version / "wm_launch.json").write_text(json.dumps({
+        "datasets": datasets, "save_dir": str(tmp_path / experiment), "recipe": "/train/common.yaml",
+    }))
+    alias = tmp_path / "latest"
+    alias.symlink_to(hf)
+    keys = set()
+    for path in (hf, str(alias)):
+        config = recipe.load_recipe(EVAL / "v4_qwen3_5_9b.yaml", environ={"MODEL_DIR": path})
+        options = config.execution
+        assert (options.layout, options.name, options.iter) == ("named", experiment, f"iter-{step}")
+        assert options.checkpoint == path
+        assert options.checkpoint_identity == str(Path(hf).resolve())
+        assert config.environment["WM_BENCHMARK_CHECKPOINT_IDENTITY"] == options.checkpoint_identity
+        keys.add(options.run_key)
+    assert len(keys) == 1

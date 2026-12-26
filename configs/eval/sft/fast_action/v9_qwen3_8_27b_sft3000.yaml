@@ -3,6 +3,9 @@
 ENV:
   WM_SGLANG_START_TIMEOUT: 1800  # 等待模型服务就绪的最长秒数（多节点同读共享盘需预留冷启余量）
 
+# 结果写入 <output_dir>/<name>/<iter>/，可用 --NAME 和 --ITER 覆盖。
+name: v9_qwen3_8_27b
+iter: auto
 model: ${RUNTIME_DIR}/outputs/qwen3_8_27b_fsdp2_bf16_action_transitions_honey_vqa_num_loss/v0-20261222-182054/checkpoint-3000/hf
 model_name: Qwen3.8-27B-sft3000
 run_key: v9-qwen3.8-27b-sft3000  # 所有节点共用，续跑时保持不变

@@ -771,7 +771,7 @@ footer noscript label{color:var(--a)}
     <div class="mini-card b">
       <h3>声明式评测 YAML 与统一资产下载</h3>
       <p><b>选择评测配置</b>　原始模型使用 <code>configs/eval/base/qwen3_8_27b.yaml</code>，微调第 3000 步使用 <code>configs/eval/sft/fast_action/v9_qwen3_8_27b_sft3000.yaml</code>。训练后的模型按 <code>cpt/</code>、<code>sft/</code>、<code>rl/</code> 归档。用 <code>scripts/eval/run_eval.sh --EVAL_CONFIG=配置路径 --dry-run</code> 核对题量和部署参数。独立启服用 <code>python -m wmllm.serving --MODEL_DIR=/checkpoint</code>。</p>
-      <p><b>查看进度与成绩</b>　共享输出目录下的 <code>benchmarks/recipes/&lt;名称和短哈希&gt;/summary.md</code> 列出每项的完成数、成绩、分项、耗时和结果链接。<code>summary.json</code> 提供完整统计。中断后保留已完成的成绩和原因，可用相同的 <code>run_key</code> 续跑。</p>
+      <p><b>查看进度与成绩</b>　独立 YAML 评测的 <code>&lt;output_dir&gt;/&lt;name&gt;/&lt;iter&gt;/summary.md</code> 列出每项的完成数、成绩、分项、耗时和结果链接。<code>summary.json</code> 提供完整统计。可用 <code>--NAME</code> 和 <code>--ITER</code> 覆盖实验名和步数。中断后使用相同的权重和命令续跑。</p>
       <p><b>保存过程</b>　<a href="../configs/eval/README.md#查看统计表和过程记录">记录设置</a>中的 <code>save_trajectories</code> 和 <code>save_logs</code> 默认开启。需要回看仿真画面时，在 <code>recording</code> 下设置 <code>save_videos: true</code>。关闭日志仍保留失败分片的诊断信息。</p>
       <p><b>统一资产根目录</b>　通过 <code>benchmark paths</code> 或操作台「下载设置」（支持 Linux / Windows 路径校验及受信任目录内逐级浏览文件夹）配置下载根目录，<code>benchmark setup --group open-lite</code> 依据 <code>configs/eval/assets.json</code> 校验并安装公开数据与隔离环境。</p>
     </div>

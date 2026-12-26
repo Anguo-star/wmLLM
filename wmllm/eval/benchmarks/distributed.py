@@ -17,13 +17,14 @@ from pathlib import Path
 
 from wmllm.paths import current_paths, use_paths
 
-from . import execution, recording, registry, results
+from . import execution, recipe_layout, recording, registry, results
 from .availability import digest
 from .models import enable_thinking
 from .types import BenchmarkError, ExecutionOptions, WorkUnit, require, wire
 
 
 def validate_execution(options: ExecutionOptions):
+    require(options.layout in ("named", "legacy"), "layout 必须为 named 或 legacy")
     for key, minimum in (
         ("nnodes", 1),
         ("workers_per_node", 1),
@@ -136,12 +137,18 @@ def recipe_consensus(options, decisions):
     if options.nnodes == 1:
         return
     key = options.run_id or options.run_key
+    # A generated key changes with the labels. Meet at the shared launcher
+    # rendezvous so disagreement is a PLAN_CHANGED vote, not a barrier timeout.
+    if options.auto_run_key:
+        key = ("auto", os.getenv("MASTER_ADDR"), os.getenv("MASTER_PORT"), options.attempt_id)
     root = results.root() / ".distributed" / "recipes" / _sha(key)
     root.mkdir(parents=True, exist_ok=True)
     rank = options.node_rank
     vote = {
         "id": uuid.uuid4().hex,
-        "decisions": _sha(decisions),
+        "decisions": _sha(
+            (options.layout, options.name, options.iter, options.checkpoint_identity, decisions)
+        ),
         "availability": [status for _, _, status in decisions],
     }
     marker = root / "generation.json"
@@ -507,6 +514,8 @@ class _Supervisor:
         self.beat_lock = threading.Lock()
 
     def _join(self):
+        if self.options.layout == "named":
+            recipe_layout.check_identity(recipe_layout.named_dir(self.options), self.options)
         # The leader publishes a fresh generation on every retry. Completed attempts
         # never satisfy a new barrier, even if topology and run key are unchanged.
         marker = self.marker
@@ -810,6 +819,8 @@ class _Supervisor:
             time.sleep(self.interval)
         with tempfile.TemporaryDirectory(dir=self.base / "tmp") as tmp:
             files = results.RunFiles(Path(tmp) / self.run_id)
+            if self.options.layout == "named":
+                check = {**wire(check), "checkpoint_identity": self.options.checkpoint_identity}
             summary = files.publish_merged(
                 original, self.plan, check, self._verified(), before_finish=self._check
             )

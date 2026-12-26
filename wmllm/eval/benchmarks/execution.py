@@ -53,9 +53,9 @@ def file_lock(path):
 
 
 @contextmanager
-def commit_lock(key):
+def commit_lock(key, *, root=None):
     """Short-lived exclusive lock serializing final result publication with external cancel."""
-    locks = results.root() / ".locks"
+    locks = (results.root() if root is None else root) / ".locks"
     locks.mkdir(parents=True, exist_ok=True)
     lock = (locks / f"{key}.commit.lock").open("a")
     try:

@@ -53,7 +53,7 @@ export MODEL_DIR="$ckpt/hf"
 
 挂载路径变化时，为导出命令追加 `--model-dir "$MODELS_DIR/Qwen/Qwen3.5-9B"`。合并模型分片保留原始精度，不加载优化器。已有完整导出可复用。保留原始断点供续训。超过留存上限时，旧断点下的 HF 导出也会随之移除。
 
-启用训后评测的配置自动使用本次最终权重。独立评测时，指定导出目录 `checkpoint-N/hf` 并保留训练版本目录的 `wm_launch.json`。启动器读取这份记录和 HF 的 `config.json` 校验动作协议及模型规模。默认按模型、协议及权重实际路径生成 `run_key`，同一轮所有节点需使用同一挂载路径。示例只做启动预检。
+启用训后评测的配置自动使用本次最终权重。独立评测时，指定导出目录 `checkpoint-N/hf` 并保留训练版本目录的 `wm_launch.json`。启动器读取这份记录和 HF 的 `config.json` 校验动作协议及模型规模。省略 `run_key` 时，按实验名、步数和权重实际路径生成稳定标识。同一轮所有节点需使用同一挂载路径。示例只做启动预检。
 
 ```bash
 bash scripts/eval/run_eval.sh \
@@ -64,7 +64,7 @@ bash scripts/eval/run_eval.sh \
 
 ## 查看统计表和过程记录
 
-启动评测后，打开 `<output_dir>/benchmarks/recipes/<名称和短哈希>/summary.md`。目录名从 `run_key` 生成，末尾的短哈希用于区分清理后同名的标识。主节点在预检前建表，按样本数更新进度。失败或取消时，表中保留已完成的成绩和中断原因。预览和启动检查不会创建结果或日志。
+独立 YAML 默认使用 `layout: named`。打开 `<output_dir>/<name>/<iter>/summary.md` 查看进度，例如 `qwen3_5_9b/base/summary.md` 或 `spar_only/iter-400/summary.md`。主节点在预检前建表，按样本数更新进度。失败或取消时，表中保留已完成的成绩和中断原因。预览和启动检查不会创建结果或日志。
 
 | 文件 | 内容 |
 |---|---|
@@ -72,7 +72,7 @@ bash scripts/eval/run_eval.sh \
 | `summary.json` | 同一时刻的完整数据，含模型、权重、服务配置、记录开关和各项原始统计，可用于后续分析。 |
 | `logs/node-*.log` | 各节点本次启动的控制台输出。重启会生成新文件。 |
 
-每项的详细结果位于 `<output_dir>/benchmarks/<benchmark>/<run_id>/`。始终保留配置、状态、事件、逐样本结果和评分。以下三个开关相互独立，按需节省磁盘空间。
+`01-robotwin-nanoastra-paused/`、`02-libero_spatial/` 等相对链接按任务顺序指向 `<output_dir>/benchmarks/<benchmark>/<run_id>/`。`summary.json` 中的 `artifacts` 相对于摘要目录，`run_id` 可用于查询和对比。始终保留配置、状态、事件、逐样本结果和评分。以下三个开关相互独立，按需节省磁盘空间。
 
 | YAML 字段 | 默认值 | 开启后额外保存 |
 |---|---|---|
@@ -180,10 +180,12 @@ evaluation:
 
 ## 配置字段与覆盖顺序
 
-**命令行参数 > 已设置的环境变量 > YAML > 默认值**。例如在原始模型命令后追加 `--TP=2 --WORKERS_PER_NODE=4 --RUN_KEY=base-tp2`，即可预览另一套部署。环境变量使用相应的大写参数名，路径和模型服务的专用变量见下表。
+**命令行参数 > 已设置的环境变量 > YAML > 默认值**。例如在原始模型命令后追加 `--TP=2 --WORKERS_PER_NODE=4 --RUN_KEY=base-tp2`，即可预览另一套部署。环境变量使用相应的大写参数名。例外是 `name` 和 `iter`，启动器只接受显式的 `--NAME` 和 `--ITER`，忽略系统环境中的 `NAME`、`ITER`。直接运行 Python 客户端时使用 `--name` 和 `--iter`。
 
 | 字段 | 用法 |
 |---|---|
+| `name` | 实验名。省略、`null` 或 `auto` 时，依次从训练记录 `wm_launch.json` 的 `run_name`、`save_dir` 目录名、训练配置文件名、断点上方的实验目录、显式服务名称、评测 YAML 文件名推导。 |
+| `iter` | `400` 和 `iter-400` 均写入 `iter-400/`，数字步数必须与断点一致。`base`、`sft3000` 等标签原样保留。默认或 `--ITER=auto` 从 `checkpoint-N/hf` 推导为 `iter-N`，普通模型使用 `base`。 |
 | `model`、`model_name` | 本地 Hugging Face 权重目录和服务名称，分别对应 `--MODEL_DIR`、`--MODEL`。省略名称时从原始路径推导，保留训练版本和步数。已有服务可用 `model: null` 并填写实际服务名称。 |
 | `run_key`、`purpose` | 多节点共用 `--RUN_KEY`。用途可选 `experiment`（默认）、`official`、`smoke`。正式成绩还须满足协议要求。 |
 | `download_dir`、`output_dir` | 下载根目录和结果根目录，对应 `WM_DOWNLOAD_DIR`、`WM_EVAL_OUTPUT`。可用 `--DOWNLOAD_DIR` 临时覆盖下载根目录。 |
@@ -199,11 +201,19 @@ evaluation:
 
 ## 中断后续跑
 
-保持 `run_key`、评测项顺序、模型和共享输出目录不变，在所有节点重新提交原命令。`distributed.resume: true` 只复用执行配置一致且文件校验通过的分片。切换思考开关后不会复用原分片。默认自动生成本次启动编号，手动指定 `attempt_id` 时每次重启都需换新值，同一次启动的各节点使用相同值。
+保持 `name`、`iter`、`run_key`、评测项顺序、模型和共享输出目录不变，在所有节点重新提交原命令。`distributed.resume: true` 只复用执行配置一致且文件校验通过的分片。切换思考开关后不会复用原分片。默认自动生成本次启动编号，手动指定 `attempt_id` 时每次重启都需换新值，同一次启动的各节点使用相同值。
 
 更改轨迹或视频开关后，受影响的仿真分片会重新执行，问答分片仍可复用。单独更改日志开关不会重跑分片，也无法补录之前关闭的日志。排查失败分片时，查看 `<output_dir>/benchmarks/.distributed/<run_id>/attempts/<attempt_id>/errors/<unit_id>/worker.log`。
 
-用 `python -m wmllm.eval benchmark results` 查看结果。独立对照实验请换用新的 `run_key`，避免覆盖同一批次的结果。
+用 `python -m wmllm.eval benchmark results` 查看结果。独立对照实验请换用新的 `--NAME` 或 `--ITER`。同一目录的 `.identity.json` 绑定权重真实路径。`hf` 链接改指其他权重时会拒绝写入，原地替换同一路径的文件无法识别。
+
+训练内评测沿用 `layout: legacy`。独立评测要续跑旧分片，可在 YAML 中设置 `layout: legacy` 并保留原来的 `run_key`。已完成的旧评测可用以下命令创建可读目录，复制摘要和日志并链接原归档。新布局的分片与旧布局相互独立。
+
+```bash
+python -m wmllm.eval.benchmarks.recipe_layout link-legacy \
+  --legacy-dir "$RUNTIME_DIR/outputs/eval/benchmarks/recipes/<旧目录名>" \
+  --name spar_only --iter 400
+```
 
 ## 受控仿真评测
 

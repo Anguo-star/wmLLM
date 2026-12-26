@@ -1,8 +1,11 @@
 # SPAR V3 · Qwen3.8-27B。默认使用 V3 第 3000 步。可用 --MODEL_DIR 指定其他 V3 导出权重。
-# 默认用动作协议和权重路径生成评测标识。同一轮评测的所有节点应使用相同路径。
+# 同一轮评测的所有节点应使用相同的权重路径。
 ENV:
   WM_SGLANG_START_TIMEOUT: 1800
 
+# 结果写入 <output_dir>/<name>/<iter>/，可用 --NAME 和 --ITER 覆盖。
+name: null
+iter: auto
 model: ${RUNTIME_DIR}/outputs/v3_qwen3_8_27b_fsdp2_bf16_spar_honey_vqa/v1-20261224-234609/checkpoint-3000/hf
 model_family: qwen3_8_27b
 purpose: experiment

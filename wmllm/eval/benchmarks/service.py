@@ -7,7 +7,7 @@ from dataclasses import asdict, fields, replace
 from pathlib import Path
 
 from . import manifest as manifests
-from . import registry, results
+from . import recipe_layout, registry, results
 from .availability import CheckCache
 from .execution import JobManager
 from .model_protocol import SPAR_PROTOCOLS
@@ -533,17 +533,17 @@ class BenchmarkService:
         from .distributed import validate_execution
         from .recipe_summary import publication
 
-        options = execution or ExecutionOptions()
+        options = recipe_layout.with_run_key(execution or ExecutionOptions())
         validate_execution(options)
         require(items, "benchmarks 不能为空")
-        if not (options.run_key or options.run_id):
-            options = replace(options, run_key=uuid.uuid4().hex)
         resolved = [
             ({**request, **resolve_recording(request)}, policy) for request, policy in items
         ]
         with publication(resolved, options, dry_run) as report:
             prepared = self._preflight(resolved, options, dry_run)
             result = self._run_items(None, prepared, options, dry_run, report)
+            if options.layout == "named":
+                result.update(name=options.name, iter=options.iter)
             result["recording"] = {k: resolved[0][0][k] for k in RECORDING}
             return result
 
@@ -579,9 +579,10 @@ class BenchmarkService:
         from .distributed import resolve_run_id
 
         key = options.run_id or options.run_key or uuid.uuid4().hex
+        namespace = recipe_layout.namespace(options, key) if options.layout == "named" else key
         items = []
         for i, (request, _, ready) in enumerate(requests):
-            child = f"{key}/{i}-{request['benchmark']}-{request['protocol']}-{request.get('config', '')}"
+            child = f"{namespace}/{i}-{request['benchmark']}-{request['protocol']}-{request.get('config', '')}"
             item = {"request": request, "run_key": child}
             child_options = replace(options, run_id=None, run_key=child)
             if isinstance(ready, BenchmarkError):

@@ -1,9 +1,12 @@
 # SPAR V4 · Qwen3.5-9B。用 --MODEL_DIR 指定本次训练导出的 HF 权重目录。
-# 默认用动作协议和权重路径生成评测标识。同一轮评测的所有节点应使用相同路径。
+# 同一轮评测的所有节点应使用相同的权重路径。
 ENV:
   PYTORCH_CUDA_ALLOC_CONF: "expandable_segments:False"
   WM_SGLANG_START_TIMEOUT: 1800
 
+# 结果写入 <output_dir>/<name>/<iter>/，可用 --NAME 和 --ITER 覆盖。
+name: null
+iter: auto
 model: null
 model_family: qwen3_5_9b
 purpose: experiment

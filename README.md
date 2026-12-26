@@ -133,7 +133,7 @@ bash scripts/train/run_rl.sh --dry-run \
 - **开源评测集（完整版）**（`open-full`）：RoboTwin `full500`（500 局）、LIBERO 原版（2,000 局）、LIBERO-Plus 全量（10,030）、全量 VQA（3,938 题），并折叠收录 **其他开源扩展**（`open-extensions`，11 项，需显式调用）。
 - **自有评测集**（`own-suite`，`suite` 展开 8 项 = 2 项 InSpatio + 6 项轨道 B，跳过本地题库与规划项）：本地题库、InSpatio 工位与 **[轨道 B · 统一语言空间](docs/benchmark.html#track-b)**（`track-b`）。轨道 B 已接入 B1 的 `next_state`（400 对）、`counterfactual`（100 组）、`language_idm`（400 对）和 B2 `postgrasp`（44 适用抓持任务 88 局含 20 任务 40 局锚定切片，含 `offline1` / `offline3` / `closed_loop` 三配置与 `standard45` / `full_budget` 预算）。首份 v1 真实物理冻结包待生成与标定，缺包时默认不可用并阻止运行。
 - **多节点评测**　[配置指南](configs/eval/README.md)列出共用原始模型 `base/` 及对应训练阶段的 `cpt/`、`sft/`、`rl/`。一份 YAML 可组合多个评测集、配置推理服务和断点续跑。`suite lite` 和 `suite full` 分别为简化版和完整版加上 `track-b`，各 15 项。
-- **统计表和过程记录**　打开 `<output_dir>/benchmarks/recipes/<名称和短哈希>/summary.md` 查看各项进度、成绩和结果链接，同目录的 `summary.json` 保留完整统计。默认保存仿真轨迹和日志，视频可用 `--SAVE_VIDEOS=true` 开启。三个开关都可在 `recording` 中单独设置。
+- **统计表和过程记录**　独立 YAML 评测的进度、成绩和结果链接见 `<output_dir>/<name>/<iter>/summary.md`，同目录的 `summary.json` 保留完整统计。可用 `--NAME` 和 `--ITER` 指定实验名和步数。默认保存仿真轨迹和日志，视频可用 `--SAVE_VIDEOS=true` 开启。三个开关都可在 `recording` 中单独设置。
 - **统一资产下载根目录与安装器**：跨平台（Linux / macOS / Windows）统一由下载根目录推导数据与仿真环境路径；操作台「下载设置」支持查看或（在受信任根目录下）浏览文件夹切换路径，`python -m wmllm.eval benchmark setup` 与 `scripts/env/setup_benchmarks.py` 共用声明式资产清单（`configs/eval/assets.json`）按 SHA256 校验下载与安装。
 - **Native 与 RUA 分轨**：操作任务按协议选择 `--execution-mode native | rua-clean | rua-sim`，在 `rua-sim` 下可用 `--tool-profile no-simulate` 关闭试算作对照。结果按基准、协议和执行模式分别归档。
 

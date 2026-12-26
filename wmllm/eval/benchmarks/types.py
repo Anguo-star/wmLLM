@@ -220,6 +220,12 @@ class ExecutionOptions:
     serving_signature: str = ""
     poll_interval: float = 1.0
     node_timeout: float = 600.0
+    # Only standalone recipes opt in to a named view over the run archive.
+    layout: Literal["legacy", "named"] = "legacy"
+    name: str = ""
+    iter: str = ""
+    checkpoint: str = ""
+    auto_run_key: bool = False
 
 
 @dataclass(frozen=True)

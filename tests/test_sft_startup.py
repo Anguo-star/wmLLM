@@ -327,6 +327,7 @@ def test_training_preset_and_explicit_overrides(tmp_path):
     (runtime / '.wm-ready').touch()
     env = {'PATH': os.environ['PATH'], 'SWIFT_DIR': str(swift),
            'DATASET_PATH__fineart_fast': str(groups), 'DATASET_PATH__honey_vqa': str(honey),
+           'DATASET_PATH__fineart': str(extra_jsonl), 'DATASET_PATH__hy_umi': str(extra_jsonl),
            'MODEL_DIR': str(model), 'SAVE_DIR': str(tmp_path / 'output'), 'WM_VENV': str(runtime),
            'PYTHONPATH': str(Path(yaml.__file__).resolve().parents[1])}
 

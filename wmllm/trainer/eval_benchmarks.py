@@ -201,7 +201,9 @@ def _after_recipe(options, tasks, defaults, root, variables, env=None):
         data["serving"] = dict(serving, enable_thinking=options.pop("enable_thinking"))
     data.update(options)
     # The parent will bind the real weights, output and run key after Swift exits.
-    data.update(model="checkpoint", model_name=MODEL, run_key="preflight")
+    data.pop("name", None)
+    data.pop("iter", None)
+    data.update(layout="legacy", model="checkpoint", model_name=MODEL, run_key="preflight")
     resolved = _preflight(data)
     require(
         resolved.environment["SERVE_MODE"] != "none",
@@ -237,6 +239,7 @@ def build_plan(evaluation, env, variables, root, *, recipe_env_keys=()):
     interval = _period(env.get("EVALUATION_INTERVAL", "0"), variables, global_interval=True)
     tasks, schedules = _schedule(evaluation.get("tasks", []), interval, variables)
     defaults = {key: evaluation[key] for key in SHARED if key in evaluation}
+    defaults["layout"] = "legacy"
     recipe._mapping(defaults.get("distributed", {}), "distributed", TRAIN_DISTRIBUTED)
     defaults["serving"] = {
         "backend": env.get("EVAL_BACKEND", "sglang"),
@@ -491,7 +494,7 @@ def _normalize_gpus(gpu):
 
 def _run_node(plan, tasks, endpoint, gpu, version, run_key, identity, deadline, *, model_dir=None):
     normalized_gpu, gpu_count = _normalize_gpus(gpu)
-    data = dict(plan["recipe"], tasks=[recipe.task_entry(t["request"], t["policy"]) for t in tasks])
+    data = dict(plan["recipe"], layout="legacy", tasks=[recipe.task_entry(t["request"], t["policy"]) for t in tasks])
     # Use the active checkpoint for template selection, never the parent training override.
     if model_dir and any(t.get("model_protocol", "native") != "native" for t in data["tasks"]):
         data["model"] = str(Path(model_dir).absolute())
@@ -698,7 +701,8 @@ def run_after_train(env, console):
         plan = json.loads(env["WM_TRAIN_BENCHMARKS"])
         data = plan["after_train"]
         data.update(
-            model=final["model_dir"], model_name=f"wm-final-{key}", run_key=key, output_dir=str(version)
+            layout="legacy", model=final["model_dir"], model_name=f"wm-final-{key}",
+            run_key=key, output_dir=str(version),
         )
         clean = _clean_env(env, data, recipe_env_keys=plan.get("recipe_env_keys", ()))
         clean["WM_BENCHMARK_PYTHON"] = sys.executable

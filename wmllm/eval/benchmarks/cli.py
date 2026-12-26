@@ -25,7 +25,7 @@ def execution_flags(cmd):
     cmd.add_argument("--no-resume", dest="resume", action="store_false", default=argparse.SUPPRESS)
     for field in fields(ExecutionOptions):
         name = field.name
-        if name == "resume":
+        if name in ("resume", "layout", "name", "iter", "checkpoint", "auto_run_key"):
             continue
         convert = str
         if name in ("gpus", "endpoints"):
@@ -100,6 +100,8 @@ def parser(prog=None):
         elif op == "recipe":
             cmd.add_argument("path")
             cmd.add_argument("--model")
+            cmd.add_argument("--name", default=argparse.SUPPRESS)
+            cmd.add_argument("--iter", default=argparse.SUPPRESS)
             execution_flags(cmd)
         elif op == "suite":
             cmd.add_argument("collection_id")

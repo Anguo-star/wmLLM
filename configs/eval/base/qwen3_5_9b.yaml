@@ -3,6 +3,9 @@
 ENV:
   WM_SGLANG_START_TIMEOUT: 1200  # 等待模型服务就绪的最长秒数
 
+# 结果写入 <output_dir>/<name>/<iter>/，可用 --NAME 和 --ITER 覆盖。
+name: qwen3_5_9b
+iter: base
 model: ${MODELS_DIR}/Qwen/Qwen3.5-9B
 model_name: Qwen3.5-9B-base
 run_key: qwen3.5-9b-base  # 所有节点共用，续跑时保持不变
