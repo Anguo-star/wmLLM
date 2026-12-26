@@ -186,7 +186,12 @@ def test_indexes_only(workbook):
         fields = (
             ("训练任务", "起始模型", "Iter", "分析结论", "负责人")
             if prefix == "run"
-            else ("重点能力", "进度", "负责人", "下一步")
+            else (
+                "重点能力",
+                "下载进度" if prefix == "src" else "进度",
+                "负责人",
+                "下一步",
+            )
         )
         assert all(key in source for key in fields)
         for href in re.findall(r'href="([^"]+)"', source):
@@ -214,7 +219,7 @@ def test_cot_demo_only(workbook):
     assert cot["A" + i] == "FineART"
     n = next(str(n) for n in row_numbers(sources) if sources[f"B{n}"] == "FineART")
     assert links["A" + i] == f"#'数据源'!B{n}"
-    assert source_links["G" + n] == f"#'CoT 数据构建'!B{i}"
+    assert source_links["K" + n] == f"#'CoT 数据构建'!B{i}"
     assert links["B" + i].endswith(DEMO)
     assert links["E" + i].endswith(DEMO + "#example")
     assert all(not x.endswith(DEMO) for x in workbook[2][2].values())
@@ -317,7 +322,13 @@ def test_preview_sync():
 def test_add_record_and_reject_duplicate(kind):
     runs = kind == "run"
     sources = kind == "source"
-    columns = "ABCDEFGHIJKLMNOPQRS" if runs else "ABCDEFGHIJK"
+    columns = (
+        "ABCDEFGHIJKLMNOPQRS"
+        if runs
+        else "ABCDEFGHIJKLMN"
+        if sources
+        else "ABCDEFGHIJK"
+    )
     sheet = {col + "2": (col, "", "") for col in columns}
     row = 3
     values = {
@@ -334,6 +345,17 @@ def test_add_record_and_reject_duplicate(kind):
                 "S": "甲",
                 "R": "复查 A<B",
                 "I": 100,
+            }
+        )
+    elif sources:
+        values.update(
+            {
+                "E": "100 条轨迹",
+                "F": 1.25,
+                "G": 0.5,
+                "L": "搬运放置",
+                "M": "甲",
+                "N": "复查 A<B",
             }
         )
     else:
@@ -516,3 +538,40 @@ def test_invalid_benchmark_score(score):
     )
     with pytest.raises(ValueError, match="Q3"):
         render(DOCS, (cells, {}), True, False)
+
+
+def test_source_storage_and_downloads(workbook):
+    _, cells, links = workbook[0]
+    assert [cells[c + "2"] for c in "FGHI"] == [
+        "本地占用 (GB)",
+        "下载进度",
+        "下载链接",
+        "本地路径",
+    ]
+    assert "核验进度" not in cells.values() and "进度" not in cells.values()
+    for i in range(3, 13):
+        assert links[f"H{i}"].startswith(links[f"D{i}"] + "/tree/")
+        assert cells[f"I{i}"].startswith("dataset/ag_data/data/")
+        assert float(cells[f"F{i}"]) > 0
+        assert 0 <= float(cells[f"G{i}"]) <= 1
+    for i in range(13, 17):
+        assert cells[f"G{i}"] == "不适用" and f"H{i}" not in links
+    total = sum(float(cells[f"F{i}"]) for i in row_numbers(cells) if f"F{i}" in cells)
+    assert float(cells["F1"]) == pytest.approx(total / 1000)
+
+
+def test_source_storage_render():
+    cells = {c + "2": (c, "", "") for c in "ABCDEFGHIJKLMN"}
+    cells.update(
+        {
+            "A3": ("下载", "", ""),
+            "B3": ("来源", "", ""),
+            "F3": (0.0044, "", ""),
+            "G3": (0.1712, "", ""),
+        }
+    )
+    page, _ = render(DOCS, (cells, {}), False, False, sources=True)
+    assert "0.0044" in page and "17.12%" in page
+    cells["G3"] = (74.43, "", "")
+    with pytest.raises(ValueError, match="G3"):
+        render(DOCS, (cells, {}), False, False, sources=True)

@@ -16,6 +16,7 @@ S = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 RID = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
 TABS = ("数据源", "CoT 数据构建", "SFT实验记录")
 PREFIXES = ("src", "build", "run")
+SOURCES = "ABCDEFGHIJKLMN"
 DATA = "ABCDEFGHIJK"
 METRICS = "JKLMNOPQ"
 RUN = "ABCDEFGHI" + METRICS + "RS"
@@ -111,11 +112,15 @@ def link_sources(sheets):
                 raise ValueError(f"{tab} {ref} 的目标行不存在 {url}")
 
 
-def display(column, v, fmt, runs):
+def display(column, v, fmt, runs, sources=False):
     if isinstance(v, str):
         return v
     literals = "".join(re.findall(r'"([^"]+)"', fmt))
     if not runs:
+        if sources and column == "F":
+            return f"{v:,.4f}" if 0 < v < 0.01 else f"{v:,.2f}"
+        if sources and column == "G":
+            return f"{v:.0%}" if v in (0, 1) else f"{v:.2%}"
         if column == "G" and "%" in fmt:
             return f"{v:.2%}{literals}"
         return f"{v:,.0f}{literals}" if column in "EF" else f"{v:g}"
@@ -159,10 +164,10 @@ def anchor(docs, url, label, notebook):
 def render(docs, sheet, runs, notebook, sources=False):
     """Preserve the workbook's task merges and explicitly selected comparison steps."""
     cells, spans = sheet
-    columns = RUN if runs else DATA
+    columns = RUN if runs else SOURCES if sources else DATA
     title = "records" if runs else "sources" if sources else "index"
     tab = 2 if runs else 0 if sources else 1
-    table = [f'<table class="{title}"><thead><tr>']
+    table = [f'<table class="{title}">', "<thead><tr>"]
     if runs:
         table.append(
             f'<th colspan="4">训练任务与数据</th><th colspan="5">训练设置与记录</th><th colspan="{len(METRICS)}">评测指标</th><th colspan="2">结果与跟进</th></tr><tr>'
@@ -193,6 +198,14 @@ def render(docs, sheet, runs, notebook, sources=False):
         key = tuple(current[c][0] for c in ("ABE" if runs else "AB"))
         if "" in key:
             raise ValueError(f"{TABS[tab]}第 {row} 行缺少必填的类型、任务、模型或名称")
+        if sources:
+            size, progress = current["F"][0], current["G"][0]
+            if size != "" and (not isinstance(size, (int, float)) or size < 0):
+                raise ValueError(f"F{row} 的本地占用须填非负 GB 数")
+            if progress not in ("", "不适用") and (
+                not isinstance(progress, (int, float)) or not 0 <= progress <= 1
+            ):
+                raise ValueError(f"G{row} 的下载进度须填百分比或不适用")
         if runs:
             step = current["I"][0]
             if step != "" and (
@@ -228,6 +241,14 @@ def render(docs, sheet, runs, notebook, sources=False):
         groups.setdefault(key[0], []).append(current.copy())
 
     rows = [entry for entries in groups.values() for entry in entries]
+    if sources:
+        sizes = [entry["F"][0] for entry in rows if entry["F"][0] != ""]
+        if sizes:
+            heading = html.escape(str(cells.get("C1", ("来源与规模",))[0]))
+            table.insert(
+                1,
+                f"<caption>{heading} · 全表本地占用 {sum(sizes) / 1000:,.2f} TB · 已统计 {len(sizes)} 个来源 · 下载进度按文件字节数计算</caption>",
+            )
     merged = {}
     for col in "ABCD" if runs else "A":
 
@@ -247,7 +268,9 @@ def render(docs, sheet, runs, notebook, sources=False):
             if not span:
                 continue
             v, fmt, url = row_data[col]
-            label = html.escape(display(col, v, fmt, runs))
+            label = html.escape(display(col, v, fmt, runs, sources))
+            if sources and col == "I":
+                label = label.replace("/", "/<wbr>")
             if runs and col == "G" and isinstance(v, str) and v.endswith(".yaml"):
                 label = label.replace("/", "/<wbr>").replace("_", "_<wbr>")
             if url:
