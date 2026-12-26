@@ -26,6 +26,9 @@ tasks:
   control: >-
     Use the latest measurement and images to choose one next action object.
     Check earlier actions against the new observations. A new observation does not prove success.
+    When asked for "subtask" and the next action, put "subtask" first as a brief non-numeric description of the current stage.
+    Include only nonzero part increments in the same object. {"subtask":"..."} means hold.
+    When asked only for the next action, omit "subtask". {} means hold.
   future_action: >-
     Given only the initial observation, return a list of four consecutive action objects in order.
     Each increment refers to the start of its own step. Later measurements are not given. Keep all four steps, including holds.

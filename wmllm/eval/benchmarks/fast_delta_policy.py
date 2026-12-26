@@ -2,20 +2,20 @@
 
 import json
 import os
-import re
 from collections import deque
 from pathlib import Path
 
-from wmllm.protocols.action_primitives import exact, finite, strict_json
-from wmllm.protocols.eef_delta import parse_delta_reply
-from wmllm.protocols.eef_delta.fast import CONTROL_REPLY, EMPTY_THINK, render_fast_delta_system
+from wmllm.protocols.action_primitives import exact, finite
+from wmllm.protocols.eef_delta.fast import (
+    CONTROL_SUBTASK_REPLY, EMPTY_THINK, bare_reply, parse_fast_delta_reply, render_fast_delta_system,
+)
 from wmllm.protocols.robot_profile import ARMS, SINGLE
 
 from .delta_policy import DeltaPolicy
 from .model_protocol import identify_family
 
 FAST_DELTA_CHAT_KWARGS = {"enable_thinking": False}
-_OBSERVE = "\n\nThe current camera frames follow. " + CONTROL_REPLY
+_OBSERVE = "\n\nThe current camera frames follow. " + CONTROL_SUBTASK_REPLY
 
 
 class FastDeltaPolicy(DeltaPolicy):
@@ -62,11 +62,9 @@ class FastDeltaPolicy(DeltaPolicy):
         ]
 
     def parse(self, reply):
-        text = re.sub(r"^<think>\s*</think>", "", reply.strip(), count=1).strip()
-        # The shared delta parser also accepts fenced V4 replies. Require bare JSON first.
-        strict_json(text)
-        delta = parse_delta_reply(text, view="control", arms=self.arms)
+        delta = parse_fast_delta_reply(reply, view="control", arms=self.arms, require_subtask=True)
         if self.pending is not None:
+            text = bare_reply(reply)
             answer = {"role": "assistant", "content": text}
             if self.explicit_prefix:
                 answer.update(content=EMPTY_THINK + text, reasoning_content="")

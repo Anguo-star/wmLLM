@@ -2,14 +2,20 @@
 
 import json
 import os
+import subprocess
+import sys
 from copy import deepcopy
+from itertools import islice
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from wmllm.dataset.spar_v5 import encoded_v5_dialogue, v5_sample
+from wmllm.dataset.spar_v5 import SparV5Source, encoded_v5_dialogue, read_record, v5_sample
 from wmllm.eval.benchmarks.fast_delta_policy import FAST_DELTA_CHAT_KWARGS, FastDeltaPolicy
+from wmllm.protocols.eef_delta.fast import (
+    CONTROL_ACTION_REPLY, CONTROL_SUBTASK_REPLY, parse_fast_delta_reply, subtask_update,
+)
 from wmllm.protocols.robot_profile import robot_profiles
 
 PREFIX = "<think>\n\n</think>\n\n"
@@ -22,7 +28,7 @@ def _dense(z):
     return {"arm": {"x": 0, "y": 0, "z": z, "roll": 0, "pitch": 0, "yaw": 0}, "gripper": {"width": 0}}
 
 
-def _dialogue(kind="subtask_multiturn"):
+def _dialogue(kind="subtask_multiturn", thoughts=None):
     header = "Robot with +z pointing upward. 0 closed, 8 open\nCameras:\n"
     header += "\n".join(f"- {key}: {value}" for key, value in CAMERAS.items())
     if kind != "idm":
@@ -43,7 +49,7 @@ def _dialogue(kind="subtask_multiturn"):
         else:
             action = [action, _dense(0), _dense(-1), _dense(0)]
         user = json.dumps(_dense(i)) + instruction + "".join(f"[{name}]<image>" for name in names)
-        thought = "" if i == 1 else "Action plan: hold position."
+        thought = thoughts[i] if thoughts else "Action plan: hold position."
         text = f"<think>\n{thought}\n</think>\n\n```json\n{json.dumps(action)}\n```"
         messages.extend([{"role": "user", "content": user},
                          {"role": "assistant", "content": text, "supervised_from": 8, "supervise_end": True}])
@@ -73,6 +79,71 @@ def test_v5_wire(kind):
             assert "- ext2:" not in messages[0]["content"]
             expected = ['{"current_point_2d":[0,1],"target_point_2d":[2,0],"action":{"arm":{"z":2}}}']
     assert messages[2::2] == [{"role": "assistant", "content": text} for text in expected]
+
+
+PLAN = "Action plan: move arm (+z 2.0cm)."
+LIFT = "Subtask: Lift.. " + PLAN
+
+
+@pytest.mark.parametrize("kind", ["subtask_multiturn", "rot_multiturn"])
+def test_v5_control_stage_updates(kind):
+    doc = _dialogue(kind, ["Scene. Subtask:  Reach\n the  杯子.. " + PLAN, PLAN, LIFT])
+    messages, _ = v5_sample(doc)
+    assert all(OBSERVE + CONTROL_SUBTASK_REPLY in m["content"] for m in messages[1::2])
+    assert [m["content"] for m in messages[2::2]] == [
+        '{"subtask":"Reach the 杯子","arm":{"z":2}}',
+        '{"subtask":"Reach the 杯子","arm":{"z":1}}',
+        '{"subtask":"Lift"}',
+    ]
+
+
+def test_v5_atomic_task_is_a_valid_stage():
+    messages, _ = v5_sample(_dialogue(thoughts=[LIFT, PLAN, PLAN]))
+    assert messages[0]["content"].endswith("## TASK\nLift.")
+    assert all(json.loads(m["content"])["subtask"] == "Lift" for m in messages[2::2])
+
+
+@pytest.mark.parametrize("thoughts", [
+    ["", LIFT, PLAN], [PLAN, LIFT, PLAN], [LIFT, "", LIFT], [LIFT, PLAN, "unknown"],
+    [LIFT, "Subtask: done. " + PLAN, PLAN], [LIFT, PLAN, LIFT + LIFT],
+    [LIFT, PLAN, "Subtask: Missing plan."], [LIFT, PLAN, PLAN + " Subtask: Late."],
+])
+def test_v5_unreliable_stage_falls_back_for_entire_dialogue(thoughts):
+    messages, _ = v5_sample(_dialogue(thoughts=thoughts))
+    assert all(OBSERVE + CONTROL_ACTION_REPLY in m["content"] for m in messages[1::2])
+    assert [m["content"] for m in messages[2::2]] == ['{"arm":{"z":2}}', '{"arm":{"z":1}}', '{}']
+
+
+@pytest.mark.parametrize("label", ["", "...", "DoNe..", "x" * 241, "a\x00", "<bad", "bad>", "`bad`",
+                                   "Subtask: again", "Action plan: again"])
+def test_v5_invalid_stage(label):
+    assert subtask_update(f"<think>Subtask: {label} {PLAN}</think>") == ""
+
+
+def test_v5_stage_wrapper_and_continuation():
+    assert subtask_update(LIFT) == subtask_update("<think>" + LIFT) == ""
+    assert subtask_update(f"<think>{PLAN}</think>") is None
+    assert subtask_update("<think>Subtask: " + "x" * 240 + ". " + PLAN + "</think>") == "x" * 240
+
+
+def test_v5_parse_modes_and_auxiliary_views():
+    arms = robot_profiles()["oxe_droid"]["arms"]
+    assert parse_fast_delta_reply(PREFIX + '{"subtask":"Lift"}', arms=arms) == _dense(0)
+    assert parse_fast_delta_reply('{}', arms=arms, require_subtask=False) == _dense(0)
+    with pytest.raises(ValueError):
+        parse_fast_delta_reply('{"subtask":"Lift"}', arms=arms, require_subtask=False)
+    for kind, view in [("idm", "idm"), ("multistep_waypoints", "future_action"),
+                       ("grounding_2d3d", "grounding_2d3d")]:
+        doc = _dialogue(kind)
+        reply = v5_sample(doc)[0][-1]["content"]
+        dense = json.loads(doc["messages"][-1]["content"].split("```json\n")[1].split("\n```")[0])
+        assert parse_fast_delta_reply(reply, view=view, arms=arms) == dense
+
+
+@pytest.mark.parametrize("label", [None, 1, [], "", "   ", "x" * 241, "a\nb", "<think>", "</think>", "```"])
+def test_v5_invalid_reply_stage(label):
+    with pytest.raises(ValueError):
+        parse_fast_delta_reply(json.dumps({"subtask": label}), arms=("arm",))
 
 
 @pytest.mark.parametrize("turn,key,value", [
@@ -134,7 +205,7 @@ def test_real_qwen_train_and_serve(monkeypatch, model):
     monkeypatch.setenv("MODEL_DIR", str(folder))
     template = load_train_template(folder, max_length=16384, padding_free=True)
     tokenizer = template.tokenizer
-    messages, refs = v5_sample(_dialogue())
+    messages, refs = v5_sample(_dialogue(thoughts=[LIFT, PLAN, "Subtask: Release. " + PLAN]))
     row = {"messages": messages, "images": [Image.new("RGB", (64, 64)) for _ in refs]}
     encoded = encoded_v5_dialogue(template, row)
     ids = encoded["input_ids"]
@@ -175,3 +246,58 @@ def test_real_qwen_train_and_serve(monkeypatch, model):
     masked = encoded_v5_dialogue(template, row)
     labels[middle] = [-100] * len(labels[middle])
     assert masked["input_ids"] == ids and masked["labels"] == labels
+
+
+@pytest.fixture(scope="module")
+def real_source():
+    data = Path(os.getenv("DATA_DIR", ""))
+    root = data / "SPAR-SFT-RoboDesk/v5"
+    if not (root / "index.json").is_file():
+        pytest.skip("Set DATA_DIR to the restored SPAR corpus")
+    source = SparV5Source(root, shards_root=data / "SPAR-CPT-RoboDesk/shards")
+    return source, source.manifest()
+
+
+@pytest.mark.parametrize("model", ["Qwen3.5-9B", "Qwen3.8-27B"])
+def test_v5_real_swift_pack_and_launch(real_source, model, tmp_path):
+    pytest.importorskip("swift")
+    from tools.data.check_spar_template import check_batch, load_train_template
+    from wmllm.trainer.backends.swift.packed_stream import PackedStream
+
+    folder = Path(os.getenv("MODELS_DIR", "")) / "Qwen" / model
+    if not folder.is_dir():
+        pytest.skip(f"Set MODELS_DIR to test {model}")
+    source, shards = real_source
+    root = Path(__file__).resolve().parents[1]
+    family = model.lower().replace(".", "_").replace("-", "_")
+    config = root / f"configs/training/sft/spar/v5_{family}_fsdp2_bf16_spar_only.yaml"
+    env = dict(os.environ, CODE_DIR=str(root), RUNTIME_DIR=str(tmp_path), CUDA_VISIBLE_DEVICES="",
+               NNODES="6", NPROC_PER_NODE="8")
+    result = subprocess.run([sys.executable, "wmllm/trainer/sft.py", "--dry-run", f"--TRAIN_CONFIG={config}"],
+                            env=env, cwd=root, check=True, text=True, capture_output=True)
+    for arg in ("--enable_thinking false", "--add_non_thinking_prefix true", "--max_length 16384",
+                "--dataset spar", f"--model {folder.resolve()}"):
+        assert arg in result.stdout
+    template = load_train_template(folder, max_length=16384, padding_free=True)
+    # Use the six restored records shown in the V5 handbook, including both control prompts.
+    for shard, lines in [(shards[0], (12, 21, 50, 58, 155)), (shards[147], (81,))]:
+        with open(shard["records"], "rb") as stream:
+            records = list(islice(stream, max(lines)))
+        for n in lines:
+            doc = json.loads(records[n - 1])
+            row = read_record(doc, shard["images"])
+            replies = [m["content"] for m in row["messages"][2::2]]
+            assert all(("subtask" in json.loads(reply)) == (n in (12, 21)) for reply in replies)
+            if n == 21:
+                # The last upstream plan says hold, but the recorded arm moved.
+                assert "hold position." in doc["messages"][-1]["content"]
+                assert json.loads(replies[-1])["right_arm"]["x"] == 0.9
+            encoded = encoded_v5_dialogue(template, row)
+            supervised = [t for t in encoded["labels"] if t != -100]
+            assert template.tokenizer.decode(supervised) == "".join(r + "<|im_end|>" for r in replies)
+    stream = PackedStream(source, shards, template)
+    stream.training = True
+    worker, cursor, pack = next(iter(stream))
+    assert worker == "0" and json.loads(cursor)["next_microstep"] == 1
+    assert len(pack) > 1 and 0 < sum(len(row["input_ids"]) for row in pack) <= 16384
+    check_batch(template, pack)

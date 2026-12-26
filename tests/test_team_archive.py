@@ -580,8 +580,14 @@ def test_source_storage_render():
         render(DOCS, (cells, {}), False, False, sources=True)
 
 
+@pytest.fixture(scope="module")
+def sample_payload():
+    sample = (TEAM / "samples.html").read_text()
+    return json.loads(sample.split('<script id="payload" type="application/json">')[1].split("</script>")[0])
+
+
 @pytest.mark.parametrize("version", [4, 5])
-def test_pure_spar_snapshots(version):
+def test_pure_spar_snapshots(version, sample_payload):
     from hashlib import sha256
     from html import unescape
 
@@ -592,10 +598,8 @@ def test_pure_spar_snapshots(version):
     # Both versions use the same camera frames. Only the dialogue rendering changes.
     images = r'data:image/[^"]+'
     assert re.findall(images, data.read_text()) == re.findall(images, (ASSETS / "data/spar_v4.html").read_text())
-    sample = (TEAM / "samples.html").read_text()
-    payload = json.loads(sample.split('<script id="payload" type="application/json">')[1].split("</script>")[0])
     for size in ["9B", "27B"]:
-        conf = payload["configs"][f"SP{version}-{size}"]
+        conf = sample_payload["configs"][f"SP{version}-{size}"]
         config = DOCS.parent / conf["config_path"]
         assert conf["sha256"] == sha256(config.read_bytes()).hexdigest()
         assert conf["train"]["options"]["robot_percent"] == 100
@@ -603,8 +607,54 @@ def test_pure_spar_snapshots(version):
         assert Snapshot(page).fallback and conf["sha256"] in page.read_text()
         assert unescape(page.read_text().split("<pre>", 1)[1].split("</pre>", 1)[0]) == config.read_text()
     if version == 5:
-        for example in payload["samples"].values():
-            for turn in example["turns"]:
-                assert json.loads(turn["v5_answer"]) == turn["sparse"]
+        from wmllm.protocols.eef_delta.fast import CONTROL_SUBTASK_REPLY
+
+        for name, example in sample_payload["samples"].items():
+            for i, turn in enumerate(example["turns"]):
+                answer = json.loads(turn["v5_answer"])
+                if name in ("control", "rotation"):
+                    assert CONTROL_SUBTASK_REPLY in turn["v5_user"]
+                    assert next(iter(answer)) == "subtask"
+                    stage = example["instruction"].rstrip(".") if name == "control" else (
+                        "Grab the blue toothbrush cup on the table with the right arm" if i < 3
+                        else "Place the held blue toothbrush cup into white plastic bag"
+                    )
+                    assert answer.pop("subtask") == stage
+                assert answer == turn["sparse"]
                 assert "one json block" not in turn["v5_user"]
-        assert payload["samples"]["control"]["turns"][0]["v5_answer"] in data.read_text()
+        assert sample_payload["samples"]["control"]["turns"][0]["v5_answer"] in data.read_text()
+
+
+def test_v5_handbook_cards(sample_payload):
+    from html import unescape
+
+    from wmllm.protocols.eef_delta.fast import CONTROL_ACTION_REPLY
+
+    page = (DOCS / "sft.html").read_text()
+    samples, archive = page.split('<details class="archive" id="v4-archive">')
+    samples = samples.split('<section id="v5-samples"')[1]
+    archive = archive.split('id="v3-archive"')[0]
+    assert '<details id="v5-control" class="v4-case" open>' in samples
+    parts = re.split(r'<details id="v5-([\w-]+)" class="v4-case"', samples)
+    cases = dict(zip(parts[1::2], parts[2::2], strict=True))
+    assert len(cases) == 6 and archive.count('class="v4-case"') == 5
+    examples = sample_payload["samples"]
+    images = r'src="(data:image/jpeg;base64,[^"]+)"'
+    for name, turns, count in [("control", 4, 12), ("rotation", 7, 21), ("control-direct", 2, 6),
+                               ("future", 1, 3), ("idm", 1, 6), ("grounding", 1, 1)]:
+        card = cases[name]
+        assert len(re.findall(images, card)) == count
+        users = re.findall(r'输入 · User</b><pre>(.*?)</pre>', card, re.S)
+        replies = re.findall(r'<pre class="v4-reply">(.*?)&lt;\|im_end\|&gt;</pre>', card)
+        assert len(replies) == len(users) == turns
+        system = unescape(card.split("<pre>", 1)[1].split("</pre>")[0])
+        if name == "control-direct":
+            assert all(CONTROL_ACTION_REPLY in user for user in users)
+            assert all("subtask" not in json.loads(unescape(reply)) for reply in replies)
+        else:
+            example = examples[name]
+            assert system == example["v5_system"]
+            assert list(map(unescape, users)) == [t["v5_user"] for t in example["turns"]]
+            assert list(map(unescape, replies)) == [t["v5_answer"] for t in example["turns"]]
+            assert re.findall(images, card) == [src for t in example["turns"] for src in t["cameras"].values()]
+    assert re.findall(images, archive) == [src for key in examples for src in re.findall(images, cases[key])]

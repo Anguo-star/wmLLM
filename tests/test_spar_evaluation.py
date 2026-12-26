@@ -413,11 +413,12 @@ def test_v5_strict_control_and_history(family):
     policy = FastDeltaPolicy(**_profile(), model_family=family)
     assert FAST_DELTA_CHAT_KWARGS == {"enable_thinking": False}
     assert "with no thinking block or markdown fences" in policy.system
-    body = '{"arm":{"x":2}}'
+    body = '{"subtask":"Reach the cup","arm":{"x":2}}'
     for i in range(5):
         messages = policy.messages(_state(), _images())
         assert len(messages) == 2 + 2 * min(i, 3)
-        assert messages[-1]["content"][0]["text"].endswith("Reply with compact JSON only, containing the next action.[ext1]")
+        assert messages[-1]["content"][0]["text"].endswith(
+            'Reply with compact JSON only, containing "subtask" and the next action.[ext1]')
         assert policy.parse("<think> \n</think>\n" + body)["arm"]["x"] == 2
         answer = policy.history[-1][1]
         if family == "qwen3_5_9b":
@@ -425,8 +426,10 @@ def test_v5_strict_control_and_history(family):
         else:
             assert answer == {"role": "assistant", "content": body}
     before = list(policy.history)
-    for bad in ("<think>move</think>{}", "<think>{}", "```json\n{}\n```", "ok {}", "[]",
-                '{"arm":{"x":1,"x":2}}', '{"arm":{"x":NaN}}', '{"arm":{"a":0}}'):
+    for bad in ("<think>move</think>" + body, "<think>" + body, f"```json\n{body}\n```", "ok " + body, "[]",
+                "{}", '{"subtask":""}', '{"arm":{"x":2}}', '{"subtask":"a","subtask":"b"}',
+                '{"subtask":"a","arm":{"x":1,"x":2}}', '{"subtask":"a","arm":{"x":NaN}}',
+                '{"subtask":"a","arm":{"a":0}}'):
         policy.messages(_state(), _images())
         with pytest.raises(ValueError):
             policy.parse(bad)

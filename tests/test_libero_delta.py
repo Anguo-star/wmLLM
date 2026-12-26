@@ -181,7 +181,7 @@ def test_multiturn_feedback_and_trajectory(monkeypatch, tmp_path, scene, protoco
     answers = ['move</think>\n\n```json\n{"arm":{"x":12}}\n```', "{}"]
 
     if fast:
-        answers[0] = '{"arm":{"x":12}}'
+        answers = ['{"subtask":"Reach the bowl","arm":{"x":12}}', '{"subtask":"Reach the bowl"}']
 
     def post(request):
         calls.append(json.loads(request.data))
@@ -226,6 +226,7 @@ def test_multiturn_feedback_and_trajectory(monkeypatch, tmp_path, scene, protoco
     assert second[:2] == first
     assert "pick bowl" in first[0]["content"] and libero.FORMAT not in first[0]["content"]
     if fast:
+        assert all('containing "subtask" and the next action.' in m["content"][0]["text"] for m in second[1::2])
         assert second[2] == {"role": "assistant", "content": answers[0]}
     else:
         assert second[2]["reasoning_content"] == "move"
@@ -251,9 +252,14 @@ def test_osc_budget_is_physical(monkeypatch, scene):
     assert len(scene.actions) == libero.WARMUP + 2
 
 
-def test_wrong_reply_is_invalid_action(monkeypatch, scene):
-    monkeypatch.setattr(libero, "complete", lambda *a, **kw: json.dumps({"action": libero.NOOP}))
-    row = libero.rollout(_request(), "libero_spatial:0", 1)
+@pytest.mark.parametrize("protocol,reply", [
+    ("eef_delta_cm_rad_v1", json.dumps({"action": libero.NOOP})),
+    ("eef_delta_cm_rad_v2", '{"arm":{"x":12}}'),
+    ("eef_delta_cm_rad_v2", '{"subtask":""}'),
+])
+def test_wrong_reply_is_invalid_action(monkeypatch, scene, protocol, reply):
+    monkeypatch.setattr(libero, "complete", lambda *a, **kw: reply)
+    row = libero.rollout(_request(model_protocol=protocol), "libero_spatial:0", 1)
     assert scene.closed and not row["correct"] and row["finished_reason"] == "invalid_action"
     assert len(scene.actions) == libero.WARMUP and row["steps"] == 0
 

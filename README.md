@@ -71,6 +71,8 @@ python -m tools.data.native_pipeline --recipe configs/data/cot/recipes/capture.y
 
 V4 和 V5 均只训练 SPAR 机器人对话。V4 保留原推理和带围栏的稀疏 JSON。V5 使用 `eef_delta_cm_rad_v2`，训练与评测统一关闭思考，直接输出紧凑 JSON。视觉问答混训留到后续版本（如 V6）。先[还原对话](docs/sft.html#restore)，再按版本建索引。
 
+[V5 六份真实样本](docs/sft.html#v5-samples)展示了两种控制指令。阶段标注可靠的 68.85% 控制对话每轮先写 `subtask`，再写非零增量。其余控制对话和辅助任务省略该字段。全库保留 2,684,938 份对话，监督 token 比 V4 少 22.68%。LIBERO 和 RoboTwin 始终要求 `subtask`，历史保留完整 JSON。
+
 ```bash
 python -m tools.data.build_spar_v4 --data "${DATA_DIR}/SPAR-SFT-RoboDesk"
 python -m tools.data.build_spar_v5 --data "${DATA_DIR}/SPAR-SFT-RoboDesk"

@@ -30,9 +30,22 @@ def v5_system_prompt(*, view, embodiment, width, cameras, task, camera=None):
     )
 
 
+def _control_stages(answers):
+    """Use one instruction throughout the window. Never infer a missing initial stage."""
+    from wmllm.protocols.eef_delta.fast import subtask_update
+
+    stages = []
+    for answer in answers:
+        update = subtask_update(answer["content"])
+        if update == "" or (update is None and not stages):
+            return None
+        stages.append(stages[-1] if update is None else update)
+    return stages
+
+
 def v5_sample(doc):
-    """Validate the raw schema before dropping the templated reasoning and exact zeros."""
-    from wmllm.protocols.eef_delta.fast import CONTROL_REPLY, fast_delta_reply
+    """Preserve reliable control stages while dropping numeric plans and exact zeros."""
+    from wmllm.protocols.eef_delta.fast import CONTROL_ACTION_REPLY, CONTROL_SUBTASK_REPLY, fast_delta_reply
     from wmllm.protocols.robot_profile import robot_profiles, source_embodiment_policy
 
     kind, tag = doc["task_type"], doc["embodiment"]
@@ -64,7 +77,10 @@ def v5_sample(doc):
         view=view, embodiment=tag, width=float(width[1]), cameras=cameras, task=task.strip(), camera=camera,
     )
     messages = [{"role": "system", "content": prompt}]
-    for user, answer in zip(body[::2], body[1::2], strict=True):
+    answers = body[1::2]
+    stages = _control_stages(answers) if view == "control" else None
+    instruction = CONTROL_SUBTASK_REPLY if stages is not None else CONTROL_ACTION_REPLY
+    for i, (user, answer) in enumerate(zip(body[::2], answers, strict=True)):
         if (user["role"] != "user" or _MEDIA.findall(user["content"]) != names
                 or user["content"].count("<image>") != len(names)):
             raise ValueError("SPAR camera order mismatch")
@@ -74,8 +90,9 @@ def v5_sample(doc):
         if view == "control":
             if user["content"].count(_ORIGINAL) != 1:
                 raise ValueError("Unexpected SPAR control instruction")
-            user = dict(user, content=user["content"].replace(_ORIGINAL, CONTROL_REPLY))
-        reply = fast_delta_reply(answer["content"], view=view, arms=robot_profiles()[tag]["arms"])
+            user = dict(user, content=user["content"].replace(_ORIGINAL, instruction))
+        reply = fast_delta_reply(answer["content"], view=view, arms=robot_profiles()[tag]["arms"],
+                                 subtask=stages[i] if stages is not None else None)
         messages.extend((dict(user), {"role": "assistant", "content": reply}))
     return messages, doc["images"]
 

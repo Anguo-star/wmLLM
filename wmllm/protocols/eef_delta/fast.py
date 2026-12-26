@@ -1,21 +1,66 @@
-"""V5 keeps the SPAR physical schema and emits the action JSON directly."""
+"""V5 compact action JSON with instruction-conditioned control stages."""
 
 import json
+import re
 from functools import lru_cache
 
+from ..action_primitives import strict_json
 from ..robot_profile import ROOT, SINGLE, read_config
 from . import _map_actions, _split
 
 EMPTY_THINK = "<think>\n\n</think>\n\n"
-CONTROL_REPLY = "Reply with compact JSON only, containing the next action."
+CONTROL_SUBTASK_REPLY = 'Reply with compact JSON only, containing "subtask" and the next action.'
+CONTROL_ACTION_REPLY = "Reply with compact JSON only, containing the next action."
+CONTROL_REPLY = CONTROL_SUBTASK_REPLY
 
 
-def fast_delta_reply(text, *, view, arms):
+def subtask_update(text):
+    """Return a new stage, None to continue, or "" for an unusable annotation."""
+    prefix = text.partition("```json\n")[0].strip()
+    if not prefix.startswith("<think>") or not prefix.endswith("</think>"):
+        return ""
+    inner = prefix[len("<think>"):-len("</think>")].strip()
+    if not inner or "<think>" in inner or "</think>" in inner:
+        return ""
+    if "Subtask:" not in inner:
+        return None if "Action plan:" in inner else ""
+    if inner.count("Subtask:") != 1 or inner.count("Action plan:") != 1:
+        return ""
+    label, marker, _ = inner.partition("Subtask:")[2].partition("Action plan:")
+    label = " ".join(label.strip().split()).rstrip(".").strip()
+    if (not marker or not 0 < len(label) <= 240 or not label.isprintable()
+            or any(token in label for token in ("<", ">", "`", "Subtask:", "Action plan:"))
+            or label.casefold() == "done"):
+        return ""
+    return label
+
+
+def fast_delta_reply(text, *, view, arms, subtask=None):
     prefix, obj = _split(text)
     if not prefix:
         raise ValueError("SPAR supervision requires a fenced JSON block")
     sparse = _map_actions(obj, view, tuple(arms), pack=True)
-    return json.dumps(sparse, separators=(",", ":"), allow_nan=False)
+    if subtask is not None:
+        sparse = {"subtask": subtask, **sparse}
+    return json.dumps(sparse, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+
+
+def bare_reply(text):
+    return re.sub(r"^<think>\s*</think>", "", text.strip(), count=1).strip()
+
+
+def parse_fast_delta_reply(text, *, view="control", arms, require_subtask=True):
+    """Validate the requested JSON format and return only the physical action."""
+    obj = strict_json(bare_reply(text))
+    if view == "control":
+        if not isinstance(obj, dict) or ("subtask" in obj) != require_subtask:
+            raise ValueError("Unexpected or missing control subtask")
+        if require_subtask:
+            label = obj.pop("subtask")
+            if (not isinstance(label, str) or not 0 < len(label.strip()) <= 240
+                    or not label.isprintable() or any(t in label for t in ("<think>", "</think>", "```"))):
+                raise ValueError("Invalid control subtask")
+    return _map_actions(obj, view, tuple(arms), pack=False)
 
 
 @lru_cache(maxsize=1)
