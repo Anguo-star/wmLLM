@@ -225,23 +225,23 @@ def test_source_assets():
 def test_template_and_checkpoints(workbook):
     sheet, values, _ = workbook[2]
     merges = {m.get("ref") for m in sheet.iter(S + "mergeCell")}
-    assert "I1:O1" in merges and values["I1"] == "评测指标"
-    assert values["H2"] == "Iter" and values["Q2"] == "负责人"
+    assert "J1:N1" in merges and values["J1"] == "评测指标"
+    assert values["I2"] == "Iter" and values["P2"] == "负责人"
     tasks = {v: int(c[1:]) for c, v in values.items() if c[0] == "B" and int(c[1:]) > 2}
     start = tasks["SPAR SFT V4"]
     count = 0
     for row in row_numbers(values, "E"):
         if row >= start and row < tasks["Fast Action V1"]:
             count += 1
-            assert "H" + str(row) not in values or not values[
-                "P" + str(row)
+            assert "I" + str(row) not in values or not values[
+                "O" + str(row)
             ].startswith("计划")
     for column in "BCD":
         assert f"{column}{start}:{column}{start + count - 1}" in merges
     assert count >= 3
-    assert values["H" + str(tasks["SPAR SFT V1"])] == "2500"
+    assert values["I" + str(tasks["SPAR SFT V1"])] == "2500"
     for row in (tasks["Fast Action V1"], tasks["Fast Action V1"] + 1):
-        assert values["H" + str(row)] == "3000"
+        assert values["I" + str(row)] == "3000"
     assert "SLOW COT" in values.values()
     assert "FAST" in values.values()
 
@@ -251,7 +251,7 @@ def test_task_assets(workbook):
     for row in row_numbers(values, "E"):
         if "B" + str(row) in values:
             task = links.get(f"D{row}", "").split("#")[0]
-        conclusion = urlsplit(links[f"P{row}"])
+        conclusion = urlsplit(links[f"O{row}"])
         assert not task or conclusion.path == task
         version = TEAM / conclusion.path
         doc = version.read_text(encoding="utf-8")
@@ -270,30 +270,31 @@ def test_task_assets(workbook):
 
 def test_step_comparison_rows():
     # Two checkpoints for the same configuration must survive synchronization.
-    sheet = {c + "2": (c, "", "") for c in "ABCDEFGHIJKLMNOPQ"}
+    sheet = {c + "2": (c, "", "") for c in "ABCDEFGHIJKLMNOP"}
     sheet.update(
         {
             c + "3": (value, "", "")
             for c, value in zip(
-                "ABCDEFGH", ["FAST", "V1", "动作", "来源", "9B", "全参", "记录", 3000]
+                "ABCDEFGHI",
+                ["FAST", "V1", "动作", "来源", "9B", "全参", "配置", "记录", 3000],
             )
         }
     )
-    sheet["H4"] = (2000, "", "")
-    spans = {c + "4": 0 for c in "ABCDEFG"}
+    sheet["I4"] = (2000, "", "")
+    spans = {c + "4": 0 for c in "ABCDEFGH"}
     for notebook in (True, False):
         page, count = render(DOCS, (sheet, spans), True, notebook)
         assert count == 1 and "3,000" in page and "2,000" in page
         assert 'rowspan="2"' in page
-    sheet["H4"] = (3000, "", "")
+    sheet["I4"] = (3000, "", "")
     with pytest.raises(ValueError, match="重复"):
         render(DOCS, (sheet, spans), True, False)
 
 
 def test_step_requires_checkpoint():
-    sheet = {c + "2": (c, "", "") for c in "ABCDEFGHIJKLMNOPQ"}
+    sheet = {c + "2": (c, "", "") for c in "ABCDEFGHIJKLMNOP"}
     sheet.update(
-        {c + "3": (v, "", "") for c, v in zip("ABEI", ["FAST", "V1", "9B", 0.0])}
+        {c + "3": (v, "", "") for c, v in zip("ABEJ", ["FAST", "V1", "9B", 0.0])}
     )
     with pytest.raises(ValueError, match="checkpoint"):
         render(DOCS, (sheet, {}), True, False)
@@ -307,7 +308,7 @@ def test_preview_sync():
 def test_add_record_and_reject_duplicate(kind):
     runs = kind == "run"
     sources = kind == "source"
-    columns = "ABCDEFGHIJKLMNOPQ" if runs else "ABCDEFGHIJK"
+    columns = "ABCDEFGHIJKLMNOP" if runs else "ABCDEFGHIJK"
     sheet = {col + "2": (col, "", "") for col in columns}
     row = 3
     values = {
@@ -321,9 +322,9 @@ def test_add_record_and_reject_duplicate(kind):
                 "D": "策略 A",
                 "E": "9B",
                 "C": "搬运放置",
-                "Q": "甲",
-                "P": "复查 A<B",
-                "H": 100,
+                "P": "甲",
+                "O": "复查 A<B",
+                "I": 100,
             }
         )
     else:
@@ -404,3 +405,53 @@ def test_source_previews_catch_missing_formula_value():
     with ZipFile(buf) as book, pytest.raises(ValueError, match="G3.*重新计算"):
         read_sheet(book, "sheet2.xml", [], [""])
     assert display("G", 0.7353, "0.00%", False) == "73.53%"
+
+
+def test_training_configuration_links(workbook):
+    _, cells, links = workbook[2]
+    assert [cells[c + "2"] for c in "FGHI"] == [
+        "微调方式",
+        "训练配置",
+        "训练过程记录",
+        "Iter",
+    ]
+    assert [cells[c + "2"] for c in "JKLMN"] == [
+        "RT100",
+        "MMMU",
+        "ERQA",
+        "CV 2D",
+        "CV 3D",
+    ]
+    assert not {"验证 Loss", "数字 Loss"} & set(cells.values())
+    for i in row_numbers(cells, "E"):
+        if f"H{i}" in cells:
+            assert cells[f"H{i}"] == "swanlab"
+            assert urlsplit(links[f"H{i}"]).hostname == "swanlab.cn"
+        if f"G{i}" not in cells:
+            continue
+        config = cells[f"G{i}"]
+        if config.endswith("（历史快照）"):
+            assert links[f"G{i}"].endswith(".html#config")
+            continue
+        assert links[f"G{i}"] == "../../" + config
+        path = DOCS.parent / config
+        assert path.resolve().is_relative_to(DOCS.parent / "configs/training/sft")
+        assert path.is_file() and path.suffix == ".yaml"
+        assert cells[f"F{i}"] in {"全参", "部分冻结", "LoRA"}
+
+
+def test_config_link_and_plain_path_identify_one_run(tmp_path):
+    config = "configs/training/sft/test.yaml"
+    path = tmp_path / config
+    path.parent.mkdir(parents=True)
+    path.touch()
+    cells = {c + "2": (c, "", "") for c in "ABCDEFGHIJKLMNOP"}
+    for row in ("3", "4"):
+        for c, value in zip("ABEGI", ("FAST", "V1", "9B", config, 3000)):
+            cells[c + row] = (value, "", "")
+    cells["G4"] = (config, "", "../../" + config)
+    with pytest.raises(ValueError, match="重复登记"):
+        render(tmp_path / "docs", (cells, {}), True, False)
+    cells["G4"] = (config, "", "../../configs/training/sft/other.yaml")
+    with pytest.raises(ValueError, match="链接不一致"):
+        render(tmp_path / "docs", (cells, {}), True, False)

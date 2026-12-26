@@ -17,7 +17,7 @@ RID = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
 TABS = ("数据源", "CoT 数据构建", "SFT实验记录")
 PREFIXES = ("src", "build", "run")
 DATA = "ABCDEFGHIJK"
-RUN = "ABCDEFGHIJKLMNOPQ"
+RUN = "ABCDEFGHIJKLMNOP"
 
 
 def text(node):
@@ -118,12 +118,10 @@ def display(column, v, fmt, runs):
         if column == "G" and "%" in fmt:
             return f"{v:.2%}{literals}"
         return f"{v:,.0f}{literals}" if column in "EF" else f"{v:g}"
-    if column == "H":
+    if column == "I":
         return f"{v:,.0f}"
-    if column in "IJKLM":
+    if column in "JKLMN":
         return f"{v:.2%}" if "%" in fmt else f"{v:g}"
-    if column in "NO":
-        return f"{v:.4f}"
     return f"{v:g}"
 
 
@@ -136,8 +134,12 @@ def anchor(docs, url, label, notebook):
             raise ValueError("链接请用相对路径或 HTTPS")
     else:
         path = (docs / "team" / unquote(target.path)).resolve()
-        if not path.is_relative_to(docs.resolve()) or not path.is_file():
-            raise ValueError(f"找不到 docs 下的链接文件 {url}")
+        root = docs.resolve()
+        config = path.suffix == ".yaml" and path.is_relative_to(
+            root.parent / "configs/training/sft"
+        )
+        if not path.is_file() or not (path.is_relative_to(root) or config):
+            raise ValueError(f"链接文件不存在或超出文档与 SFT 配置目录 {url}")
         if (
             target.fragment
             and path.suffix == ".html"
@@ -162,7 +164,7 @@ def render(docs, sheet, runs, notebook, sources=False):
     table = [f'<table class="{title}"><thead><tr>']
     if runs:
         table.append(
-            '<th colspan="8"></th><th colspan="7">评测指标</th><th colspan="2"></th></tr><tr>'
+            '<th colspan="4">训练任务与数据</th><th colspan="5">训练设置与记录</th><th colspan="5">评测指标</th><th colspan="2">结果与跟进</th></tr><tr>'
         )
     for col in columns:
         table.append(f"<th>{html.escape(cells[col + '2'][0])}</th>")
@@ -181,7 +183,7 @@ def render(docs, sheet, runs, notebook, sources=False):
                 value, fmt, link = cells.get(ref, ("", "", ""))
                 if isinstance(value, str):
                     value = value.strip()
-                    if runs and col == "H" and value.isdecimal():
+                    if runs and col == "I" and value.isdecimal():
                         value = int(value)
                 current[col] = value, fmt, link
         if runs and not any(current[c][0] != "" for c in columns[1:]):
@@ -191,14 +193,25 @@ def render(docs, sheet, runs, notebook, sources=False):
         if "" in key:
             raise ValueError(f"{TABS[tab]}第 {row} 行缺少必填的类型、任务、模型或名称")
         if runs:
-            step = current["H"][0]
+            step = current["I"][0]
             if step != "" and (
                 not isinstance(step, (float, int)) or step < 0 or int(step) != step
             ):
                 raise ValueError(f"第 {row} 行的 Iter 须为非负整数")
-            if step == "" and any(current[c][0] != "" for c in "IJKLMNO"):
+            if step == "" and any(current[c][0] != "" for c in "JKLMN"):
                 raise ValueError(f"第 {row} 行已有成绩，请填写对应的 checkpoint Iter")
-            key += (current["F"][0], current["F"][2])
+            config, fmt, url = current["G"]
+            if isinstance(config, str) and config.endswith(".yaml"):
+                if (
+                    not re.fullmatch(r"configs/training/sft/[\w./-]+\.yaml", config)
+                    or ".." in config
+                ):
+                    raise ValueError(f"第 {row} 行请填写仓库内的 SFT 配置路径")
+                expected = "../../" + config
+                if url and url != expected:
+                    raise ValueError(f"第 {row} 行配置路径与链接不一致")
+                current["G"] = config, fmt, expected
+            key += (config,)
             records.add(key)
             key += (step,)
         if key in seen:
@@ -228,6 +241,8 @@ def render(docs, sheet, runs, notebook, sources=False):
                 continue
             v, fmt, url = row_data[col]
             label = html.escape(display(col, v, fmt, runs))
+            if runs and col == "G" and isinstance(v, str) and v.endswith(".yaml"):
+                label = label.replace("/", "/<wbr>").replace("_", "_<wbr>")
             if url:
                 label = anchor(docs, url, label, notebook)
             if col == "A":
@@ -275,7 +290,7 @@ def export(docs=DOCS, check=False):
         ),
         (
             "## SFT实验记录\n\n[数据源 ↓](#sources)　·　[CoT 数据构建 ↓](#data)　·　[查看 SFT 实验](../assets/index.html#runs)"
-            "　·　Iter 取最新已保存权重。点步数查历史，点来源和结论查同一份版本文档。"
+            "　·　点路径打开 YAML，点 Iter 查历次评测，点结论查版本详情。"
         ),
     ]
     for i, (tab, css) in enumerate(
