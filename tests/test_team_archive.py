@@ -122,7 +122,16 @@ def test_archive_destinations(workbook):
                 if target.scheme or not target.path:
                     continue
                 path = (page.parent / unquote(target.path)).resolve()
-                if not path.is_relative_to(DOCS.resolve()):
+                if (
+                    page.name == "baseline_9b.html"
+                    and path
+                    == (DOCS.parent / "configs/eval/base/qwen3_5_9b.yaml").resolve()
+                ):
+                    assert (
+                        path.is_file()
+                        and "run_key: qwen3.5-9b-base" in path.read_text()
+                    )
+                elif not path.is_relative_to(DOCS.resolve()):
                     # The optional full video viewer belongs to the sibling CoT project.
                     assert page.name == DEMO and target.path.endswith(
                         "/ljx/cot-data/demo/index.html"
@@ -225,8 +234,8 @@ def test_source_assets():
 def test_template_and_checkpoints(workbook):
     sheet, values, _ = workbook[2]
     merges = {m.get("ref") for m in sheet.iter(S + "mergeCell")}
-    assert "J1:N1" in merges and values["J1"] == "评测指标"
-    assert values["I2"] == "Iter" and values["P2"] == "负责人"
+    assert "J1:Q1" in merges and values["J1"] == "评测指标"
+    assert values["I2"] == "Iter" and values["S2"] == "负责人"
     tasks = {v: int(c[1:]) for c, v in values.items() if c[0] == "B" and int(c[1:]) > 2}
     start = tasks["SPAR SFT V4"]
     count = 0
@@ -234,7 +243,7 @@ def test_template_and_checkpoints(workbook):
         if row >= start and row < tasks["Fast Action V1"]:
             count += 1
             assert "I" + str(row) not in values or not values[
-                "O" + str(row)
+                "R" + str(row)
             ].startswith("计划")
     for column in "BCD":
         assert f"{column}{start}:{column}{start + count - 1}" in merges
@@ -251,7 +260,7 @@ def test_task_assets(workbook):
     for row in row_numbers(values, "E"):
         if "B" + str(row) in values:
             task = links.get(f"D{row}", "").split("#")[0]
-        conclusion = urlsplit(links[f"O{row}"])
+        conclusion = urlsplit(links[f"R{row}"])
         assert not task or conclusion.path == task
         version = TEAM / conclusion.path
         doc = version.read_text(encoding="utf-8")
@@ -270,7 +279,7 @@ def test_task_assets(workbook):
 
 def test_step_comparison_rows():
     # Two checkpoints for the same configuration must survive synchronization.
-    sheet = {c + "2": (c, "", "") for c in "ABCDEFGHIJKLMNOP"}
+    sheet = {c + "2": (c, "", "") for c in "ABCDEFGHIJKLMNOPQRS"}
     sheet.update(
         {
             c + "3": (value, "", "")
@@ -292,7 +301,7 @@ def test_step_comparison_rows():
 
 
 def test_step_requires_checkpoint():
-    sheet = {c + "2": (c, "", "") for c in "ABCDEFGHIJKLMNOP"}
+    sheet = {c + "2": (c, "", "") for c in "ABCDEFGHIJKLMNOPQRS"}
     sheet.update(
         {c + "3": (v, "", "") for c, v in zip("ABEJ", ["FAST", "V1", "9B", 0.0])}
     )
@@ -308,7 +317,7 @@ def test_preview_sync():
 def test_add_record_and_reject_duplicate(kind):
     runs = kind == "run"
     sources = kind == "source"
-    columns = "ABCDEFGHIJKLMNOP" if runs else "ABCDEFGHIJK"
+    columns = "ABCDEFGHIJKLMNOPQRS" if runs else "ABCDEFGHIJK"
     sheet = {col + "2": (col, "", "") for col in columns}
     row = 3
     values = {
@@ -322,8 +331,8 @@ def test_add_record_and_reject_duplicate(kind):
                 "D": "策略 A",
                 "E": "9B",
                 "C": "搬运放置",
-                "P": "甲",
-                "O": "复查 A<B",
+                "S": "甲",
+                "R": "复查 A<B",
                 "I": 100,
             }
         )
@@ -415,12 +424,15 @@ def test_training_configuration_links(workbook):
         "训练过程记录",
         "Iter",
     ]
-    assert [cells[c + "2"] for c in "JKLMN"] == [
-        "RT100",
-        "MMMU",
+    assert [cells[c + "2"] for c in "JKLMNOPQ"] == [
+        "RoboTwin 500",
+        "LIBERO Spatial",
+        "LIBERO Object",
+        "LIBERO Goal",
+        "LIBERO 10",
         "ERQA",
-        "CV 2D",
-        "CV 3D",
+        "CV-Bench",
+        "MMMU",
     ]
     assert not {"验证 Loss", "数字 Loss"} & set(cells.values())
     for i in row_numbers(cells, "E"):
@@ -445,7 +457,7 @@ def test_config_link_and_plain_path_identify_one_run(tmp_path):
     path = tmp_path / config
     path.parent.mkdir(parents=True)
     path.touch()
-    cells = {c + "2": (c, "", "") for c in "ABCDEFGHIJKLMNOP"}
+    cells = {c + "2": (c, "", "") for c in "ABCDEFGHIJKLMNOPQRS"}
     for row in ("3", "4"):
         for c, value in zip("ABEGI", ("FAST", "V1", "9B", config, 3000)):
             cells[c + row] = (value, "", "")
@@ -455,3 +467,52 @@ def test_config_link_and_plain_path_identify_one_run(tmp_path):
     cells["G4"] = (config, "", "../../configs/training/sft/other.yaml")
     with pytest.raises(ValueError, match="链接不一致"):
         render(tmp_path / "docs", (cells, {}), True, False)
+
+
+def test_base_9b_full_evaluation(workbook):
+    _, cells, links = workbook[2]
+    row = next(
+        str(i)
+        for i in row_numbers(cells, "E")
+        if cells[f"E{i}"] == "Qwen3.5-9B" and cells.get(f"I{i}") == "0"
+    )
+    scores = [float(cells[col + row]) for col in "JKLMNOPQ"]
+    assert scores == pytest.approx(
+        [
+            22 / 500,
+            0,
+            0,
+            0,
+            0,
+            183 / 400,
+            (0.8229018869035354 + 0.9208333333333333) / 2,
+            517 / 900,
+        ]
+    )
+    assert links["I" + row].endswith("/baseline_9b.html#steps")
+    report = (
+        (ASSETS / "experiments/baseline_9b.html").read_text().split('id="history"')[0]
+    )
+    assert "qwen3-5-9b-base-1bf075555f77b930" in report
+    for page in [
+        report,
+        (ASSETS / "index.html").read_text(),
+        (TEAM / "preview.ipynb").read_text(),
+    ]:
+        assert "RT100</th>" not in page
+        assert page.count(">0.00%<") >= 4
+        for score in scores:
+            assert f">{score:.2%}<" in page
+
+
+@pytest.mark.parametrize("score", [-0.01, 57.44, "n/a"])
+def test_invalid_benchmark_score(score):
+    cells = {c + "2": (c, "", "") for c in "ABCDEFGHIJKLMNOPQRS"}
+    cells.update(
+        {
+            c + "3": (v, "", "")
+            for c, v in zip("ABEIQ", ["FAST", "V1", "9B", 3000, score])
+        }
+    )
+    with pytest.raises(ValueError, match="Q3"):
+        render(DOCS, (cells, {}), True, False)

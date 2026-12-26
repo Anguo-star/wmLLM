@@ -17,7 +17,8 @@ RID = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
 TABS = ("数据源", "CoT 数据构建", "SFT实验记录")
 PREFIXES = ("src", "build", "run")
 DATA = "ABCDEFGHIJK"
-RUN = "ABCDEFGHIJKLMNOP"
+METRICS = "JKLMNOPQ"
+RUN = "ABCDEFGHI" + METRICS + "RS"
 
 
 def text(node):
@@ -120,7 +121,7 @@ def display(column, v, fmt, runs):
         return f"{v:,.0f}{literals}" if column in "EF" else f"{v:g}"
     if column == "I":
         return f"{v:,.0f}"
-    if column in "JKLMN":
+    if column in METRICS:
         return f"{v:.2%}" if "%" in fmt else f"{v:g}"
     return f"{v:g}"
 
@@ -164,7 +165,7 @@ def render(docs, sheet, runs, notebook, sources=False):
     table = [f'<table class="{title}"><thead><tr>']
     if runs:
         table.append(
-            '<th colspan="4">训练任务与数据</th><th colspan="5">训练设置与记录</th><th colspan="5">评测指标</th><th colspan="2">结果与跟进</th></tr><tr>'
+            f'<th colspan="4">训练任务与数据</th><th colspan="5">训练设置与记录</th><th colspan="{len(METRICS)}">评测指标</th><th colspan="2">结果与跟进</th></tr><tr>'
         )
     for col in columns:
         table.append(f"<th>{html.escape(cells[col + '2'][0])}</th>")
@@ -198,8 +199,14 @@ def render(docs, sheet, runs, notebook, sources=False):
                 not isinstance(step, (float, int)) or step < 0 or int(step) != step
             ):
                 raise ValueError(f"第 {row} 行的 Iter 须为非负整数")
-            if step == "" and any(current[c][0] != "" for c in "JKLMN"):
+            if step == "" and any(current[c][0] != "" for c in METRICS):
                 raise ValueError(f"第 {row} 行已有成绩，请填写对应的 checkpoint Iter")
+            for column in METRICS:
+                score = current[column][0]
+                if score != "" and (
+                    not isinstance(score, (float, int)) or not 0 <= score <= 1
+                ):
+                    raise ValueError(f"{column}{row} 的评测成绩须为 0% 至 100%")
             config, fmt, url = current["G"]
             if isinstance(config, str) and config.endswith(".yaml"):
                 if (
@@ -290,7 +297,7 @@ def export(docs=DOCS, check=False):
         ),
         (
             "## SFT实验记录\n\n[数据源 ↓](#sources)　·　[CoT 数据构建 ↓](#data)　·　[查看 SFT 实验](../assets/index.html#runs)"
-            "　·　点路径打开 YAML，点 Iter 查历次评测，点结论查版本详情。"
+            "　·　[8 项评测与 9B 基线](../assets/experiments/baseline_9b.html#steps)　·　空白表示暂无同口径成绩。点 Iter 查历史。"
         ),
     ]
     for i, (tab, css) in enumerate(
