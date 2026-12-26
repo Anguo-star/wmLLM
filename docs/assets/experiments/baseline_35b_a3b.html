@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>基线 · 35B-A3B · Qwen4 · wmLLM</title><style>*{box-sizing:border-box}body{margin:0;background:#f5f8fa;color:#173447;font:14px/1.58 system-ui,"Microsoft YaHei",sans-serif}
+header{background:#102e43;color:#fff;padding:14px max(18px,calc((100vw - 1360px)/2));display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+header b{font-size:19px;margin-right:auto}header a{color:#eef6fb}
+a{color:#126491;text-decoration:none}a:hover{text-decoration:underline}
+main{max-width:1400px;margin:auto;padding:22px 25px 46px}h1{margin:4px 0;font-size:26px;line-height:1.4}
+h2{font-size:17px;margin:0 0 12px}p{margin:7px 0;overflow-wrap:anywhere}small,.sub{color:#526d7e}
+section{background:#fff;border:1px solid #d6e3e9;border-radius:11px;margin:17px 0 0;padding:18px;min-width:0}
+table{border-spacing:0;border:1px solid #e1e9ed;border-radius:6px;width:100%;font-size:13px;font-variant-numeric:tabular-nums}
+.scroll{overflow:auto;max-height:68vh;min-width:0}
+th,td{padding:9px 11px;text-align:center;white-space:nowrap;border-bottom:1px solid #dce6eb}
+th{background:#e6f1f4;color:#174366}th[colspan]{background:#117266;color:white}
+thead{position:sticky;top:0;z-index:2}thead tr+tr th{background:#e1f2ed;color:#15655b}
+td[rowspan]{background:#f8fbfd;border-right:1px solid #dce6ec;font-weight:500}.records td.vcol1{background:#f1f6f9;font-weight:600}.records td.vcol2{font-variant-numeric:tabular-nums;font-weight:600;color:#244a60}
+tr:last-child td{border-bottom:0}tbody tr:hover{background:#f0f7f8}
+.index td:first-child,.records td.vcol0{background:#edf4fa;font-weight:600}
+.index td,.index th{text-align:left;white-space:normal}
+.between,.links{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.between{justify-content:space-between}
+.links a,.badge{display:inline-block;background:#e6f4f0;color:#09695f;border-radius:6px;padding:5px 10px;font-weight:500}
+.links,.badge{font-size:13px}.links{margin:12px 0}
+details,summary{overflow-wrap:anywhere}summary{color:#13648d;cursor:pointer;font-weight:600}
+pre{font:12px/1.65 ui-monospace,Consolas,monospace;background:#f3f7fa;max-height:520px;overflow:auto;padding:12px;white-space:pre-wrap;overflow-wrap:anywhere}
+code{overflow-wrap:anywhere;font-size:12px}label{display:inline-block;border:1px solid #ccdae1;background:white;padding:6px 13px;border-radius:6px;margin:5px 5px 0 0;cursor:pointer}
+input[type=radio]{position:absolute;opacity:0}
+input:checked+label{background:#17675f;color:white;border-color:#17675f}
+input:focus-visible+label{outline:2px solid #157394}
+#train:checked~#data,#pieces:checked~#runs{display:none}
+.nojs{font-size:12px;color:#51687b;padding-top:8px}
+.note{border-left:3px solid #70bcae;padding-left:12px;margin-top:12px}
+@media(max-width:760px){main{padding:14px 12px 35px}header{font-size:12px;gap:9px;padding:12px}h1{font-size:21px}section{padding:13px 11px}th,td{padding:7px 9px}.index{min-width:750px}.scroll{max-height:74vh}}
+</style></head><body><header><b>wmLLM</b><a href="../../index.html">项目总览</a><a href="../index.html#runs">版本目录</a><a href="../../team/data_and_training.xlsx">下载 Excel ↓</a></header><main><noscript><a class="nojs" href="#main">跳至正文</a></noscript><div id="main"></div><div class="sub">实验记录　 / 　Qwen4-35B-A3B　 / 　基线</div><div class="between"><h1>基线 · 35B-A3B · Qwen4</h1><span class="badge">基线</span></div><p>原始权重，关闭思考。原始权重同场 9/100。</p><div class="links"></div><section><h2>训练迭代</h2><div class="scroll"><table class="records"><thead><tr><th rowspan="2">Step</th><th colspan="7">评测指标</th><th rowspan="2">备注</th></tr><tr><th>RT100</th><th>接触</th><th>抬升</th><th>持续抓持</th><th>动作执行</th><th>同手再开指令</th><th>失败后恢复</th></tr></thead><tbody><tr><td class="vcol2">0</td><td title="RT100 · paused · 50 项汇总 · 任务成功率 · 9/100 · 接触 61/78，抬升 16/78，持续抓持 9/78，整轮通过 40.7%。 · $WM_RUNTIME/eval/runs/fast_action_paired100_20261219/verified-1400/summary.csv · docs/assets/experiments/fast_action.md · 全部断点的闭环结果 · 9/100">9.00%</td><td title="docs/assets/experiments/fast_action.md · 全部断点的闭环结果 · 61/78">78.21%</td><td title="docs/assets/experiments/fast_action.md · 全部断点的闭环结果 · 16/78">20.51%</td><td title="docs/assets/experiments/fast_action.md · 全部断点的闭环结果 · 9/78">11.54%</td><td title="docs/assets/experiments/fast_action.md · 全部断点的闭环结果 · 40.7%">40.70%</td><td title="docs/assets/experiments/fast_action.md · 全部断点的闭环结果 · 30/60">50.00%</td><td title="docs/assets/experiments/fast_action.md · 全部断点的闭环结果 · 616/2333">26.40%</td><td></td></tr></tbody></table></div><p class="sub">RT100 为同种子 100 局，RT500 为原生 500 局。空白表示未取得成绩。</p></section><section><h2>运行依据</h2><p class="sub">记录来源　<code>docs/assets/experiments/fast_action.md · 评测复现</code></p><p class="sub">原实验编号　<code>BASE-Q4</code></p></section></main></body></html>

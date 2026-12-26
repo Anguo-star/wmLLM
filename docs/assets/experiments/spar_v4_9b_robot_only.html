@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>SPAR V4 · 9B · 纯机器人 · wmLLM</title><style>*{box-sizing:border-box}body{margin:0;background:#f5f8fa;color:#173447;font:14px/1.58 system-ui,"Microsoft YaHei",sans-serif}
+header{background:#102e43;color:#fff;padding:14px max(18px,calc((100vw - 1360px)/2));display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+header b{font-size:19px;margin-right:auto}header a{color:#eef6fb}
+a{color:#126491;text-decoration:none}a:hover{text-decoration:underline}
+main{max-width:1400px;margin:auto;padding:22px 25px 46px}h1{margin:4px 0;font-size:26px;line-height:1.4}
+h2{font-size:17px;margin:0 0 12px}p{margin:7px 0;overflow-wrap:anywhere}small,.sub{color:#526d7e}
+section{background:#fff;border:1px solid #d6e3e9;border-radius:11px;margin:17px 0 0;padding:18px;min-width:0}
+table{border-spacing:0;border:1px solid #e1e9ed;border-radius:6px;width:100%;font-size:13px;font-variant-numeric:tabular-nums}
+.scroll{overflow:auto;max-height:68vh;min-width:0}
+th,td{padding:9px 11px;text-align:center;white-space:nowrap;border-bottom:1px solid #dce6eb}
+th{background:#e6f1f4;color:#174366}th[colspan]{background:#117266;color:white}
+thead{position:sticky;top:0;z-index:2}thead tr+tr th{background:#e1f2ed;color:#15655b}
+td[rowspan]{background:#f8fbfd;border-right:1px solid #dce6ec;font-weight:500}.records td.vcol1{background:#f1f6f9;font-weight:600}.records td.vcol2{font-variant-numeric:tabular-nums;font-weight:600;color:#244a60}
+tr:last-child td{border-bottom:0}tbody tr:hover{background:#f0f7f8}
+.index td:first-child,.records td.vcol0{background:#edf4fa;font-weight:600}
+.index td,.index th{text-align:left;white-space:normal}
+.between,.links{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.between{justify-content:space-between}
+.links a,.badge{display:inline-block;background:#e6f4f0;color:#09695f;border-radius:6px;padding:5px 10px;font-weight:500}
+.links,.badge{font-size:13px}.links{margin:12px 0}
+details,summary{overflow-wrap:anywhere}summary{color:#13648d;cursor:pointer;font-weight:600}
+pre{font:12px/1.65 ui-monospace,Consolas,monospace;background:#f3f7fa;max-height:520px;overflow:auto;padding:12px;white-space:pre-wrap;overflow-wrap:anywhere}
+code{overflow-wrap:anywhere;font-size:12px}label{display:inline-block;border:1px solid #ccdae1;background:white;padding:6px 13px;border-radius:6px;margin:5px 5px 0 0;cursor:pointer}
+input[type=radio]{position:absolute;opacity:0}
+input:checked+label{background:#17675f;color:white;border-color:#17675f}
+input:focus-visible+label{outline:2px solid #157394}
+#train:checked~#data,#pieces:checked~#runs{display:none}
+.nojs{font-size:12px;color:#51687b;padding-top:8px}
+.note{border-left:3px solid #70bcae;padding-left:12px;margin-top:12px}
+@media(max-width:760px){main{padding:14px 12px 35px}header{font-size:12px;gap:9px;padding:12px}h1{font-size:21px}section{padding:13px 11px}th,td{padding:7px 9px}.index{min-width:750px}.scroll{max-height:74vh}}
+</style></head><body><header><b>wmLLM</b><a href="../../index.html">项目总览</a><a href="../index.html#runs">版本目录</a><a href="../../team/data_and_training.xlsx">下载 Excel ↓</a></header><main><noscript><a class="nojs" href="#main">跳至正文</a></noscript><div id="main"></div><div class="sub">实验记录　 / 　Qwen3.5-9B　 / 　SFT</div><div class="between"><h1>SPAR V4 · 9B · 纯机器人</h1><span class="badge">预检通过</span></div><p>纯机器人包，无重点采样。计划 2,000 步，每 400 步独立评测。回放估算监督 42.05 亿 token。</p><div class="links"><a href="#config">计划配置</a><a href="spar_v4_9b.html">对照 · SPAR V4 · 9B · 混合 35%</a></div><section><h2>训练数据 <small>　按包采样</small></h2><div class="links"><a href="../data/spar_v4.html">SPAR V4　100%</a></div><p class="sub">按训练包抽样。每包的监督词元数量会随内容变化。</p></section><section><h2>训练迭代</h2><div class="scroll"><table class="records"><thead><tr><th rowspan="2">Step</th><th rowspan="2">备注</th></tr><tr></tr></thead><tbody><tr><td class="vcol2">计划 2,000</td><td></td></tr><tr><td class="vcol2">计划 1,600</td><td></td></tr><tr><td class="vcol2">计划 1,200</td><td></td></tr><tr><td class="vcol2">计划 800</td><td></td></tr><tr><td class="vcol2">计划 400</td><td></td></tr></tbody></table></div><p class="sub">尚无可报告的评测数值。</p><p class="sub">计划预热 60 步，每 400 步独立评测。2,000 步数据来自训练前排程估算。</p></section><section id="config"><h2>计划配置</h2><p>YAML 参数　学习率 1.5e-05  ·  上下文 16384  ·  单卡批量 1  ·  种子 42  ·  预热步 60  ·  调度 cosine_with_min_lr</p><p><code>configs/training/sft/spar/v4_qwen3_5_9b_fsdp2_bf16_spar_only.yaml</code></p><details><summary>完整 YAML</summary><pre># SPAR 逐观测控制、旋转增强、原四步规划、IDM 和定位。仅训练公开机器人数据，不需要 Honey。
+# 首次使用前执行 python -m tools.data.build_spar_v4 --data ${DATA_DIR}/SPAR-SFT-RoboDesk
+ENV:
+  TRAIN_BACKEND: swift
+  WM_SWIFT_PROFILE: fp8
+  TRAIN_PRECISION: bf16
+  PYTORCH_CUDA_ALLOC_CONF: &quot;expandable_segments:True&quot;  # 拼接长度随批次变化，减少显存碎片。
+  WM_SGLANG_START_TIMEOUT: 1800
+  HF_DATASETS_CACHE: ${DATA_DIR}/processed/llm_wm/sft_arrow/hf_cache
+
+# 标准逐 token 交叉熵，避免为 16K 长回答保留完整的 FP32 softmax。
+loss_type: flash_ce
+external_plugins: [&quot;${CODE_DIR}/wmllm/loss/flash_ce_sft.py&quot;]
+model: ${MODELS_DIR}/Qwen/Qwen3.5-9B
+output_dir: ${RUNTIME_DIR}/outputs/v4_qwen3_5_9b_fsdp2_bf16_spar_only
+resume: auto
+streaming: true
+strict: true
+dataset_shuffle: false
+split_dataset_ratio: 0
+datasets:
+  train:
+    - name: spar
+      type: spar_v4
+      path: ${DATA_DIR}/SPAR-SFT-RoboDesk/v4
+      options:
+        shards_root: ${DATA_DIR}/SPAR-CPT-RoboDesk/shards
+        robot_percent: 100  # 仅全库自然采样，不额外重复重点本体。
+
+parallel:
+  sp_size: 1
+
+fsdp:
+  fsdp_version: 2
+  auto_wrap_policy: TRANSFORMER_BASED_WRAP
+  reshard_after_forward: true
+  activation_checkpointing: true
+  cpu_offload: false
+  cpu_ram_efficient_loading: true
+  state_dict_type: SHARDED_STATE_DICT
+
+accelerator_config:
+  dispatch_batches: false
+  gradient_accumulation_kwargs:
+    sync_each_batch: true
+
+gradient_checkpointing: false
+tuner_type: full
+freeze_vit: false
+freeze_aligner: false
+torch_dtype: bfloat16
+bf16: true
+attn_impl: flash_attn
+enable_thinking: false
+add_non_thinking_prefix: false
+# 按原监督边界在线分词，在各卡独立装包。Swift 仅负责隔离文档，不再二次打包。
+max_length: 16384
+packing: false
+padding_free: true
+train_dataloader_shuffle: false
+group_by_length: false
+per_device_train_batch_size: 1
+max_global_batch_size: 1296
+# 每步 1,296 包时约五遍公开对话，每 400 步保存一次供独立评测。
+max_steps: 2000
+learning_rate: 1.5e-5
+vit_lr: 3.75e-6
+lr_scheduler_type: cosine_with_min_lr
+lr_scheduler_kwargs: {min_lr_rate: 0.1}
+warmup_steps: 60
+adam_beta1: 0.9
+adam_beta2: 0.95
+max_grad_norm: 1.0
+weight_decay: 0.1
+optim: adamw_torch_fused
+logging_interval: 1
+eval_strategy: &quot;no&quot;
+save_strategy: steps
+# 1,296 包/步时每约一遍存一次完整续训断点。保留各轮，供单独导出评测。
+save_interval: 400
+save_total_limit: 5
+dataloader_num_workers: 1
+dataloader_prefetch_factor: 27  # 48 卡完整预取下一步，当前微批次再上卡。
+dataset_num_proc: 4
+seed: 42
+report_to: [swanlab]
+swanlab_project: wmLLM
+swanlab_exp_name: v4_qwen3_5_9b_fsdp2_bf16_spar_only
+run_name: v4_qwen3_5_9b_fsdp2_bf16_spar_only
+
+# 默认只训练。独立评测用 configs/eval/sft/spar/v4_qwen3_5_9b.yaml。
+evaluation:
+  enabled: false
+  before_train: false
+  interval: 0
+  after_train: false
+  purpose: experiment
+  on_unavailable: fail
+  backend: sglang
+  enable_thinking: false
+  round_timeout: 43200
+
+  # protocol 选择评测环境和任务集，model_protocol 选择训练时的提示、状态与动作单位。
+  tasks:
+    - task: robotwin
+      protocol: nanoastra
+      model_protocol: eef_delta_cm_rad_v1
+      config: paused
+      all: true
+      episodes: 10  # 50 任务 × 10 局 = 500 局（可调 1–20；与 nanoAstra 论文同批种子）
+      timeout: 86400
+    - task: libero
+      protocol: libero_spatial
+      model_protocol: eef_delta_cm_rad_v1
+      all: true
+      episodes: 50  # 10 任务 × 50 初态 = 500 局
+      seed: 42
+      budget_profile: openvla-oft
+      timeout: 86400
+    - task: libero
+      protocol: libero_object
+      model_protocol: eef_delta_cm_rad_v1
+      all: true
+      episodes: 50  # 10 任务 × 50 初态 = 500 局
+      seed: 42
+      budget_profile: openvla-oft
+      timeout: 86400
+    - task: libero
+      protocol: libero_goal
+      model_protocol: eef_delta_cm_rad_v1
+      all: true
+      episodes: 50  # 10 任务 × 50 初态 = 500 局
+      seed: 42
+      budget_profile: openvla-oft
+      timeout: 86400
+    - task: libero
+      protocol: libero_10
+      model_protocol: eef_delta_cm_rad_v1
+      all: true
+      episodes: 50  # 10 任务 × 50 初态 = 500 局
+      seed: 42
+      budget_profile: openvla-oft
+      timeout: 86400
+    - task: erqa
+      protocol: official
+      all: true  # 400 题
+    - task: cv-bench
+      protocol: test
+      all: true  # 2,638 题（分别报告 2D / 3D / 综合）
+    - task: mmmu
+      protocol: validation
+      all: true  # 900 题
+
+  recording:
+    save_trajectories: true
+    save_videos: false
+    save_logs: true
+
+  distributed:
+    stagger_seconds: 1
+    min_free_gpu_mb: 8192
+    node_timeout: 1800
+    poll_interval: 1
+
+  after_train_options:
+    ENV:
+      PYTORCH_CUDA_ALLOC_CONF: &quot;expandable_segments:False&quot;
+      WM_SGLANG_START_TIMEOUT: 1800
+    serving:
+      backend: sglang
+      serve_mode: tp_pool
+      gpus: auto
+      tp: 1
+      mem_fraction: 0.60
+      enable_thinking: false
+      backend_args:
+        sglang: &amp;benchmark_sglang
+          dtype: bfloat16
+          context_length: 16384
+          max_running_requests: 8
+
+  # 启用训前或周期评测时，同卡推理沿用相同模型参数。
+  backend_args:
+    sglang:
+      &lt;&lt;: *benchmark_sglang
+      tp_size: 1
+      mem_fraction_static: 0.60
+</pre></details><p class="sub"><small>SHA-256　</small><code>aa4a589ad6db13e1d3fa6ebfd9df60d6691c7515a7b4d53b4413e79034b084f7</code></p></section><section><h2>运行依据</h2><p class="sub">记录来源　<code>docs/assets/experiments/fast_action.md · SPAR V4</code></p><p class="sub">运行目录　<code>${RUNTIME_DIR}/outputs/v4_qwen3_5_9b_fsdp2_bf16_spar_only</code></p><p class="sub">原实验编号　<code>SP4-9B-ONLY</code></p></section></main></body></html>

@@ -1,0 +1,229 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Fast Action V10 · 35B-A3B · 全参微调 · wmLLM</title><style>*{box-sizing:border-box}body{margin:0;background:#f5f8fa;color:#173447;font:14px/1.58 system-ui,"Microsoft YaHei",sans-serif}
+header{background:#102e43;color:#fff;padding:14px max(18px,calc((100vw - 1360px)/2));display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+header b{font-size:19px;margin-right:auto}header a{color:#eef6fb}
+a{color:#126491;text-decoration:none}a:hover{text-decoration:underline}
+main{max-width:1400px;margin:auto;padding:22px 25px 46px}h1{margin:4px 0;font-size:26px;line-height:1.4}
+h2{font-size:17px;margin:0 0 12px}p{margin:7px 0;overflow-wrap:anywhere}small,.sub{color:#526d7e}
+section{background:#fff;border:1px solid #d6e3e9;border-radius:11px;margin:17px 0 0;padding:18px;min-width:0}
+table{border-spacing:0;border:1px solid #e1e9ed;border-radius:6px;width:100%;font-size:13px;font-variant-numeric:tabular-nums}
+.scroll{overflow:auto;max-height:68vh;min-width:0}
+th,td{padding:9px 11px;text-align:center;white-space:nowrap;border-bottom:1px solid #dce6eb}
+th{background:#e6f1f4;color:#174366}th[colspan]{background:#117266;color:white}
+thead{position:sticky;top:0;z-index:2}thead tr+tr th{background:#e1f2ed;color:#15655b}
+td[rowspan]{background:#f8fbfd;border-right:1px solid #dce6ec;font-weight:500}.records td.vcol1{background:#f1f6f9;font-weight:600}.records td.vcol2{font-variant-numeric:tabular-nums;font-weight:600;color:#244a60}
+tr:last-child td{border-bottom:0}tbody tr:hover{background:#f0f7f8}
+.index td:first-child,.records td.vcol0{background:#edf4fa;font-weight:600}
+.index td,.index th{text-align:left;white-space:normal}
+.between,.links{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.between{justify-content:space-between}
+.links a,.badge{display:inline-block;background:#e6f4f0;color:#09695f;border-radius:6px;padding:5px 10px;font-weight:500}
+.links,.badge{font-size:13px}.links{margin:12px 0}
+details,summary{overflow-wrap:anywhere}summary{color:#13648d;cursor:pointer;font-weight:600}
+pre{font:12px/1.65 ui-monospace,Consolas,monospace;background:#f3f7fa;max-height:520px;overflow:auto;padding:12px;white-space:pre-wrap;overflow-wrap:anywhere}
+code{overflow-wrap:anywhere;font-size:12px}label{display:inline-block;border:1px solid #ccdae1;background:white;padding:6px 13px;border-radius:6px;margin:5px 5px 0 0;cursor:pointer}
+input[type=radio]{position:absolute;opacity:0}
+input:checked+label{background:#17675f;color:white;border-color:#17675f}
+input:focus-visible+label{outline:2px solid #157394}
+#train:checked~#data,#pieces:checked~#runs{display:none}
+.nojs{font-size:12px;color:#51687b;padding-top:8px}
+.note{border-left:3px solid #70bcae;padding-left:12px;margin-top:12px}
+@media(max-width:760px){main{padding:14px 12px 35px}header{font-size:12px;gap:9px;padding:12px}h1{font-size:21px}section{padding:13px 11px}th,td{padding:7px 9px}.index{min-width:750px}.scroll{max-height:74vh}}
+#compare,.focus section{scroll-margin-top:14px}
+#compare:target,.focus section:target{border-color:#168475}
+.focus{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:16px}
+.focus table,#compare table{table-layout:fixed;margin:10px 0}
+.focus :is(th,td),#compare :is(th,td){white-space:normal;overflow-wrap:anywhere;padding:7px 4px}
+.focus tbody th,#compare tbody th{background:#f2f7fa}
+.focus td small{display:block;font-size:12px}
+.focus h2 a,#compare h2 a{color:inherit}
+.focus .sub,#compare .sub{font-size:13px}
+@media(max-width:940px){.focus{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:480px){.focus table,#compare table{font-size:12px}.focus thead th:nth-child(2){width:34%}.focus :is(th,td),#compare :is(th,td){padding:6px 2px}}
+</style></head><body><header><b>wmLLM</b><a href="../../index.html">项目总览</a><a href="../index.html#runs">版本目录</a><a href="../../team/data_and_training.xlsx">下载 Excel ↓</a></header><main><noscript><a class="nojs" href="#main">跳至正文</a></noscript><div id="main"></div><div class="sub">实验记录　 / 　Qwen4-35B-A3B　 / 　SFT</div><div class="between"><h1>Fast Action V10 · 35B-A3B · 全参微调</h1><span class="badge">已完成</span></div><p>校准夹爪开合时机。同场 7/100，按铃合爪过晚。</p><div class="links"><a href="#compare">能力对照</a><a href="#config">启动配置</a><a href="https://swanlab.cn/@ag666/wmLLM/runs/eifdly9w">SwanLab · eifdly9w ↗</a><a href="fast_action_v9_35b_a3b.html">对照 · Fast Action V9 · 35B-A3B · 全参微调</a></div><section><h2>训练数据 <small>　按样本采样</small></h2><div class="links"><a href="../data/fineart_v10.html">FineART V10　60%</a><a href="../data/hyumi_v10.html">HY-UMI V10　20%</a><a href="../data/honey_v2.html">Honey V2　20%</a></div></section><section><h2>训练迭代</h2><div class="scroll"><table class="records"><thead><tr><th rowspan="2">Step</th><th colspan="26">评测指标</th><th rowspan="2">备注</th></tr><tr><th>RT100</th><th>MMMU</th><th>ERQA</th><th>CV 2D</th><th>CV 3D</th><th>验证 Loss</th><th>数字 Loss</th><th>平面目标 /40</th><th>验证集</th><th>接触</th><th>抬升</th><th>持续抓持</th><th>动作执行</th><th>同手再开指令</th><th>失败后恢复</th><th>抓后靠近 /40</th><th>远距合爪 /59</th><th>实测再开 /60</th><th>按铃 100004</th><th>挂杯执行 100018</th><th>远距合爪后成功 /17</th><th>需张爪且靠近 /34</th><th>FineART 张开命中</th><th>FineART 张开误报</th><th>HY 张开命中</th><th>HY 张开误报</th></tr></thead><tbody><tr><td class="vcol2">3,000</td><td title="RT100 · paused · 50 项汇总 · 任务成功率 · 7/100 · 接触 88/100，抬升 30/100，持续抓持 23/100，整轮通过 80.2%。 · $WM_RUNTIME/eval/runs/fast_action_paired100_20261219/verified-1400/summary.csv · docs/assets/experiments/fast_action.md · 全部断点的闭环结果 · 7/100">7.00%</td><td title="MMMU · MMMU · 准确率 · 分母 900 · 原文公布比例，未反推分子。 · docs/assets/experiments/fast_action.md · 训练断点与放杯成绩 · docs/assets/experiments/fast_action.md · 训练断点与放杯成绩">62.00%</td><td title="ERQA · ERQA · 准确率 · 分母 400 · 原文公布比例，未反推分子。 · docs/assets/experiments/fast_action.md · 训练断点与放杯成绩 · docs/assets/experiments/fast_action.md · 训练断点与放杯成绩">52.25%</td><td title="CV2D · CV2D · 准确率 · 分母 1438 · 原文公布比例，未反推分子。 · docs/assets/experiments/fast_action.md · 训练断点与放杯成绩 · docs/assets/experiments/fast_action.md · 训练断点与放杯成绩">82.57%</td><td title="CV3D · CV3D · 准确率 · 分母 1200 · 原文公布比例，未反推分子。 · docs/assets/experiments/fast_action.md · 训练断点与放杯成绩 · docs/assets/experiments/fast_action.md · 训练断点与放杯成绩">93.33%</td><td title="V9 双源 · V9 双源 · 验证 loss · docs/assets/experiments/fast_action.md · 训练断点与放杯成绩 · docs/assets/experiments/fast_action.md · 训练断点与放杯成绩">1.2332</td><td title="docs/assets/experiments/fast_action.md · 训练断点与放杯成绩">2.1609</td><td title="平面目标子集 · 平面目标 · 任务成功率 · 0/40 · 已有实测，抓持后搬放是待验证方向。 · docs/assets/experiments/fast_action.md · 失败分析与数据调整">0.00%</td><td title="docs/assets/experiments/fast_action.md · 训练断点与放杯成绩">V9 双源</td><td title="docs/assets/experiments/fast_action.md · 全部断点的闭环结果 · 88/100">88.00%</td><td title="docs/assets/experiments/fast_action.md · 全部断点的闭环结果 · 30/100">30.00%</td><td title="docs/assets/experiments/fast_action.md · 全部断点的闭环结果 · 23/100">23.00%</td><td title="docs/assets/experiments/fast_action.md · 全部断点的闭环结果 · 80.2%">80.20%</td><td title="docs/assets/experiments/fast_action.md · 全部断点的闭环结果 · 22/60">36.67%</td><td title="RoboTwin paused · RT100 子集 · 规划被拒且仍有下一轮 · 下一轮恢复率（轮） · 287/809 · 844 轮规划被拒，其中 809 轮可查下一轮。37 局曾连续拒绝至少 5 轮。 · 按连续拒绝时长筛查恢复轨迹。 · docs/assets/experiments/fast_action.md · L447–449、L587 · docs/assets/experiments/fast_action.md · 全部断点的闭环结果 · 287/809">35.48%</td><td title="RoboTwin paused · RT100 子集 · 平面目标 · 抓持中靠近目标 &gt;10 mm · 3/40 · 持续抓持 11/40。结束时比起点近超过 10 mm 的有 1/40。 · 分开核对搬运中继续移动和到位后松手。 · docs/assets/experiments/fast_action.md · L576–583">7.50%</td><td title="RoboTwin paused · RT100 子集 · 需张爪且 V9、V10 均合过爪 · 首次合爪未接触且距离 &gt;100 mm · 17/59 · 首次合爪前或当步已有接触 36/59。 · 复核远处继续接近与近处合爪示范。 · docs/assets/experiments/fast_action.md · L563">28.81%</td><td title="RoboTwin paused · RT100 子集 · 需要张爪 · 同手实测先合后开率 · 20/60 · 传感器开度先低于 0.2 后高于 0.8，不能确认在目标处松手。 · 核对松爪位置和放稳情况。 · docs/assets/experiments/fast_action.md · L485–491、L565–574">33.33%</td><td title="RoboTwin paused · RT100 子集 · 按铃 click_bell · 100004 · 单局成败 · 0/1 · 第 3–9 轮接触时右爪指令开度最低 0.54，要求小于 0.2。第 21 轮才完全合爪。 · 核对按压前合爪示范，单局不外推。 · docs/assets/experiments/fast_action.md · L56、L591–593 · ISS-004">0.00%</td><td title="RoboTwin paused · RT100 子集 · 挂杯 · 100018 · 整轮动作执行通过率（轮） · 45/45 · 45 轮都通过执行，始终没碰到杯子。 · 复核目标定位、用手和接触轨迹。 · docs/assets/experiments/fast_action.md · L449">100.00%</td><td title="RoboTwin paused · RT100 子集 · 首次远距离合爪且未接触 · 任务成功率 · 0/17 · 后来接触 12 局，抬升 4 局，持续抓持 2 局。 · 逐局核对合爪后的恢复动作。 · docs/assets/experiments/fast_action.md · L563、L595">0.00%</td><td title="RoboTwin paused · RT100 子集 · 平面目标且需要张爪 · 抓持中靠近目标 &gt;10 mm · 3/34 · 其中 2 局随后实测同手再张开，张开时距目标均超过 100 mm。 · 复核物体脱手时刻和接触手。 · docs/assets/experiments/fast_action.md · L585">8.82%</td><td title="隔离验证 · 固定输入贪心解码 · FineART · 示范相对张开 · 相对张开命中率（手次） · 99/174 · 同手目标开度比实测大至少 0.2，按满足条件的示范手次计。 · 回查漏开手次的历史与实测状态。 · docs/assets/experiments/fast_action.md · L389、L525–532">56.90%</td><td title="隔离验证 · 固定输入贪心解码 · FineART · 示范未相对张开 · 相对张开误报率（手次） · 42/250 · 按示范未达到相对张开阈值的手次计。 · 复核误开手次是否仍需继续搬运。 · docs/assets/experiments/fast_action.md · L389、L525–532">16.80%</td><td title="隔离验证 · 固定输入贪心解码 · HY-UMI · 示范相对张开 · 相对张开命中率（手次） · 38/108 · 同手目标开度比实测大至少 0.2，按满足条件的示范手次计。 · 回查漏开手次的历史与实测状态。 · docs/assets/experiments/fast_action.md · L389、L525–532">35.19%</td><td title="隔离验证 · 固定输入贪心解码 · HY-UMI · 示范未相对张开 · 相对张开误报率（手次） · 40/211 · 按示范未达到相对张开阈值的手次计。 · 复核误开手次是否仍需继续搬运。 · docs/assets/experiments/fast_action.md · L389、L525–532">18.96%</td><td>按铃时合爪过晚</td></tr><tr><td class="vcol2">2,500</td><td title="RT100 · paused · 50 项汇总 · 任务成功率 · 8/100 · 接触 95/100，抬升 33/100，持续抓持 24/100，整轮通过 79.1%。 · $WM_RUNTIME/eval/runs/fast_action_paired100_20261219/verified-1400/summary.csv · docs/assets/experiments/fast_action.md · 全部断点的闭环结果 · 8/100">8.00%</td><td title="docs/assets/experiments/fast_action.md · 训练断点与放杯成绩">61.11%</td><td title="docs/assets/experiments/fast_action.md · 训练断点与放杯成绩">53.50%</td><td title="docs/assets/experiments/fast_action.md · 训练断点与放杯成绩">82.06%</td><td title="docs/assets/experiments/fast_action.md · 训练断点与放杯成绩">92.92%</td><td title="docs/assets/experiments/fast_action.md · 训练断点与放杯成绩">1.2364</td><td title="docs/assets/experiments/fast_action.md · 训练断点与放杯成绩">2.1683</td><td></td><td title="docs/assets/experiments/fast_action.md · 训练断点与放杯成绩">V9 双源</td><td title="docs/assets/experiments/fast_action.md · 全部断点的闭环结果 · 95/100">95.00%</td><td title="docs/assets/experiments/fast_action.md · 全部断点的闭环结果 · 33/100">33.00%</td><td title="docs/assets/experiments/fast_action.md · 全部断点的闭环结果 · 24/100">24.00%</td><td title="docs/assets/experiments/fast_action.md · 全部断点的闭环结果 · 79.1%">79.10%</td><td title="docs/assets/experiments/fast_action.md · 全部断点的闭环结果 · 21/60">35.00%</td><td title="docs/assets/experiments/fast_action.md · 全部断点的闭环结果 · 287/854">33.61%</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr><tr><td class="vcol2">2,000</td><td title="RT100 · paused · 50 项汇总 · 任务成功率 · 6/100 · 接触 89/100，抬升 19/100，持续抓持 18/100，整轮通过 82.0%。 · $WM_RUNTIME/eval/runs/fast_action_paired100_20261219/verified-1400/summary.csv · docs/assets/experiments/fast_action.md · 全部断点的闭环结果 · 6/100">6.00%</td><td title="docs/assets/experiments/fast_action.md · 训练断点与放杯成绩 · VQA 本机补测">62.11%</td><td title="docs/assets/experiments/fast_action.md · 训练断点与放杯成绩 · VQA 本机补测">48.50%</td><td title="docs/assets/experiments/fast_action.md · 训练断点与放杯成绩 · VQA 本机补测">82.41%</td><td title="docs/assets/experiments/fast_action.md · 训练断点与放杯成绩 · VQA 本机补测">93.67%</td><td title="docs/assets/experiments/fast_action.md · 训练断点与放杯成绩 · VQA 本机补测">1.2501</td><td title="docs/assets/experiments/fast_action.md · 训练断点与放杯成绩 · VQA 本机补测">2.2015</td><td></td><td title="docs/assets/experiments/fast_action.md · 训练断点与放杯成绩">V9 双源</td><td title="docs/assets/experiments/fast_action.md · 全部断点的闭环结果 · 89/100">89.00%</td><td title="docs/assets/experiments/fast_action.md · 全部断点的闭环结果 · 19/100">19.00%</td><td title="docs/assets/experiments/fast_action.md · 全部断点的闭环结果 · 18/100">18.00%</td><td title="docs/assets/experiments/fast_action.md · 全部断点的闭环结果 · 82.0%">82.00%</td><td title="docs/assets/experiments/fast_action.md · 全部断点的闭环结果 · 22/60">36.67%</td><td title="docs/assets/experiments/fast_action.md · 全部断点的闭环结果 · 298/753">39.58%</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td>本地补测问答</td></tr><tr><td class="vcol2">1,500</td><td title="RT100 · paused · 50 项汇总 · 任务成功率 · 8/100 · 接触 92/100，抬升 28/100，持续抓持 25/100，整轮通过 72.1%。 · $WM_RUNTIME/eval/runs/fast_action_paired100_20261219/verified-1400/summary.csv · docs/assets/experiments/fast_action.md · 全部断点的闭环结果 · 8/100">8.00%</td><td title="docs/assets/experiments/fast_action.md · 训练断点与放杯成绩">62.33%</td><td title="docs/assets/experiments/fast_action.md · 训练断点与放杯成绩">49.75%</td><td title="docs/assets/experiments/fast_action.md · 训练断点与放杯成绩">81.70%</td><td title="docs/assets/experiments/fast_action.md · 训练断点与放杯成绩">93.42%</td><td title="docs/assets/experiments/fast_action.md · 训练断点与放杯成绩">1.2697</td><td title="docs/assets/experiments/fast_action.md · 训练断点与放杯成绩">2.2455</td><td></td><td title="docs/assets/experiments/fast_action.md · 训练断点与放杯成绩">V9 双源</td><td title="docs/assets/experiments/fast_action.md · 全部断点的闭环结果 · 92/100">92.00%</td><td title="docs/assets/experiments/fast_action.md · 全部断点的闭环结果 · 28/100">28.00%</td><td title="docs/assets/experiments/fast_action.md · 全部断点的闭环结果 · 25/100">25.00%</td><td title="docs/assets/experiments/fast_action.md · 全部断点的闭环结果 · 72.1%">72.10%</td><td title="docs/assets/experiments/fast_action.md · 全部断点的闭环结果 · 8/60">13.33%</td><td title="docs/assets/experiments/fast_action.md · 全部断点的闭环结果 · 338/1140">29.65%</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr><tr><td class="vcol2">1,000</td><td title="RT100 · paused · 50 项汇总 · 任务成功率 · 6/100 · 接触 83/100，抬升 21/100，持续抓持 16/100，整轮通过 74.4%。 · $WM_RUNTIME/eval/runs/fast_action_paired100_20261219/verified-1400/summary.csv · docs/assets/experiments/fast_action.md · 全部断点的闭环结果 · 6/100">6.00%</td><td title="docs/assets/experiments/fast_action.md · 训练断点与放杯成绩">62.00%</td><td title="docs/assets/experiments/fast_action.md · 训练断点与放杯成绩">50.75%</td><td title="docs/assets/experiments/fast_action.md · 训练断点与放杯成绩">82.06%</td><td title="docs/assets/experiments/fast_action.md · 训练断点与放杯成绩">92.67%</td><td title="docs/assets/experiments/fast_action.md · 训练断点与放杯成绩">1.2998</td><td title="docs/assets/experiments/fast_action.md · 训练断点与放杯成绩">2.3247</td><td></td><td title="docs/assets/experiments/fast_action.md · 训练断点与放杯成绩">V9 双源</td><td title="docs/assets/experiments/fast_action.md · 全部断点的闭环结果 · 83/100">83.00%</td><td title="docs/assets/experiments/fast_action.md · 全部断点的闭环结果 · 21/100">21.00%</td><td title="docs/assets/experiments/fast_action.md · 全部断点的闭环结果 · 16/100">16.00%</td><td title="docs/assets/experiments/fast_action.md · 全部断点的闭环结果 · 74.4%">74.40%</td><td title="docs/assets/experiments/fast_action.md · 全部断点的闭环结果 · 25/60">41.67%</td><td title="docs/assets/experiments/fast_action.md · 全部断点的闭环结果 · 423/1059">39.94%</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr><tr><td class="vcol2">900</td><td></td><td></td><td></td><td></td><td></td><td title="docs/assets/experiments/fast_action.md · 训练断点与放杯成绩">1.3090</td><td title="docs/assets/experiments/fast_action.md · 训练断点与放杯成绩">2.3521</td><td></td><td title="docs/assets/experiments/fast_action.md · 训练断点与放杯成绩">V9 双源</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr><tr><td class="vcol2">500</td><td title="RT100 · paused · 50 项汇总 · 任务成功率 · 3/100 · 接触 58/100，抬升 9/100，持续抓持 5/100，整轮通过 85.5%。 · $WM_RUNTIME/eval/runs/fast_action_paired100_20261219/verified-1400/summary.csv · docs/assets/experiments/fast_action.md · 全部断点的闭环结果 · 3/100">3.00%</td><td title="docs/assets/experiments/fast_action.md · 训练断点与放杯成绩">61.44%</td><td title="docs/assets/experiments/fast_action.md · 训练断点与放杯成绩">52.50%</td><td title="docs/assets/experiments/fast_action.md · 训练断点与放杯成绩">80.73%</td><td title="docs/assets/experiments/fast_action.md · 训练断点与放杯成绩">93.00%</td><td title="docs/assets/experiments/fast_action.md · 训练断点与放杯成绩">1.3487</td><td title="docs/assets/experiments/fast_action.md · 训练断点与放杯成绩">2.4259</td><td></td><td title="docs/assets/experiments/fast_action.md · 训练断点与放杯成绩">V9 双源</td><td title="docs/assets/experiments/fast_action.md · 全部断点的闭环结果 · 58/100">58.00%</td><td title="docs/assets/experiments/fast_action.md · 全部断点的闭环结果 · 9/100">9.00%</td><td title="docs/assets/experiments/fast_action.md · 全部断点的闭环结果 · 5/100">5.00%</td><td title="docs/assets/experiments/fast_action.md · 全部断点的闭环结果 · 85.5%">85.50%</td><td title="docs/assets/experiments/fast_action.md · 全部断点的闭环结果 · 2/60">3.33%</td><td title="docs/assets/experiments/fast_action.md · 全部断点的闭环结果 · 232/611">37.97%</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr><tr><td class="vcol2">100</td><td></td><td></td><td></td><td></td><td></td><td title="docs/assets/experiments/fast_action.md · 训练断点与放杯成绩">1.4864</td><td title="docs/assets/experiments/fast_action.md · 训练断点与放杯成绩">2.7827</td><td></td><td title="docs/assets/experiments/fast_action.md · 训练断点与放杯成绩">V9 双源</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr><tr><td class="vcol2">0</td><td></td><td title="docs/assets/experiments/fast_action.md · 训练断点与放杯成绩">42.89%</td><td title="docs/assets/experiments/fast_action.md · 训练断点与放杯成绩">50.00%</td><td title="docs/assets/experiments/fast_action.md · 训练断点与放杯成绩">82.52%</td><td title="docs/assets/experiments/fast_action.md · 训练断点与放杯成绩">94.17%</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr></tbody></table></div><p class="sub">RT100 为同种子 100 局，RT500 为原生 500 局。空白表示未取得成绩。</p></section>
+<section id="compare">
+<div class="between"><h2>能力对照 · V9 与 V10</h2><div class="links"><a href="#release">同手松爪 ↓</a><a href="#transport">搬运与放置 ↓</a></div></div>
+<p>Qwen4-35B-A3B 训练 3,000 步，RoboTwin 暂停模式下，50 项任务各取 2 个种子，两版逐局配对。V10 只调整夹爪指令时机。</p>
+<table aria-label="两个版本在相同 100 局中的表现，各列按局计">
+<thead><tr><th scope="col">版本</th><th scope="col">任务成功</th><th scope="col">接触目标</th><th scope="col">接触并抬升</th><th scope="col">持续抓持</th></tr></thead>
+<tbody><tr><th scope="row"><a href="fast_action_v9_35b_a3b.html">V9</a></th><td><strong>12/100</strong></td><td>94/100</td><td>35/100</td><td>30/100</td></tr>
+<tr><th scope="row">V10</th><td><strong>7/100</strong></td><td>88/100</td><td>30/100</td><td>23/100</td></tr></tbody>
+</table>
+<p><strong>成功率下降 5 个百分点</strong>，差值的 95% 置信区间为 −10 至 0 个百分点。V10 新增 1 局成功、失去 6 局，这 6 局都在平面目标子集之外，只有 1 局出现远距离提前合爪。现有结果无法把差距都归因于合爪时机。</p>
+<p class="sub">抬升要求接触且目标升高至少 20 mm，连续两步满足计为持续抓持。<a href="../../experiments.html#results-全部断点的闭环结果">各步成绩 ↗</a>　<a href="../../experiments.html#results-v10-夹爪时序校准">逐局得失与判据 ↗</a></p>
+</section>
+<div class="focus">
+<section id="release">
+<h2>同手松爪 · V10 何时大幅张开？</h2>
+<p>只看上轮目标开度低于 0.2 的手。本轮同手目标超过 0.8 记为大幅张开。按手次统计，隔离验证共 724 条、743 手次。</p>
+<table aria-label="V10 各来源的大幅张开分布和隔离验证结果">
+<thead><tr><th scope="col">来源</th><th scope="col">训练占比</th><th scope="col">正例命中</th><th scope="col">负例误报</th></tr></thead>
+<tbody><tr><th scope="row"><a href="../data/fineart_v10.html">FineART</a></th><td><strong>2.05%</strong><small>1,740/84,790</small></td><td>0/2</td><td>0/422</td></tr>
+<tr><th scope="row"><a href="../data/hyumi_v10.html">HY-UMI</a></th><td><strong>34.90%</strong><small>6,518/18,674</small></td><td>14/47</td><td>45/272</td></tr></tbody>
+</table>
+<p class="note">FineART 仅 2 个正例。优先复核 HY-UMI 漏开和误开的时刻，再按目标比实测开度增加至少 0.2 复算，分清小幅松爪与漏开。</p>
+<p class="sub"><a href="../../experiments.html#results-v11-历史图像">查看 V10 验证副本的两种开度判据 ↗</a></p>
+</section>
+<section id="transport">
+<h2>搬运与放置 · 抓住后能否移向目标？</h2>
+<p>有明确平面目标的 40 局，<strong>V9 与 V10 均成功 0/40</strong>。持续抓持期间，物体比该段起点靠近目标超过 10 mm 的从 10 局降至 3 局。</p>
+<p><strong>待核图的 24,567 对候选</strong>来自 <a href="../data/fineart_v9.html">FineART V9</a> 21,916 对和 <a href="../data/hyumi_v9.html">HY-UMI V9</a> 2,651 对。两版索引相同，只计一次。按来源与任务抽查相邻画面，确认抓稳、途中继续搬、到位松爪和放稳。</p>
+<p class="note">以 V9 为基线，同来源同任务等量换入核验样本，保持 FineART、HY-UMI、Honey 采样比 60% / 20% / 20%，同模型同步数复测这 100 局。<a href="fast_action_v11_35b_a3b.html">V11 补历史图</a>单独对照。</p>
+<p class="sub"><a href="../../experiments.html#results-v10-夹爪时序校准">40 局分项 ↗</a>　<a href="../../experiments.html#results-v11-历史图像">候选索引与核图方法 ↗</a></p>
+</section>
+</div>
+<section id="config"><h2>启动配置</h2><p>运行参数　学习率 1e-05  ·  上下文 8192  ·  单卡批量 1  ·  累积 4  ·  种子 42  ·  预热步 100.0  ·  调度 cosine</p><p><code>configs/training/sft/fast_action/v10_qwen4_35b_a3b_fsdp2_bf16_action_aligned_honey_vqa_num_loss.yaml</code></p><details><summary>完整 YAML</summary><pre># V10 只校准动作与夹爪开合时序。验证继续使用 V9，便于逐步对比 loss。
+# Qwen4-35B-A3B 主干全参 SFT，Swift / PyTorch FSDP2。
+ENV:
+  TRAIN_BACKEND: swift
+  WM_SWIFT_PROFILE: fp8  # 使用带 Hopper 算子的离线环境。训练精度由下一行指定。
+  TRAIN_PRECISION: bf16
+  WM_SGLANG_START_TIMEOUT: 1800  # 两种推理后端首次启动和后续换权的超时（秒）。
+  NGRAM_EMBEDDING_CPU_OFFLOAD: 1  # 冻结 PLE 的 n-gram 查找表，驻留 CPU。
+  HF_DATASETS_CACHE: ${DATA_DIR}/processed/llm_wm/sft_arrow/hf_cache
+
+loss:
+  - type: num_loss
+    weight: 0.3
+
+model: ${MODELS_DIR}/Qwen/Qwen4-35B-A3B
+output_dir: ${RUNTIME_DIR}/outputs/qwen4_35b_a3b_fsdp2_bf16_action_aligned_honey_vqa_num_loss
+resume: auto  # false 从头训，auto 自动续训，也可填 checkpoint 路径。
+
+dataset_shuffle: false  # 动作数据已离线分层排序，保留文件顺序
+streaming: true  # 训练时按需读取数据
+strict: true  # 动作编码错误直接报告；Honey 超长对话按原策略跳过
+datasets:
+  read_workers: 32  # 各流式数据源并发预取，1 为串行
+  train:
+    - name: fineart
+      type: chat_files
+      split: train
+      path: ${DATA_DIR}/processed/llm_wm/fineart_aligned/train
+      weight: 0.6
+    - name: hy_umi
+      type: chat_files
+      split: train
+      path: ${DATA_DIR}/processed/llm_wm/hy_umi_aligned/train
+      weight: 0.2
+    - name: honey_vqa
+      split: train
+      path: ${DATA_DIR}/HoneyDataV2/Honey-Data-V2
+      weight: 0.2
+      options:
+        global_shuffle: true
+  validation:
+    - name: fineart
+      type: chat_files
+      split: validation
+      path: ${DATA_DIR}/processed/llm_wm/fineart_transitions/test/validation.jsonl
+      samples: 1920
+    - name: hy_umi
+      type: chat_files
+      split: validation
+      path: ${DATA_DIR}/processed/llm_wm/hy_umi_transitions/test/validation.jsonl
+      samples: 1920
+
+stopping_strategy: first_exhausted
+
+# FSDP2 原生配置
+fsdp:
+  fsdp_version: 2
+  # 默认按 Transformer 层分片。按参数量分片可选 SIZE_BASED_WRAP，并设置 min_num_params 为正整数。
+  auto_wrap_policy: TRANSFORMER_BASED_WRAP
+  reshard_after_forward: true  # 前向后重新分片以节省显存。false 保留完整参数至反向，减少通信。
+  activation_checkpointing: true  # 反向时重算激活以节省显存。显存充足时可关闭。
+  cpu_offload: false  # 开启可将参数、梯度和优化器状态卸载到 CPU。当前 Qwen4 开启时须将下一项设为 false。
+  cpu_ram_efficient_loading: true  # true 时每个节点仅本地 rank 0 读取完整权重。
+  state_dict_type: SHARDED_STATE_DICT  # 各卡保存分片。FULL_STATE_DICT 汇总完整权重，需更多主机内存。
+
+accelerator_config:
+  dispatch_batches: false
+  gradient_accumulation_kwargs:
+    sync_each_batch: true  # 每个微批都分片梯度，避免累积期间每卡保留完整的 35B 梯度。
+
+gradient_checkpointing: false  # 激活重算统一由上面的 activation_checkpointing 控制。
+tuner_type: full
+freeze_vit: false
+freeze_aligner: false
+freeze_parameters_regex: &#x27;\.self_attn\.indexer\.|\.ple_embedding\.ngram_embedding\.weight$&#x27;  # 本地 Swift 依据 requires_grad 将冻结的表留在 CPU。
+torch_dtype: bfloat16
+bf16: true
+attn_impl: sdpa
+# Torch 2.8 上给空专家补零，避免 grouped_mm 反向卡住。
+external_plugins: [&quot;${CODE_DIR}/wmllm/trainer/backends/swift/padded_grouped_mm.py&quot;]
+experts_impl: padded_grouped_mm
+router_aux_loss_coef: 0.001
+enable_thinking: false
+add_non_thinking_prefix: true
+max_length: 8192
+packing: false
+padding_free: false
+sequence_parallel_size: 1  # 每组共同处理一条序列的卡数。1 表示关闭序列并行。
+
+# 启动器按作业分配的卡数和单卡 batch 自动计算梯度累积。
+per_device_train_batch_size: 1
+group_by_length: true  # 在每个全局训练 batch 内按 token 长度分组，组大小跟随单卡 batch。
+per_device_eval_batch_size: 1
+global_batch_size: 192
+max_steps: 3000
+learning_rate: 1.0e-5
+lr_scheduler_type: cosine
+warmup_steps: 100
+weight_decay: 0.1
+optim: adamw_torch_fused
+
+logging_interval: 1
+eval_strategy: steps
+eval_interval: 100
+save_strategy: steps
+save_interval: 500
+save_total_limit: 3  # 保留最近三个断点。
+dataloader_num_workers: 1  # 单个有序数据流，三个数据源各自并发预取
+# dataloader_prefetch_factor: 2  # 手动指定预取的全局 micro batch 数，覆盖按梯度累积推导的默认值。
+dataset_num_proc: 4
+seed: 42
+report_to: [swanlab]
+swanlab_project: wmLLM
+swanlab_exp_name: qwen4_35b_a3b_fsdp2_bf16_action_aligned_honey_vqa_num_loss
+run_name: qwen4_35b_a3b_fsdp2_bf16_action_aligned_honey_vqa_num_loss
+
+# 生成式 VQA 评测
+evaluation:
+  enabled: true
+  before_train: true
+  reuse_service: true  # 评测后释放显存，下轮复用进程并加载当前 checkpoint。
+  interval: ${save_interval}  # 与保存同步。
+  tasks: [mmmu, erqa, cv_bench]  # CV-Bench 分别报告 2D 和 3D
+  data_dir: ${DATA_DIR}/vqa_benchmarks
+  backend: sglang  # 可用 EVAL_BACKEND=vllm 切换。
+  # ERQA 原图的视觉 token 可超过训练长度 8192，评测使用 16384。
+  backend_args:
+    sglang:
+      dtype: bfloat16
+      trust_remote_code: true
+      context_length: 16384
+      tp_size: 4
+      reasoning_parser: qwen4
+      default_chat_template_kwargs: {reasoning_effort: &#x27;off&#x27;}
+      mem_fraction_static: 0.75
+      max_running_requests: 8
+      ple_offload_embedding: false  # 推理时将 PLE 随模型一起分片到 GPU，支持休眠换权。
+      disable_decode_cuda_graph: true
+      disable_prefill_cuda_graph: true
+    vllm:
+      gpu_memory_utilization: 0.75  # 为同卡训练状态和换权预留显存。
+      dtype: bfloat16
+      trust_remote_code: true
+      max_model_len: 16384
+      tensor_parallel_size: 4
+      max_num_seqs: 8
+      max_num_batched_tokens: 4096
+      engram_config: {cpu_offload: false}
+      limit_mm_per_prompt: {image: 8, video: 0}
+      reasoning_parser: qwen4
+      default_chat_template_kwargs: {reasoning_effort: &#x27;off&#x27;}
+      enable_prefix_caching: false
+      disable_flashinfer_autotune: true
+      enforce_eager: true
+  concurrency: auto  # 按推理 DP 副本总数计算；可填整数覆盖
+</pre></details><p class="sub"><small>SHA-256　</small><code>fe351780504cefca2eb2b6171b64bcdf67cde2d48e23bd295be54d5eda55fe8c</code></p></section><section><h2>运行依据</h2><p>同一配置与运行编号。按 0–1,000、1,001–2,000、2,001–3,000 步衔接，2,000 步的问答在本机补测。</p><div class="scroll"><table><thead><tr><th>末次启动目录</th><th>日志步数</th><th>SwanLab</th><th>配置哈希前 12 位</th></tr></thead><tbody><tr><td>v2-20261221-095530</td><td>0 – 3000（含续训）</td><td><a href="https://swanlab.cn/@ag666/wmLLM/runs/eifdly9w">eifdly9w</a></td><td>fe351780504c</td></tr></tbody></table></div><p class="note">闭环失败　混合训练后按铃时第 3–9 轮已接触，右爪指令开度最低 0.54，要求小于 0.2。第 21 轮才合爪。待核对按压示范，尚未归因至单一来源。 </p><p class="sub">记录来源　<code>$WM_RUNTIME/outputs/qwen4_35b_a3b_fsdp2_bf16_action_aligned_honey_vqa_num_loss/v2-20261221-095530/wm_launch.json</code></p><p class="sub">运行目录　<code>$WM_RUNTIME/outputs/qwen4_35b_a3b_fsdp2_bf16_action_aligned_honey_vqa_num_loss/v2-20261221-095530</code></p><p class="sub">末次保留权重　<code>$WM_RUNTIME/outputs/qwen4_35b_a3b_fsdp2_bf16_action_aligned_honey_vqa_num_loss/v2-20261221-095530/checkpoint-3000/hf</code></p><p class="sub">原实验编号　<code>FA10-Q4</code></p><details><summary>中间步产物</summary><p class="sub">第 2,500 步 · 权重目录　<code>$WM_RUNTIME/outputs/qwen4_35b_a3b_fsdp2_bf16_action_aligned_honey_vqa_num_loss/v2-20261221-095530/checkpoint-2500</code></p><p class="sub">第 2,000 步 · 权重目录　<code>$WM_RUNTIME/outputs/qwen4_35b_a3b_fsdp2_bf16_action_aligned_honey_vqa_num_loss/v1-20261220-093404/checkpoint-2000</code></p><p class="sub">第 1,500 步 · 权重目录　<code>$WM_RUNTIME/outputs/qwen4_35b_a3b_fsdp2_bf16_action_aligned_honey_vqa_num_loss/v1-20261220-093404/checkpoint-1500</code></p><p class="sub">第 1,000 步 · 权重目录　<code>$WM_RUNTIME/outputs/qwen4_35b_a3b_fsdp2_bf16_action_aligned_honey_vqa_num_loss/v0-20261219-100535/checkpoint-1000</code></p><p class="sub">第 500 步 · 权重目录　<code>$WM_RUNTIME/outputs/qwen4_35b_a3b_fsdp2_bf16_action_aligned_honey_vqa_num_loss/v0-20261219-100535/checkpoint-500</code></p><p class="sub">评测记录　<code>docs/assets/experiments/fast_action.md · 日志与评测路径</code></p></details></section></main></body></html>

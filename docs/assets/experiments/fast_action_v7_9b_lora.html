@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Fast Action V7 · 9B · LoRA · wmLLM</title><style>*{box-sizing:border-box}body{margin:0;background:#f5f8fa;color:#173447;font:14px/1.58 system-ui,"Microsoft YaHei",sans-serif}
+header{background:#102e43;color:#fff;padding:14px max(18px,calc((100vw - 1360px)/2));display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+header b{font-size:19px;margin-right:auto}header a{color:#eef6fb}
+a{color:#126491;text-decoration:none}a:hover{text-decoration:underline}
+main{max-width:1400px;margin:auto;padding:22px 25px 46px}h1{margin:4px 0;font-size:26px;line-height:1.4}
+h2{font-size:17px;margin:0 0 12px}p{margin:7px 0;overflow-wrap:anywhere}small,.sub{color:#526d7e}
+section{background:#fff;border:1px solid #d6e3e9;border-radius:11px;margin:17px 0 0;padding:18px;min-width:0}
+table{border-spacing:0;border:1px solid #e1e9ed;border-radius:6px;width:100%;font-size:13px;font-variant-numeric:tabular-nums}
+.scroll{overflow:auto;max-height:68vh;min-width:0}
+th,td{padding:9px 11px;text-align:center;white-space:nowrap;border-bottom:1px solid #dce6eb}
+th{background:#e6f1f4;color:#174366}th[colspan]{background:#117266;color:white}
+thead{position:sticky;top:0;z-index:2}thead tr+tr th{background:#e1f2ed;color:#15655b}
+td[rowspan]{background:#f8fbfd;border-right:1px solid #dce6ec;font-weight:500}.records td.vcol1{background:#f1f6f9;font-weight:600}.records td.vcol2{font-variant-numeric:tabular-nums;font-weight:600;color:#244a60}
+tr:last-child td{border-bottom:0}tbody tr:hover{background:#f0f7f8}
+.index td:first-child,.records td.vcol0{background:#edf4fa;font-weight:600}
+.index td,.index th{text-align:left;white-space:normal}
+.between,.links{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.between{justify-content:space-between}
+.links a,.badge{display:inline-block;background:#e6f4f0;color:#09695f;border-radius:6px;padding:5px 10px;font-weight:500}
+.links,.badge{font-size:13px}.links{margin:12px 0}
+details,summary{overflow-wrap:anywhere}summary{color:#13648d;cursor:pointer;font-weight:600}
+pre{font:12px/1.65 ui-monospace,Consolas,monospace;background:#f3f7fa;max-height:520px;overflow:auto;padding:12px;white-space:pre-wrap;overflow-wrap:anywhere}
+code{overflow-wrap:anywhere;font-size:12px}label{display:inline-block;border:1px solid #ccdae1;background:white;padding:6px 13px;border-radius:6px;margin:5px 5px 0 0;cursor:pointer}
+input[type=radio]{position:absolute;opacity:0}
+input:checked+label{background:#17675f;color:white;border-color:#17675f}
+input:focus-visible+label{outline:2px solid #157394}
+#train:checked~#data,#pieces:checked~#runs{display:none}
+.nojs{font-size:12px;color:#51687b;padding-top:8px}
+.note{border-left:3px solid #70bcae;padding-left:12px;margin-top:12px}
+@media(max-width:760px){main{padding:14px 12px 35px}header{font-size:12px;gap:9px;padding:12px}h1{font-size:21px}section{padding:13px 11px}th,td{padding:7px 9px}.index{min-width:750px}.scroll{max-height:74vh}}
+</style></head><body><header><b>wmLLM</b><a href="../../index.html">项目总览</a><a href="../index.html#runs">版本目录</a><a href="../../team/data_and_training.xlsx">下载 Excel ↓</a></header><main><noscript><a class="nojs" href="#main">跳至正文</a></noscript><div id="main"></div><div class="sub">实验记录　 / 　Qwen3.5-9B　 / 　LoRA</div><div class="between"><h1>Fast Action V7 · 9B · LoRA</h1><span class="badge">有记录</span></div><p>双源动作 · LoRA。本地 TensorBoard，1,000 步问答另行补测。</p><div class="links"><a href="#config">当前参考</a></div><section><h2>训练数据 <small>　按样本采样</small></h2><div class="links"><a href="../data/fineart_v6.html">FineART V6　60%</a><a href="../data/hyumi_v7.html">HY-UMI V7　20%</a><a href="../data/honey_v2.html">Honey V2　20%</a></div></section><section><h2>训练迭代</h2><div class="scroll"><table class="records"><thead><tr><th rowspan="2">Step</th><th colspan="9">评测指标</th><th rowspan="2">备注</th></tr><tr><th>MMMU</th><th>ERQA</th><th>CV 2D</th><th>CV 3D</th><th>验证 Loss</th><th>数字 Loss</th><th>放杯 /10</th><th>验证集</th><th>有效动作轮次</th></tr></thead><tbody><tr><td class="vcol2">1,000</td><td title="$WM_RUNTIME/outputs/qwen3_5_9b_lora_bf16_fineart_hy_umi_honey_vqa_num_loss/v0-20261215-051001/benchmarks/step-1000/summary.json">55.78%</td><td title="$WM_RUNTIME/outputs/qwen3_5_9b_lora_bf16_fineart_hy_umi_honey_vqa_num_loss/v0-20261215-051001/benchmarks/step-1000/summary.json">47.50%</td><td title="$WM_RUNTIME/outputs/qwen3_5_9b_lora_bf16_fineart_hy_umi_honey_vqa_num_loss/v0-20261215-051001/benchmarks/step-1000/summary.json">81.38%</td><td title="$WM_RUNTIME/outputs/qwen3_5_9b_lora_bf16_fineart_hy_umi_honey_vqa_num_loss/v0-20261215-051001/benchmarks/step-1000/summary.json">92.58%</td><td title="docs/assets/experiments/fast_action.md · 训练断点与放杯成绩">1.0427</td><td title="docs/assets/experiments/fast_action.md · 训练断点与放杯成绩">1.3724</td><td title="docs/assets/experiments/fast_action.md · 放杯子 · 0/10">0.00%</td><td>旧版 FineART</td><td title="docs/assets/experiments/fast_action.md · 放杯子 · 450/450">100.00%</td><td>问答在本地补测</td></tr><tr><td class="vcol2">800</td><td></td><td></td><td></td><td></td><td title="$WM_RUNTIME/outputs/qwen3_5_9b_lora_bf16_fineart_hy_umi_honey_vqa_num_loss/v0-20261215-051001/logging.jsonl">1.0451</td><td title="$WM_RUNTIME/outputs/qwen3_5_9b_lora_bf16_fineart_hy_umi_honey_vqa_num_loss/v0-20261215-051001/logging.jsonl">1.3788</td><td title="docs/assets/experiments/fast_action.md · 放杯子 · 0/10">0.00%</td><td>旧版 FineART</td><td title="docs/assets/experiments/fast_action.md · 放杯子 · 450/450">100.00%</td><td></td></tr><tr><td class="vcol2">600</td><td></td><td></td><td></td><td></td><td title="$WM_RUNTIME/outputs/qwen3_5_9b_lora_bf16_fineart_hy_umi_honey_vqa_num_loss/v0-20261215-051001/logging.jsonl">1.0548</td><td title="$WM_RUNTIME/outputs/qwen3_5_9b_lora_bf16_fineart_hy_umi_honey_vqa_num_loss/v0-20261215-051001/logging.jsonl">1.3916</td><td></td><td>旧版 FineART</td><td></td><td></td></tr><tr><td class="vcol2">400</td><td></td><td></td><td></td><td></td><td title="$WM_RUNTIME/outputs/qwen3_5_9b_lora_bf16_fineart_hy_umi_honey_vqa_num_loss/v0-20261215-051001/logging.jsonl">1.0691</td><td title="$WM_RUNTIME/outputs/qwen3_5_9b_lora_bf16_fineart_hy_umi_honey_vqa_num_loss/v0-20261215-051001/logging.jsonl">1.4272</td><td></td><td>旧版 FineART</td><td></td><td></td></tr><tr><td class="vcol2">200</td><td></td><td></td><td></td><td></td><td title="$WM_RUNTIME/outputs/qwen3_5_9b_lora_bf16_fineart_hy_umi_honey_vqa_num_loss/v0-20261215-051001/logging.jsonl">1.1010</td><td title="$WM_RUNTIME/outputs/qwen3_5_9b_lora_bf16_fineart_hy_umi_honey_vqa_num_loss/v0-20261215-051001/logging.jsonl">1.4754</td><td></td><td>旧版 FineART</td><td></td><td></td></tr></tbody></table></div></section><section id="config"><h2>当前参考</h2><p>运行参数　学习率 0.0001  ·  上下文 8192  ·  单卡批量 2  ·  累积 24  ·  种子 42  ·  预热步 50.0  ·  调度 cosine</p><p class="note">当前工作区文件与启动时的哈希不同。复现实验请核对原始启动记录。</p><p><code>configs/training/sft/fast_action/v7_qwen3_5_9b_lora_bf16_fineart_hy_umi_honey_vqa_num_loss.yaml</code></p><details><summary>完整 YAML</summary><pre># V7 按样本混合 FineART / HY-UMI / Honey，保留 V6 的验证集。
+# 本地和云侧共用。多卡使用 DDP，启动器按所有节点的总卡数计算梯度累积。
+ENV:
+  TRAIN_BACKEND: swift
+  WM_SWIFT_PROFILE: fp8  # 使用带 Hopper 算子的离线环境。训练精度由下一行指定。
+  TRAIN_PRECISION: bf16
+  HF_DATASETS_CACHE: ${DATA_DIR}/processed/llm_wm/sft_arrow/hf_cache
+
+loss:
+  - type: num_loss
+    weight: 0.3
+
+model: ${MODELS_DIR}/Qwen/Qwen3.5-9B
+output_dir: ${RUNTIME_DIR}/outputs/qwen3_5_9b_lora_bf16_fineart_hy_umi_honey_vqa_num_loss
+resume: false  # false 从头训，auto 自动续训，也可填 checkpoint 路径。
+
+dataset_shuffle: false  # 动作数据已离线分层排序，保留文件顺序
+streaming: true  # 训练时按需读取数据
+strict: true  # 动作编码错误直接报告；Honey 超长对话按原策略跳过
+datasets:
+  read_workers: 32  # 各流式数据源并发预取，1 为串行
+  train:
+    - name: fineart
+      type: chat_files
+      split: train
+      path: ${DATA_DIR}/processed/llm_wm/fineart_arm_frame/train
+      weight: 0.6
+    - name: hy_umi
+      type: chat_files
+      split: train
+      path: ${DATA_DIR}/processed/llm_wm/hy_umi/train
+      weight: 0.2
+    - name: honey_vqa
+      split: train
+      path: ${DATA_DIR}/HoneyDataV2/Honey-Data-V2
+      weight: 0.2
+      options:
+        global_shuffle: true
+  validation:
+    - name: fineart
+      type: chat_files
+      split: validation
+      path: ${DATA_DIR}/processed/llm_wm/fineart_arm_frame/test/validation.jsonl
+      samples: 1920
+
+stopping_strategy: first_exhausted
+
+# 视觉、对齐层和语言模型均挂载 LoRA，基座权重冻结。
+tuner_type: lora
+target_modules: [all-linear]
+lora_rank: 32
+lora_alpha: 64
+gradient_checkpointing: true
+gradient_checkpointing_kwargs: {use_reentrant: false}
+freeze_vit: false
+freeze_aligner: false
+torch_dtype: bfloat16
+bf16: true
+attn_impl: flash_attn
+enable_thinking: false
+add_non_thinking_prefix: true
+max_length: 8192
+packing: false
+padding_free: false
+parallel:
+  sp_size: 1
+
+
+# 启动器按作业分配的卡数和单卡 batch 自动计算梯度累积。
+per_device_train_batch_size: 2
+per_device_eval_batch_size: 1
+global_batch_size: 192
+max_steps: 1000
+learning_rate: 1.0e-4
+lr_scheduler_type: cosine
+warmup_steps: 50
+weight_decay: 0.1
+optim: adamw_torch_fused
+
+logging_interval: 1
+eval_strategy: steps
+eval_interval: 200
+save_strategy: steps
+save_interval: 200
+save_total_limit: 5  # 每 200 步保存一份 LoRA 适配器。
+dataloader_num_workers: 1  # 单个有序数据流，三个数据源各自并发预取
+# dataloader_prefetch_factor: 2  # 手动指定预取的全局 micro batch 数，覆盖按梯度累积推导的默认值。
+dataset_num_proc: 4
+seed: 42
+report_to: [tensorboard]  # 需要上传到 SwanLab 时，启动参数传 LOG_BACKEND=swanlab。
+swanlab_project: wmLLM
+swanlab_exp_name: qwen3_5_9b_lora_bf16_fineart_hy_umi_honey_vqa_num_loss
+run_name: qwen3_5_9b_lora_bf16_fineart_hy_umi_honey_vqa_num_loss
+
+# 每 200 步验证 loss 和保存适配器，第 1000 步临时合并 LoRA 做完整 VQA。
+evaluation:
+  enabled: true
+  before_train: false
+  reuse_service: true
+  interval: 1000
+  purpose: experiment
+  on_unavailable: fail
+  tasks:
+    - task: mmmu
+      protocol: validation
+      all: true  # 900 题
+    - task: erqa
+      protocol: official
+      all: true  # 400 题
+    - task: cv-bench
+      protocol: test
+      all: true  # 2,638 题（分别报告 2D / 3D / 综合）
+  recording:
+    save_trajectories: false
+    save_videos: false
+    save_logs: true
+  data_dir: ${DATA_DIR}/vqa_benchmarks
+  backend: sglang
+  backend_args:
+    sglang:
+      dtype: bfloat16
+      context_length: 16384
+    vllm:
+      gpu_memory_utilization: 0.75
+      dtype: bfloat16
+      max_model_len: 16384
+      additional_config: {gdn_prefill_backend: triton}
+  distributed:
+    stagger_seconds: 1
+    min_free_gpu_mb: 8192
+    node_timeout: 600
+    poll_interval: 1
+</pre></details><p class="sub"><small>SHA-256　</small><code>e3c26b9502e0698c9838981629544dd46448455d047579a42d5b4f2cf6e40d1a</code></p></section><section><h2>运行依据</h2><p>本地 TensorBoard，无 SwanLab。 </p><div class="scroll"><table><thead><tr><th>末次启动目录</th><th>日志步数</th><th>SwanLab</th><th>配置哈希前 12 位</th></tr></thead><tbody><tr><td>v0-20261215-051001</td><td>1 – 1000</td><td>本地记录</td><td>b09821510d14</td></tr></tbody></table></div><p class="sub">记录来源　<code>$WM_RUNTIME/outputs/qwen3_5_9b_lora_bf16_fineart_hy_umi_honey_vqa_num_loss/v0-20261215-051001/wm_launch.json</code></p><p class="sub">运行目录　<code>$WM_RUNTIME/outputs/qwen3_5_9b_lora_bf16_fineart_hy_umi_honey_vqa_num_loss/v0-20261215-051001</code></p><p class="sub">末次保留权重　<code>$WM_RUNTIME/outputs/qwen3_5_9b_lora_bf16_fineart_hy_umi_honey_vqa_num_loss/v0-20261215-051001/checkpoint-1000</code></p><p class="sub">原实验编号　<code>FA7-9B-LORA</code></p><details><summary>中间步产物</summary><p class="sub">第 800 步 · 权重目录　<code>$WM_RUNTIME/outputs/qwen3_5_9b_lora_bf16_fineart_hy_umi_honey_vqa_num_loss/v0-20261215-051001/checkpoint-800</code></p><p class="sub">第 600 步 · 权重目录　<code>$WM_RUNTIME/outputs/qwen3_5_9b_lora_bf16_fineart_hy_umi_honey_vqa_num_loss/v0-20261215-051001/checkpoint-600</code></p><p class="sub">第 400 步 · 权重目录　<code>$WM_RUNTIME/outputs/qwen3_5_9b_lora_bf16_fineart_hy_umi_honey_vqa_num_loss/v0-20261215-051001/checkpoint-400</code></p><p class="sub">第 200 步 · 权重目录　<code>$WM_RUNTIME/outputs/qwen3_5_9b_lora_bf16_fineart_hy_umi_honey_vqa_num_loss/v0-20261215-051001/checkpoint-200</code></p><p class="sub">评测记录　<code>docs/assets/experiments/fast_action.md · 训练断点与放杯成绩</code></p></details></section></main></body></html>

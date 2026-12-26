@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>SPAR 单步动作 · 27B · 机器人 30.4% · wmLLM</title><style>*{box-sizing:border-box}body{margin:0;background:#f5f8fa;color:#173447;font:14px/1.58 system-ui,"Microsoft YaHei",sans-serif}
+header{background:#102e43;color:#fff;padding:14px max(18px,calc((100vw - 1360px)/2));display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+header b{font-size:19px;margin-right:auto}header a{color:#eef6fb}
+a{color:#126491;text-decoration:none}a:hover{text-decoration:underline}
+main{max-width:1400px;margin:auto;padding:22px 25px 46px}h1{margin:4px 0;font-size:26px;line-height:1.4}
+h2{font-size:17px;margin:0 0 12px}p{margin:7px 0;overflow-wrap:anywhere}small,.sub{color:#526d7e}
+section{background:#fff;border:1px solid #d6e3e9;border-radius:11px;margin:17px 0 0;padding:18px;min-width:0}
+table{border-spacing:0;border:1px solid #e1e9ed;border-radius:6px;width:100%;font-size:13px;font-variant-numeric:tabular-nums}
+.scroll{overflow:auto;max-height:68vh;min-width:0}
+th,td{padding:9px 11px;text-align:center;white-space:nowrap;border-bottom:1px solid #dce6eb}
+th{background:#e6f1f4;color:#174366}th[colspan]{background:#117266;color:white}
+thead{position:sticky;top:0;z-index:2}thead tr+tr th{background:#e1f2ed;color:#15655b}
+td[rowspan]{background:#f8fbfd;border-right:1px solid #dce6ec;font-weight:500}.records td.vcol1{background:#f1f6f9;font-weight:600}.records td.vcol2{font-variant-numeric:tabular-nums;font-weight:600;color:#244a60}
+tr:last-child td{border-bottom:0}tbody tr:hover{background:#f0f7f8}
+.index td:first-child,.records td.vcol0{background:#edf4fa;font-weight:600}
+.index td,.index th{text-align:left;white-space:normal}
+.between,.links{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.between{justify-content:space-between}
+.links a,.badge{display:inline-block;background:#e6f4f0;color:#09695f;border-radius:6px;padding:5px 10px;font-weight:500}
+.links,.badge{font-size:13px}.links{margin:12px 0}
+details,summary{overflow-wrap:anywhere}summary{color:#13648d;cursor:pointer;font-weight:600}
+pre{font:12px/1.65 ui-monospace,Consolas,monospace;background:#f3f7fa;max-height:520px;overflow:auto;padding:12px;white-space:pre-wrap;overflow-wrap:anywhere}
+code{overflow-wrap:anywhere;font-size:12px}label{display:inline-block;border:1px solid #ccdae1;background:white;padding:6px 13px;border-radius:6px;margin:5px 5px 0 0;cursor:pointer}
+input[type=radio]{position:absolute;opacity:0}
+input:checked+label{background:#17675f;color:white;border-color:#17675f}
+input:focus-visible+label{outline:2px solid #157394}
+#train:checked~#data,#pieces:checked~#runs{display:none}
+.nojs{font-size:12px;color:#51687b;padding-top:8px}
+.note{border-left:3px solid #70bcae;padding-left:12px;margin-top:12px}
+@media(max-width:760px){main{padding:14px 12px 35px}header{font-size:12px;gap:9px;padding:12px}h1{font-size:21px}section{padding:13px 11px}th,td{padding:7px 9px}.index{min-width:750px}.scroll{max-height:74vh}}
+</style></head><body><header><b>wmLLM</b><a href="../../index.html">项目总览</a><a href="../index.html#runs">版本目录</a><a href="../../team/data_and_training.xlsx">下载 Excel ↓</a></header><main><noscript><a class="nojs" href="#main">跳至正文</a></noscript><div id="main"></div><div class="sub">实验记录　 / 　Qwen3.8-27B　 / 　SFT</div><div class="between"><h1>SPAR 单步动作 · 27B · 机器人 30.4%</h1><span class="badge">待核实</span></div><p>SPAR 低比例混合。末条日志 2,975 步，保留 2,500 步权重。</p><div class="links"><a href="#config">启动配置</a><a href="https://swanlab.cn/@ag666/wmLLM/runs/0accabjh">SwanLab · 0accabjh ↗</a></div><section><h2>训练数据 <small>　按样本采样</small></h2><div class="links"><a href="../data/spar_v2.html">SPAR V2　30.4%</a><a href="../data/honey_v2.html">Honey V2　69.6%</a></div><p class="sub">V1 配方与 V2 配方读取同一份单步动作数据，机器人样本比例分别为 30.4% 和 90%。</p></section><section><h2>训练迭代</h2><div class="scroll"><table class="records"><thead><tr><th rowspan="2">Step</th><th rowspan="2">备注</th></tr><tr></tr></thead><tbody><tr><td class="vcol2">2,975</td><td>V1 配方，末条日志</td></tr></tbody></table></div><p class="sub">尚无可报告的评测数值。</p></section><section id="config"><h2>启动配置</h2><p>运行参数　学习率 1e-05  ·  上下文 8192  ·  单卡批量 1  ·  累积 4  ·  种子 42  ·  预热步 100.0  ·  调度 cosine</p><p><code>configs/training/sft/spar/v1_qwen3_8_27b_fsdp2_bf16_spar_honey_vqa.yaml</code></p><details><summary>完整 YAML</summary><pre># 按展开 token 估算，SPAR 约占 35%，Honey VQA 约占 65%。
+# weight 按样本抽取。机器人样本平均更长，抽取 30.4% 即可接近目标。
+ENV:
+  TRAIN_BACKEND: swift
+  WM_SWIFT_PROFILE: fp8
+  TRAIN_PRECISION: bf16
+  WM_SGLANG_START_TIMEOUT: 1200
+  HF_DATASETS_CACHE: ${DATA_DIR}/processed/llm_wm/sft_arrow/hf_cache
+
+loss: default
+model: ${MODELS_DIR}/Qwen/Qwen3.8-27B
+output_dir: ${RUNTIME_DIR}/outputs/v1_qwen3_8_27b_fsdp2_bf16_spar_honey_vqa
+resume: auto
+streaming: true
+strict: true
+dataset_shuffle: false
+split_dataset_ratio: 0
+stopping_strategy: first_exhausted
+datasets:
+  read_workers: 8
+  train:
+    - name: spar
+      type: spar
+      path: ${DATA_DIR}/SPAR-SFT-RoboDesk/shards
+      weight: 30.4
+      options:
+        shards_root: ${DATA_DIR}/SPAR-CPT-RoboDesk/shards
+        max_turns: 4
+        horizon: 3
+        # 各任务占全部机器人样本的目标百分比，合计 100。定位份额由 DROID 提供。
+        tasks:
+          control: 41.4
+          rotation: 10.4
+          idm: 29.1
+          future_action: 17.1
+          grounding_2d3d: 2.0
+
+        # 下列本体权重合计 100，六个来源的 token 目标依次为 30%、20%、18%、12%、12%、8%。
+        sources:
+          agibotworld-beta:
+            dualarm3cam_agibot: 27.5
+          robocoin:
+            robocoin_piper: 6.8
+            robocoin_realman: 5.6
+            dualarm3cam_robomind_agilex: 3.1
+            dualarm3cam_galaxea: 2.8
+            dualarm3cam_agibot: 1.6
+          droid:
+            oxe_droid: 20.1
+          galaxea-open-world:
+            dualarm3cam_galaxea: 11.6
+          robomind-v1.2:
+            robomind_agilex: 5.7
+            robomind_franka_3rgb: 5.3
+            robomind_franka_dual: 0.7
+            robomind_franka_1rgb: 1.3
+          let-base:
+            dualarm3cam_let: 7.9
+    - name: honey_vqa
+      type: honey_vqa
+      path: ${DATA_DIR}/HoneyDataV2/Honey-Data-V2
+      weight: 69.6
+      options:
+        global_shuffle: true
+
+parallel:
+  sp_size: 1
+
+fsdp:
+  fsdp_version: 2
+  auto_wrap_policy: TRANSFORMER_BASED_WRAP
+  reshard_after_forward: true
+  activation_checkpointing: true
+  cpu_offload: false
+  cpu_ram_efficient_loading: true
+  state_dict_type: SHARDED_STATE_DICT
+
+accelerator_config:
+  dispatch_batches: false
+  gradient_accumulation_kwargs:
+    sync_each_batch: true
+
+gradient_checkpointing: false
+tuner_type: full
+freeze_vit: false
+freeze_aligner: false
+torch_dtype: bfloat16
+bf16: true
+attn_impl: flash_attn
+enable_thinking: false
+add_non_thinking_prefix: true
+max_length: 8192
+packing: false
+padding_free: false
+
+per_device_train_batch_size: 1
+max_global_batch_size: 192
+group_by_length: true
+max_steps: 3000
+learning_rate: 1.0e-5
+lr_scheduler_type: cosine
+warmup_steps: 100
+weight_decay: 0.1
+optim: adamw_torch_fused
+logging_interval: 1
+eval_strategy: &quot;no&quot;
+save_strategy: steps
+save_interval: 500
+save_total_limit: 3
+dataloader_num_workers: 1
+dataset_num_proc: 4
+seed: 42
+report_to: [swanlab]
+swanlab_project: wmLLM
+swanlab_exp_name: v1_qwen3_8_27b_fsdp2_bf16_spar_honey_vqa
+run_name: v1_qwen3_8_27b_fsdp2_bf16_spar_honey_vqa
+
+evaluation:
+  enabled: true
+  interval: after_train
+  before_train: false
+  purpose: experiment
+  on_unavailable: fail
+  backend: sglang
+  enable_thinking: false
+
+  tasks:
+    - task: robotwin
+      protocol: nanoastra
+      config: paused
+      all: true
+      episodes: 10  # 50 任务 × 10 局 = 500 局（可调 1–20；与 nanoAstra 论文同批种子）
+      timeout: 86400
+    - task: libero
+      protocol: libero_spatial
+      all: true
+      episodes: 50  # 10 任务 × 50 初态 = 500 局
+      seed: 42
+      budget_profile: openvla-oft
+      timeout: 86400
+    - task: libero
+      protocol: libero_object
+      all: true
+      episodes: 50  # 10 任务 × 50 初态 = 500 局
+      seed: 42
+      budget_profile: openvla-oft
+      timeout: 86400
+    - task: libero
+      protocol: libero_goal
+      all: true
+      episodes: 50  # 10 任务 × 50 初态 = 500 局
+      seed: 42
+      budget_profile: openvla-oft
+      timeout: 86400
+    - task: libero
+      protocol: libero_10
+      all: true
+      episodes: 50  # 10 任务 × 50 初态 = 500 局
+      seed: 42
+      budget_profile: openvla-oft
+      timeout: 86400
+    - task: erqa
+      protocol: official
+      all: true  # 400 题
+    - task: cv-bench
+      protocol: test
+      all: true  # 2,638 题（分别报告 2D / 3D / 综合）
+    - task: mmmu
+      protocol: validation
+      all: true  # 900 题
+
+  recording:
+    save_trajectories: true
+    save_videos: false
+    save_logs: true
+
+  distributed:
+    stagger_seconds: 1
+    min_free_gpu_mb: 8192
+    node_timeout: 600
+    poll_interval: 1
+
+  after_train:
+    ENV:
+      WM_SGLANG_START_TIMEOUT: 1200
+    serving:
+      backend: sglang
+      serve_mode: tp_pool
+      gpus: auto
+      tp: 4
+      mem_fraction: 0.60
+      enable_thinking: false
+      backend_args:
+        sglang:
+          dtype: bfloat16
+          context_length: 16384
+          max_running_requests: 8
+</pre></details><p class="sub"><small>SHA-256　</small><code>da87a484172c57c6cac8001a1a95729a50af893c572ab06b2a1682a7ec879157</code></p></section><section><h2>运行依据</h2><p>最后日志 2,975/3,000，保留 checkpoint-2500，未见完训或终止原因。 </p><div class="scroll"><table><thead><tr><th>末次启动目录</th><th>日志步数</th><th>SwanLab</th><th>配置哈希前 12 位</th></tr></thead><tbody><tr><td>v0-20261223-180446</td><td>1 – 2975</td><td><a href="https://swanlab.cn/@ag666/wmLLM/runs/0accabjh">0accabjh</a></td><td>da87a484172c</td></tr></tbody></table></div><p class="sub">记录来源　<code>$WM_RUNTIME/outputs/v1_qwen3_8_27b_fsdp2_bf16_spar_honey_vqa/v0-20261223-180446/wm_launch.json</code></p><p class="sub">运行目录　<code>$WM_RUNTIME/outputs/v1_qwen3_8_27b_fsdp2_bf16_spar_honey_vqa/v0-20261223-180446</code></p><p class="sub">末次保留权重　<code>$WM_RUNTIME/outputs/v1_qwen3_8_27b_fsdp2_bf16_spar_honey_vqa/v0-20261223-180446/checkpoint-2500</code></p><p class="sub">原实验编号　<code>SP1-27B</code></p></section></main></body></html>

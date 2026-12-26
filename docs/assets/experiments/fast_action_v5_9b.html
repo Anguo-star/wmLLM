@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Fast Action V5 · 9B · 全参微调 · wmLLM</title><style>*{box-sizing:border-box}body{margin:0;background:#f5f8fa;color:#173447;font:14px/1.58 system-ui,"Microsoft YaHei",sans-serif}
+header{background:#102e43;color:#fff;padding:14px max(18px,calc((100vw - 1360px)/2));display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+header b{font-size:19px;margin-right:auto}header a{color:#eef6fb}
+a{color:#126491;text-decoration:none}a:hover{text-decoration:underline}
+main{max-width:1400px;margin:auto;padding:22px 25px 46px}h1{margin:4px 0;font-size:26px;line-height:1.4}
+h2{font-size:17px;margin:0 0 12px}p{margin:7px 0;overflow-wrap:anywhere}small,.sub{color:#526d7e}
+section{background:#fff;border:1px solid #d6e3e9;border-radius:11px;margin:17px 0 0;padding:18px;min-width:0}
+table{border-spacing:0;border:1px solid #e1e9ed;border-radius:6px;width:100%;font-size:13px;font-variant-numeric:tabular-nums}
+.scroll{overflow:auto;max-height:68vh;min-width:0}
+th,td{padding:9px 11px;text-align:center;white-space:nowrap;border-bottom:1px solid #dce6eb}
+th{background:#e6f1f4;color:#174366}th[colspan]{background:#117266;color:white}
+thead{position:sticky;top:0;z-index:2}thead tr+tr th{background:#e1f2ed;color:#15655b}
+td[rowspan]{background:#f8fbfd;border-right:1px solid #dce6ec;font-weight:500}.records td.vcol1{background:#f1f6f9;font-weight:600}.records td.vcol2{font-variant-numeric:tabular-nums;font-weight:600;color:#244a60}
+tr:last-child td{border-bottom:0}tbody tr:hover{background:#f0f7f8}
+.index td:first-child,.records td.vcol0{background:#edf4fa;font-weight:600}
+.index td,.index th{text-align:left;white-space:normal}
+.between,.links{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.between{justify-content:space-between}
+.links a,.badge{display:inline-block;background:#e6f4f0;color:#09695f;border-radius:6px;padding:5px 10px;font-weight:500}
+.links,.badge{font-size:13px}.links{margin:12px 0}
+details,summary{overflow-wrap:anywhere}summary{color:#13648d;cursor:pointer;font-weight:600}
+pre{font:12px/1.65 ui-monospace,Consolas,monospace;background:#f3f7fa;max-height:520px;overflow:auto;padding:12px;white-space:pre-wrap;overflow-wrap:anywhere}
+code{overflow-wrap:anywhere;font-size:12px}label{display:inline-block;border:1px solid #ccdae1;background:white;padding:6px 13px;border-radius:6px;margin:5px 5px 0 0;cursor:pointer}
+input[type=radio]{position:absolute;opacity:0}
+input:checked+label{background:#17675f;color:white;border-color:#17675f}
+input:focus-visible+label{outline:2px solid #157394}
+#train:checked~#data,#pieces:checked~#runs{display:none}
+.nojs{font-size:12px;color:#51687b;padding-top:8px}
+.note{border-left:3px solid #70bcae;padding-left:12px;margin-top:12px}
+@media(max-width:760px){main{padding:14px 12px 35px}header{font-size:12px;gap:9px;padding:12px}h1{font-size:21px}section{padding:13px 11px}th,td{padding:7px 9px}.index{min-width:750px}.scroll{max-height:74vh}}
+</style></head><body><header><b>wmLLM</b><a href="../../index.html">项目总览</a><a href="../index.html#runs">版本目录</a><a href="../../team/data_and_training.xlsx">下载 Excel ↓</a></header><main><noscript><a class="nojs" href="#main">跳至正文</a></noscript><div id="main"></div><div class="sub">实验记录　 / 　Qwen3.5-9B　 / 　SFT</div><div class="between"><h1>Fast Action V5 · 9B · 全参微调</h1><span class="badge">有记录</span></div><p>起手与进度纠错。</p><div class="links"><a href="#config">启动配置</a><a href="https://swanlab.cn/@ag666/wmLLM/runs/6tzbnsvh">SwanLab · 6tzbnsvh ↗</a></div><section><h2>训练数据 <small>　按样本采样</small></h2><div class="links"><a href="../data/fineart_v5.html">FineART V5　80%</a><a href="../data/honey_v2.html">Honey V2　20%</a></div></section><section><h2>训练迭代</h2><div class="scroll"><table class="records"><thead><tr><th rowspan="2">Step</th><th colspan="9">评测指标</th><th rowspan="2">备注</th></tr><tr><th>MMMU</th><th>ERQA</th><th>CV 2D</th><th>CV 3D</th><th>验证 Loss</th><th>数字 Loss</th><th>放杯 /10</th><th>验证集</th><th>有效动作轮次</th></tr></thead><tbody><tr><td class="vcol2">2,000</td><td title="$WM_RUNTIME/outputs/qwen3_5_9b_fsdp2_bf16_fineart_recovery_honey_vqa_num_loss/v1-20261214-170517/benchmarks/step-2000/summary.json">54.67%</td><td title="$WM_RUNTIME/outputs/qwen3_5_9b_fsdp2_bf16_fineart_recovery_honey_vqa_num_loss/v1-20261214-170517/benchmarks/step-2000/summary.json">48.00%</td><td title="$WM_RUNTIME/outputs/qwen3_5_9b_fsdp2_bf16_fineart_recovery_honey_vqa_num_loss/v1-20261214-170517/benchmarks/step-2000/summary.json">79.12%</td><td title="$WM_RUNTIME/outputs/qwen3_5_9b_fsdp2_bf16_fineart_recovery_honey_vqa_num_loss/v1-20261214-170517/benchmarks/step-2000/summary.json">90.67%</td><td title="$WM_RUNTIME/outputs/qwen3_5_9b_fsdp2_bf16_fineart_recovery_honey_vqa_num_loss/v1-20261214-170517/benchmarks/step-2000/summary.json">0.9667</td><td title="$WM_RUNTIME/outputs/qwen3_5_9b_fsdp2_bf16_fineart_recovery_honey_vqa_num_loss/v1-20261214-170517/benchmarks/step-2000/summary.json">1.2369</td><td title="docs/assets/experiments/fast_action.md · 放杯子 · 0/10">0.00%</td><td>旧版 FineART</td><td title="docs/assets/experiments/fast_action.md · 放杯子 · 450/450">100.00%</td><td></td></tr><tr><td class="vcol2">1,000</td><td title="$WM_RUNTIME/outputs/qwen3_5_9b_fsdp2_bf16_fineart_recovery_honey_vqa_num_loss/v1-20261214-170517/benchmarks/step-1000/summary.json">55.44%</td><td title="$WM_RUNTIME/outputs/qwen3_5_9b_fsdp2_bf16_fineart_recovery_honey_vqa_num_loss/v1-20261214-170517/benchmarks/step-1000/summary.json">44.50%</td><td title="$WM_RUNTIME/outputs/qwen3_5_9b_fsdp2_bf16_fineart_recovery_honey_vqa_num_loss/v1-20261214-170517/benchmarks/step-1000/summary.json">78.25%</td><td title="$WM_RUNTIME/outputs/qwen3_5_9b_fsdp2_bf16_fineart_recovery_honey_vqa_num_loss/v1-20261214-170517/benchmarks/step-1000/summary.json">87.75%</td><td title="$WM_RUNTIME/outputs/qwen3_5_9b_fsdp2_bf16_fineart_recovery_honey_vqa_num_loss/v1-20261214-170517/benchmarks/step-1000/summary.json">1.0016</td><td title="$WM_RUNTIME/outputs/qwen3_5_9b_fsdp2_bf16_fineart_recovery_honey_vqa_num_loss/v1-20261214-170517/benchmarks/step-1000/summary.json">1.3015</td><td title="docs/assets/experiments/fast_action.md · 放杯子 · 0/10">0.00%</td><td>旧版 FineART</td><td title="docs/assets/experiments/fast_action.md · 放杯子 · 450/450">100.00%</td><td></td></tr></tbody></table></div></section><section id="config"><h2>启动配置</h2><p>运行参数　学习率 1e-05  ·  上下文 8192  ·  单卡批量 1  ·  累积 4  ·  种子 42  ·  预热步 100.0  ·  调度 cosine</p><p><code>configs/training/sft/qwen3_5_9b_fsdp2_bf16_fineart_recovery_honey_vqa_num_loss.yaml</code></p><details><summary>完整 YAML</summary><pre># FineART 起手与进度纠错。沿用闭环版验证集，只监督当前动作。
+# Qwen3.5-9B 全参 SFT，Swift / PyTorch FSDP2。
+ENV:
+  TRAIN_BACKEND: swift
+  WM_SWIFT_PROFILE: fp8  # 使用带 Hopper 算子的离线环境。训练精度由下一行指定。
+  TRAIN_PRECISION: bf16
+  HF_DATASETS_CACHE: ${DATA_DIR}/processed/llm_wm/sft_arrow/hf_cache
+
+loss:
+  - type: num_loss
+    weight: 0.3
+
+model: ${MODELS_DIR}/Qwen/Qwen3.5-9B
+output_dir: ${RUNTIME_DIR}/outputs/qwen3_5_9b_fsdp2_bf16_fineart_recovery_honey_vqa_num_loss
+resume: false  # false 从头训，auto 自动续训，也可填 checkpoint 路径。
+
+dataset_shuffle: false  # FineART 在离线阶段完成分层排序和视角丢弃，保留文件顺序
+streaming: true  # 训练时按需读取数据
+strict: true  # FineART 编码错误直接报告；Honey 超长对话按原策略跳过
+datasets:
+  read_workers: 32  # 各流式数据源并发预取，1 为串行
+  train:
+    - name: chat_files
+      split: train
+      path: ${DATA_DIR}/processed/llm_wm/fineart_recovery/train
+      weight: 0.8
+    - name: honey_vqa
+      split: train
+      path: ${DATA_DIR}/HoneyDataV2/Honey-Data-V2
+      weight: 0.2
+      options:
+        global_shuffle: true
+  validation:
+    - name: chat_files
+      split: validation
+      path: ${DATA_DIR}/processed/llm_wm/fineart_recovery/test/validation.jsonl
+      samples: 1920
+
+stopping_strategy: first_exhausted
+
+# FSDP2 原生配置
+fsdp:
+  fsdp_version: 2
+  # 默认按 Transformer 层分片。按参数量分片可选 SIZE_BASED_WRAP，并设置 min_num_params 为正整数。
+  auto_wrap_policy: TRANSFORMER_BASED_WRAP
+  reshard_after_forward: true  # 前向后重新分片以节省显存。false 保留完整参数至反向，减少通信。
+  activation_checkpointing: true  # 反向时重算激活以节省显存。显存充足时可关闭。
+  cpu_offload: false  # 开启可将参数、梯度和优化器状态卸载到 CPU，节省显存并增加主机传输开销。
+  cpu_ram_efficient_loading: true  # true 仅 rank 0 加载完整权重。false 各 rank 分别加载，需更多主机内存。
+  state_dict_type: SHARDED_STATE_DICT  # 各卡保存分片。FULL_STATE_DICT 汇总完整权重，需更多主机内存。
+
+gradient_checkpointing: false  # 激活重算统一由上面的 activation_checkpointing 控制。
+tuner_type: full
+freeze_vit: false
+freeze_aligner: false
+torch_dtype: bfloat16
+bf16: true
+attn_impl: flash_attn
+enable_thinking: false
+add_non_thinking_prefix: true
+max_length: 8192
+packing: false
+padding_free: false
+sequence_parallel_size: 1  # 每组共同处理一条序列的卡数。1 表示关闭序列并行。
+
+# 启动器按作业分配的卡数和单卡 batch 自动计算梯度累积。
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+global_batch_size: 192
+max_steps: 3000
+learning_rate: 1.0e-5
+lr_scheduler_type: cosine
+warmup_steps: 100
+weight_decay: 0.1
+optim: adamw_torch_fused
+
+logging_interval: 1
+eval_strategy: steps
+eval_interval: 100
+save_strategy: steps
+save_interval: 1000
+save_total_limit: 3  # 保留第 1000、2000、3000 步，便于闭环对比。
+dataloader_num_workers: 1  # 单个有序数据流，两个数据源各自并发预取
+# dataloader_prefetch_factor: 2  # 手动指定预取的全局 micro batch 数，覆盖按梯度累积推导的默认值。
+dataset_num_proc: 4
+seed: 42
+report_to: [swanlab]
+swanlab_project: wmLLM
+swanlab_exp_name: qwen3_5_9b_fsdp2_bf16_fineart_recovery_honey_vqa_num_loss
+run_name: qwen3_5_9b_fsdp2_bf16_fineart_recovery_honey_vqa_num_loss
+
+# 生成式 VQA 评测
+evaluation:
+  enabled: true
+  before_train: true
+  reuse_service: true  # 评测后释放显存，下轮复用进程并加载当前 checkpoint。
+  interval: ${save_interval}  # 生成评测与保存同步，验证 loss 仍按 eval_interval
+  tasks: [mmmu, erqa, cv_bench]  # CV-Bench 分别报告 2D 和 3D
+  data_dir: ${DATA_DIR}/vqa_benchmarks
+  backend: sglang
+  # ERQA 原图的视觉 token 可超过训练长度 8192，评测使用 16384。
+  backend_args:
+    sglang:
+      dtype: bfloat16  # FSDP 优化器保留 FP32 主权重，推理使用训练前向精度。
+      context_length: 16384
+    vllm:
+      gpu_memory_utilization: 0.75  # 为同卡训练状态和换权预留显存。
+      dtype: bfloat16
+      max_model_len: 16384
+      additional_config: {gdn_prefill_backend: triton}  # 当前 H800 离线环境的 GDN 内核
+  concurrency: auto  # 按推理 DP 副本总数计算；可填整数覆盖
+</pre></details><p class="sub"><small>SHA-256　</small><code>b1516437a6e21d3a49057a99f0296f61a2487c16257ba845cbae3c4247fbe0b6</code></p></section><section><h2>运行依据</h2><div class="scroll"><table><thead><tr><th>末次启动目录</th><th>日志步数</th><th>SwanLab</th><th>配置哈希前 12 位</th></tr></thead><tbody><tr><td>v1-20261214-170517</td><td>1 – 2700</td><td><a href="https://swanlab.cn/@ag666/wmLLM/runs/6tzbnsvh">6tzbnsvh</a></td><td>b1516437a6e2</td></tr></tbody></table></div><p class="sub">记录来源　<code>$WM_RUNTIME/outputs/qwen3_5_9b_fsdp2_bf16_fineart_recovery_honey_vqa_num_loss/v1-20261214-170517/wm_launch.json</code></p><p class="sub">运行目录　<code>$WM_RUNTIME/outputs/qwen3_5_9b_fsdp2_bf16_fineart_recovery_honey_vqa_num_loss/v1-20261214-170517</code></p><p class="sub">末次保留权重　<code>$WM_RUNTIME/outputs/qwen3_5_9b_fsdp2_bf16_fineart_recovery_honey_vqa_num_loss/v1-20261214-170517/checkpoint-2000/hf</code></p><p class="sub">原实验编号　<code>FA5-9B</code></p><details><summary>中间步产物与配置</summary><p class="sub">第 1,000 步 · 权重目录　<code>$WM_RUNTIME/outputs/qwen3_5_9b_fsdp2_bf16_fineart_recovery_honey_vqa_num_loss/v1-20261214-170517/checkpoint-1000</code></p><p class="sub">仓库参考配置　<code>configs/training/sft/fast_action/v5_qwen3_5_9b_fsdp2_bf16_fineart_recovery_honey_vqa_num_loss.yaml</code></p><p class="sub">评测记录　<code>docs/assets/experiments/fast_action.md · 训练断点与放杯成绩</code></p></details></section></main></body></html>
