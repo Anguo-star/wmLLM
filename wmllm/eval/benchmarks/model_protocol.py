@@ -9,6 +9,9 @@ from .types import require
 SPAR_PROTOCOLS = ("spar_steps_v1", "spar_actions_v3", "eef_delta_cm_rad_v1")
 # BEGIN SPAR V5
 SPAR_PROTOCOLS += ("eef_delta_cm_rad_v2",)
+# BEGIN SPAR V6
+SPAR_PROTOCOLS += ("eef_delta_cm_rad_v3",)
+# END SPAR V6
 # END SPAR V5
 # The 9B and 27B checkpoints use the same transformers model_type.
 _FAMILIES = {
@@ -35,6 +38,10 @@ def training_protocol(datasets):
         # BEGIN SPAR V5
         elif kind == "spar_v5":
             found.add("eef_delta_cm_rad_v2")
+        # BEGIN SPAR V6
+        elif kind == "spar_v6":
+            found.add("eef_delta_cm_rad_v3")
+        # END SPAR V6
         # END SPAR V5
         elif kind == "spar":
             v3 = (spec.get("options") or {}).get("v3_root")
@@ -163,6 +170,19 @@ def policy_fingerprint(request):
                 protocols / "eef_delta_cm_rad_v2/prompt.yaml",
             ]
         )
+    # BEGIN SPAR V6
+    elif request.model_protocol == "eef_delta_cm_rad_v3":
+        files.extend([
+            root / "rollout_delta_policy.py",
+            root / "fast_delta_policy.py",
+            root / "delta_policy.py",
+            root.parents[1] / "protocols/eef_delta/__init__.py",
+            root.parents[1] / "protocols/eef_delta/fast.py",
+            root.parents[1] / "protocols/eef_delta/rollout.py",
+            protocols / "eef_delta_cm_rad_v2/prompt.yaml",
+            protocols / "eef_delta_cm_rad_v3/prompt.yaml",
+        ])
+    # END SPAR V6
     # END SPAR V5
     else:
         files.extend(
@@ -193,6 +213,17 @@ def policy_fingerprint(request):
                 rb"(?ms)^ *# BEGIN SPAR V5\n.*?^ *# END SPAR V5\n", b"", file.read_bytes()
             ))
             continue
+        # BEGIN SPAR V6
+        if request.model_protocol == "eef_delta_cm_rad_v2" and file.name in (
+            "model_protocol.py", "libero_delta.py", "robotwin_delta.py"
+        ):
+            import re
+
+            digest.update(re.sub(
+                rb"(?ms)^ *# BEGIN SPAR V6\n.*?^ *# END SPAR V6\n", b"", file.read_bytes()
+            ))
+            continue
+        # END SPAR V6
         # END SPAR V5
         digest.update(file.read_bytes())
     return digest.hexdigest()

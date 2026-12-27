@@ -243,7 +243,7 @@ def test_template_and_checkpoints(workbook):
     assert "J1:Q1" in merges and values["J1"] == "评测指标"
     assert values["I2"] == "Iter" and values["S2"] == "负责人"
     tasks = {v: int(c[1:]) for c, v in values.items() if c[0] == "B" and int(c[1:]) > 2}
-    for version, following in [(4, "SPAR SFT V5"), (5, "Fast Action V1")]:
+    for version, following in [(4, "SPAR SFT V5"), (5, "SPAR SFT V6"), (6, "Fast Action V1")]:
         start = tasks[f"SPAR SFT V{version}"]
         rows = [i for i in row_numbers(values, "E") if start <= i < tasks[following]]
         assert rows == [start, start + 1]
@@ -254,8 +254,10 @@ def test_template_and_checkpoints(workbook):
         for row, model, family, size in zip(rows, ("Qwen3.5-9B", "Qwen3.8-27B"),
                                              ("3_5_9b", "3_8_27b"), (9, 27), strict=True):
             assert values[f"E{row}"] == model
-            assert values[f"G{row}"] == f"configs/training/sft/spar/v{version}_qwen{family}_fsdp2_bf16_spar_only.yaml"
-            assert links[f"R{row}"] == page + f"#spar_v{version}_{size}b_robot_only"
+            suffix = "spar_honey_vqa" if version == 6 else "spar_only"
+            assert values[f"G{row}"] == f"configs/training/sft/spar/v{version}_qwen{family}_fsdp2_bf16_{suffix}.yaml"
+            archive = "spar_honey_vqa" if version == 6 else "robot_only"
+            assert links[f"R{row}"] == page + f"#spar_v{version}_{size}b_{archive}"
             assert f"I{row}" not in values or not values[f"R{row}"].startswith("计划")
     assert values["I" + str(tasks["SPAR SFT V1"])] == "2500"
     for row in (tasks["Fast Action V1"], tasks["Fast Action V1"] + 1):
@@ -608,7 +610,11 @@ def test_pure_spar_snapshots(version, sample_payload):
         assert Snapshot(page).fallback and conf["sha256"] in page.read_text()
         assert unescape(page.read_text().split("<pre>", 1)[1].split("</pre>", 1)[0]) == config.read_text()
     if version == 5:
-        from wmllm.protocols.eef_delta.fast import CONTROL_SUBTASK_REPLY, FUTURE_ACTION_REPLY, IDM_REPLY
+        from wmllm.protocols.eef_delta.fast import (
+            CONTROL_SUBTASK_REPLY,
+            FUTURE_ACTION_REPLY,
+            IDM_REPLY,
+        )
 
         for name, example in sample_payload["samples"].items():
             for i, turn in enumerate(example["turns"]):
@@ -651,7 +657,7 @@ def _card_text(card):
     from html import unescape
 
     system = unescape(card.split("<pre>", 1)[1].split("</pre>")[0])
-    users = re.findall(r'输入 · User</b><pre>(.*?)</pre>', card, re.S)
+    users = re.findall(r'输入 · User</b><pre>(.*?)</pre>', card, re.DOTALL)
     replies = re.findall(r'<pre class="v4-reply">(.*?)&lt;\|im_end\|&gt;</pre>', card)
     return system, list(map(unescape, users)), list(map(unescape, replies))
 
@@ -698,3 +704,65 @@ def test_v5_cards_match_restored_dialogues(v5_cards):
         assert system == messages[0]["content"]
         assert users == [m["content"] for m in messages[1::2]]
         assert replies == [m["content"] for m in messages[2::2]]
+
+
+def test_v6_snapshots(sample_payload):
+    from hashlib import sha256
+    from html import unescape
+
+    data = Snapshot(ASSETS / "data/spar_v6.html")
+    assert data.stages == data.samples == 3 and data.fallback
+    assert Snapshot(ASSETS / "sft/spar_v6.html").fallback
+    assert "../assets/data/spar_v6.html" in Snapshot(TEAM / "samples.html").links
+    for size in ("9B", "27B"):
+        spec = sample_payload["configs"][f"SP6-{size}"]
+        config = DOCS.parent / spec["config_path"]
+        assert spec["sha256"] == sha256(config.read_bytes()).hexdigest()
+        assert spec["train"]["options"]["robot_percent"] == 98.4
+        assert spec["train"]["options"]["rollout_percent"] == 30
+        page = ASSETS / f"experiments/spar_v6_{size.lower()}_spar_honey_vqa.html"
+        assert Snapshot(page).fallback and spec["sha256"] in page.read_text()
+        training, evaluation = re.findall(r"<pre>(.*?)</pre>", page.read_text(), re.DOTALL)
+        assert unescape(training) == config.read_text()
+        path = DOCS.parent / "configs/eval/sft/spar" / (config.stem.split("_fsdp2")[0] + ".yaml")
+        assert unescape(evaluation) == path.read_text()
+
+
+@pytest.mark.parametrize("name,count", [("control", 3), ("direct", 2)])
+def test_v6_cards(sample_payload, name, count):
+    import base64
+    import random
+
+    from wmllm.dataset.spar_v6 import v6_sample
+
+    section = (DOCS / "sft.html").read_text().split('<section id="v6-samples"')[1].split('<section id="v5-samples"')[0]
+    card = section.split(f'<details id="v6-{name}"')[1].split('<details id="v6-')[0]
+    system, users, replies = _card_text(card)
+    sample = sample_payload["v6Samples"][name]
+    assert sample["system"] == system
+    assert users == [t["user"] for t in sample["turns"]]
+    assert replies == [t["answer"] for t in sample["turns"]]
+    assert len(users) == len(replies) == count
+    for n, reply in enumerate(replies):
+        obj = json.loads(reply)
+        assert ("subtask" in obj) == (name == "control")
+        assert ("rollout" in obj) == (n == count - 1)
+    images = re.findall(r'src="(data:image/jpeg;base64,[^"]+)"', card)
+    assert images == [v for t in sample["turns"] for v in t["cameras"].values()]
+    assert len(images) == count * 3
+    data = Path(os.getenv("DATA_DIR", ""))
+    folder = data / "SPAR-SFT-RoboDesk/dialogues"
+    if folder.is_dir():
+        shard, line = re.search(r"<code>(chunk_[\w-]+)</code>.*?还原文件第 (\d+) 行", card).groups()
+        i = int(shard.split("_")[1])
+        j, k = divmod(int(line) - 1, 64)
+        with (folder / shard / "dialogues.jsonl").open("rb") as stream:
+            from itertools import islice
+
+            doc = json.loads(next(islice(stream, int(line) - 1, None)))
+        binary = data / "SPAR-CPT-RoboDesk/shards" / shard / "part-0000_frames.bin"
+        messages, refs = v6_sample(doc, random.Random(f"42/0/{i}/{j}/{k}"), binary=binary)
+        assert messages[0]["content"] == system
+        assert users == [m["content"] for m in messages[1::2]]
+        assert replies == [m["content"] for m in messages[2::2]]
+        assert [r["bytes"] for r in refs] == [base64.b64decode(s.split(",")[1]) for s in images]

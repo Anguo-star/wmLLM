@@ -535,8 +535,59 @@ a:hover{color:white}.reference pre{white-space:pre-wrap;overflow-wrap:anywhere}
 </tr>
 </tbody>
 </table></div>
+<h2 id="results-spar-v6">SPAR V6</h2>
+<p><strong>让模型预测执行结果，能否改善下一次决策？</strong> V4 和 V5 用相同的机器人窗口，主要比较保留原推理与直接输出紧凑 JSON。两者学到的动作可能接近，但 V5 的监督量减少了 20.38%，仍需实测成功率、非法输出率和延迟。V6 另学动作产生的物理变化，并混入视觉问答。各版从同规模 Qwen 原始权重独立启动，V6 无需等待 V5。</p>
+<p><strong>保留单步和四步规划。</strong> 单步 Fast 用于实时闭环。四步规划只给初始图，学习连续动作。两步 Rollout 则在每个动作后预测一次结果。三种问题提供的信息不同，V6 保留原生四步规划、逆动力学和定位。至少三轮的控制窗口约有 30% 在一个切点结束，之前每轮仍用 Fast。看<a href="sft.html#v6-samples">真实相机图和逐轮回答</a>。</p>
+<div class="tablebox"><table>
+<thead>
+<tr>
+<th>在取白板笔时</th>
+<th>下发的指令</th>
+<th>下一帧实测变化</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>第一步</td>
+<td>左夹爪闭合 7.9 cm</td>
+<td>只闭合 1.1 cm，开度从 7.9 变到 6.8 cm</td>
+</tr>
+<tr>
+<td>第二步</td>
+<td>左臂抬高 5.8 cm</td>
+<td>抬高 5.7 cm，左夹爪又闭合 6.3 cm</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>为什么要分开预测？</strong> 在 22,173 次观测转移中，2,982 条非零夹爪指令有 2,512 条与实测变化相差超过 0.5 cm（84.24%）。这种差异可能来自执行延迟或受阻，仅凭一次读数无法判定接触或抓取成功。训练第二步时模型看到第一步的实测结果，推理时看到预测结果，误差可能累积。主评测用单步 Fast。诊断时可请求两步，执行第一步后重新观察。</p>
+<p><strong>为什么结果里没有转角？</strong> RoboDesk 中有一例，欧拉角从 [−2.55, 0.70, 2.24] 变成 [1.74, 1.20, 0.46]，指令为 [1.15, 1.24, 1.36] rad。把角度差折回 ±π 后得到 [−1.99, 0.50, −1.78] rad，第一项绝对值超过 1.9，按三维旋转（SO(3)）计算的目标姿态与实测姿态误差却只有 0.0035 rad。同一姿态可用不同欧拉角表示。因此 <code>action</code> 仍有平移、欧拉角和开度，<code>outcome</code> 只监督 x、y、z 与 width 的实测差，按 0.1 cm 取整并省略零值。</p>
+<p><strong>为什么 1.6% 的问答包接近 10% 的监督量？</strong> 两类各回放 1,536 个 16K 包，机器人每包平均有 1,372.36 个参与损失的 token，过滤后的 Honey 有 9,312.36 个。设置 <code>robot_percent: 98.4</code>，问答占比估计为 0.016 × 9,312.36 ÷ (0.984 × 1,372.36 + 0.016 × 9,312.36) ≈ 9.94%。按 48 卡、2,000 步计算，机器人 2,550,528 包，问答 41,472 包，每卡 864 个问答包。实际监督占比随样本长度而变。</p>
+<p><strong>怎样减少评测重合？</strong> V6 General 排除 SPAR-CoSFT-Sim，其中包含 LIBERO 和 RoboTwin 轨迹，其他仿真来源的坐标和夹爪定义也尚未逐一核对。Honey 的 SVIT、ALLaVA 中发现了 CV-Bench 同图。训练前对 ERQA、CV-Bench、MMMU 共 4,250 张图提取 3,739 个不同的 64 位灰度指纹（dHash）。Honey 任一图片与指纹库相差不超过 4 位就跳过整条对话。相似图可能被误排，裁剪或大改图仍可能漏过。更新评测集后可运行 <code>python -m tools.data.build_spar_v6_dhashes --data "${DATA_DIR}"</code> 重建清单。</p>
+<p><strong>怎样比较？</strong> 训练 2,000 步，保留 400 步间隔的五个断点。统一关闭思考，用 <code>eef_delta_cm_rad_v3</code> 请求阶段和单步动作。比较同一步的 RoboTwin、LIBERO 成功率及三项视觉问答分数。V5 与 V6 主实验同时改变两个因素，只能说明整体效果。单独检验推演时，在独立输出目录将 V6 的 <code>robot_percent</code> 改为 <code>100</code>，可移除 <code>honey_root</code>。</p>
+<div class="tablebox"><table>
+<thead>
+<tr>
+<th>模型</th>
+<th>V6 训练</th>
+<th>独立评测</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Qwen3.5-9B</td>
+<td><a href="../configs/training/sft/spar/v6_qwen3_5_9b_fsdp2_bf16_spar_honey_vqa.yaml">9B 配置</a></td>
+<td><a href="../configs/eval/sft/spar/v6_qwen3_5_9b.yaml">TP 1</a></td>
+</tr>
+<tr>
+<td>Qwen3.8-27B</td>
+<td><a href="../configs/training/sft/spar/v6_qwen3_8_27b_fsdp2_bf16_spar_honey_vqa.yaml">27B 配置</a></td>
+<td><a href="../configs/eval/sft/spar/v6_qwen3_8_27b.yaml">TP 4</a></td>
+</tr>
+</tbody>
+</table></div>
+<p><a href="sft.html#v6-prepare">并行启动、权重导出与独立评测命令</a>　·　<a href="assets/sft/spar_v6.html#analysis">实验记录</a></p>
 <h2 id="results-spar-v5">SPAR V5</h2>
-<p><strong>实验问题</strong>　去掉数值动作计划、保留可靠的阶段描述，能否减少控制延迟，同时保持非零动作召回率和任务成功率？V4 和 V5 都只训练 SPAR。混入 VQA 的对照留到后续版本（如 V6），便于先比较两种动作输出协议。</p>
+<p><strong>实验问题</strong>　去掉数值动作计划、保留可靠的阶段描述，能否减少控制延迟，同时保持非零动作召回率和任务成功率？V4 和 V5 都只训练 SPAR。V6 另加入实测结果监督和视觉问答。</p>
 <p><strong>整段选择控制指令</strong>　首轮明确标注阶段时，保留原文，即使阶段与整个任务相同。后续仅有动作计划就沿用上一阶段，出现新阶段时更新。若首轮缺失阶段，或任一轮为空或无效，整段只问动作。全部 1,387,569 份控制对话中，68.85% 按指令先写 <code>subtask</code> 再写 <code>action</code>，31.15% 只写 <code>action</code>。<a href="sft.html#v5-samples">六份原图与问答</a>覆盖这两种指令和三类辅助任务。</p>
 <p><strong>监督边界</strong>　审计的 6,411,091 轮非空 <code>&lt;think&gt;</code> 中，223,460 轮写了 <code>hold position.</code>，却有非零增量。<a href="sft.html#v5-last">抓杯入袋第 7 轮</a>就有六个右臂增量。V5 保留真实动作，移除推理正文、数值计划和 Markdown 围栏。</p>
 <div class="tablebox"><table>

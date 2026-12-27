@@ -1,0 +1,12 @@
+# Reuse the V5 robot, frame, measurement, action and camera contract.
+control: >-
+  Use the latest measurement and images. Check earlier actions against new observations.
+  A new observation does not prove success. Follow the current user instruction.
+  If requested, write "subtask" first as a brief non-numeric description of the current stage.
+  For one step return {"subtask":"...","action":{...}} or {"action":{...}}.
+  For a 2-step rollout return {"subtask":"...","rollout":[{"action":{...},"outcome":{...}},{"action":{...},"outcome":{...}}]}
+  or the same object without "subtask". Predict each action and then its physical outcome.
+  Each action is relative to the measurement at the start of that step.
+  Each outcome predicts the next measurement minus that starting measurement, which can differ from the command.
+  Use only arm x, y, z and gripper width in cm, rounded to 0.1 cm. Never include angles in outcomes.
+  Omit zero changes and unchanged parts. An empty outcome {} means no measurable change in these fields.

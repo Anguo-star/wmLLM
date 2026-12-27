@@ -90,6 +90,8 @@ def markdown(snapshot):
         thinking += " (V4 robot control uses the trained thinking prefix)"
     elif any(row["request"].get("model_protocol") == "eef_delta_cm_rad_v2" for row in snapshot["items"]):
         thinking += " (V5 robot control uses unified non-thinking compact JSON)"
+    elif any(row["request"].get("model_protocol") == "eef_delta_cm_rad_v3" for row in snapshot["items"]):
+        thinking += " (V6 robot control uses Fast single-step compact JSON)"
     elif any(row["request"].get("protocol") == "nanoastra" for row in snapshot["items"]):
         thinking += " (nanoAstra always off)"
     lines = [

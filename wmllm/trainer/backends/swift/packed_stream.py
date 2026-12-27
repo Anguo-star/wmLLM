@@ -12,6 +12,7 @@ from transformers import TrainerCallback
 
 from wmllm.dataset.spar_training import mixed_packs
 from wmllm.dataset.spar_v5 import SparV5Source, v5_packs
+from wmllm.dataset.spar_v6 import SparV6Source, v6_packs
 from wmllm.protocols.robot_profile import ROOT
 
 
@@ -27,6 +28,8 @@ class PackedStream(IterableDataset):
 
     def __iter__(self):
         packs = v5_packs if isinstance(self.source, SparV5Source) else mixed_packs
+        if isinstance(self.source, SparV6Source):
+            packs = v6_packs
         # Swift's dataset preview expects a list of independent encoded documents.
         if not self.training:
             yield next(packs(self.source, self.shards, self.template, rank=0, world=1, worker=0,
@@ -124,6 +127,24 @@ def _v5_reader_key(stream, workers):
     return digest.hexdigest()
 
 
+def _v6_reader_key(stream, workers):
+    from wmllm.dataset import honey_vqa, spar_v6
+    from wmllm.protocols import action_primitives
+    from wmllm.protocols.eef_delta import rollout
+
+    # V6 reuses V5 rendering, packing and template labels, including V5's prompt.
+    digest = hashlib.sha256(_v5_reader_key(stream, workers).encode())
+    source = stream.source
+    digest.update(repr(("spar_v6", source.robot_permille, source.rollout_percent,
+                        source.decontaminate_honey, source.honey)).encode())
+    for module in (spar_v6, rollout, honey_vqa, action_primitives):
+        digest.update(Path(module.__file__).read_bytes())
+    digest.update((ROOT / "action/eef_delta_cm_rad_v3/prompt.yaml").read_bytes())
+    if source.honey is not None and source.decontaminate_honey:
+        digest.update(spar_v6.HASH_FILE.read_bytes())
+    return digest.hexdigest()
+
+
 def packed_loader(trainer, skip_batches=0):
     stream = trainer.train_dataset
     args = trainer.args
@@ -139,6 +160,8 @@ def packed_loader(trainer, skip_batches=0):
     callback.stream = stream
     callback.name = f"spar-reader-{stream.rank}.json"
     reader_key = _v5_reader_key if isinstance(stream.source, SparV5Source) else _reader_key
+    if isinstance(stream.source, SparV6Source):
+        reader_key = _v6_reader_key
     callback.key = reader_key(stream, args.dataloader_num_workers)
     if skip_batches:
         step, remainder = divmod(skip_batches, stream.accumulation)

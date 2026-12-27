@@ -56,7 +56,7 @@ def _plan(evaluation):
 
 
 @pytest.mark.parametrize(
-    "training", sorted(TRAIN.glob("v[12345]_*.yaml")), ids=lambda path: path.stem
+    "training", sorted(TRAIN.glob("v[123456]_*.yaml")), ids=lambda path: path.stem
 )
 def test_paired_recipes(training, tmp_path):
     version, family = training.stem.split("_fsdp2")[0].split("_", 1)
@@ -66,6 +66,7 @@ def test_paired_recipes(training, tmp_path):
         "v3": "spar_actions_v3",
         "v4": DELTA,
         "v5": "eef_delta_cm_rad_v2",
+        "v6": "eef_delta_cm_rad_v3",
     }[version]
     standalone = EVAL / f"{'v2' if version == 'v1' else version}_{family}.yaml"
     source = recipe.load_recipe_data(training)
@@ -143,7 +144,7 @@ def test_protocol_identity_and_invalid_combinations():
         replace(request, model_protocol=p)
         for p in ("native", *model_protocol.SPAR_PROTOCOLS)
     ]
-    assert len({availability.config_fingerprint(r) for r in versions}) == 5
+    assert len({availability.config_fingerprint(r) for r in versions}) == 6
     assert (
         len(
             {
@@ -151,9 +152,9 @@ def test_protocol_identity_and_invalid_combinations():
                 for r in versions
             }
         )
-        == 5
+        == 6
     )
-    assert len({model_protocol.policy_fingerprint(r) for r in versions[1:]}) == 4
+    assert len({model_protocol.policy_fingerprint(r) for r in versions[1:]}) == 5
     assert (
         len(
             {
@@ -161,7 +162,7 @@ def test_protocol_identity_and_invalid_combinations():
                 for r in versions[1:]
             }
         )
-        == 4
+        == 5
     )
     for params in (
         {"purpose": "official"},
@@ -409,7 +410,10 @@ def test_pure_recipe_follows_training_experiment(tmp_path, version, step):
 @pytest.mark.parametrize("family", CONFIGS)
 @pytest.mark.parametrize("include_subtask", [True, False])
 def test_v5_strict_control_and_history(family, include_subtask):
-    from wmllm.eval.benchmarks.fast_delta_policy import FAST_DELTA_CHAT_KWARGS, FastDeltaPolicy
+    from wmllm.eval.benchmarks.fast_delta_policy import (
+        FAST_DELTA_CHAT_KWARGS,
+        FastDeltaPolicy,
+    )
 
     options = {} if include_subtask else {"include_subtask": False}
     policy = FastDeltaPolicy(**_profile(), model_family=family, **options)
@@ -461,39 +465,54 @@ def test_delta_fingerprint_isolation(benchmark, original, monkeypatch):
     fingerprint = model_protocol.policy_fingerprint
     assert fingerprint(request) == original
     v5 = fingerprint(fast)
+    assert v5 == {
+        "robotwin": "12ab38f239f50138a5213478525becd2a831dfa0f7e1fab863616ebc4b91fad6",
+        "libero": "97cb0b818909ed7abdba71dc627ed7654784816a762e8487727bcaa246eed93b",
+    }[benchmark]
+    rollout = SimpleNamespace(benchmark=benchmark, model_protocol="eef_delta_cm_rad_v3")
+    v6 = fingerprint(rollout)
+    assert v6 not in (original, v5)
     read = Path.read_bytes
     for changed, target, other, expected in [
+        ("eef_delta_cm_rad_v3/prompt.yaml", rollout, fast, v5),
+        ("rollout_delta_policy.py", rollout, fast, v5),
+        ("eef_delta/rollout.py", rollout, request, original),
         ("eef_delta_cm_rad_v2/prompt.yaml", fast, request, original),
         ("fast_delta_policy.py", fast, request, original),
         ("eef_delta/fast.py", fast, request, original),
         ("eef_delta_cm_rad_v1/prompt.yaml", request, fast, v5),
     ]:
-        monkeypatch.setattr(Path, "read_bytes", lambda p: read(p) + (b"!" if str(p).endswith(changed) else b""))
-        assert fingerprint(target) not in (original, v5)
+        monkeypatch.setattr(Path, "read_bytes", lambda p, suffix=changed: read(p) + (b"!" if str(p).endswith(suffix) else b""))
+        assert fingerprint(target) not in (original, v5, v6)
         assert fingerprint(other) == expected
 
 
 @pytest.mark.parametrize("family,tp", [("qwen3_5_9b", 1), ("qwen3_8_27b", 4)])
-def test_v5_standalone_dry_run(tmp_path, family, tp):
+@pytest.mark.parametrize("version,protocol,description", [
+    ("v5", "eef_delta_cm_rad_v2", "V5 robot control uses unified non-thinking compact JSON"),
+    ("v6", "eef_delta_cm_rad_v3", "V6 robot control uses Fast single-step compact JSON"),
+])
+def test_compact_standalone_dry_run(tmp_path, family, tp, version, protocol, description):
     import os
     import subprocess
 
     from wmllm.eval.benchmarks import recipe_summary
 
-    data = {"train": [{"type": "spar_v5"}]}
+    data = {"train": [{"type": f"spar_{version}"}]}
     hf = _weights(tmp_path / "run", family, data, step=400)
-    path = EVAL / f"v5_{family}.yaml"
-    env = dict(PATH=os.environ["PATH"], HOME=os.environ["HOME"], MODEL_DIR=hf,
-               WM_DOWNLOAD_DIR=str(tmp_path), NPROC_PER_NODE="8", CUDA_VISIBLE_DEVICES="")
+    path = EVAL / f"{version}_{family}.yaml"
+    env = {"PATH": os.environ["PATH"], "HOME": os.environ["HOME"], "MODEL_DIR": hf,
+           "WM_DOWNLOAD_DIR": str(tmp_path), "WM_RUNTIME": str(tmp_path), "NPROC_PER_NODE": "8",
+           "CUDA_VISIBLE_DEVICES": ""}
     config = recipe.load_recipe(path, environ=env)
     summary = recipe_summary.RecipeSummary(tmp_path, config.items, config.execution)
-    assert "V5 robot control uses unified non-thinking compact JSON" in recipe_summary.markdown(
+    assert description in recipe_summary.markdown(
         dict(summary.snapshot, updated_at="now")
     )
     result = subprocess.run(["bash", "scripts/eval/run_eval.sh", "--dry-run", f"--EVAL_CONFIG={path}"],
-                            cwd=ROOT, env=env, text=True, capture_output=True, timeout=30)
+                            cwd=ROOT, env=env, text=True, capture_output=True, timeout=30, check=False)
     assert result.returncode == 0, result.stderr
     assert "enable_thinking=false" in result.stdout
-    assert result.stdout.count("model_protocol=eef_delta_cm_rad_v2") == 5
+    assert result.stdout.count(f"model_protocol={protocol}") == 5
     assert result.stdout.count(f"--TP={tp} ") == 8 // tp
     assert "iter-400" in result.stdout

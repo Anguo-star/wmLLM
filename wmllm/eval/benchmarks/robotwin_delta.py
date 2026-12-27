@@ -138,6 +138,13 @@ class SparAgent:
             from .fast_delta_policy import FAST_DELTA_CHAT_KWARGS, FastDeltaPolicy
 
             return FastDeltaPolicy(**profile), FAST_DELTA_CHAT_KWARGS
+        # BEGIN SPAR V6
+        if self.model_protocol == "eef_delta_cm_rad_v3":
+            from .fast_delta_policy import FAST_DELTA_CHAT_KWARGS
+            from .rollout_delta_policy import RolloutDeltaPolicy
+
+            return RolloutDeltaPolicy(**profile), FAST_DELTA_CHAT_KWARGS
+        # END SPAR V6
         # END SPAR V5
         from .primitive_policy import PRIMITIVE_CHAT_KWARGS, PrimitivePolicy
 
@@ -149,6 +156,10 @@ class SparAgent:
         # BEGIN SPAR V5
         if self.model_protocol == "eef_delta_cm_rad_v2":
             return [Step(*(delta_arm(side, state, parsed, gripper) for side in ARMS))]
+        # BEGIN SPAR V6
+        if self.model_protocol == "eef_delta_cm_rad_v3":
+            return [Step(*(delta_arm(side, state, parsed, gripper) for side in ARMS))]
+        # END SPAR V6
         # END SPAR V5
         return [
             Step(*(primitive_arm(side, step[side], gripper) for side in ARMS)) for step in parsed

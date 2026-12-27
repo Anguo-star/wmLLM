@@ -159,7 +159,7 @@ class Client:
         )
 
 
-@pytest.mark.parametrize("protocol", [PROTOCOL, "eef_delta_cm_rad_v2"])
+@pytest.mark.parametrize("protocol", [PROTOCOL, "eef_delta_cm_rad_v2", "eef_delta_cm_rad_v3"])
 def test_multiturn_uses_new_measurements_images_and_upstream_judge(runner, tmp_path, protocol):
     fence = "```"
     reply = "Close now.</think>\n\n" + fence + 'json\n{"right_gripper":{"width":-3.1}}\n' + fence
@@ -322,7 +322,8 @@ def test_child_uses_selected_agent_only(runner, tmp_path):
         assert output.strip().splitlines()[-1] == f"{module} {mode}"
 
 
-def test_v5_dispatch_without_simulator(monkeypatch):
+@pytest.mark.parametrize("protocol", ["eef_delta_cm_rad_v2", "eef_delta_cm_rad_v3"])
+def test_compact_dispatch_without_simulator(monkeypatch, protocol):
     """Exercise the adapter on CPU when the optional nanoAstra checkout is absent."""
     import runpy
     from collections import namedtuple
@@ -336,11 +337,13 @@ def test_v5_dispatch_without_simulator(monkeypatch):
         ArmStep=namedtuple("ArmStep", "side motions gripper"), Command=namedtuple("Command", "kind axis value"),
         Step=namedtuple("Step", "left right"), execute_steps=None))
     runner = SimpleNamespace(**runpy.run_module("wmllm.eval.benchmarks.robotwin_delta", alter_sys=True))
-    agent = runner.SparAgent(None, "paused", model_protocol="eef_delta_cm_rad_v2")
+    agent = runner.SparAgent(None, "paused", model_protocol=protocol)
     grip = runner.Gripper.calibrated(robot(), "left")
     policy, kwargs = agent._policy(task="Lift.", embodiment="ALOHA", arms=runner.ARMS, frame="+z up",
                                    reference_point="EEF", width_cm=grip.width_cm, cameras={"head": "overview"})
     assert isinstance(policy, FastDeltaPolicy) and kwargs == {"enable_thinking": False}
+    if protocol == "eef_delta_cm_rad_v3":
+        assert policy.mode == "fast" and policy.include_subtask and "outcome" in policy.system
     state = runner.measured_state(observation(), grip)
     with pytest.raises(ValueError):
         policy.parse('{"left_arm":{"x":2}}')

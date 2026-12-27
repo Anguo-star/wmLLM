@@ -69,21 +69,25 @@ python -m tools.data.native_pipeline --recipe configs/data/cot/recipes/capture.y
 
 ### SPAR 增量动作
 
-V4 和 V5 均只训练 SPAR 机器人对话。V4 保留原推理和带围栏的稀疏 JSON。V5 使用 `eef_delta_cm_rad_v2`，训练与评测统一关闭思考，直接输出紧凑 JSON。视觉问答混训留到后续版本（如 V6）。先[还原对话](docs/sft.html#restore)，再按版本建索引。
+V4 和 V5 均只训练 SPAR 机器人对话。V4 保留原推理和带围栏的稀疏 JSON。V5 使用 `eef_delta_cm_rad_v2`，训练与评测统一关闭思考，直接输出紧凑 JSON。V6 保留单步控制与四步规划，增加两步实测结果预测和视觉问答。先[还原对话](docs/sft.html#restore)，再按版本建索引。
 
 [V5 六份真实样本](docs/sft.html#v5-samples)展示了两种控制指令。单步增量写入 `action`，四步规划写入固定长度的 `actions` 数组。68.85% 的控制对话有可靠阶段，每轮在 `action` 前写 `subtask`。其余控制对话和辅助任务省略阶段。LIBERO 和 RoboTwin 默认要求两个字段，历史保留完整 JSON。全库 2,684,938 份对话、9,897,959 轮回答共计 667,206,958 个监督 token，比 V4 少 20.38%。
 
 ```bash
 python -m tools.data.build_spar_v4 --data "${DATA_DIR}/SPAR-SFT-RoboDesk"
 python -m tools.data.build_spar_v5 --data "${DATA_DIR}/SPAR-SFT-RoboDesk"
+python -m tools.data.build_spar_v6 --data "${DATA_DIR}/SPAR-SFT-RoboDesk"
 ```
 
-| 纯 SPAR 训练 | Qwen3.5-9B | Qwen3.8-27B |
+| SPAR 训练 | Qwen3.5-9B | Qwen3.8-27B |
 |---|---|---|
 | V4 | [9B](configs/training/sft/spar/v4_qwen3_5_9b_fsdp2_bf16_spar_only.yaml) | [27B](configs/training/sft/spar/v4_qwen3_8_27b_fsdp2_bf16_spar_only.yaml) |
 | V5 | [9B](configs/training/sft/spar/v5_qwen3_5_9b_fsdp2_bf16_spar_only.yaml) | [27B](configs/training/sft/spar/v5_qwen3_8_27b_fsdp2_bf16_spar_only.yaml) |
+| V6 · SPAR 与 Honey | [9B](configs/training/sft/spar/v6_qwen3_5_9b_fsdp2_bf16_spar_honey_vqa.yaml) | [27B](configs/training/sft/spar/v6_qwen3_8_27b_fsdp2_bf16_spar_honey_vqa.yaml) |
 
-每 400 步保存断点。[导出权重](configs/eval/README.md#spar-权重与评测协议)后，V5 使用 [9B](configs/eval/sft/spar/v5_qwen3_5_9b.yaml) 或 [27B](configs/eval/sft/spar/v5_qwen3_8_27b.yaml) 独立评测。
+[V6 真实样本与并行启动](docs/sft.html#v6-samples)展示了怎样从同一批原始权重独立训练 V5 和 V6。V6 抽取约 30% 的合格控制窗口，末轮交替预测动作和实测变化。按包分配 98.4% 机器人、1.6% 过滤后的 Honey，问答约占监督 token 的 10%。[配比与评测边界](docs/experiments.html#results-spar-v6)。
+
+每 400 步保存断点。[导出权重](configs/eval/README.md#spar-权重与评测协议)后，V5 使用 [9B](configs/eval/sft/spar/v5_qwen3_5_9b.yaml) 或 [27B](configs/eval/sft/spar/v5_qwen3_8_27b.yaml)，V6 使用 [9B](configs/eval/sft/spar/v6_qwen3_5_9b.yaml) 或 [27B](configs/eval/sft/spar/v6_qwen3_8_27b.yaml) 独立评测。
 
 ### 其他训练与评测入口
 

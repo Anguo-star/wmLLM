@@ -154,6 +154,10 @@ class Controller:
         # BEGIN SPAR V5
         if model_protocol == "eef_delta_cm_rad_v2":
             self.primitives = False
+        # BEGIN SPAR V6
+        if model_protocol == "eef_delta_cm_rad_v3":
+            self.primitives = False
+        # END SPAR V6
         # END SPAR V5
         if self.primitives:
             from .primitive_policy import PRIMITIVE_CHAT_KWARGS, PrimitivePolicy
@@ -166,6 +170,14 @@ class Controller:
 
             self.policy = FastDeltaPolicy(**profile)
             self.chat_kwargs = FAST_DELTA_CHAT_KWARGS
+        # BEGIN SPAR V6
+        elif model_protocol == "eef_delta_cm_rad_v3":
+            from .fast_delta_policy import FAST_DELTA_CHAT_KWARGS
+            from .rollout_delta_policy import RolloutDeltaPolicy
+
+            self.policy = RolloutDeltaPolicy(**profile)
+            self.chat_kwargs = FAST_DELTA_CHAT_KWARGS
+        # END SPAR V6
         # END SPAR V5
         else:
             self.policy = DeltaPolicy(**profile)

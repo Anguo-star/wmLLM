@@ -173,10 +173,10 @@ def scene(monkeypatch):
     return env
 
 
-@pytest.mark.parametrize("protocol", ["eef_delta_cm_rad_v1", "eef_delta_cm_rad_v2"])
+@pytest.mark.parametrize("protocol", ["eef_delta_cm_rad_v1", "eef_delta_cm_rad_v2", "eef_delta_cm_rad_v3"])
 def test_multiturn_feedback_and_trajectory(monkeypatch, tmp_path, scene, protocol):
     monkeypatch.delenv("MODEL_DIR", raising=False)
-    fast = protocol == "eef_delta_cm_rad_v2"
+    fast = protocol != "eef_delta_cm_rad_v1"
     calls = []
     answers = ['move</think>\n\n```json\n{"arm":{"x":12}}\n```', "{}"]
 
