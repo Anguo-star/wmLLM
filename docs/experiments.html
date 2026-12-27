@@ -702,6 +702,51 @@ a:hover{color:white}.reference pre{white-space:pre-wrap;overflow-wrap:anywhere}
 <p><strong>验证范围</strong>　两款模型的真实处理器均已核对三轮控制的 Swift 训练输入和推理模板，包含历史回复、当前生成前缀和图像占位符。另用还原对话及原图核对两种指令的监督区间和 16K 装包。闭环速度和成功率仍待实测。</p>
 <h2 id="results-spar-v4">SPAR V4</h2>
 <p><strong>纯 SPAR 增量控制基线。</strong> <a href="../configs/training/sft/spar/v4_qwen3_5_9b_fsdp2_bf16_spar_only.yaml">9B 配置</a> 和 <a href="../configs/training/sft/spar/v4_qwen3_8_27b_fsdp2_bf16_spar_only.yaml">27B 配置</a> 都读取公开机器人对话，无额外本体加采。保留上游 <code>&lt;think&gt;</code>、代码围栏和逐轮动作，按 <code>eef_delta_cm_rad_v1</code> 精确省零。训练模板关闭自动思考，评测机器人时开启思考以提供起始标记。<a href="sft.html#v4-samples">审核真实样本与监督边界</a>。</p>
+<h3 id="results-9b-第-400-步评测">9B 第 400 步评测</h3>
+<p>只用机器人数据训练 400 步后，RoboTwin 成功率从 4.40% 降至 <strong>1.20%</strong>，500 局少成功 16 局。LIBERO 四个套件各测 500 局，成功率仍为 <strong>0.00%</strong>。三项视觉问答得分均下降，ERQA 降幅最大。</p>
+<div class="tablebox"><table>
+<thead>
+<tr>
+<th>评测集</th>
+<th style="text-align:right"><a href="assets/experiments/baseline_9b.html#steps">Qwen3.5-9B Base</a></th>
+<th style="text-align:right"><a href="assets/experiments/spar_v4_9b_robot_only.html#steps">V4 9B（400 步）</a></th>
+<th style="text-align:right">变化（百分点）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>RoboTwin 500</td>
+<td style="text-align:right">4.40%（22/500）</td>
+<td style="text-align:right">1.20%（6/500）</td>
+<td style="text-align:right">−3.20</td>
+</tr>
+<tr>
+<td>LIBERO 四个套件</td>
+<td style="text-align:right">各 0.00%</td>
+<td style="text-align:right">各 0.00%</td>
+<td style="text-align:right">0.00</td>
+</tr>
+<tr>
+<td>ERQA</td>
+<td style="text-align:right">45.75%</td>
+<td style="text-align:right">35.50%</td>
+<td style="text-align:right">−10.25</td>
+</tr>
+<tr>
+<td>CV-Bench</td>
+<td style="text-align:right">87.19%</td>
+<td style="text-align:right">84.75%</td>
+<td style="text-align:right">−2.44</td>
+</tr>
+<tr>
+<td>MMMU</td>
+<td style="text-align:right">57.44%</td>
+<td style="text-align:right">53.22%</td>
+<td style="text-align:right">−4.22</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>推理延迟</strong>　基线关闭思考，V4 在输出动作前先生成一段简短推理，延长了机器人等待指令的时间。汇总报告只列出各项评测的总耗时，无法据此算出单次动作增加了多少延迟。</p>
 <h3 id="results-9b-纯-spar-验证">9B 纯 SPAR 验证</h3>
 <p>每步最多 1,296 个 16K 包，计划 2,000 步，预热 60 步，每 400 步保存完整续训断点，最多保留 5 份。两种模型都关闭自动评测。</p>
 <p>纯 SPAR 训练的 100% 只说明每个目标都来自机器人。机器人输入仍含相机图像、实测状态和指令，目标占输入的 10.28%。2,000 步共有 13,473,712 次对话抽取和 49,670,185 个回答。3,883 份对话被读取四次，2,628,150 份五次，52,905 份六次。每次保存前各卡写入已消费数据的位置。</p>
@@ -792,7 +837,7 @@ a:hover{color:white}.reference pre{white-space:pre-wrap;overflow-wrap:anywhere}
 </tbody>
 </table></div>
 <p><strong>适用范围</strong>　每条控制对话有多轮问答，控制与旋转增强合计占监督的 82.17%。这版优先验证控制能力。逆动力学和定位的回答较短，需要分别报告分项结果。表中百分比独立四舍五入。</p>
-<p><strong>如何解释结果</strong>　对五份断点分别<a href="sft.html#spar-eval">导出并独立评测</a>，检查动作漏发、误动、各任务成功率和 ERQA、CV-Bench、MMMU 分数。早期的<a href="assets/experiments/spar_sampling_history.md">混合采样回放与吞吐记录</a>仅供追溯，视觉问答混训推迟到后续版本（如 V6）。</p>
+<p><strong>后续评测</strong>　第 800、1,200、1,600、2,000 步的模型待<a href="sft.html#spar-eval">导出并独立评测</a>，检查动作漏发、误动、各任务成功率和 ERQA、CV-Bench、MMMU 分数。早期的<a href="assets/experiments/spar_sampling_history.md">混合采样回放与吞吐记录</a>仅供追溯，视觉问答混训推迟到后续版本（如 V6）。</p>
 <h3 id="results-spar-的定位题占多少">SPAR 的定位题占多少</h3>
 <p>机器人 2D–3D 定位同时预测夹爪当前像素点、目标像素点和三维增量动作。<a href="https://github.com/manyuan97/spar/blob/main/spar/data_engine/robodesk.py#L1128-L1186">公开生成示例</a> 要求相机内外参可用，且轨迹未做旋转增强。从可选动作中随机试最多四个，首个两帧投影都有效的候选生成一道题，然后停止。<a href="https://github.com/manyuan97/spar/blob/main/spar/data_engine/cpt_packer.py#L481-L508">公开装包示例</a> 统一打包机器人文档，再按机器人和 VLM 两条流分配，没有给该题型单独加权。<a href="https://github.com/manyuan97/spar/blob/main/examples/train/stage1_cpt/run_cpt.sh#L17-L25">默认训练脚本</a> 的 <code>EEF_SELECTION</code> 为空，<code>EEF_RATIO</code> 为 0.35。<a href="https://github.com/manyuan97/spar/blob/main/spar/training/cpt_dataset.py#L120-L144">训练读取器</a> 可以按行选择数据，只有机器人流时其份额为 100%。</p>
 <div class="tablebox"><table>
