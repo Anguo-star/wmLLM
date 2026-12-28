@@ -34,15 +34,17 @@ bash scripts/eval/run_eval.sh --EVAL_CONFIG=configs/eval/sft/fast_action/v9_qwen
 
 ### SPAR 权重与评测协议
 
+V4、V5、V6 的六份独立评测配置与[训练配置](../training/sft/spar/)一一同名。将路径中的 `configs/training/` 换成 `configs/eval/` 即可。历史训练配置的注释可能仍列出旧文件名，请以下表为准。
+
 训练内的 `evaluation.tasks` 和独立 YAML 的 `tasks` 使用相同规则。`protocol: nanoastra` 选择 RoboTwin 的固定任务、种子和判分。`model_protocol` 选择模型使用的系统提示、实测状态、动作格式和单位。四个 LIBERO 套件复用对应的单臂模型接口。三个问答任务沿用各自的答题格式。
 
 | SPAR 训练版本 | 五项机器人任务的 `model_protocol` | 独立评测 YAML |
 |---|---|---|
-| V6 SPAR 与 Honey | `eef_delta_cm_rad_v3` 默认单步 Fast，输出 `subtask` 和 `action` | [9B · TP 1](sft/spar/v6_qwen3_5_9b.yaml) · [27B · TP 4](sft/spar/v6_qwen3_8_27b.yaml) |
-| V5 纯 SPAR | `eef_delta_cm_rad_v2` 无围栏的紧凑 JSON，先写 `subtask`，再将非零增量写入 `action` | [9B](sft/spar/v5_qwen3_5_9b.yaml) · [27B](sft/spar/v5_qwen3_8_27b.yaml) |
-| V4 纯 SPAR | `eef_delta_cm_rad_v1` 每轮一个稀疏增量目标，厘米和弧度 | [9B](sft/spar/v4_qwen3_5_9b.yaml) · [27B](sft/spar/v4_qwen3_8_27b.yaml) |
-| V3 | `spar_actions_v3` 当前阶段的 `subtask` 和 `actions` | [27B](sft/spar/v3_qwen3_8_27b.yaml) |
-| V1、V2 | `spar_steps_v1` 单步 `progress` 和 `steps` | [9B](sft/spar/v2_qwen3_5_9b.yaml) · [27B](sft/spar/v2_qwen3_8_27b.yaml) · [35B-A3B](sft/spar/v2_qwen4_35b_a3b.yaml) |
+| V6 SPAR 与 Honey | `eef_delta_cm_rad_v3` 默认单步 Fast，输出 `subtask` 和 `action` | [9B · TP 1](sft/spar/v6_qwen3_5_9b_fsdp2_bf16_spar_honey_vqa.yaml) · [27B · TP 4](sft/spar/v6_qwen3_8_27b_fsdp2_bf16_spar_honey_vqa.yaml) |
+| V5 纯 SPAR | `eef_delta_cm_rad_v2` 无围栏的紧凑 JSON，先写 `subtask`，再将非零增量写入 `action` | [9B](sft/spar/v5_qwen3_5_9b_fsdp2_bf16_spar_only.yaml) · [27B](sft/spar/v5_qwen3_8_27b_fsdp2_bf16_spar_only.yaml) |
+| V4 纯 SPAR | `eef_delta_cm_rad_v1` 每轮一个稀疏增量目标，厘米和弧度 | [9B](sft/spar/v4_qwen3_5_9b_fsdp2_bf16_spar_only.yaml) · [27B](sft/spar/v4_qwen3_8_27b_fsdp2_bf16_spar_only.yaml) |
+| V3 | `spar_actions_v3` 当前阶段的 `subtask` 和 `actions` | 见训练配置中的 `evaluation` |
+| V1、V2 | `spar_steps_v1` 单步 `progress` 和 `steps` | 见训练配置中的 `evaluation` |
 
 [V6 对照实验](../../docs/sft.html#v6-prepare)从原始权重启动。两种模型均关闭思考。机器人默认每轮用 V6 系统提示请求一个动作。单独诊断时可在 Python 中使用 `RolloutDeltaPolicy(mode="rollout")`，两步都必须有合法的 `action` 和 `outcome`。只执行第一步，将历史中的问题与回答还原成单步格式，再用新观测决策。正式评测保持默认 Fast，避免将推演延迟混入主对照。
 
@@ -67,10 +69,38 @@ export MODEL_DIR="$ckpt/hf"
 
 ```bash
 bash scripts/eval/run_eval.sh \
-  --EVAL_CONFIG=configs/eval/sft/spar/v5_qwen3_5_9b.yaml \
+  --EVAL_CONFIG=configs/eval/sft/spar/v5_qwen3_5_9b_fsdp2_bf16_spar_only.yaml \
   --MODEL_DIR="${MODEL_DIR:?请设置为目标 checkpoint 的 HF 导出目录}" \
   --dry-run
 ```
+
+### 一个作业依次评测多个断点
+
+[V4 9B 云侧配置](sft/spar/v4_qwen3_5_9b_fsdp2_bf16_spar_only.yaml) 使用原训练实验的权重。云侧工作目录为 `/opt/huawei/dataset/ag_data/code/wmLLM`，启动脚本为 `scripts/eval/run_eval.sh`。单机八卡和多机使用相同的启动参数。
+
+```text
+--EVAL_CONFIG=configs/eval/sft/spar/v4_qwen3_5_9b_fsdp2_bf16_spar_only.yaml
+```
+
+V4 9B 已填写实验根目录和三个断点。其余五份配置默认接收单个 `--MODEL_DIR`。要批量运行，将 `model` 设为对应实验根目录或 Swift 版本目录，把 `iter: auto` 换成已导出的 `iters` 列表。提交整批前请清除上一次单步评测遗留的 `MODEL_DIR`、`MODEL`、`RUN_KEY` 和外部端点变量。
+
+```yaml
+name: null
+model: ${RUNTIME_DIR}/outputs/v4_qwen3_5_9b_fsdp2_bf16_spar_only
+iters: [400, 800, 2000]
+```
+
+启动器先检查全部断点的 HF 权重、续训关系和已有输出目录。第 400、800 步来自 `v0-20261225-173340`，第 2000 步来自接续训练的 `v1-20261226-155851`。同一步有多个候选时，请指定唯一版本。缺少 HF 导出时，先按上节说明手动导出。启动器不会修改训练断点。
+
+| 启动参数 | 评测范围 |
+|---|---|
+| 只传 `--EVAL_CONFIG` | 按 YAML 中的 `iters` 顺序执行。加 `--dry-run` 可预演。 |
+| 追加 `--ITER=800` | 只跑列表中的第 800 步。若同时指定权重，步数必须一致。 |
+| 追加 `--MODEL_DIR=/path/to/checkpoint-600/hf`，省略 `--ITER` | 只跑这份含 `config.json` 的 HF 权重，即使第 600 步不在列表中。传入实验根目录或版本目录时仍使用列表。 |
+
+各节点使用相同的共享挂载路径、输出目录和主节点地址。启动器先核对整批计划，每轮结束后回收各节点的服务并汇总退出码，任一节点失败就停止。中断后可重新提交原列表，或移除已完成的步数。保留在列表中的断点仍会启服并逐片验证缓存。
+
+多步评测由启动器切换权重，请省略固定的 `run_key`、`RUN_ID`、`distributed.attempt_id` 和外部服务地址。Python 客户端支持用 `--dry-run --json` 查看整批计划，执行时用 `--iter` 选定单步。训后评测只使用最终权重，请继续引用单步配置。
 
 ## 查看统计表和过程记录
 
@@ -197,7 +227,8 @@ evaluation:
 | `name` | 实验名。省略、`null` 或 `auto` 时，依次从训练记录 `wm_launch.json` 的 `run_name`、`save_dir` 目录名、训练配置文件名、断点上方的实验目录、显式服务名称、评测 YAML 文件名推导。 |
 | `iter` | `400` 和 `iter-400` 均写入 `iter-400/`，数字步数必须与断点一致。`base`、`sft3000` 等标签原样保留。默认或 `--ITER=auto` 从 `checkpoint-N/hf` 推导为 `iter-N`，普通模型使用 `base`。 |
 | `model`、`model_name` | 本地 Hugging Face 权重目录和服务名称，分别对应 `--MODEL_DIR`、`--MODEL`。省略名称时从原始路径推导，保留训练版本和步数。已有服务可用 `model: null` 并填写实际服务名称。 |
-| `run_key`、`purpose` | 多节点共用 `--RUN_KEY`。用途可选 `experiment`（默认）、`official`、`smoke`。正式成绩还须满足协议要求。 |
+| `iters` | 非空列表，按声明顺序执行。接受正整数、`"400"` 或 `"iter-400"`，归一化后不能重复。仅支持 `layout: named`，应省略 `iter` 或设为 `auto`。 |
+| `run_key`、`purpose` | 多步时按断点自动生成运行标识。单步显式指定 `--RUN_KEY` 时所有节点共用该值。用途可选 `experiment`（默认）、`official`、`smoke`。正式成绩还须满足协议要求。 |
 | `download_dir`、`output_dir` | 下载根目录和结果根目录，对应 `WM_DOWNLOAD_DIR`、`WM_EVAL_OUTPUT`。可用 `--DOWNLOAD_DIR` 临时覆盖下载根目录。 |
 | `ENV` | 可填写字符串、数字、布尔值，如 `WM_SGLANG_START_TIMEOUT`。节点编号、模型、显卡和路径等已有专用配置的参数不能重复填写。 |
 | `on_unavailable` | 默认 `fail`，预检发现任一项不可用即停止。`skip` 只跳过预检不可用的项，单项可覆盖全局设置。各节点可用性不一致会报错。执行中模型服务连续失败仍会终止评测。 |

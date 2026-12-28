@@ -52,7 +52,7 @@ input:focus-visible+label{outline:2px solid #157394}
 <details><summary>评测方式与结果路径</summary>
 <p>RoboTwin 沿用 nanoAstra 的暂停模式，50 个任务各测 10 局。LIBERO 原版每套 10 个任务，各测 50 个固定初始状态，随机种子为 42，动作次数上限沿用 OpenVLA-OFT。</p>
 <p>基线关闭思考。V4 在输出机器人动作前保留简短推理，采用 <code>eef_delta_cm_rad_v1</code>，视觉问答关闭思考。这些结果用于实验对照。</p>
-<p>评测配置　<code>configs/eval/sft/spar/v4_qwen3_5_9b.yaml</code></p>
+<p>评测配置　<code>configs/eval/sft/spar/v4_qwen3_5_9b_fsdp2_bf16_spar_only.yaml</code></p>
 <p>第 800 步报告　<code>$WM_RUNTIME/outputs/eval/v4_qwen3_5_9b_fsdp2_bf16_spar_only/iter-800/summary.json</code></p>
 <p>第 400 步报告　<code>$WM_RUNTIME/outputs/eval/v4_qwen3_5_9b_fsdp2_bf16_spar_only/iter-400/summary.json</code></p>
 </details></section>

@@ -34,6 +34,10 @@ def validate_execution(options: ExecutionOptions):
         value = getattr(options, key)
         require(type(value) is int and value >= minimum, f"{key} 无效")
     require(options.node_rank < options.nnodes, "node_rank 必须小于 nnodes")
+    require(
+        options.batch_index is None or (type(options.batch_index) is int and options.batch_index >= 0),
+        "batch_index 无效",
+    )
     for key in ("stagger_seconds", "poll_interval", "node_timeout"):
         value = getattr(options, key)
         require(
@@ -141,16 +145,38 @@ def recipe_consensus(options, decisions):
     # rendezvous so disagreement is a PLAN_CHANGED vote, not a barrier timeout.
     if options.auto_run_key:
         key = ("auto", os.getenv("MASTER_ADDR"), os.getenv("MASTER_PORT"), options.attempt_id)
-    root = results.root() / ".distributed" / "recipes" / _sha(key)
-    root.mkdir(parents=True, exist_ok=True)
-    rank = options.node_rank
+        if options.batch_index is not None:
+            key += (options.batch_index,)
     vote = {
-        "id": uuid.uuid4().hex,
         "decisions": _sha(
             (options.layout, options.name, options.iter, options.checkpoint_identity, decisions)
         ),
         "availability": [status for _, _, status in decisions],
     }
+    _rendezvous(options, key, vote)
+
+
+def batch_barrier(options, phase, *, plan_digest=None, session=None, rc=0):
+    """Return a fresh batch session at plan time, or the first failing rank's exit code."""
+    require(phase in ("plan", "finish"), "批次阶段无效")
+    if options.nnodes == 1:
+        return None if phase == "plan" else rc
+    if phase == "plan":
+        require(plan_digest, "缺少批次计划摘要")
+        key = ("batch", os.getenv("MASTER_ADDR"), os.getenv("MASTER_PORT"))
+        peers = _rendezvous(options, key, {"decisions": plan_digest})
+        return peers[0]["id"]
+    require(_safe_name(session) and options.batch_index is not None, "缺少批次会话或轮次")
+    key = ("finish", session, options.batch_index)
+    peers = _rendezvous(options, key, {"decisions": "finish", "rc": rc})
+    return next((peer["rc"] for peer in peers if peer["rc"]), 0)
+
+
+def _rendezvous(options, key, vote):
+    root = results.root() / ".distributed" / "recipes" / _sha(key)
+    root.mkdir(parents=True, exist_ok=True)
+    rank = options.node_rank
+    vote = dict(vote, id=uuid.uuid4().hex)
     marker = root / "generation.json"
     deadline = time.monotonic() + options.node_timeout
     with execution.file_lock(root / f"rank_{rank}.lock"):
@@ -183,9 +209,9 @@ def recipe_consensus(options, decisions):
                                 "节点间评测配置或评测集可用性不一致",
                                 "PLAN_CHANGED",
                                 409,
-                                availability_by_rank=[peer["availability"] for peer in peers],
+                                availability_by_rank=[peer.get("availability", []) for peer in peers],
                             )
-                        return
+                        return peers
             time.sleep(min(options.poll_interval, options.node_timeout / 4))
     raise BenchmarkError("等待各节点评测预检超时", "NODE_TIMEOUT", 504)
 

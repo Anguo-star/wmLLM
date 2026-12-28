@@ -30,7 +30,8 @@ bash scripts/eval/run_eval.sh --dry-run --MODEL_DIR=/checkpoint --SERVE_MODE=sin
 bash scripts/eval/run_eval.sh --startup-check
 
 Use the same --RUN_KEY or --RUN_ID and shared WM_EVAL_OUTPUT on all nodes.
-With --EVAL_CONFIG, use --NAME=experiment --ITER=400 (or --ITER=auto) to override the output directory.
+With --EVAL_CONFIG, use --NAME=experiment --ITER=400 to select one checkpoint.
+An iters list runs in order on all nodes with automatic run keys. Omit --RUN_KEY and --RUN_ID.
 --GPU=0,1,... --WORKERS_PER_NODE=N --BACKEND=sglang|vllm --SERVE_MODE=auto|tp_pool|single|none
 --SAVE_TRAJECTORIES=true|false --SAVE_VIDEOS=true|false --SAVE_LOGS=true|false
 --MEM_FRACTION=F --SERVER_ARG=TOKEN (repeatable) --STAGGER_SECONDS=S --MIN_FREE_GPU_MB=MB
@@ -153,7 +154,6 @@ prepare_runtime() {
     cd -- "$CODE_DIR"
     if [[ -n ${EVAL_CONFIG:-} ]]; then
         if [[ -n $download_dir ]]; then export WM_DOWNLOAD_DIR="$download_dir"; fi
-        prepare_recipe
         return
     fi
     local table row key value
@@ -325,7 +325,10 @@ for s in sockets:
     for i in "${!servers[@]}"; do
         ready="$scratch/ready-$i"
         until [[ -s $ready ]]; do
-            kill -0 "${servers[i]}" 2>/dev/null || fail "Server $i exited during startup"
+            if ! kill -0 "${servers[i]}" 2>/dev/null; then
+                wait "${servers[i]}" || exit "$?"
+                fail "Server $i exited during startup"
+            fi
             (( SECONDS < deadline )) || fail "Server $i startup timed out"
             sleep 0.25
         done
@@ -388,6 +391,78 @@ benchmark() {
     detect_topology
     if (( dry || startup )); then export PYTHONDONTWRITEBYTECODE=1; fi
     prepare_runtime
+    if [[ -n ${EVAL_CONFIG:-} ]]; then
+        run_recipes
+    else
+        run_one
+    fi
+}
+
+stop_batch() {
+    trap '' INT TERM HUP
+    if [[ -n $active ]]; then
+        # Async Bash children may inherit SIGINT ignored. TERM runs their EXIT cleanup.
+        kill -TERM "$active" 2>/dev/null || true
+        wait "$active" 2>/dev/null || true
+    fi
+    exit "$1"
+}
+
+run_recipes() {
+    local active= fd row index iteration snapshot rc
+    local -a plan=() flags=() helper=("$py" -m wmllm.eval.benchmarks.recipe "$EVAL_CONFIG")
+    trap 'stop_batch 130' INT
+    trap 'stop_batch 143' TERM
+    trap 'stop_batch 129' HUP
+    if (( !dry && !startup )); then flags+=(--synchronize); fi
+    # Keep the helper waitable so failed preflight cannot look like an empty plan.
+    exec {fd}< <(exec "${helper[@]}" "${recipe_args[@]}" --plan-batch "${flags[@]}")
+    active=$!
+    mapfile -t plan <&"$fd"
+    exec {fd}<&-
+    local plan_rc=0
+    wait "$active" || plan_rc=$?
+    active=
+    if (( plan_rc )); then return "$plan_rc"; fi
+    if (( !${#plan[@]} )); then
+        run_one
+        return
+    fi
+    for row in "${plan[@]}"; do
+        IFS=' ' read -r index iteration snapshot <<< "$row"
+        [[ $index =~ ^[0-9]+$ && -n $snapshot ]] || fail 'Invalid batch plan'
+        [[ $iteration =~ ^iter-[0-9]+$ || ( ${#plan[@]} == 1 && $iteration == base ) ]] || fail 'Invalid batch iteration'
+        (
+            if (( ${#plan[@]} > 1 )); then
+                recipe_args+=("--iter=$iteration")
+                args+=("--iter=$iteration" --batch-index "$index")
+            fi
+            recipe_args+=(--batch-snapshot "$snapshot")
+            args+=(--batch-snapshot "$snapshot")
+            run_one
+        ) &
+        active=$!
+        rc=0
+        wait "$active" || rc=$?
+        active=
+        if (( NNODES > 1 && !dry && !startup )); then
+            local barrier_rc=0
+            "${helper[@]}" --finish-batch "$snapshot" "$rc" &
+            active=$!
+            wait "$active" || barrier_rc=$?
+            active=
+            if (( !rc )); then rc=$barrier_rc; fi
+        fi
+        if (( rc )); then return "$rc"; fi
+    done
+}
+
+run_one() {
+    trap cleanup EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    trap 'exit 129' HUP
+    if [[ -n ${EVAL_CONFIG:-} ]]; then prepare_recipe; fi
     # An offline preview with no allocation can still describe one complete TP group.
     if (( dry )) && [[ -z ${NPROC_PER_NODE:-}${MA_NUM_GPUS:-}${CUDA_VISIBLE_DEVICES:-} &&
                        ${GPU:-auto} == auto && ${TP:-1} != 1 && -n ${MODEL_DIR:-} ]]; then
@@ -396,10 +471,6 @@ benchmark() {
     fi
     export NPROC_PER_NODE="${NPROC_PER_NODE:-${MA_NUM_GPUS:-1}}"
     [[ $NPROC_PER_NODE =~ ^[1-9][0-9]*$ ]] || fail 'NPROC_PER_NODE must be a positive integer'
-    trap cleanup EXIT
-    trap 'exit 130' INT
-    trap 'exit 143' TERM
-    trap 'exit 129' HUP
     if (( !dry && !startup )) && [[ -n ${EVAL_CONFIG:-} && ${WM_BENCHMARK_SAVE_LOGS:-} == true ]]; then
         start_node_log
     fi

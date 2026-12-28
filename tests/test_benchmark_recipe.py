@@ -6,6 +6,7 @@ import os
 import shlex
 import signal
 import subprocess
+import time
 from concurrent.futures import ThreadPoolExecutor
 from itertools import product
 from pathlib import Path
@@ -14,11 +15,20 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
-from wmllm.eval.benchmarks import assets, cli, models, recipe_summary, results
+from wmllm.eval.benchmarks import (
+    assets,
+    cli,
+    models,
+    recipe_layout,
+    recipe_summary,
+    results,
+)
 from wmllm.eval.benchmarks.recipe import (
     load_recipe,
     load_recipe_data,
+    load_recipes,
     resolve_recipe_data,
+    resolve_recipe_list,
     task_entry,
     task_summary,
 )
@@ -997,3 +1007,379 @@ def test_concurrent_first_writers_and_unowned_directory(tmp_path, monkeypatch):
     with pytest.raises(BenchmarkError, match="符号链接"):
         recipe_layout.check_identity(alias / "other", options, create=True)
     assert not (folder.parent / "other").exists()
+
+
+@pytest.fixture
+def batch(config, tmp_path):
+    experiment = tmp_path / "trial"
+    versions = [experiment / "v0-20261225-123456", experiment / "v1-20261226-123456"]
+    for step, version in zip((400, 800, 2000), (versions[0], versions[0], versions[1]), strict=True):
+        directory = version / f"checkpoint-{step}"
+        export = directory / ".hf-test"
+        export.mkdir(parents=True)
+        for filename in ("config.json", "generation_config.json", "processor_config.json", "tokenizer.json"):
+            (export / filename).write_text("{}")
+        (export / "model.safetensors.index.json").write_text('{"weight_map":{"a":"shard.safetensors"}}')
+        (export / "shard.safetensors").write_bytes(b"data")
+        (directory / "hf").symlink_to(export.name)
+    for i, version in enumerate(versions):
+        root = ("/local/mount", "/cloud")[i]
+        save = f"{root}/wm_runtime/outputs/trial"
+        record = {
+            "save_dir": save, "backend": "swift", "model_dir": root + "/models/qwen",
+            "datasets": {"train": [{"name": "same", "path": root + "/data/train"}]},
+            "resume_checkpoint": f"{save}/{versions[0].name}/checkpoint-800" if i else None,
+        }
+        (version / "wm_launch.json").write_text(json.dumps(record))
+    return config(
+        model=str(experiment), run_key=None, iters=[400, "iter-800", "2000"],
+        serving={"serve_mode": "tp_pool", "tp": 1},
+        distributed={"node_timeout": 8, "poll_interval": 0.02},
+        output_dir=str(tmp_path / "out with spaces"),
+    )
+
+
+@pytest.mark.parametrize("value", [
+    None, 400, "400", [], [True], [0], [-2], [0.5], ["auto"], ["iter-0"], [" 1"],
+    ["iter-1", "01"], [400, "400"], [None], [{}],
+])
+def test_invalid_iters(config, value):
+    with pytest.raises(BenchmarkError, match="iters"):
+        load_recipes(config(iters=value))
+
+
+@pytest.mark.parametrize("settings,env", [
+    ({"iter": 400}, {}), ({"layout": "legacy"}, {}), ({"run_key": "one"}, {}),
+    ({"distributed": {"attempt_id": "fixed"}}, {}), ({"serving": {"serve_mode": "none"}}, {}),
+    ({"serving": {"base_url": "http://test"}}, {}), ({}, {"RUN_KEY": "fixed"}),
+    ({}, {"RUN_ID": "a" * 32}), ({}, {"ATTEMPT_ID": "same"}), ({}, {"SERVE_MODE": "none"}),
+    ({}, {"BASE_URL": "http://test"}), ({}, {"WM_BENCHMARK_BASE_URL": "http://test"}),
+])
+def test_batch_rejects_global_settings(batch, settings, env):
+    with pytest.raises(BenchmarkError, match="iters"):
+        resolve_recipe_list({**load_recipe_data(batch), **settings}, environ=env)
+
+
+def test_batch_order_and_single_step_equivalence(batch):
+    data = load_recipe_data(batch)
+    data["iters"].reverse()
+    recipes = resolve_recipe_list(data)
+    assert [r.execution.iter for r in recipes] == ["iter-2000", "iter-800", "iter-400"]
+    assert len({r.execution.run_key for r in recipes}) == 3
+    with pytest.raises(BenchmarkError, match="load_recipes"):
+        load_recipe(batch)
+    for bad in ("auto", 1200):
+        with pytest.raises(BenchmarkError, match="iters"):
+            load_recipe(batch, iter=bad)
+    for r in recipes:
+        opts = r.execution
+        assert opts.auto_run_key and opts.checkpoint.endswith("/hf")
+        assert opts.checkpoint_identity.endswith("/.hf-test")
+        assert r.environment["MODEL"].endswith("step" + opts.iter[5:])
+        assert load_recipe(batch, iter=opts.iter) == r
+        single = {k: v for k, v in data.items() if k != "iters"}
+        assert resolve_recipe_data(single, iter=opts.iter) == r
+        single["model"] = opts.checkpoint
+        assert resolve_recipe_data(single) == r
+        assert load_recipe(batch, iter=opts.iter, environ=r.environment).execution == opts
+    assert not Path(data["output_dir"]).exists()
+
+
+@pytest.mark.parametrize("fault", [
+    "missing", "duplicate", "dangling", "shard", "tokenizer", "unexported", "metadata",
+    "datasets", "backend", "run_name", "model_dir", "resume_checkpoint", "fork",
+])
+def test_batch_preflight_rejects_ambiguous_or_incomplete_checkpoints(batch, fault):
+    root = Path(load_recipe_data(batch)["model"])
+    first, second = sorted(root.glob("v*"))
+    folder = second / "checkpoint-2000"
+    record = second / "wm_launch.json"
+    if fault == "missing":
+        folder.rename(second / "other")
+    elif fault == "duplicate":
+        (first / folder.name).mkdir()
+    elif fault == "dangling":
+        (folder / ".hf-test").rename(folder / ".hf-other")
+    elif fault in ("shard", "tokenizer"):
+        (folder / "hf" / ("tokenizer.json" if fault == "tokenizer" else "shard.safetensors")).unlink()
+    elif fault == "unexported":
+        (folder / "hf").unlink()
+        (folder / "pytorch_model_fsdp_0").mkdir()
+    elif fault == "metadata":
+        record.unlink()
+    else:
+        launch = json.loads(record.read_text())
+        if fault == "fork":
+            launch["resume_checkpoint"] = launch["resume_checkpoint"].replace("-800", "-400")
+        else:
+            launch[fault] = {"train": []} if fault == "datasets" else "other"
+        record.write_text(json.dumps(launch))
+    with pytest.raises(BenchmarkError) as error:
+        load_recipes(batch)
+    if fault in ("dangling", "unexported", "shard", "tokenizer"):
+        assert "python -m wmllm.trainer.export_hf" in str(error.value)
+    assert load_recipe(batch, iter=400).execution.name == "trial"
+
+
+def test_batch_explicit_version_and_native_hf(batch):
+    data = load_recipe_data(batch)
+    version = next(Path(data["model"]).glob("v0-*"))
+    folder = version / "checkpoint-400"
+    (folder / "hf").unlink()
+    for filename in ("config.json", "tokenizer.json", "model.safetensors"):
+        (folder / filename).write_text("{}")
+    opts = resolve_recipe_list(dict(data, model=str(version), iters=[800, 400]))[1].execution
+    assert opts.checkpoint == str(folder)
+    assert opts.iter == "iter-400" and opts.name == "trial"
+
+
+def test_batch_identity_preflight_is_read_only_and_checks_last_directory(batch, tmp_path):
+    folder = tmp_path / "out with spaces/trial/iter-2000"
+    folder.mkdir(parents=True)
+    opts = load_recipes(batch)[-1].execution
+    assert not list(folder.iterdir())
+    assert not (folder.parent / "iter-400").exists()
+    for name in (".identity.json", ".lock", "logs"):
+        link = folder / name
+        link.symlink_to("missing")
+        with pytest.raises(BenchmarkError, match="符号链接"):
+            load_recipes(batch)
+        link.unlink()
+    marker = folder / ".identity.json"
+    marker.write_text("bad json")
+    with pytest.raises(BenchmarkError) as error:
+        load_recipes(batch)
+    assert error.value.code == "CHECKPOINT_MISMATCH"
+    marker.unlink()
+    recipe_layout.check_identity(folder, opts, create=True)
+    marker.write_text(json.dumps({**json.loads(marker.read_text()), "checkpoint_identity": "other"}))
+    with pytest.raises(BenchmarkError) as error:
+        load_recipes(batch)
+    assert error.value.code == "CHECKPOINT_MISMATCH"
+    assert not (folder.parent / "iter-400").exists()
+
+
+def test_batch_cli_preview_and_filter(batch, capsys, monkeypatch):
+    def preview(self, items, *, execution, dry_run):
+        assert dry_run and os.environ["MODEL_DIR"] == execution.checkpoint
+        return [execution.iter, execution.batch_index]
+
+    monkeypatch.setattr(BenchmarkService, "run_recipe", preview)
+    args = ["recipe", str(batch), "--json"]
+    assert cli.main([*args, "--dry-run"]) == 0
+    assert json.loads(capsys.readouterr().out) == [[f"iter-{i}", None] for i in (400, 800, 2000)]
+    assert "MODEL_DIR" not in os.environ
+    assert cli.main(args) == 1
+    assert "scripts/eval/run_eval.sh" in capsys.readouterr().out
+    assert cli.main([*args, "--iter", "800", "--batch-index", "1", "--dry-run"]) == 0
+    assert json.loads(capsys.readouterr().out) == ["iter-800", 1]
+
+
+@pytest.fixture
+def batch_launcher(batch, tmp_path):
+    """Replace only the service and client. Exercise real planning, CLI parsing and traps."""
+    wrapper = tmp_path / "python"
+    wrapper.write_text("""#!/bin/bash
+if [[ ${DROP_FINISH:-} == 1 && ${4:-} == --finish-batch ]]; then exit 42; fi
+case "$1 ${2:-}" in
+    '-m wmllm.serving'|'-m wmllm.eval') exec python3 "$DOUBLE" "$@" ;;
+    '-m wmllm.eval.benchmarks.recipe'|'-c '*) exec python3 "$@" ;;
+    *) exit 90 ;;
+esac
+""")
+    wrapper.chmod(0o755)
+    double = tmp_path / "double.py"
+    double.write_text(r"""
+import json, os, signal, sys
+from pathlib import Path
+env = os.environ
+rank = env.get("NODE_RANK", env["VC_TASK_INDEX"])
+model = env["MODEL"]
+step = model.split("-step")[-1]
+def event(action):
+    with open(env["TRACE"] + rank, "a") as stream:
+        print(action, step, os.getpid(), file=stream)
+if sys.argv[2] == "wmllm.serving":
+    assert "WM_BENCHMARK_BASE_URL" not in env
+    assert env["CUDA_VISIBLE_DEVICES"] == "3,5"
+    args = dict(s.split("=", 1) for s in sys.argv[3:])
+    assert args["--MODEL_DIR"].endswith("/checkpoint-" + step + "/hf")
+    ready = Path(args["--READY_FILE"])
+    def stop(*_):
+        event("stop")
+        sys.exit(0)
+    signal.signal(signal.SIGTERM, stop)
+    event("start")
+    if step == env.get("SERVER_FAIL"):
+        sys.exit(31)
+    tmp = ready.with_suffix(".tmp")
+    tmp.write_text(f"http://127.0.0.1:{args['--PORT']}/v1\n{model}\n")
+    tmp.replace(ready)
+    signal.pause()
+else:
+    from wmllm.eval.benchmarks import cli
+    class Client:
+        def run_recipe(self, items, *, execution, dry_run):
+            assert not dry_run and execution.auto_run_key
+            assert env["RUN_KEY"] == execution.run_key
+            assert execution.gpus == ("3", "5") and env["CUDA_VISIBLE_DEVICES"] == "3"
+            assert len(execution.endpoints) == 2
+            assert env["WM_BENCHMARK_BASE_URL"] == execution.endpoints[0]
+            assert execution.iter == "iter-" + step
+            assert execution.batch_index == ["400", "800", "2000"].index(step)
+            assert items[0][0]["model"] == model
+            if execution.nnodes > 1:
+                assert execution.attempt_id
+            print("mock-" + step, flush=True)
+            event("client")
+            if step == env.get("PAUSE"):
+                signal.pause()
+            if step == env.get("FAIL") and rank == "0":
+                sys.exit(27)
+            if step == env.get("REPOINT"):
+                folder = Path(env["MODEL_DIR"]).parents[1] / "checkpoint-800"
+                (folder / ".hf-test").rename(folder / ".changed")
+                (folder / "hf").unlink()
+                (folder / "hf").symlink_to(".changed")
+    args = vars(cli.parser().parse_args(sys.argv[4:]))
+    args.pop("json")
+    cli.dispatch(Client(), args.pop("operation"), args)
+""")
+
+    def launch(rank=0, nodes=1, **settings):
+        env = dict(
+            os.environ, CUDA_VISIBLE_DEVICES="3,5", WM_VENV="", WM_BENCHMARK_PYTHON=str(wrapper),
+            TRACE=str(tmp_path / "trace"), DOUBLE=str(double), TMPDIR=str(tmp_path),
+            VC_TASK_INDEX=str(rank), MASTER_ADDR="example", **settings,
+        )
+        return subprocess.Popen(
+            ["bash", "scripts/eval/run_eval.sh", f"--EVAL_CONFIG={batch}", f"--MA_NUM_HOSTS={nodes}"],
+            env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+        )
+
+    return launch
+
+
+@pytest.mark.parametrize("settings,code,steps", [
+    ({}, 0, [400, 800, 2000]), ({"FAIL": "800"}, 27, [400, 800]),
+    ({"REPOINT": "400"}, 1, [400]),
+])
+def test_batch_launcher_lifecycle(batch_launcher, tmp_path, settings, code, steps):
+    proc = batch_launcher(**settings)
+    output, _ = proc.communicate(timeout=40)
+    assert proc.returncode == code, output
+    if "REPOINT" in settings:
+        assert "PLAN_CHANGED" in output
+    trace = (tmp_path / "trace0").read_text().splitlines()
+    assert [line.split()[:2] for line in trace] == [
+        [action, str(step)] for step in steps for action in ("start", "start", "client", "stop", "stop")
+    ]
+    directory = tmp_path / "out with spaces/trial"
+    assert {p.name for p in directory.iterdir()} == {f"iter-{i}" for i in steps}
+    for step in steps:
+        log, = (directory / f"iter-{step}/logs").glob("node-00-*.log")
+        assert f"mock-{step}" in log.read_text()
+    assert not list(tmp_path.glob("wm-benchmark.*"))
+
+
+@pytest.mark.parametrize("sig", [signal.SIGINT, signal.SIGTERM, signal.SIGHUP])
+def test_batch_launcher_forwards_signals(batch_launcher, tmp_path, sig):
+    proc = batch_launcher(PAUSE="400")
+    trace = tmp_path / "trace0"
+    try:
+        deadline = time.monotonic() + 20
+        while proc.poll() is None and (not trace.exists() or "client" not in trace.read_text()):
+            assert time.monotonic() < deadline
+            time.sleep(0.05)
+        proc.send_signal(sig)
+        output, _ = proc.communicate(timeout=12)
+        assert proc.returncode == 128 + sig, output
+        assert trace.read_text().count("stop 400") == 2 and "start 800" not in trace.read_text()
+        assert not list(tmp_path.glob("wm-benchmark.*"))
+    finally:
+        if proc.poll() is None:
+            proc.terminate()
+            proc.wait(timeout=10)
+
+
+def test_batch_multinode_launcher_propagates_final_failure(batch_launcher, tmp_path):
+    processes = [batch_launcher(rank, 2, FAIL="2000") for rank in range(2)]
+    outputs = [p.communicate(timeout=45)[0] for p in processes]
+    assert [p.returncode for p in processes] == [27, 27], outputs
+    for rank in range(2):
+        trace = (tmp_path / f"trace{rank}").read_text()
+        assert trace.count("client ") == 3 and trace.count("stop ") == 6, outputs
+    assert not list(tmp_path.glob("wm-benchmark.*"))
+
+
+def test_batch_launcher_preserves_local_failure_on_finish_timeout(batch_launcher, tmp_path):
+    leader = batch_launcher(0, 2, FAIL="400", NODE_TIMEOUT="0.5")
+    follower = batch_launcher(1, 2, DROP_FINISH="1", NODE_TIMEOUT="0.5")
+    output, _ = leader.communicate(timeout=20)
+    peer_output, _ = follower.communicate(timeout=20)
+    assert follower.returncode == 42, peer_output
+    assert "NODE_TIMEOUT" in output and "mock-400" in output, output
+    assert leader.returncode == 27, output
+    assert not (tmp_path / "out with spaces/trial/iter-800").exists()
+
+
+def test_batch_launcher_preflights_every_step_before_starting(batch_launcher, tmp_path):
+    last = tmp_path / "out with spaces/trial/iter-2000"
+    last.mkdir(parents=True)
+    (last / "summary.json").write_text("{}")
+    process = batch_launcher()
+    output, _ = process.communicate(timeout=20)
+    assert process.returncode != 0 and "CHECKPOINT_MISMATCH" in output
+    assert not (tmp_path / "trace0").exists()
+    assert not (last.parent / "iter-400").exists()
+
+
+def test_batch_launcher_startup_failure_stops_before_next_step(batch_launcher, tmp_path):
+    process = batch_launcher(SERVER_FAIL="400")
+    output, _ = process.communicate(timeout=20)
+    assert process.returncode == 31, output
+    trace = (tmp_path / "trace0").read_text()
+    assert "start 400" in trace and "client" not in trace and "start 800" not in trace
+    assert not list(tmp_path.glob("wm-benchmark.*"))
+
+
+def test_batch_rejects_shared_export_and_mixed_families(batch, tmp_path):
+    first = next((tmp_path / "trial").glob("v0-*"))
+    link = first / "checkpoint-400/hf"
+    (link / "config.json").write_text('{"model_type":"other"}')
+    with pytest.raises(BenchmarkError, match="模型类型"):
+        load_recipes(batch)
+    # An external export without a checkpoint label can be aliased across steps.
+    common = tmp_path / "common"
+    (link.parent / ".hf-test").rename(common)
+    for step in (400, 800):
+        link = first / f"checkpoint-{step}/hf"
+        link.unlink()
+        link.symlink_to(common)
+    with pytest.raises(BenchmarkError, match="同一权重"):
+        load_recipes(batch)
+
+
+def test_batch_launcher_mismatched_plan_never_starts_servers(batch_launcher, tmp_path):
+    processes = [batch_launcher(0, 2), batch_launcher(1, 2, WM_BENCHMARK_SAVE_LOGS="false")]
+    for proc in processes:
+        output, _ = proc.communicate(timeout=20)
+        assert proc.returncode and "PLAN_CHANGED" in output, output
+    assert not list(tmp_path.glob("trace*"))
+    assert not (tmp_path / "out with spaces/trial").exists()
+
+
+def test_batch_filter_keeps_single_step_options_and_directory(batch, tmp_path):
+    opts = load_recipe(batch, iter="iter-800", environ={
+        "RUN_KEY": "specific", "ATTEMPT_ID": "unique", "BASE_URL": "http://unused/v1",
+    })
+    assert opts.execution.run_key == "specific" and opts.execution.attempt_id == "unique"
+    assert opts.execution.batch_index is None and opts.environment["SERVE_MODE"] == "none"
+    result = launch(
+        f"--EVAL_CONFIG={batch}", "--ITER=800", "--RUN_KEY=specific", "--BASE_URL=http://unused/v1",
+        WM_BENCHMARK_PYTHON="python3", ATTEMPT_ID="unique",
+    )
+    assert result.returncode == 0, result.stderr
+    assert "iter-800" in result.stdout and "iter-400" not in result.stdout
+    assert "--batch-index" not in result.stdout and "[benchmark] server " not in result.stdout
+    assert "run_key=specific" in result.stdout and not (tmp_path / "out with spaces").exists()

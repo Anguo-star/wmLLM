@@ -1624,3 +1624,83 @@ def test_layout_consensus(tmp_path, monkeypatch, change):
         with ThreadPoolExecutor(2) as pool:
             votes = [pool.submit(dp.recipe_consensus, opts, []) for opts in pair]
             assert [vote.exception().code for vote in votes] == ["PLAN_CHANGED"] * 2
+
+
+@pytest.mark.parametrize("index", [-1, False, 1.0, "2"])
+def test_batch_index_validation(index):
+    with pytest.raises(BenchmarkError, match="batch_index"):
+        dp.validate_execution(ExecutionOptions(batch_index=index))
+
+
+def test_batch_rendezvous_does_not_change_resume_identity(tmp_path, monkeypatch):
+    monkeypatch.setenv("WM_EVAL_OUTPUT", str(tmp_path))
+    base = ExecutionOptions(run_key="same", checkpoint_identity="/export")
+    plan = plan_for()
+    for k in range(3):
+        opts = replace(base, batch_index=k, nnodes=2, node_rank=1)
+        assert dp.resolve_run_id(plan, opts) == dp.resolve_run_id(plan, base)
+        assert dp.execution_digest(plan, opts) == dp.execution_digest(plan, base)
+    assert dp.batch_barrier(base, "plan") is None
+    assert dp.batch_barrier(base, "finish", rc=9) == 9
+    assert not list(tmp_path.iterdir())
+
+
+def test_batch_plan_rejects_different_lists_and_uses_fresh_sessions(tmp_path, monkeypatch):
+    monkeypatch.setenv("WM_EVAL_OUTPUT", str(tmp_path))
+    first = ExecutionOptions(nnodes=2, node_timeout=3, poll_interval=0.01, auto_run_key=True, run_key="one")
+    second = replace(first, node_rank=1, run_key="other")
+    with ThreadPoolExecutor(2) as pool:
+        votes = [
+            pool.submit(dp.batch_barrier, opts, "plan", plan_digest=plan)
+            for opts, plan in ((first, "400,800,2000"), (second, "400,800"))
+        ]
+        assert [v.exception().code for v in votes] == ["PLAN_CHANGED"] * 2
+        sessions = set()
+        for _ in range(2):
+            follower = pool.submit(dp.batch_barrier, second, "plan", plan_digest="400,800,2000")
+            time.sleep(0.04)
+            assert not follower.done()
+            session = dp.batch_barrier(first, "plan", plan_digest="400,800,2000")
+            assert session == follower.result() and session not in sessions
+            sessions.add(session)
+
+
+@pytest.mark.parametrize("failed_rank", [0, 1])
+def test_batch_skip_rounds_and_final_failure(tmp_path, monkeypatch, failed_rank):
+    monkeypatch.setenv("WM_EVAL_OUTPUT", str(tmp_path))
+    options = ExecutionOptions(
+        nnodes=2, auto_run_key=True, run_key="same", node_timeout=3, poll_interval=0.01,
+    )
+
+    def node(rank):
+        opts = replace(options, node_rank=rank)
+        session = dp.batch_barrier(opts, "plan", plan_digest="ordered")
+        statuses = []
+        for k in range(3):
+            current = replace(opts, batch_index=k, iter=f"iter-{k + 1}")
+            dp.recipe_consensus(current, [({"benchmark": "erqa"}, "skip", "BENCHMARK_UNAVAILABLE")])
+            rc = 23 if rank == failed_rank and k == 2 else 0
+            if rc:
+                time.sleep(0.04)
+            statuses.append(dp.batch_barrier(current, "finish", session=session, rc=rc))
+        return statuses
+
+    with ThreadPoolExecutor(2) as pool:
+        assert list(pool.map(node, [0, 1])) == [[0, 0, 23]] * 2
+    folders = results.root() / ".distributed/recipes"
+    assert len(list(folders.glob("*/generation.json"))) == 7
+    base = ("auto", os.getenv("MASTER_ADDR"), os.getenv("MASTER_PORT"), None)
+    assert all((folders / dp._sha((*base, k)) / "generation.json").exists() for k in range(3))
+    assert not (folders / dp._sha(base)).exists()
+
+
+def test_batch_round_disagreement_is_not_a_timeout(tmp_path, monkeypatch):
+    monkeypatch.setenv("WM_EVAL_OUTPUT", str(tmp_path))
+    opts = ExecutionOptions(
+        nnodes=2, auto_run_key=True, run_key="one", batch_index=0,
+        iter="iter-400", node_timeout=2, poll_interval=0.01,
+    )
+    other = replace(opts, node_rank=1, run_key="two", iter="iter-800")
+    with ThreadPoolExecutor(2) as pool:
+        votes = [pool.submit(dp.recipe_consensus, x, []) for x in (opts, other)]
+        assert [v.exception().code for v in votes] == ["PLAN_CHANGED"] * 2

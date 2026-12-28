@@ -1,6 +1,8 @@
 """The same checkpoint must receive the same model inputs via both YAML entry points."""
 
 import json
+import os
+import subprocess
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -26,6 +28,7 @@ from wmllm.trainer import eval_benchmarks
 ROOT = Path(__file__).resolve().parents[1]
 TRAIN = ROOT / "configs/training/sft/spar"
 EVAL = ROOT / "configs/eval/sft/spar"
+V4_BATCH = EVAL / "v4_qwen3_5_9b_fsdp2_bf16_spar_only.yaml"
 DELTA = "eef_delta_cm_rad_v1"
 CONFIGS = {
     "qwen3_5_9b": ("qwen3_5", 4096, 32),
@@ -72,29 +75,30 @@ def test_paired_recipes(training, tmp_path):
         "v5": "eef_delta_cm_rad_v2",
         "v6": "eef_delta_cm_rad_v3",
     }[version]
-    standalone = EVAL / f"{'v2' if version == 'v1' else version}_{family}.yaml"
+    standalone = EVAL / training.name
     source = recipe.load_recipe_data(training)
     hf = _weights(tmp_path, family, source["datasets"])
-    env = {"MODEL_DIR": hf, "NNODES": "6", "NODE_RANK": "0"}
-    direct = recipe.load_recipe(standalone, environ=env)
+    env = {"MODEL_DIR": hf, "NNODES": "6", "NODE_RANK": "0", "WM_DOWNLOAD_DIR": str(tmp_path)}
     plan = _plan(source["evaluation"])
     model_protocol.check_plan(source["datasets"], plan)
     after = recipe.resolve_recipe_data(
-        dict(plan["after_train"], model=hf, model_name=direct.environment["MODEL"]),
+        dict(plan["after_train"], model=hf, model_name=recipe.model_name(hf)),
         environ={},
     )
-    assert len(direct.items) == len(after.items) == len(plan["periodic"]) == 8
-    assert direct.items == after.items
-    assert direct.server_args == after.server_args
-    for key in (
-        "TP",
-        "SERVE_MODE",
-        "WM_BENCHMARK_ENABLE_THINKING",
-        "WM_SGLANG_START_TIMEOUT",
-    ):
-        assert direct.environment[key] == after.environment[key]
-    for (request, _), entry in zip(direct.items, plan["periodic"], strict=True):
-        assert request == dict(entry["request"], model=direct.environment["MODEL"])
+    assert len(after.items) == len(plan["periodic"]) == 8
+    assert after.environment["TP"] == ("1" if family == "qwen3_5_9b" else "4")
+    assert after.environment["SERVE_MODE"] == "tp_pool"
+    assert after.environment["WM_BENCHMARK_ENABLE_THINKING"] == "false"
+    assert after.environment["WM_SGLANG_START_TIMEOUT"] == str(source["ENV"]["WM_SGLANG_START_TIMEOUT"])
+    if version in ("v4", "v5", "v6"):
+        direct = recipe.load_recipe(standalone, environ=env)
+        assert direct.execution.iter == "iter-600"
+        assert direct.items == after.items
+        assert direct.server_args == after.server_args
+        for key in ("TP", "SERVE_MODE", "WM_BENCHMARK_ENABLE_THINKING", "WM_SGLANG_START_TIMEOUT"):
+            assert direct.environment[key] == after.environment[key]
+    for (request, _), entry in zip(after.items, plan["periodic"], strict=True):
+        assert request == dict(entry["request"], model=after.environment["MODEL"])
         if request["benchmark"] in ("robotwin", "libero"):
             assert request["model_protocol"] == expected
         else:
@@ -109,13 +113,13 @@ def test_paired_recipes(training, tmp_path):
 
 
 def test_ckpt_selection_symlink_and_separate_config(tmp_path):
-    yaml = EVAL / "v4_qwen3_5_9b.yaml"
+    yaml = EVAL / "v4_qwen3_8_27b_fsdp2_bf16_spar_only.yaml"
     data = {"train": [{"type": "spar_v4"}]}
     plan = _plan({"after_train_options": {"config": str(yaml)}})
-    assert plan["after_train"]["model_family"] == "qwen3_5_9b"
+    assert plan["after_train"]["model_family"] == "qwen3_8_27b"
     model_protocol.check_plan(data, plan)
-    first = _weights(tmp_path, "qwen3_5_9b", data, 400)
-    second = _weights(tmp_path, "qwen3_5_9b", data, 800)
+    first = _weights(tmp_path, "qwen3_8_27b", data, 400)
+    second = _weights(tmp_path, "qwen3_8_27b", data, 800)
     link = tmp_path / "latest"
     link.symlink_to(first)
     env = {"MODEL_DIR": str(link)}
@@ -448,7 +452,7 @@ def test_pure_recipe_follows_training_experiment(tmp_path, version, step):
     alias.symlink_to(hf)
     keys = set()
     for path in (hf, str(alias)):
-        config = recipe.load_recipe(EVAL / f"{version}_qwen3_5_9b.yaml", environ={"MODEL_DIR": path})
+        config = recipe.load_recipe(EVAL / f"{experiment}.yaml", environ={"MODEL_DIR": path})
         options = config.execution
         assert (options.layout, options.name, options.iter) == ("named", experiment, f"iter-{step}")
         assert options.checkpoint == path
@@ -575,14 +579,12 @@ def test_delta_fingerprint_isolation(benchmark, monkeypatch):
     ("v6", "eef_delta_cm_rad_v3", "V6 robot control uses Fast single-step compact JSON"),
 ])
 def test_compact_standalone_dry_run(tmp_path, family, tp, version, protocol, description):
-    import os
-    import subprocess
-
     from wmllm.eval.benchmarks import recipe_summary
 
     data = {"train": [{"type": f"spar_{version}"}]}
     hf = _weights(tmp_path / "run", family, data, step=400)
-    path = EVAL / f"{version}_{family}.yaml"
+    mix = "spar_only" if version == "v5" else "spar_honey_vqa"
+    path = EVAL / f"{version}_{family}_fsdp2_bf16_{mix}.yaml"
     env = {"PATH": os.environ["PATH"], "HOME": os.environ["HOME"], "MODEL_DIR": hf,
            "WM_DOWNLOAD_DIR": str(tmp_path), "WM_RUNTIME": str(tmp_path), "NPROC_PER_NODE": "8",
            "CUDA_VISIBLE_DEVICES": ""}
@@ -598,3 +600,87 @@ def test_compact_standalone_dry_run(tmp_path, family, tp, version, protocol, des
     assert result.stdout.count(f"model_protocol={protocol}") == 5
     assert result.stdout.count(f"--TP={tp} ") == 8 // tp
     assert "iter-400" in result.stdout
+
+
+def test_spar_eval_mirrors_current_training_recipes():
+    expected = {p.name for p in TRAIN.glob("v[456]_*.yaml")}
+    assert len(expected) == 6
+    assert {p.name for p in EVAL.iterdir() if not p.name.startswith(".")} == expected
+    for name in expected:
+        evaluation = recipe.load_recipe_data(TRAIN / name)["evaluation"]
+        data = recipe.load_recipe_data(EVAL / name)
+        assert data["name"] is None and len(data["tasks"]) == 8
+        for key in ("tasks", "recording", "purpose", "on_unavailable"):
+            assert data[key] == evaluation[key]
+        assert data["distributed"] == dict(evaluation["distributed"], resume=True)
+        assert {k: data[k] for k in ("ENV", "serving")} == evaluation["after_train_options"]
+        if name == V4_BATCH.name:
+            assert data["download_dir"] == "/opt/huawei/dataset/ag_data"
+            assert data["model"] == "${RUNTIME_DIR}/outputs/" + V4_BATCH.stem
+            assert data["iters"] == [400, 800, 2000] and "iter" not in data
+        else:
+            assert data["model"] is None and data["iter"] == "auto" and "iters" not in data
+    with pytest.raises(BenchmarkError, match="iters"):
+        _plan({"after_train_options": {"config": str(V4_BATCH)}})
+
+
+def test_v4_batch_resolves_versions_and_checks_locked_step(tmp_path, monkeypatch):
+    monkeypatch.delenv("WM_RUNTIME", raising=False)
+    monkeypatch.delenv("RUNTIME_DIR", raising=False)
+    root = tmp_path / "wm_runtime/outputs" / V4_BATCH.stem
+    first, last = root / "v0-20261225-173340", root / "v1-20261226-155851"
+    datasets = {"train": [{"type": "spar_v4"}]}
+    for step, version in ((400, first), (800, first), (2000, last)):
+        hf = Path(_weights(version, "qwen3_5_9b", datasets, step))
+        for filename in ("tokenizer.json", "processor_config.json", "generation_config.json"):
+            (hf / filename).write_text("{}")
+        (hf / "model.safetensors").write_bytes(b"mock")
+        (version / "wm_launch.json").write_text(json.dumps({
+            "datasets": datasets, "backend": "swift", "model_dir": "/models/Qwen3.5-9B",
+            "save_dir": str(root),
+            "resume_checkpoint": str(first / "checkpoint-800") if version == last else None,
+        }))
+    env = {"WM_DOWNLOAD_DIR": str(tmp_path)}
+    plans = recipe.load_recipes(V4_BATCH, environ=env)
+    assert [p.execution.iter for p in plans] == ["iter-400", "iter-800", "iter-2000"]
+    assert [Path(p.execution.checkpoint).parents[1] for p in plans] == [first, first, last]
+    assert recipe.load_recipes(V4_BATCH, environ=dict(env, MODEL_DIR=str(root))) == plans
+    assert recipe.load_recipes(V4_BATCH, model="served", environ=env)[0].environment["MODEL"] == "served"
+    selected = plans[1]
+    override = dict(env, MODEL_DIR=selected.execution.checkpoint)
+    assert recipe.load_recipes(V4_BATCH, environ=override) == [selected]
+    snapshot = {"recipe": recipe._snapshot(selected)}
+    assert recipe.load_recipe(V4_BATCH, environ=override, iter=800, batch_snapshot=snapshot) == selected
+    with pytest.raises(BenchmarkError, match="不一致"):
+        recipe.load_recipe(V4_BATCH, environ=override, iter=400, batch_snapshot=snapshot)
+    with pytest.raises(BenchmarkError) as error:
+        recipe.load_recipe(V4_BATCH, environ=dict(env, MODEL_DIR=plans[0].execution.checkpoint),
+                           batch_snapshot=snapshot)
+    assert error.value.code == "PLAN_CHANGED"
+
+
+@pytest.mark.parametrize("labeled", [True, False])
+def test_v4_explicit_hf_overrides_default_iters(tmp_path, labeled):
+    directory = tmp_path / "experiment"
+    hf = Path(_weights(directory, "qwen3_5_9b", {"train": [{"type": "spar_v4"}]}))
+    if not labeled:
+        hf = hf.resolve().rename(directory / "export")
+    env = {"WM_DOWNLOAD_DIR": str(tmp_path), "MODEL_DIR": str(hf)}
+    expected = "iter-600" if labeled else "base"
+    single = recipe.load_recipe(V4_BATCH, environ=env)
+    assert single.execution.iter == expected and single.execution.checkpoint == str(hf)
+    assert single.execution.checkpoint_identity == str(hf.resolve())
+    for model in (hf, str(hf)):
+        assert recipe.load_recipes(V4_BATCH, model=model, environ={"WM_DOWNLOAD_DIR": str(tmp_path)}) == [single]
+    with pytest.raises(BenchmarkError, match="不在 iters"):
+        recipe.load_recipe(V4_BATCH, environ=env, iter=600)
+    result = subprocess.run(
+        ["bash", "scripts/eval/run_eval.sh", f"--EVAL_CONFIG={V4_BATCH}",
+         f"--MODEL_DIR={hf}", f"--DOWNLOAD_DIR={tmp_path}", "--dry-run"],
+        env={"PATH": os.environ["PATH"], "HOME": os.environ["HOME"], "CUDA_VISIBLE_DEVICES": ""},
+        cwd=ROOT, text=True, capture_output=True, timeout=30, check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.count("[benchmark] directory=") == 1 and f"/{expected}\n" in result.stdout
+    assert result.stdout.count("model_protocol=eef_delta_cm_rad_v1") == 5
+    assert not (tmp_path / "wm_runtime/outputs/eval").exists()

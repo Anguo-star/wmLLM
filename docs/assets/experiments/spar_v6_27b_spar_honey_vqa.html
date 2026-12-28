@@ -197,7 +197,7 @@ evaluation:
       tp_size: 4
       mem_fraction_static: 0.60
 </pre></details></section>
-<section id="eval"><h2>独立评测</h2><p><code>configs/eval/sft/spar/v6_qwen3_8_27b.yaml</code></p><details><summary>查看评测 YAML</summary><pre># SPAR V6 · Qwen3.8-27B。用 --MODEL_DIR 指定本次训练导出的 HF 权重目录。
+<section id="eval"><h2>独立评测</h2><p><code>configs/eval/sft/spar/v6_qwen3_8_27b_fsdp2_bf16_spar_honey_vqa.yaml</code></p><details><summary>查看评测 YAML</summary><pre># SPAR V6 · Qwen3.8-27B。用 --MODEL_DIR 指定本次训练导出的 HF 权重目录。
 # 同一轮评测的所有节点应使用相同的权重路径。
 ENV:
   PYTORCH_CUDA_ALLOC_CONF: "expandable_segments:False"

@@ -771,10 +771,10 @@ The current camera frames follow. Predict a 2-step rollout. Reply with compact J
 python -m tools.data.build_spar_v6 --data "${DATA_DIR}/SPAR-SFT-RoboDesk"</code></pre>
 <p>每行对应一个独立云任务。在相同规模下给 V5、V6 分配不同的节点组，分别设置训练入口 <code>bash scripts/train/run_sft.sh</code> 和下表的 <code>TRAIN_CONFIG</code>。<a href="experiments.html#results-spar-v6">查看配置文件</a>。不同实验的输出目录和日志名已分开。首次运行用空目录，<code>resume: auto</code> 会接续同目录中的完整断点。</p>
 <div class="scroll"><table><thead><tr><th>任务</th><th>训练配置</th><th>独立评测配置</th><th>张量并行</th></tr></thead><tbody>
-<tr><td>V5 · 9B</td><td data-label="训练"><code>configs/training/sft/spar/v5_qwen3_5_9b_fsdp2_bf16_spar_only.yaml</code></td><td data-label="评测"><code>configs/eval/sft/spar/v5_qwen3_5_9b.yaml</code></td><td data-label="并行">TP 1</td></tr>
-<tr><td>V6 · 9B</td><td data-label="训练"><code>configs/training/sft/spar/v6_qwen3_5_9b_fsdp2_bf16_spar_honey_vqa.yaml</code></td><td data-label="评测"><code>configs/eval/sft/spar/v6_qwen3_5_9b.yaml</code></td><td data-label="并行">TP 1</td></tr>
-<tr><td>V5 · 27B</td><td data-label="训练"><code>configs/training/sft/spar/v5_qwen3_8_27b_fsdp2_bf16_spar_only.yaml</code></td><td data-label="评测"><code>configs/eval/sft/spar/v5_qwen3_8_27b.yaml</code></td><td data-label="并行">TP 4</td></tr>
-<tr><td>V6 · 27B</td><td data-label="训练"><code>configs/training/sft/spar/v6_qwen3_8_27b_fsdp2_bf16_spar_honey_vqa.yaml</code></td><td data-label="评测"><code>configs/eval/sft/spar/v6_qwen3_8_27b.yaml</code></td><td data-label="并行">TP 4</td></tr>
+<tr><td>V5 · 9B</td><td data-label="训练"><code>configs/training/sft/spar/v5_qwen3_5_9b_fsdp2_bf16_spar_only.yaml</code></td><td data-label="评测"><code>configs/eval/sft/spar/v5_qwen3_5_9b_fsdp2_bf16_spar_only.yaml</code></td><td data-label="并行">TP 1</td></tr>
+<tr><td>V6 · 9B</td><td data-label="训练"><code>configs/training/sft/spar/v6_qwen3_5_9b_fsdp2_bf16_spar_honey_vqa.yaml</code></td><td data-label="评测"><code>configs/eval/sft/spar/v6_qwen3_5_9b_fsdp2_bf16_spar_honey_vqa.yaml</code></td><td data-label="并行">TP 1</td></tr>
+<tr><td>V5 · 27B</td><td data-label="训练"><code>configs/training/sft/spar/v5_qwen3_8_27b_fsdp2_bf16_spar_only.yaml</code></td><td data-label="评测"><code>configs/eval/sft/spar/v5_qwen3_8_27b_fsdp2_bf16_spar_only.yaml</code></td><td data-label="并行">TP 4</td></tr>
+<tr><td>V6 · 27B</td><td data-label="训练"><code>configs/training/sft/spar/v6_qwen3_8_27b_fsdp2_bf16_spar_honey_vqa.yaml</code></td><td data-label="评测"><code>configs/eval/sft/spar/v6_qwen3_8_27b_fsdp2_bf16_spar_honey_vqa.yaml</code></td><td data-label="并行">TP 4</td></tr>
 </tbody></table></div>
 <p>也可以在各自作业里使用以下命令。先选择模型和版本，再运行训练段。六节点各八卡时，全局批量为 1,296，每卡累积 27 次。两版都训练 2,000 步，预热 60 步，语言和视觉学习率分别为 1.5×10⁻⁵ 和 3.75×10⁻⁶。</p>
 <pre><code>family=qwen3_5_9b    # 27B 改为 qwen3_8_27b
@@ -786,11 +786,11 @@ esac
 config=configs/training/sft/spar/${version}_${family}_fsdp2_bf16_${mix}.yaml
 bash scripts/train/run_sft.sh --TRAIN_CONFIG="$config" --dry-run
 bash scripts/train/run_sft.sh --TRAIN_CONFIG="$config"</code></pre>
-<p>每 400 步保存一次。把 <code>RUN_DIR</code> 设为本次含 <code>wm_launch.json</code> 的目录，在单机上导出权重。独立评测作业使用同一组 <code>version</code>、<code>family</code> 和共享路径。对齐 400、800、1,200、1,600、2,000 步比较成功率、非法输出率、延迟和三项视觉问答成绩。</p>
+<p>每 400 步保存一次。把 <code>RUN_DIR</code> 设为本次含 <code>wm_launch.json</code> 的目录，在单机上导出权重。将 <code>config</code> 设为上表中的训练配置路径，独立评测使用同名文件和相同的共享路径。对齐 400、800、1,200、1,600、2,000 步比较成功率、非法输出率、延迟和三项视觉问答成绩。</p>
 <pre><code>step=400
 ckpt="${RUN_DIR:?请设置本次训练版本目录}/checkpoint-$step"
 CUDA_VISIBLE_DEVICES="" "${WM_RUNTIME}/envs/swift-fp8-py312/bin/python" -m wmllm.trainer.export_hf "$ckpt"
-eval_config=configs/eval/sft/spar/${version}_${family}.yaml
+eval_config=configs/eval/sft/spar/${config##*/}
 bash scripts/eval/run_eval.sh --EVAL_CONFIG="$eval_config" --MODEL_DIR="$ckpt/hf" --dry-run
 bash scripts/eval/run_eval.sh --EVAL_CONFIG="$eval_config" --MODEL_DIR="$ckpt/hf"</code></pre>
 <p>机器人和问答都遮住空思考前缀。保留 <code>loss_type: flash_ce</code>，不要添加 <code>loss_scale</code>，否则会退出快速交叉熵计算路径。<a href="experiments.html#results-spar-v6">查看配比、姿态反例与纯机器人对照</a>　<a href="#v5-samples">下看 V5 样本</a></p>
@@ -1739,7 +1739,7 @@ Right robotic arm moves toward the silver sink faucet.</pre></div></details>
   <p class="note"><strong>混合训练样本抽检。</strong> 用 Qwen3.8-27B 模板，将三组 Honey 的首条样本分别与 V3 动作混批。A-OKVQA 保留英文回答，ALLaVA 保留中文回答，ALFWorld 保留原题要求的 <code>thoughts</code> 和 <code>action</code> 两键 JSON。训后能否按题切换仍需<a href="experiments.html#results-spar-v3">另测</a>。</p>
   <details id="v3-native"><summary>动作解析与评测范围</summary><div class="body">
     <p><code>wmllm/api/action_response.py</code> 校验完整动作序列。<code>actions</code> 可读全部动作，<code>to_action_batch()</code> 仅导出首步。训练按记录拼接整段，部署时的执行步数和复观测频率可单独选择。</p>
-    <p>训练内和独立评测均按 V3 的 <code>subtask</code> 与 <code>actions</code> 执行一个阶段，遇到执行失败会重新观察。<a href="#spar-eval">核对模型与评测配置</a>。</p>
+    <p>V3 训练配置中的评测任务按 <code>subtask</code> 与 <code>actions</code> 执行一个阶段，遇到执行失败会重新观察。<a href="#spar-eval">核对模型与评测配置</a>。</p>
   </div></details>
   <details id="v3-lengths"><summary>连续动作有多长？普通控制中有 1 至 10 步</summary><div class="body">
     <p>已下载数据的普通控制共有 375,392 段对话，其中一轮 259,669 段，两轮 110,326 段，三轮 5,329 段，四轮 68 段。每条最多 4 个阶段，每阶段动作数取决于记录。窗口末尾可能只覆盖阶段的一部分。</p>
@@ -7677,13 +7677,16 @@ evaluation:
 </div>
 <h3 id="spar-eval">同一组任务，按权重选择推理接口</h3>
 <p><strong>RoboTwin 复用 nanoAstra 的 50 项任务、每项 10 个固定种子和成功判定。</strong> <code>protocol: nanoastra</code> 选择这套环境，<code>model_protocol</code> 决定模型看到的提示、实测状态、图像顺序和动作格式。LIBERO 的四个单臂套件也走对应模型接口，每组 500 局。只在执行前换算到仿真器控制量。</p>
-<div class="scroll"><table><thead><tr><th>SPAR 权重</th><th>模型协议</th><th>每次观测后的输出</th><th>独立评测 YAML</th></tr></thead><tbody>
-<tr><td>V5 · 9B 纯 SPAR</td><td><code>eef_delta_cm_rad_v2</code></td><td><code>subtask</code> 和 <code>action</code>，TP 1</td><td><code>configs/eval/sft/spar/v5_qwen3_5_9b.yaml</code></td></tr>
-<tr><td>V5 · 27B 纯 SPAR</td><td><code>eef_delta_cm_rad_v2</code></td><td><code>subtask</code> 和 <code>action</code>，TP 4</td><td><code>configs/eval/sft/spar/v5_qwen3_8_27b.yaml</code></td></tr>
-<tr><td>V4 · 9B 纯 SPAR</td><td><code>eef_delta_cm_rad_v1</code></td><td>一个增量目标，缺项补零</td><td><code>v4_qwen3_5_9b.yaml</code></td></tr>
-<tr><td>V4 · 27B 纯 SPAR</td><td><code>eef_delta_cm_rad_v1</code></td><td>同上，模型服务改用 TP 4</td><td><code>v4_qwen3_8_27b.yaml</code></td></tr>
-<tr><td>V3 · 27B</td><td><code>spar_actions_v3</code></td><td><code>subtask</code> 和当前阶段的完整 <code>actions</code></td><td><code>v3_qwen3_8_27b.yaml</code></td></tr>
-<tr><td>V1 / V2 · 9B、27B、35B-A3B</td><td><code>spar_steps_v1</code></td><td><code>progress</code> 和单步 <code>steps</code></td><td><code>v2_qwen3_5_9b.yaml</code>、<code>v2_qwen3_8_27b.yaml</code>、<code>v2_qwen4_35b_a3b.yaml</code></td></tr>
+<p>V4、V5、V6 的独立评测 YAML 与训练配置同名。训练快照注释保留历史路径，启动时请用下表中的文件名。</p>
+<div class="scroll"><table><thead><tr><th>SPAR 权重</th><th>模型协议</th><th>每次观测后的输出</th><th>评测配置</th></tr></thead><tbody>
+<tr><td>V6 · 9B SPAR 与 Honey</td><td><code>eef_delta_cm_rad_v3</code></td><td>Fast 单步动作，TP 1</td><td><code>configs/eval/sft/spar/v6_qwen3_5_9b_fsdp2_bf16_spar_honey_vqa.yaml</code></td></tr>
+<tr><td>V6 · 27B SPAR 与 Honey</td><td><code>eef_delta_cm_rad_v3</code></td><td>Fast 单步动作，TP 4</td><td><code>configs/eval/sft/spar/v6_qwen3_8_27b_fsdp2_bf16_spar_honey_vqa.yaml</code></td></tr>
+<tr><td>V5 · 9B 纯 SPAR</td><td><code>eef_delta_cm_rad_v2</code></td><td><code>subtask</code> 和 <code>action</code>，TP 1</td><td><code>configs/eval/sft/spar/v5_qwen3_5_9b_fsdp2_bf16_spar_only.yaml</code></td></tr>
+<tr><td>V5 · 27B 纯 SPAR</td><td><code>eef_delta_cm_rad_v2</code></td><td><code>subtask</code> 和 <code>action</code>，TP 4</td><td><code>configs/eval/sft/spar/v5_qwen3_8_27b_fsdp2_bf16_spar_only.yaml</code></td></tr>
+<tr><td>V4 · 9B 纯 SPAR</td><td><code>eef_delta_cm_rad_v1</code></td><td>一个增量目标，缺项补零</td><td><code>configs/eval/sft/spar/v4_qwen3_5_9b_fsdp2_bf16_spar_only.yaml</code></td></tr>
+<tr><td>V4 · 27B 纯 SPAR</td><td><code>eef_delta_cm_rad_v1</code></td><td>同上，模型服务改用 TP 4</td><td><code>configs/eval/sft/spar/v4_qwen3_8_27b_fsdp2_bf16_spar_only.yaml</code></td></tr>
+<tr><td>V3 · 27B</td><td><code>spar_actions_v3</code></td><td><code>subtask</code> 和当前阶段的完整 <code>actions</code></td><td>见历史训练配置的 <code>evaluation</code></td></tr>
+<tr><td>V1 / V2 · 9B、27B、35B-A3B</td><td><code>spar_steps_v1</code></td><td><code>progress</code> 和单步 <code>steps</code></td><td>见历史训练配置的 <code>evaluation</code></td></tr>
 </tbody></table></div>
 <p><strong>V4 每轮</strong>　实测位置和宽度用厘米，欧拉角用弧度。按训练模板给出思考起始标记，允许空内容。只取一次控制回答，<code>{}</code> 表示保持，成功由环境裁定。接着读新的观测，最多保留前三轮图像与有效回答。四步规划、IDM 和定位只用于训练。ERQA、CV-Bench 和 MMMU 仍按原题作答。</p>
 <p><strong>V5 每轮</strong>　两种环境都要求先写 <code>subtask</code>，再把非零增量写入 <code>action</code>。例如 <code>{"subtask":"Reach the cup","action":{}}</code> 表示保持位置。缺少任一字段、阶段为空、非空推理、代码围栏和额外说明均判为非法动作。历史保留最近三轮完整 JSON 与对应观测，9B 显式补空思考前缀，27B 由模板补齐。</p>
@@ -7693,9 +7696,10 @@ evaluation:
 step=400
 ckpt="${RUN_DIR:?请指定训练版本目录}/checkpoint-$step"
 CUDA_VISIBLE_DEVICES="" "${WM_RUNTIME}/envs/swift-fp8-py312/bin/python" -m wmllm.trainer.export_hf "$ckpt"</code></pre>
+<p>云侧 V4 9B 已导出第 400、800 和 2000 步。只传下方的 <code>--EVAL_CONFIG</code> 即可按顺序评测三个断点。追加 <code>--ITER=800</code> 只选列表内的第 800 步。单独传入具体的 <code>--MODEL_DIR</code> 时只评测该 HF 目录，步数可在列表之外。</p>
 <p>基座挂载路径改变时给导出命令追加 <code>--model-dir "$MODELS_DIR/Qwen/Qwen3.5-9B"</code>。已导出权重可直接用下面的命令检查，去掉 <code>--dry-run</code> 后独立评测，各节点使用同一个 HF 目录。</p>
 <pre><code>bash scripts/eval/run_eval.sh \
-  --EVAL_CONFIG=configs/eval/sft/spar/v4_qwen3_5_9b.yaml \
+  --EVAL_CONFIG=configs/eval/sft/spar/v4_qwen3_5_9b_fsdp2_bf16_spar_only.yaml \
   --MODEL_DIR="$ckpt/hf" --dry-run</code></pre>
 <p>启动时检查训练版本目录的 <code>wm_launch.json</code> 和权重的 <code>config.json</code>。只复制权重会丢失训练协议记录。运行标识按模型、协议和权重路径区分。<a href="experiments.html#results-训后评测各自衡量什么">查看接口核验和评测边界</a>。</p>
 </div></details>
@@ -7705,7 +7709,7 @@ CUDA_VISIBLE_DEVICES="" "${WM_RUNTIME}/envs/swift-fp8-py312/bin/python" -m wmllm
 bash scripts/train/run_sft.sh --TRAIN_CONFIG="$config" --dry-run
 bash scripts/train/run_sft.sh --TRAIN_CONFIG="$config"
 # 按上节导出权重后检查评测
-bash scripts/eval/run_eval.sh --EVAL_CONFIG=configs/eval/sft/spar/v5_qwen3_5_9b.yaml --MODEL_DIR="$ckpt/hf" --dry-run</code></pre>
+bash scripts/eval/run_eval.sh --EVAL_CONFIG=configs/eval/sft/spar/v5_qwen3_5_9b_fsdp2_bf16_spar_only.yaml --MODEL_DIR="$ckpt/hf" --dry-run</code></pre>
 <h3>V4、V5 和 V6 的共同设置</h3>
 <p>每个数据并行进程独立打乱分配到的对话块，在 16,384 token 内按剩余空间装入完整对话。Swift 使用 padding_free 隔离文档，关闭二次打包。每个读取进程保存下一份对话、待装包位置和下一微步，恢复时跳过已消费的包。</p>
 <div class="scroll"><table><thead><tr><th>训练设置</th><th>Qwen3.5-9B</th><th>Qwen3.8-27B</th></tr></thead><tbody>

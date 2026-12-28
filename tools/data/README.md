@@ -20,7 +20,7 @@ python -m tools.data.build_spar_v4 --data "${DATA_DIR}/SPAR-SFT-RoboDesk" --work
 python -m tools.data.build_spar_v5 --data "${DATA_DIR}/SPAR-SFT-RoboDesk" --workers 8
 ```
 
-按原始清单顺序校验 211 个分片，读取对话文件计算 SHA-256，每 64 份记录一个块，最后原子写入 `v4/index.json` 或 `v5/index.json`。不复制 JPEG 或更改原始监督。两版均只用机器人数据。V4 保留原推理，V5 在线移除推理和围栏，使用 `eef_delta_cm_rad_v2`。用 [训练目录](../../configs/training/sft/spar) 下的 `v4_*_spar_only.yaml` 或 `v5_*_spar_only.yaml`，对应独立评测为 [V5 9B](../../configs/eval/sft/spar/v5_qwen3_5_9b.yaml) 和 [V5 27B](../../configs/eval/sft/spar/v5_qwen3_8_27b.yaml)。
+按原始清单顺序校验 211 个分片，读取对话文件计算 SHA-256，每 64 份记录一个块，最后原子写入 `v4/index.json` 或 `v5/index.json`。不复制 JPEG 或更改原始监督。两版均只用机器人数据。V4 保留原推理，V5 在线移除推理和围栏，使用 `eef_delta_cm_rad_v2`。用 [训练目录](../../configs/training/sft/spar) 下的 `v4_*_spar_only.yaml` 或 `v5_*_spar_only.yaml`，对应独立评测为 [V5 9B](../../configs/eval/sft/spar/v5_qwen3_5_9b_fsdp2_bf16_spar_only.yaml) 和 [V5 27B](../../configs/eval/sft/spar/v5_qwen3_8_27b_fsdp2_bf16_spar_only.yaml)。
 
 ## 文件与统计口径
 

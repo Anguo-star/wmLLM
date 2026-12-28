@@ -752,7 +752,8 @@ def test_v6_snapshots(sample_payload):
         assert Snapshot(page).fallback and spec["sha256"] in page.read_text()
         training, evaluation = re.findall(r"<pre>(.*?)</pre>", page.read_text(), re.DOTALL)
         assert unescape(training) == config.read_text()
-        path = DOCS.parent / "configs/eval/sft/spar" / (config.stem.split("_fsdp2")[0] + ".yaml")
+        path = DOCS.parent / "configs/eval/sft/spar" / config.name
+        assert f"<code>{path.relative_to(DOCS.parent).as_posix()}</code>" in page.read_text()
         assert unescape(evaluation) == path.read_text()
 
 

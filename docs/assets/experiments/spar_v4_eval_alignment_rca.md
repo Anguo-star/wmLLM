@@ -1,10 +1,10 @@
-# SPAR V4 9B 机器人评测降分分析与重启指南
+# SPAR V4 9B 机器人评测降分分析与云侧评测指南
 
-更新于 2026-12-27
+更新于 2026-12-28
 
 **第 400 步比基座模型少成功 16 局，不能据此断定训练让机器人能力下降。** RoboTwin 上，基座模型能用预设朝向、一次连续执行多步，V4 每轮只能给出一次位移和转角。旧评测还把地面当作位置原点，手腕转角的含义与参考数据不同，机械臂受阻后也没有明确提示。轨迹表明，机械臂几乎没动时，模型很容易重复上一条指令。各项因素分别影响了多少成功率，仍需用同一份权重逐局对照。
 
-**评测侧修正已落地并通过 CPU 几何与回归单测。** 以下成绩全部来自校准前。先保留第 800 步原评测，再用新名称运行校准版。两次结果分开记录。
+**评测侧修正已落地并通过 CPU 几何与回归单测。** 以下成绩全部来自校准前。校准前的成绩归入 `_not_aligned`，云侧校准后的三组成绩沿用训练实验名。
 
 ## 第 400 步为什么得分低
 
@@ -78,62 +78,29 @@ V4 训练使用 RoboDesk 的机器人数据。这里用 CoSFT 的 7,302 局 Robo
 
 不自动重试，不增加步数。RoboTwin 仍为 45 轮。LIBERO 预热 10 步后，四个套件依次最多执行 220、280、300、520 个物理步。单个目标最多执行 20 步，连续 5 步没有进展就重新观察。任务成功仍由仿真环境判定。
 
-## 云端进度与重启续跑清单
+## 云侧评测第 400、800 和 2000 步
 
-**2026-12-28 停机重启快照：所有本地评测进程与 8 张 GPU 显存已清零释放，已完成分片均已落盘共享存储，机器重启后可直接一键断点续跑。**
+三份权重都来自 `v4_qwen3_5_9b_fsdp2_bf16_spar_only`。第 400、800 步在 `v0-20261225-173340`，第 2000 步在从第 800 步续训的 `v1-20261226-155851`。三份 `checkpoint-N/hf` 已导出。
 
-- **远端代码基线**：`Holosemantix/wmLLM` `main` 已包含全部评测对齐优化、`iter-800` Excel 实验台账及本指南（17 个训练读取与协议哈希受保护文件保持 0 字节改动）。
-- **云端训练状态**：
-  - `SPAR V4 9B`（`v1-20261226-155851`）已跑满 **2,000 / 2,000** 步正常结束，且已完成 `checkpoint-2000/hf` 权重导出（`/opt/huawei/explorer-env/dataset/ag_data/wm_runtime/outputs/v4_qwen3_5_9b_fsdp2_bf16_spar_only/v1-20261226-155851/checkpoint-2000/hf`）。
-  - `SPAR V5 9B`（`v0-20261227-202602`）正在云端 48 卡持续训练；`SPAR V6` 配置已就绪。
-- **本地评测状态**：
-  - `iter-400`（校准前）与 `iter-800`（校准前，`run_key: 4b793e5121122cd3bb918e97f00d0efa`）8 项评测均已 100% 完成并同步至 [Excel 实验记录](../../team/data_and_training.xlsx)。
-  - `iter-2000`（**校准后**，`run_key: cdff27d17a308d213516263cdd3099f8`）在重启前已安全停机，目录 `/opt/huawei/explorer-env/dataset/ag_data/wm_runtime/outputs/eval/v4_qwen3_5_9b_fsdp2_bf16_spar_only/iter-2000/` 下已完成并持久化 **RoboTwin `99 / 500` 局**（`distributed.resume: true` 开启，`--dry-run` 已校验无锁冲突，重启后原命令直接从第 100 局自动续跑）。
+在云侧以 `/opt/huawei/dataset/ag_data/code/wmLLM` 为工作目录，选择 `scripts/eval/run_eval.sh`。单机和多机使用同一份[评测配置](../../../configs/eval/sft/spar/v4_qwen3_5_9b_fsdp2_bf16_spar_only.yaml)，启动参数仅需一项。
 
-### 1. 已完成的校准前第 800 步全量成绩（已同步至 Excel）
-
-原运行标识为 `4b793e5121122cd3bb918e97f00d0efa`，目录为 `wm_runtime/outputs/eval/v4_qwen3_5_9b_fsdp2_bf16_spar_only/iter-800/`，8 项已全部跑完并登记进 [Excel 实验记录](../../team/data_and_training.xlsx)：RoboTwin **2.00%**（10/500）、LIBERO Spatial **0.00%**、LIBERO Object **0.00%**、LIBERO Goal **0.20%**（1/500，`turn_on_the_stove`）、LIBERO 10 **0.00%**、ERQA **32.25%**（129/400）、CV-Bench **84.24%**（2D 77.90% · 3D 90.58%）、MMMU **51.78%**（466/900）。
-
-### 2. 机器重启后第一步：一键续跑第 2,000 步校准版评测
-
-机器重启上线后，进入项目根目录执行以下命令即可无缝续跑 `iter-2000`（自动复用已落盘的 `99 / 500` 局 RoboTwin 分片，跑完剩余 RoboTwin、4 个 LIBERO 套件及 3 项 VQA）：
-
-```bash
-cd /opt/agy_workspace/explorer-env/dataset/ag_data/code/wmLLM.agy
-MA_NUM_HOSTS=1 MA_NUM_GPUS=8 \
-work_dir=/opt/huawei/explorer-env/dataset/ag_data/code/wmLLM \
-run_shell_script=scripts/eval/run_eval.sh \
-bash scripts/eval/run_eval.sh \
-  --DATA_DIR=/opt/huawei/explorer-env/dataset/ag_data/data \
-  --EVAL_CONFIG=configs/eval/sft/spar/v4_qwen3_5_9b.yaml \
-  --MODEL_DIR=/opt/huawei/explorer-env/dataset/ag_data/wm_runtime/outputs/v4_qwen3_5_9b_fsdp2_bf16_spar_only/v1-20261226-155851/checkpoint-2000/hf \
-  --WM_RUNTIME=/opt/huawei/explorer-env/dataset/ag_data/wm_runtime \
-  --run_shell_script=scripts/eval/run_eval.sh \
-  --work_dir=/opt/huawei/explorer-env/dataset/ag_data/code/wmLLM \
-  --MA_NUM_HOSTS=1 --MA_NUM_GPUS=8
+```text
+--EVAL_CONFIG=configs/eval/sft/spar/v4_qwen3_5_9b_fsdp2_bf16_spar_only.yaml
 ```
 
-8 项全部跑完后，读取 `wm_runtime/outputs/eval/v4_qwen3_5_9b_fsdp2_bf16_spar_only/iter-2000/summary.json`，将 `iter-2000` 成绩更新进 [Excel 实验记录](../../team/data_and_training.xlsx)，再运行 `sync_team.py` 与 `update_handbook.py` 同步手册（并接力评测云端训出的 `SPAR V5 9B` 断点）。
+按 400 → 800 → 2000 顺序运行。只补测一个断点可追加 `--ITER=800`。结果位于 `wm_runtime/outputs/eval/v4_qwen3_5_9b_fsdp2_bf16_spar_only/iter-N/summary.json`。保持云侧挂载、权重和执行配置一致时，重新提交会校验并复用有效分片。
 
-### 3. 可选：按需补测同一份第 800 步权重的校准版对照
+### 历史记录与可比范围
 
-若 `iter-2000` 结束后需要单独拆解“评测校准收益”与“`800 → 2000` 步继续训练收益”，可用独立名称补测第 800 步校准版（保留原 `iter-800/` 未校准归档不覆盖）：
+以下路径均相对于 `wm_runtime/outputs/eval/`。
 
-```bash
-set -e
-root=/opt/huawei/explorer-env/dataset/ag_data
-export WM_DOWNLOAD_DIR="$root" WM_RUNTIME="$root/wm_runtime"
-export DATA_DIR="$root/data" NANOASTRA_ROOT="$root/code/nanoAstra"
-export CODE_DIR="$PWD" PYTHONPATH="$PWD" PYTHONDONTWRITEBYTECODE=1
-export NNODES=1 NODE_RANK=0 NPROC_PER_NODE=8
-unset RUN_KEY RUN_ID
-experiment="$WM_RUNTIME/outputs/v4_qwen3_5_9b_fsdp2_bf16_spar_only"
-config=configs/eval/sft/spar/v4_qwen3_5_9b.yaml
-ckpt800="$experiment/v0-20261225-173340/checkpoint-800"
-aligned800=(--EVAL_CONFIG="$config" --MODEL_DIR="$ckpt800/hf"
-            --NAME=v4_qwen3_5_9b_spar_eval_aligned --ITER=800)
-bash scripts/eval/run_eval.sh "${aligned800[@]}" --dry-run
-bash scripts/eval/run_eval.sh "${aligned800[@]}"
-```
+| 记录 | 位置 | 用途 |
+|---|---|---|
+| 校准前第 400、800 步 | `v4_qwen3_5_9b_fsdp2_bf16_spar_only_not_aligned/iter-400/` 和同级 `iter-800/` | 两份八项成绩均已登记，保留原始运行标识和底层结果 |
+| 本机校准后第 2000 步 | `benchmarks/recipes/v4-qwen3-5-9b-iter-2000-local-partial-cdff27d17a308d21/` | 停机时 RoboTwin 完成 99/500 局，运行标识为 `cdff27d17a308d213516263cdd3099f8`，仅供追溯 |
 
-沿用相同任务、随机种子、初始状态、解码设置和步数限制。每次运行均须核对 RoboTwin 500 局、四个 LIBERO 套件各 500 局，以及 ERQA、CV-Bench、MMMU 三项完整成绩；8 项齐全后再登记到 [Excel 实验记录](../../team/data_and_training.xlsx)，未跑完的项目保留为待评，不能按零分登记。
+本机挂载根为 `/opt/huawei/explorer-env/dataset/ag_data`，云侧为 `/opt/huawei/dataset/ag_data`。权重的实际路径参与运行标识计算，因此云侧三个断点均从头评测，包括本机已跑的 99 局。请勿用本机路径覆盖云侧配置启动正式评测，以免复用历史归档。
+
+校准前第 800 步的运行标识为 `4b793e5121122cd3bb918e97f00d0efa`。RoboTwin **2.00%**（10/500）、LIBERO Spatial **0.00%**、Object **0.00%**、Goal **0.20%**（1/500，`turn_on_the_stove`）、10 **0.00%**、ERQA **32.25%**（129/400）、CV-Bench **84.24%**（2D 77.90% · 3D 90.58%）、MMMU **51.78%**（466/900）。
+
+用同一步权重对照校准前后五项机器人成绩。比较训练步数时，只用云侧同一口径的三组结果。每步核对 RoboTwin 500 局、四个 LIBERO 套件各 500 局及三项完整问答成绩，八项齐全后再登记到 [Excel 实验记录](../../team/data_and_training.xlsx)。未完成项保留为待评。

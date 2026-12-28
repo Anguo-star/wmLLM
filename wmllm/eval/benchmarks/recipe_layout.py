@@ -124,7 +124,12 @@ def _mismatch(path, owner, actual):
     )
 
 
-def check_identity(path, options, *, create=False):
+def preflight_identity(path, options):
+    """Check existing bindings without claiming a fresh output directory."""
+    check_identity(path, options, allow_empty=True)
+
+
+def check_identity(path, options, *, create=False, allow_empty=False):
     """Publish a complete binding before any log, report, or child run can write."""
     if options.layout == "legacy":
         return
@@ -137,6 +142,10 @@ def check_identity(path, options, *, create=False):
     marker = path / ".identity.json"
     for entry in (path.parent, path, marker, path / ".lock", path / "logs"):
         require(not entry.is_symlink(), f"评测目录中禁止使用符号链接：{entry}")
+    if allow_empty:
+        require(not path.parent.exists() or path.parent.is_dir(), f"实验输出路径不是目录 {path.parent}")
+        if not path.exists() or (path.is_dir() and not any(path.iterdir())):
+            return
     if create and not marker.exists():
         # Serialize competing first writers separately from the long-lived report
         # lock. SFS Turbo supports atomic file replacement but not directory rename.

@@ -226,6 +226,7 @@ class ExecutionOptions:
     iter: str = ""
     checkpoint: str = ""
     auto_run_key: bool = False
+    batch_index: int | None = None  # Rendezvous only, independent of the checkpoint cache.
 
 
 @dataclass(frozen=True)

@@ -32,6 +32,8 @@ def execution_flags(cmd):
             convert = _csv
         elif name == "gpu_endpoints":
             convert = json.loads
+        elif name == "batch_index":
+            convert = int
         elif isinstance(field.default, (int, float)):
             convert = type(field.default)
         cmd.add_argument("--" + name.replace("_", "-"), type=convert, default=argparse.SUPPRESS)
@@ -102,6 +104,7 @@ def parser(prog=None):
             cmd.add_argument("--model")
             cmd.add_argument("--name", default=argparse.SUPPRESS)
             cmd.add_argument("--iter", default=argparse.SUPPRESS)
+            cmd.add_argument("--batch-snapshot", type=json.loads, help=argparse.SUPPRESS)
             execution_flags(cmd)
         elif op == "suite":
             cmd.add_argument("collection_id")
@@ -203,20 +206,28 @@ def dispatch(service, op, args):
     if op in ("result", "cancel", "status"):
         return getattr(service, op)(args["id"])
     if op == "recipe":
-        from .recipe import load_recipe
+        from .recipe import load_recipes
 
         dry_run = args.pop("dry_run")
-        recipe = load_recipe(**args)
-        previous = {key: os.getenv(key) for key in recipe.environment}
-        try:
-            os.environ.update(recipe.environment)
-            return service.run_recipe(recipe.items, dry_run=dry_run, execution=recipe.execution)
-        finally:
-            for key, value in previous.items():
-                if value is None:
-                    os.environ.pop(key, None)
-                else:
-                    os.environ[key] = value
+        snapshot = args.get("batch_snapshot")
+        if snapshot and snapshot["session"] and "batch_index" in args:
+            args.setdefault("attempt_id", snapshot["session"])
+        recipes = load_recipes(**args)
+        if not dry_run and len(recipes) > 1:
+            raise BenchmarkError("多断点请用 scripts/eval/run_eval.sh 切换权重，或用 --iter 指定单步")
+        reports = []
+        for recipe in recipes:
+            previous = {key: os.getenv(key) for key in recipe.environment}
+            try:
+                os.environ.update(recipe.environment)
+                reports.append(service.run_recipe(recipe.items, dry_run=dry_run, execution=recipe.execution))
+            finally:
+                for key, value in previous.items():
+                    if value is None:
+                        os.environ.pop(key, None)
+                    else:
+                        os.environ[key] = value
+        return reports[0] if len(reports) == 1 else reports
     if op in ("run", "suite"):
         dry_run = args.pop("dry_run")
         execution = ExecutionOptions(

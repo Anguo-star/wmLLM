@@ -98,8 +98,8 @@ V1–V7 主要用 Qwen3.5-9B 做放杯和固定输入诊断。V8 起增加 50 �
 
 | 模型 | V6 训练 | 独立评测 |
 |---|---|---|
-| Qwen3.5-9B | [9B 配置](../../../configs/training/sft/spar/v6_qwen3_5_9b_fsdp2_bf16_spar_honey_vqa.yaml) | [TP 1](../../../configs/eval/sft/spar/v6_qwen3_5_9b.yaml) |
-| Qwen3.8-27B | [27B 配置](../../../configs/training/sft/spar/v6_qwen3_8_27b_fsdp2_bf16_spar_honey_vqa.yaml) | [TP 4](../../../configs/eval/sft/spar/v6_qwen3_8_27b.yaml) |
+| Qwen3.5-9B | [9B 配置](../../../configs/training/sft/spar/v6_qwen3_5_9b_fsdp2_bf16_spar_honey_vqa.yaml) | [TP 1](../../../configs/eval/sft/spar/v6_qwen3_5_9b_fsdp2_bf16_spar_honey_vqa.yaml) |
+| Qwen3.8-27B | [27B 配置](../../../configs/training/sft/spar/v6_qwen3_8_27b_fsdp2_bf16_spar_honey_vqa.yaml) | [TP 4](../../../configs/eval/sft/spar/v6_qwen3_8_27b_fsdp2_bf16_spar_honey_vqa.yaml) |
 
 [并行启动、权重导出与独立评测命令](../../sft.html#v6-prepare)　·　[实验记录](../sft/spar_v6.html#analysis)
 
@@ -137,8 +137,8 @@ V5 统一使用 `enable_thinking: false`，训练设置 `add_non_thinking_prefix
 
 | 模型 | 纯 SPAR 训练 | 独立评测 |
 |---|---|---|
-| Qwen3.5-9B | [9B 配置](../../../configs/training/sft/spar/v5_qwen3_5_9b_fsdp2_bf16_spar_only.yaml) | [TP 1](../../../configs/eval/sft/spar/v5_qwen3_5_9b.yaml) |
-| Qwen3.8-27B | [27B 配置](../../../configs/training/sft/spar/v5_qwen3_8_27b_fsdp2_bf16_spar_only.yaml) | [TP 4](../../../configs/eval/sft/spar/v5_qwen3_8_27b.yaml) |
+| Qwen3.5-9B | [9B 配置](../../../configs/training/sft/spar/v5_qwen3_5_9b_fsdp2_bf16_spar_only.yaml) | [TP 1](../../../configs/eval/sft/spar/v5_qwen3_5_9b_fsdp2_bf16_spar_only.yaml) |
+| Qwen3.8-27B | [27B 配置](../../../configs/training/sft/spar/v5_qwen3_8_27b_fsdp2_bf16_spar_only.yaml) | [TP 4](../../../configs/eval/sft/spar/v5_qwen3_8_27b_fsdp2_bf16_spar_only.yaml) |
 
 **验证范围**　两款模型的真实处理器均已核对三轮控制的 Swift 训练输入和推理模板，包含历史回复、当前生成前缀和图像占位符。另用还原对话及原图核对两种指令的监督区间和 16K 装包。闭环速度和成功率仍待实测。
 
@@ -197,7 +197,7 @@ V5 统一使用 `enable_thinking: false`，训练设置 `add_non_thinking_prefix
 
 **适用范围**　每条控制对话有多轮问答，控制与旋转增强合计占监督的 82.17%。这版优先验证控制能力。逆动力学和定位的回答较短，需要分别报告分项结果。表中百分比独立四舍五入。
 
-**云端训练与独立评测**　V4 9B `v1-20261226-155851` 已完成 **2,000 / 2,000** 步，保存了第 1,200、1,600、2,000 步断点。配置关闭了自动评测（`evaluation.enabled: false`）。先核对第 800 步原评测，再用独立目录做校准对照。末步还需[导出 HF 权重并独立评测](../../sft.html#spar-eval)，8 项成绩齐全后再更新 Excel。V5 9B `v0-20261227-202602` 正在云端训练。
+**云端训练与独立评测**　V4 9B `v1-20261226-155851` 已完成 **2,000 / 2,000** 步，保存了第 1,200、1,600、2,000 步断点。配置关闭了自动评测（`evaluation.enabled: false`）。第 400、800 和 2,000 步已导出 HF 权重，可用[同名评测配置](../../../configs/eval/sft/spar/v4_qwen3_5_9b_fsdp2_bf16_spar_only.yaml)依次评测。校准前的成绩保存在 `_not_aligned` 目录。每步 8 项成绩齐全后再更新 Excel。V5 9B `v0-20261227-202602` 正在云端训练。
 
 早期的[混合采样回放与吞吐记录](spar_sampling_history.md)仅供追溯，视觉问答混训推迟到后续版本（如 V6）。
 
@@ -244,7 +244,7 @@ V5 统一使用 `enable_thinking: false`，训练设置 `add_non_thinking_prefix
 
 ### 训后评测各自衡量什么
 
-**同一 checkpoint 在两条入口使用相同动作接口。** 训练 YAML 的 `evaluation` 与独立 [评测配置](../../../configs/eval/sft/spar) 共用任务解析和模型协议检查。V4 的 [9B](../../../configs/eval/sft/spar/v4_qwen3_5_9b.yaml) 使用 TP 1，[27B](../../../configs/eval/sft/spar/v4_qwen3_8_27b.yaml) 改用 TP 4。按 [版本表](../../sft.html#spar-eval) 核对训练数据、模型规模与评测接口。
+**同一 checkpoint 在两条入口使用相同动作接口。** 训练 YAML 的 `evaluation` 与独立 [评测配置](../../../configs/eval/sft/spar) 共用任务解析和模型协议检查。V4 的 [9B](../../../configs/eval/sft/spar/v4_qwen3_5_9b_fsdp2_bf16_spar_only.yaml) 使用 TP 1，[27B](../../../configs/eval/sft/spar/v4_qwen3_8_27b_fsdp2_bf16_spar_only.yaml) 改用 TP 4。按 [版本表](../../sft.html#spar-eval) 核对训练数据、模型规模与评测接口。
 
 | 任务 | 模型收到什么 | 评测衡量什么 |
 |---|---|---|
@@ -302,7 +302,7 @@ V5 统一使用 `enable_thinking: false`，训练设置 `add_non_thinking_prefix
 
 **完成判断**　[SPAR 对话核查](../../sft.html#v3-end)没有找到独立的任务成功真值。用有环境判定或人工核验的动作后观测单独监督停止决策，区分已完成、尚未完成和证据不足。连续相同状态、窗口切换、夹爪停止运动均不能替代成功判定。评测时同时记录提前停止率和完成后漏停率。
 
-**评测边界**　V3 训练内与独立评测均用 `spar_actions_v3`。给定 [ROBOT_CONTROL]、当前本体实测状态和相机图像，回答 `subtask` 与 `actions`。执行完整序列后重新观察，遇到失败则提前停止该序列。此前按原生接口启动的运行不能当作这套接口的结果。[对照各版本配置](../../sft.html#spar-eval)。
+**评测边界**　V3 的评测任务保留在训练配置的 `evaluation` 中，使用 `spar_actions_v3`。给定 [ROBOT_CONTROL]、当前本体实测状态和相机图像，回答 `subtask` 与 `actions`。执行完整序列后重新观察，遇到失败则提前停止该序列。此前按原生接口启动的运行不能当作这套接口的结果。[对照各版本配置](../../sft.html#spar-eval)。
 
 ## 附录 · 数据、配置与复现
 

@@ -1,6 +1,8 @@
 """Resolve a benchmark YAML for the launcher and the foreground benchmark client."""
 
 import argparse
+import hashlib
+import json
 import math
 import os
 import re
@@ -13,11 +15,12 @@ import yaml
 from wmllm._yaml import UniqueKeyLoader
 from wmllm.eval.serving import normalize_backend_args, recipe_value
 from wmllm.paths import ROOT, path_environment, resolve_paths
+from wmllm.trainer.checkpoints import has_model_weights
 
 from . import recipe_layout, registry
 from .collections import collection_requests
-from .distributed import validate_execution
-from .model_protocol import check_checkpoint
+from .distributed import batch_barrier, validate_execution
+from .model_protocol import check_checkpoint, identify_family
 from .recipe_summary import expected_count, report_dir
 from .service import COMMON, BenchmarkService, validate
 from .types import (
@@ -31,7 +34,7 @@ from .types import (
 )
 
 TOP = {
-    "layout", "name", "iter",
+    "layout", "name", "iter", "iters",
     "ENV", "model", "model_name", "model_family", "run_key", "purpose", "output_dir", "download_dir",
     "on_unavailable", "serving", "distributed", "recording", "tasks",
 }
@@ -122,7 +125,9 @@ def _paths(download, environ):
             "MODELS_DIR": environ.get("MODELS_DIR") or str(resolved.download_dir / "models"),
         }
 
-    if download is not None and not (environ.get("WM_DOWNLOAD_DIR") or environ.get("WM_AG_DATA")):
+    if override := environ.get("WM_DOWNLOAD_DIR") or environ.get("WM_AG_DATA"):
+        return variables(resolve_paths(override))
+    if download is not None:
         download = _text(download, "download_dir")
         if "${" in download:
             download = _expand(download, variables(resolve_paths()))
@@ -426,6 +431,10 @@ def load_recipe(path, **overrides):
     return resolve_recipe_data(load_recipe_data(path), recipe_path=path, **overrides)
 
 
+def load_recipes(path, **overrides):
+    return resolve_recipe_list(load_recipe_data(path), recipe_path=path, **overrides)
+
+
 def load_recipe_data(path):
     try:
         return yaml.load(Path(path).read_text(encoding="utf8"), Loader=_RecipeLoader)
@@ -433,7 +442,200 @@ def load_recipe_data(path):
         raise BenchmarkError(f"评测 YAML 格式错误：{exc}") from exc
 
 
-def resolve_recipe_data(data, *, model=None, environ=None, indices=None, recipe_path=None, **overrides):
+def _parse_iters(raw):
+    require(isinstance(raw, list) and raw, "iters 必须为非空列表")
+    steps = []
+    for value in raw:
+        match = re.fullmatch(r"(?:iter-)?([0-9]+)", str(value)) if type(value) in (str, int) else None
+        require(match and int(match[1]) > 0, f"iters 需要正整数步数，收到 {value!r}")
+        step = int(match[1])
+        require(step not in steps, f"iters 重复步数 {step}")
+        steps.append(step)
+    return steps
+
+
+def _steps(data, overrides):
+    require(data.get("layout", "named") == "named", "iters 不支持 legacy 或训后评测")
+    require(data.get("iter") in (None, "auto"), "iter 与 iters 不能同时指定步数")
+    steps = _parse_iters(data["iters"])
+    if "iter" in overrides:
+        (step,) = _parse_iters([overrides["iter"]])
+        require(step in steps, f"--ITER={step} 不在 iters 中")
+        return [step]
+    return steps
+
+
+def _resolve_iter_checkpoint(base, step):
+    """Keep hf lexical for serving, bind its resolved export separately."""
+    folder = base.parent if base.name == "hf" else base
+    if re.fullmatch(r"checkpoint-[0-9]+", folder.name):
+        require(folder.name == f"checkpoint-{step}", f"iter-{step} 与 {folder} 不一致")
+    else:
+        versions = [p for p in base.glob("v*-*") if re.fullmatch(r"v[0-9]+-.+", p.name) and p.is_dir()]
+        folders = [base, *sorted(versions)]
+        matches = [p / f"checkpoint-{step}" for p in folders]
+        matches = [p for p in matches if p.exists() or p.is_symlink()]
+        if not matches:
+            available = sorted({p.name for v in folders for p in v.glob("checkpoint-*")})
+            raise BenchmarkError(f"{base} 缺少 checkpoint-{step}，已发现 {available}")
+        require(len(matches) == 1, f"checkpoint-{step} 存在多个候选，请指定版本目录 {matches}")
+        folder = matches[0]
+    hf = folder / "hf"
+    exported = hf.exists() or hf.is_symlink()
+    target = hf if exported else folder
+    required = ["config.json", "tokenizer.json"]
+    if exported:
+        required.extend(("processor_config.json", "generation_config.json"))
+    try:
+        complete = all((target / f).is_file() for f in required) and has_model_weights(target)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        complete = False
+    require(
+        complete,
+        f"{target} 的 HF 权重未导出或不完整，请检查后单独执行 python -m wmllm.trainer.export_hf {folder}",
+    )
+    return target
+
+
+def _training_signature(record):
+    model = Path(_text(record.get("model_dir"), "model_dir")).name
+    datasets = _mapping(record.get("datasets"), "datasets")
+    # Only the mount can change. Retain every dataset name, relative path and option.
+    save = Path(record.get("save_dir") or ".")
+    prefix = None
+    if save.parent.name == "outputs" and save.parent.parent.name == "wm_runtime":
+        prefix = str(save.parents[2]) + "/"
+
+    def normalize(value):
+        if isinstance(value, dict):
+            return {k: normalize(v) for k, v in value.items()}
+        if isinstance(value, list):
+            return [normalize(v) for v in value]
+        if prefix and isinstance(value, str) and value.startswith(prefix):
+            return "${WM_AG_DATA}/" + value[len(prefix):]
+        return value
+
+    return _text(record.get("backend"), "backend"), model, normalize(datasets)
+
+
+def _check_lineage(recipes):
+    # Follow the actual resume chain. A shared experiment name alone cannot rule out a restart.
+    selected, families = {}, set()
+    for recipe in recipes:
+        path = Path(recipe.execution.checkpoint)
+        folder = path.parent if path.name == "hf" else path
+        selected.setdefault(folder.parent, []).append(int(recipe.execution.iter[5:]))
+        config = _mapping(json.loads((path / "config.json").read_text(encoding="utf8")), "config.json")
+        families.add((config.get("model_type"), identify_family(config)))
+    require(len(families) == 1, "各断点模型类型或规模不一致")
+    if len(selected) < 2:
+        return
+    version = max(selected, key=lambda v: max(selected[v]))
+    signature = None
+    upper = min(selected[version])
+    seen = set()
+    while True:
+        path = version / "wm_launch.json"
+        require(path.is_file() and version not in seen, f"无法核对续训血缘 {path}")
+        seen.add(version)
+        record = _mapping(json.loads(path.read_text(encoding="utf8")), str(path))
+        current = _training_signature(record)
+        require(signature is None or signature == current, f"训练血缘不一致 {path}")
+        signature = current
+        if selected.keys() <= seen:
+            return
+        resume = Path(_text(record.get("resume_checkpoint"), f"{path} 续训 resume_checkpoint"))
+        match = re.fullmatch(r"checkpoint-([0-9]+)", resume.name)
+        require(
+            match and re.fullmatch(r"v[0-9]+-.+", resume.parent.name)
+            and resume.parent.parent.name == version.parent.name,
+            f"续训来源不属于同一实验 {resume}",
+        )
+        parent = version.parent / resume.parent.name
+        step = int(match[1])
+        require(
+            0 < step < upper and max(selected.get(parent, [0])) <= step,
+            f"所选断点不在同一续训分支 {resume}",
+        )
+        version = parent
+        upper = min(selected.get(version, [step]))
+
+
+def _output(recipe):
+    env = recipe.environment
+    return Path(env.get("WM_EVAL_OUTPUT") or Path(env["WM_RUNTIME"]) / "outputs/eval").absolute()
+
+
+def resolve_recipe_data(data, **overrides):
+    return resolve_recipe_list(data, _single=True, **overrides)[0]
+
+
+def resolve_recipe_list(data, *, environ=None, batch_snapshot=None, _single=False, **overrides):
+    environ = os.environ if environ is None else environ
+    if not isinstance(data, dict) or "iters" not in data:
+        require(batch_snapshot is None, "批量评测配置缺少 iters")
+        return [_resolve_one(data, environ=environ, **overrides)]
+    steps = _steps(data, overrides)
+    # A plain model string names the service. A path is a MODEL_DIR override.
+    model = overrides.get("model")
+    if isinstance(model, os.PathLike) or (isinstance(model, str) and "/" in model):
+        environ = dict(environ, MODEL_DIR=os.fspath(overrides.pop("model")))
+    location = environ.get("MODEL_DIR")
+    if "iter" not in overrides and location and (Path(location) / "config.json").is_file():
+        # Use the regular single-checkpoint resolver, including for an alias such as latest.
+        # Keep the identity and launcher snapshot checks below for every parse.
+        data = {key: value for key, value in data.items() if key != "iters"}
+        steps = [None]
+    if len(steps) > 1:
+        require(
+            not _single,
+            "多断点配置请使用 load_recipes、scripts/eval/run_eval.sh 或 --ITER 指定单步",
+        )
+        distributed = _mapping(data.get("distributed", {}), "distributed")
+        for key, value in (
+            ("run_key", data.get("run_key")),
+            ("run_id", None),
+            ("attempt_id", distributed.get("attempt_id")),
+        ):
+            require(
+                value is None and key not in overrides and not environ.get(key.upper()),
+                f"多断点 iters 不能固定 {key} / {key.upper()}",
+            )
+        serving = _mapping(data.get("serving", {}), "serving")
+        endpoints = (
+            serving.get("base_url"), environ.get("BASE_URL"), environ.get("WM_BENCHMARK_BASE_URL"),
+            overrides.get("endpoints"), overrides.get("gpu_endpoints"),
+        )
+        require(
+            "none" not in (serving.get("serve_mode"), environ.get("SERVE_MODE")) and not any(endpoints),
+            "多断点 iters 不支持 serve_mode: none 或外部 BASE_URL",
+        )
+    recipes = []
+    identities, directories, names = set(), set(), set()
+    for step in steps:
+        recipe = _resolve_one(data, environ=environ, **{**overrides, "iter": step})
+        options = recipe.execution
+        directory = recipe_layout.named_dir(options, _output(recipe))
+        require(options.checkpoint_identity not in identities, "多个步数指向同一权重")
+        require(directory not in directories, f"重复输出目录 {directory}")
+        identities.add(options.checkpoint_identity)
+        directories.add(directory)
+        names.add(recipe_layout.resolve_labels(options.checkpoint)[0])
+        if batch_snapshot is None:
+            recipe_layout.preflight_identity(directory, options)
+        else:
+            # All ranks already preflighted the directory. During first publication
+            # a peer's atomic writer may have a temporary file but no marker yet.
+            # The launcher checks/creates the binding under the normal commit lock.
+            _check_snapshot(recipe, batch_snapshot)
+        recipes.append(recipe)
+    require(len(names) == 1, f"断点实验名不一致 {sorted(names)}")
+    if "iters" in data:
+        _check_lineage(recipes)
+    return recipes
+
+
+def _resolve_one(data, *, model=None, environ=None, indices=None, recipe_path=None, **overrides):
     """Resolve in memory. Training can preflight with isolated launcher overrides."""
     environ = os.environ if environ is None else environ
     if isinstance(data, dict) and "benchmarks" in data:
@@ -441,6 +643,16 @@ def resolve_recipe_data(data, *, model=None, environ=None, indices=None, recipe_
     _mapping(data, "评测配置", TOP)
     serving = _mapping(data.get("serving", {}), "serving", SERVING)
     paths = _paths(data.get("download_dir"), environ)
+    iteration = overrides.get("iter", data.get("iter"))
+    location = environ.get("MODEL_DIR") or data.get("model")
+    if "iters" in data or (location and re.fullmatch(r"(?:iter-)?[0-9]+", str(iteration))):
+        base = Path(_expand(_text(location, "model"), paths))
+        if "iters" in data or (
+            not (base / "config.json").is_file()
+            and (any(base.glob("checkpoint-*")) or any(base.glob("v[0-9]*-*/checkpoint-*")))
+        ):
+            step = int(str(iteration).removeprefix("iter-"))
+            environ = dict(environ, MODEL_DIR=str(_resolve_iter_checkpoint(base, step)))
     env = _environment(data, paths, environ)
     recording = _recording(data, overrides, environ)
     for key, value in recording.items():
@@ -566,6 +778,64 @@ def _summary(recipe):
         yield f"{label} [{status}]"
 
 
+def _digest(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
+
+
+def _snapshot(recipe):
+    env, options = recipe.environment, recipe.execution
+    serving = {key: env.get(key) for key in (
+        "BACKEND", "TP", "MEM_FRACTION", "SERVE_MODE", "WM_BENCHMARK_ENABLE_THINKING",
+    )}
+    return {
+        "iter": options.iter,
+        "model_dir": options.checkpoint,
+        "checkpoint_identity": options.checkpoint_identity,
+        "run_key": options.run_id or options.run_key,
+        "output": str(_output(recipe)),
+        "name": options.name,
+        "settings": _digest((recipe.items, recipe.server_args, serving, options.resume)),
+        "node_timeout": options.node_timeout,
+        "poll_interval": options.poll_interval,
+    }
+
+
+def _check_snapshot(recipe, snapshot):
+    if _snapshot(recipe) != snapshot["recipe"]:
+        raise BenchmarkError("评测配置或权重在预检后发生变化", "PLAN_CHANGED", 409)
+
+
+def _plan_batch(path, overrides, synchronize):
+    data = load_recipe_data(path)
+    if not isinstance(data, dict) or "iters" not in data:
+        return
+    recipes = resolve_recipe_list(data, recipe_path=path, **overrides)
+    snapshots = [_snapshot(recipe) for recipe in recipes]
+    digest = _digest(snapshots)
+    session = None
+    options = recipes[0].execution
+    if synchronize and options.nnodes > 1:
+        os.environ["WM_EVAL_OUTPUT"] = snapshots[0]["output"]
+        session = batch_barrier(options, "plan", plan_digest=digest)
+    for index, snapshot in enumerate(snapshots):
+        row = {"batch_index": index, "plan_digest": digest, "session": session, "recipe": snapshot}
+        print(index, snapshot["iter"], json.dumps(row, separators=(",", ":")))
+
+
+def _finish_batch(snapshot, rc):
+    # Use the original plan, even if a checkpoint or the YAML disappeared mid-run.
+    row = json.loads(snapshot)
+    settings = row["recipe"]
+    os.environ["WM_EVAL_OUTPUT"] = settings["output"]
+    options = ExecutionOptions(
+        nnodes=int(os.environ["NNODES"]), node_rank=int(os.environ["NODE_RANK"]),
+        batch_index=row["batch_index"], run_key=settings["run_key"],
+        node_timeout=settings["node_timeout"], poll_interval=settings["poll_interval"],
+    )
+    validate_execution(options)
+    return batch_barrier(options, "finish", session=row["session"], rc=int(rc))
+
+
 def main():
     """One checked key=value per line. The shell never evaluates YAML as code."""
     parser = argparse.ArgumentParser(allow_abbrev=False)
@@ -574,15 +844,28 @@ def main():
     parser.add_argument("--name", default=argparse.SUPPRESS)
     parser.add_argument("--iter", default=argparse.SUPPRESS)
     parser.add_argument("--prepare-logs", action="store_true")
+    parser.add_argument("--plan-batch", action="store_true")
+    parser.add_argument("--synchronize", action="store_true")
+    parser.add_argument("--batch-snapshot", type=json.loads)
+    parser.add_argument("--finish-batch", nargs=2, metavar=("SNAPSHOT", "RC"))
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
     try:
         overrides = {k: v for k, v in vars(args).items() if k in ("model", "name", "iter")}
+        if args.plan_batch:
+            _plan_batch(args.path, overrides, args.synchronize and not args.dry_run)
+            return 0
+        if args.finish_batch:
+            return _finish_batch(*args.finish_batch)
+        if args.batch_snapshot is not None:
+            overrides["batch_snapshot"] = args.batch_snapshot
         recipe = load_recipe(args.path, **overrides)
         env = recipe.environment
         os.environ.update(env)
         directory = report_dir(recipe.execution)
-        if args.prepare_logs and not args.dry_run and env["WM_BENCHMARK_SAVE_LOGS"] == "true":
+        if args.prepare_logs and not args.dry_run and (
+            args.batch_snapshot or env["WM_BENCHMARK_SAVE_LOGS"] == "true"
+        ):
             recipe_layout.check_identity(directory, recipe.execution, create=True)
         for key, value in env.items():
             print(f"{key}={value}")
