@@ -2,13 +2,14 @@
 
 import math
 from collections import deque
+from dataclasses import dataclass
 
 import numpy as np
 from scipy.spatial.transform import Rotation
 
 from wmllm.protocols.action_primitives import compose_rotation
 
-from .delta_policy import DELTA_CHAT_KWARGS, DeltaPolicy
+from .delta_policy import DELTA_CHAT_KWARGS, DeltaPolicy, with_execution_note
 from .model_protocol import reply_budget
 
 _XYZ = ("x", "y", "z")
@@ -29,6 +30,26 @@ _WIDTH_TOL_CM = _DRIVE_STEP_CM / 2
 _STABLE_WIDTH_CM = 0.05
 
 
+@dataclass
+class BasePose:
+    """Panda base pose in world coordinates, fixed for the episode."""
+
+    origin_cm: np.ndarray
+    rotation: np.ndarray
+
+    def __post_init__(self):
+        self.origin_cm = np.asarray(self.origin_cm, dtype=float)
+        self.rotation = r = np.asarray(self.rotation, dtype=float)
+        if self.origin_cm.shape != (3,) or not np.isfinite(self.origin_cm).all():
+            raise ValueError("Invalid LIBERO base origin")
+        if not (
+            r.shape == (3, 3) and np.isfinite(r).all()
+            and np.allclose(r.T @ r, np.eye(3), atol=1e-5)
+            and abs(np.linalg.det(r) - 1.0) < 1e-5
+        ):
+            raise ValueError("Invalid LIBERO base rotation")
+
+
 def _measured(proprio):
     # SingleArm publishes the grip site in world meters, the EEF body's xyzw
     # quaternion and two opposing slide joints in [0, .04] and [-.04, 0] m.
@@ -41,8 +62,11 @@ def _measured(proprio):
     return position, orientation, width
 
 
-def measurement(proprio):
+def measurement(proprio, base=None):
     position, orientation, width = _measured(proprio)
+    if base is not None:
+        position = base.rotation.T @ (position - base.origin_cm)
+        orientation = Rotation.from_matrix(base.rotation).inv() * orientation
     return {
         "arm": dict(zip(_XYZ + _RPY, position.tolist() + orientation.as_euler("xyz").tolist())),
         "gripper": {"width": width},
@@ -64,14 +88,18 @@ class Target:
         self.steps = self.last_progress = 0
         self.best = math.inf
         self.reached = False
+        self.motion_start = None
         self.closing = False
         self.widths = deque(maxlen=3)
 
     @classmethod
-    def from_delta(cls, state, delta):
+    def from_delta(cls, state, delta, base=None):
         arm = {k: v + delta["arm"][k] for k, v in state["arm"].items()}
         position = np.array([arm[k] for k in _XYZ])
         orientation = Rotation.from_euler("xyz", [arm[k] for k in _RPY])
+        if base is not None:
+            position = base.origin_cm + base.rotation @ position
+            orientation = Rotation.from_matrix(base.rotation) * orientation
         width = delta["gripper"]["width"]
         # A zero command holds the Panda actuator setpoint, including grasp force.
         opening = np.clip(state["gripper"]["width"] + width, 0, _OPEN_CM) if width else None
@@ -89,6 +117,22 @@ class Target:
             elif cmd.kind not in ("wait", "rotate"):
                 raise ValueError("Unexpected LIBERO primitive")
         return cls(position, compose_rotation(commands, orientation), opening)
+
+    def execution_note(self, proprio):
+        if self.reached or self.motion_start is None:
+            return None
+        pos_0, rot_0, width_0 = self.motion_start
+        pos_1, rot_1, width_1 = _measured(proprio)
+        if (
+            np.linalg.norm(pos_1 - pos_0) < 0.5
+            and np.degrees((rot_1 * rot_0.inv()).magnitude()) < 2.0
+            and abs(width_1 - width_0) < 0.1
+        ):
+            return (
+                "The previous target was not reached. The arm pose barely changed. "
+                "Try a smaller step or a different direction."
+            )
+        return None
 
     def action(self, proprio, drive_cm):
         position, orientation, width = _measured(proprio)
@@ -136,7 +180,7 @@ class Target:
 
 
 class Controller:
-    def __init__(self, task, model_protocol):
+    def __init__(self, task, model_protocol, *, base=None):
         profile = {
             "task": task,
             "embodiment": "LIBERO Franka Panda",
@@ -159,6 +203,33 @@ class Controller:
             self.primitives = False
         # END SPAR V6
         # END SPAR V5
+        self.base = None if self.primitives else base
+        if not self.primitives:
+            profile.update(
+                frame=(
+                    "The arm uses its own fixed base frame with +z up. "
+                    "+x points forward away from the robot base and +y points to the robot's left. "
+                    "Euler angles use fixed x, y, z axes in order."
+                ),
+                reference_point=(
+                    "Position is the grip site between the fingers. "
+                    "Orientation is the hand body orientation. "
+                    "A downward-facing gripper has roll near +3.14 or -3.14 and pitch near zero."
+                ),
+                cameras={
+                    "ext1": (
+                        "Fixed exterior camera facing the robot. "
+                        "The robot base is toward the top of the image. "
+                        "On the workspace, +x points toward the bottom and +y toward the left. "
+                        "+z points upward."
+                    ),
+                    "wrist": (
+                        "Moving camera on the gripper looking toward the workspace. "
+                        "When pointing straight down at yaw 0, +x points toward the top "
+                        "of the image and +y toward the right."
+                    ),
+                },
+            )
         if self.primitives:
             from .primitive_policy import PRIMITIVE_CHAT_KWARGS, PrimitivePolicy
 
@@ -184,6 +255,7 @@ class Controller:
             self.chat_kwargs = DELTA_CHAT_KWARGS
         self.pending = deque()
         self.target = None
+        self.note = None
         self.decisions = 0
         # The ten standard open-gripper warmup steps saturate the drive.
         self.drive_cm = _OPEN_CM
@@ -192,12 +264,13 @@ class Controller:
         recorder.reply = None
         proprio = current["proprio"]
         if self.target is None:
-            state = measurement(proprio)
+            state = measurement(proprio, self.base)
             images = {
                 key: {"type": "image_url", "image_url": {"url": current["images"][camera]}}
                 for key, camera in (("ext1", "agentview"), ("wrist", "wrist"))
             }
-            messages = self.policy.messages(state, images)
+            messages = with_execution_note(self.policy.messages(state, images), self.note)
+            self.note = None
             recorder.reply = complete(
                 model,
                 messages=messages,
@@ -211,7 +284,9 @@ class Controller:
                     raise ValueError("Empty LIBERO primitive plan")
                 self.pending.extend(step["arm"] for step in plan)
             else:
-                self.target = Target.from_delta(state, plan)
+                self.target = Target.from_delta(state, plan, self.base)
+                if any(plan["arm"][k] for k in _XYZ + _RPY):
+                    self.target.motion_start = _measured(proprio)
         while self.target is not None or self.pending:
             if self.target is None:
                 # Each primitive target starts from the latest measurement, even within a plan.
@@ -220,7 +295,9 @@ class Controller:
             if action is not None:
                 self.drive_cm -= action[-1] * _DRIVE_STEP_CM
                 return action
-            if not self.target.reached and self.model_protocol == "spar_actions_v3":
+            if not self.primitives:
+                self.note = self.target.execution_note(proprio)
+            elif not self.target.reached and self.model_protocol == "spar_actions_v3":
                 # A V3 history entry asserts the whole subtask completed.
                 self.pending.clear()
                 self.policy.history.clear()

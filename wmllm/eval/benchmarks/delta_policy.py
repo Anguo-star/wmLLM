@@ -17,6 +17,19 @@ _OBSERVE = "\n\nThe current camera frames follow. End your response with one jso
 _POSE = ("x", "y", "z", "roll", "pitch", "yaw")
 
 
+def with_execution_note(messages, note):
+    """Annotate only the outgoing turn. The original observation becomes history."""
+    if not note:
+        return messages
+    current = messages[-1]
+    first, *rest_parts = current["content"]
+    state_json, sep, rest = first["text"].partition("\n\n")
+    if not sep:
+        raise ValueError("Unexpected delta observation format")
+    text = f"{state_json}\n\n{note}\n\n{rest}"
+    return [*messages[:-1], dict(current, content=[dict(first, text=text), *rest_parts])]
+
+
 def _number(value, digits):
     if not finite(value):
         raise ValueError("Expected finite measured coordinates")

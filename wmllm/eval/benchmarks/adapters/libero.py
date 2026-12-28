@@ -330,6 +330,23 @@ def shadow_metadata(req):
     return {}
 
 
+def _base_pose(env):
+    import numpy as np
+
+    from ..libero_delta import BasePose
+
+    if not hasattr(env, "robots") and not hasattr(env, "sim"):
+        return None
+    try:
+        root = env.robots[0].robot_model.root_body
+        data = env.sim.data
+        origin_cm = np.array(data.get_body_xpos(root), dtype=float, copy=True) * 100.0
+        rotation = np.array(data.get_body_xmat(root), dtype=float, copy=True).reshape(3, 3)
+    except (AttributeError, IndexError, KeyError, TypeError, ValueError) as exc:
+        raise ValueError("Cannot read LIBERO robot base pose") from exc
+    return BasePose(origin_cm, rotation)
+
+
 def rollout(req, key, episode, sink=None, preview_only=False, smoke=False):
     from wmllm.agent.rua import Shadow
 
@@ -372,7 +389,8 @@ def rollout(req, key, episode, sink=None, preview_only=False, smoke=False):
         if req.model_protocol in SPAR_PROTOCOLS:
             from ..libero_delta import Controller
 
-            eef = Controller(task.language, req.model_protocol)
+            base = _base_pose(env) if req.model_protocol.startswith("eef_delta_") else None
+            eef = Controller(task.language, req.model_protocol, base=base)
         elif req.execution_mode != "native":
             metadata = shadow_metadata(req)
             shadow = (

@@ -533,23 +533,23 @@ def test_base_9b_full_evaluation(workbook):
             assert f">{score:.2%}<" in page
 
 
-def test_spar_v4_9b_iter400_evaluation(workbook):
+def test_spar_v4_9b_iter800_evaluation(workbook):
     sheet, cells, links = workbook[2]
     assert (cells["B9"], cells["E9"]) == ("SPAR SFT V4", "Qwen3.5-9B")
     assert cells["H9"] == "swanlab"
     assert links["H9"] == "https://swanlab.cn/@ag666/wmLLM/runs/hcgpdhox"
-    assert cells["I9"] == "400"
+    assert cells["I9"] == "800"
     assert links["I9"] == "../assets/experiments/spar_v4_9b_robot_only.html#steps"
     for col in "IJKLMNOPQ":
         assert sheet.find(f".//{S}c[@r='{col}9']").get("t", "n") == "n"
     scores = [float(cells[col + "9"]) for col in "JKLMNOPQ"]
-    assert scores == [0.012, 0, 0, 0, 0, 0.355, 0.8475146448441317, 0.5322222222222223]
+    assert scores == [0.02, 0, 0, 0.002, 0, 0.3225, 0.8424395930842974, 0.5177777777777778]
 
     formatted = [f"{score:.2%}" for score in scores]
     report = (ASSETS / "experiments/spar_v4_9b_robot_only.html").read_text()
     steps = report.split('id="steps"', 1)[1].split("</section>", 1)[0]
-    assert "iter-400/summary.json" in steps
-    assert "78.84%" in steps and "90.67%" in steps
+    assert "iter-800/summary.json" in steps and "iter-400/summary.json" in steps
+    assert "77.90%" in steps and "90.58%" in steps
     assert re.findall(r"<b>(\d+\.\d{2}%)</b>", steps) == formatted
     preview = json.loads((TEAM / "preview.ipynb").read_text())
     for page in [
@@ -557,7 +557,7 @@ def test_spar_v4_9b_iter400_evaluation(workbook):
         "".join(preview["cells"][0]["source"]),
     ]:
         row = page.split('<tr id="run-9">', 1)[1].split("</tr>", 1)[0]
-        assert 'spar_v4_9b_robot_only.html#steps">400</a>' in row
+        assert 'spar_v4_9b_robot_only.html#steps">800</a>' in row
         assert re.findall(r">(\d+\.\d{2}%)<", row) == formatted
 
 

@@ -16,6 +16,7 @@ from wmllm.eval.benchmarks.adapters import nanoastra
 from wmllm.eval.benchmarks.types import BenchmarkError, RunRequest
 
 PROTOCOL = "eef_delta_cm_rad_v1"
+DELTA_PROTOCOLS = (PROTOCOL, "eef_delta_cm_rad_v2", "eef_delta_cm_rad_v3")
 
 
 @pytest.fixture
@@ -88,24 +89,123 @@ def test_euler_target_and_measured_grip(runner):
     assert grip.command(3, -4) == 0
     assert grip.command(3, 8) == 1
     assert grip.command(3, 0) is None
+
+
+def test_base_and_home_poses(runner):
+    grip = runner.Gripper.calibrated(robot(), "left")
+    np.testing.assert_array_equal(runner.BASE_ORIGIN_CM, [23.10, -0.465, 78.15])
+    joints = [[23.05, 29.70, 78.20], [23.15, -30.63, 78.10]]
+    np.testing.assert_allclose(runner.BASE_ORIGIN_CM, np.mean(joints, axis=0), atol=1e-13, rtol=0)
+    arms = {}
+    for side, position, yaw in [
+        ("left", [45.6172, 30.0323, 94.1998], 0.02),
+        ("right", [45.7194, -30.5233, 94.0998], 0.01),
+    ]:
+        wrist = Rotation.from_euler("z", yaw).as_matrix()
+        arms[side] = {
+            "position_cm": position, "approach": wrist[:, 0], "finger_axis": wrist[:, 1],
+            "gripper_measured": 8.847 / 9.53,
+        }
+    state = runner.calibrated_state(arms, grip)
+    for side, xyz, yaw in [
+        ("left", [26.0165, 30.5673, 16.0498], 1.59080),
+        ("right", [26.1192, -30.0233, 15.9498], 1.58080),
+    ]:
+        pose = list(state[side + "_arm"].values())
+        assert pose[:3] == pytest.approx(xyz, abs=1e-4)
+        assert pose[3:] == pytest.approx([-1.57079, 0, yaw], abs=1e-5)
+        assert state[side + "_gripper"]["width"] == pytest.approx(8.847)
+
+
+@pytest.mark.parametrize("approach,axis,rpy", [
+    ([1, 0, 0], [0, 1, 0], [-np.pi / 2, 0, np.pi / 2]),
+    ([0, 0, -1], [0, 1, 0], [0, 0, np.pi / 2]),
+    ([0, 0, -1], [1, 0, 0], [0, 0, 0]),
+])
+def test_wrist_convention(runner, approach, axis, rpy):
+    arms = observation()
+    arms["left"].update(approach=approach, finger_axis=axis)
+    state = runner.calibrated_state(arms, runner.Gripper.calibrated(robot(), "left"))
+    assert list(state["left_arm"].values())[3:] == pytest.approx(rpy)
+    # Reversing the multiplication order (intrinsic XYZ) breaks these presets.
+    wrong_basis = Rotation.from_euler("XYZ", [-np.pi / 2, 0, np.pi / 2]).as_matrix()
+    raw = np.column_stack((approach, axis, np.cross(approach, axis)))
+    assert not np.allclose(raw @ wrong_basis, Rotation.from_euler("xyz", rpy).as_matrix())
+
+
+def _command(runner, grip, state, xyz=(0, 0, 0), rpy=(0, 0, 0), width=0):
     delta = {
-        "left_arm": {"x": 2, "y": 0, "z": -4, "roll": 0.4, "pitch": 0.25, "yaw": -0.2},
-        "left_gripper": {"width": 1.5},
+        "left_arm": dict(zip(("x", "y", "z", "roll", "pitch", "yaw"), [*xyz, *rpy], strict=True)),
+        "left_gripper": {"width": width},
     }
-    step = runner.delta_arm("left", state, delta, grip)
-    assert step.gripper == pytest.approx((0.0225 + 0.01) / 0.055)
-    rotations = [c for c in step.motions if c.kind == "rotate"]
-    assert [(c.axis, c.value) for c in step.motions if c.kind == "move"] == [
-        ("x", 2),
-        ("z", -4),
-    ]
-    # Reproduce nanoAstra's fixed-axis left multiplications, not componentwise rotations.
-    actual = Rotation.from_euler("xyz", [0.6, -0.5, 1.2])
-    for command in rotations:
-        axis = {"roll": "x", "pitch": "y", "yaw": "z"}[command.axis]
-        actual = Rotation.from_euler(axis, command.value, degrees=True) * actual
-    expected = Rotation.from_euler("xyz", [1, -0.25, 1])
-    np.testing.assert_allclose(actual.as_matrix(), expected.as_matrix(), atol=1e-12)
+    return runner.delta_arm("left", state, delta, grip)
+
+
+def test_tip_compensation_and_preload(runner):
+    grip = runner.Gripper.calibrated(robot(), "left")
+    arms = observation()
+    arms["left"].update(approach=[1, 0, 0], finger_axis=[0, 1, 0])
+    state = runner.calibrated_state(arms, grip)
+    assert _command(runner, grip, state) is None
+    close = _command(runner, grip, state, width=-4)
+    assert close.gripper == 0 and not close.motions
+    move = _command(runner, grip, state, xyz=[2, 0, -4], width=1.5)
+    assert move.gripper == pytest.approx((0.0225 + 0.01) / 0.055)
+    assert move.motions == [runner.Command("move", "x", 2), runner.Command("move", "z", -4)]
+    down = _command(runner, grip, state, rpy=[np.pi / 2, 0, 0])
+    assert down.gripper is None
+    assert [(c.kind, c.axis) for c in down.motions] == [("rotate", "pitch"), ("move", "x"), ("move", "z")]
+    assert [c.value for c in down.motions] == pytest.approx([90, 3.5, 3.5])
+
+
+def _check_endpoint(runner, grip, wrist, xyz, drpy):
+    arms = observation()
+    arms["left"].update(approach=wrist[:, 0], finger_axis=wrist[:, 1])
+    state = runner.calibrated_state(arms, grip)
+    pose = list(state["left_arm"].values())
+    step = _command(runner, grip, state, xyz, drpy)
+    # Replay fixed-axis commands at the original grasp point, independently
+    # reconstructing the tip and wrist axes from the final physical pose.
+    grasp = np.array(arms["left"]["position_cm"])
+    for command in step.motions:
+        if command.kind == "rotate":
+            axis = {"roll": "x", "pitch": "y", "yaw": "z"}[command.axis]
+            wrist = Rotation.from_euler(axis, command.value, degrees=True).as_matrix() @ wrist
+        else:
+            grasp["xyz".index(command.axis)] += command.value
+    actual_tip = grasp + 3.5 * wrist[:, 0] - [23.10, -0.465, 78.15]
+    actual_rotation = np.column_stack((wrist[:, 1], -wrist[:, 2], -wrist[:, 0]))
+    expected = Rotation.from_euler("xyz", np.array(pose[3:]) + drpy)
+    np.testing.assert_allclose(actual_rotation, expected.as_matrix(), atol=1e-9, rtol=0)
+    np.testing.assert_allclose(actual_tip, np.array(pose[:3]) + xyz, atol=1e-9, rtol=0)
+
+
+def test_random_calibrated_endpoints_and_yaw_wrap(runner):
+    rng = np.random.default_rng(790)
+    grip = runner.Gripper.calibrated(robot(), "left")
+    for wrist in Rotation.random(1000, random_state=rng).as_matrix():
+        _check_endpoint(runner, grip, wrist, rng.normal(size=3), rng.normal(size=3))
+    for yaw in (-3.13, 3.13):
+        start = Rotation.from_euler("xyz", [0.2, -0.1, yaw]).as_matrix()
+        wrist = np.column_stack((-start[:, 2], start[:, 0], -start[:, 1]))
+        _check_endpoint(runner, grip, wrist, [2, 0, -4], [0.4, 0.25, np.sign(yaw) * 0.2])
+
+
+@pytest.mark.parametrize("sign", [-1, 1])
+@pytest.mark.parametrize("offset", [0, 1e-8, 5e-8, 2e-7])
+def test_singular_relative_rotations(runner, sign, offset):
+    grip = runner.Gripper.calibrated(robot(), "left")
+    for pitch in [sign * np.pi / 2 - offset, sign * np.pi / 2 + offset]:
+        angles = [0.6, pitch, -1.2]
+        goal = Rotation.from_euler("xyz", angles)
+        recovered = runner._fixed_xyz(goal)
+        if offset == 0:
+            assert recovered[2] == 0
+        roundtrip = Rotation.from_euler("xyz", recovered).as_matrix()
+        np.testing.assert_allclose(roundtrip, goal.as_matrix(), rtol=0, atol=1e-11)
+        # Downward x pinch starts at identity, so these are also relative turns.
+        wrist = np.array([[0, 1, 0], [0, 0, -1], [-1, 0, 0]], dtype=float)
+        _check_endpoint(runner, grip, wrist, [1, -1, 0], angles)
 
 
 class Environment:
@@ -159,7 +259,57 @@ class Client:
         )
 
 
-@pytest.mark.parametrize("protocol", [PROTOCOL, "eef_delta_cm_rad_v2", "eef_delta_cm_rad_v3"])
+@pytest.mark.parametrize("protocol", DELTA_PROTOCOLS)
+def test_clean_cached_head_and_wrist_views(runner, tmp_path, protocol):
+    class CachedEnvironment(Environment):
+        observations = 0
+        step_limit = 2
+
+        def observe(self):
+            self.observations += 1
+            rgb = np.arange(12 * 16 * 3, dtype=np.uint8).reshape(12, 16, 3)[:, ::-1]
+            rgb = rgb if self.observations == 1 else rgb[::-1]
+            self.task.now_obs = {"observation": {"head_camera": {"rgb": rgb}}}
+            return super().observe()
+
+    env = CachedEnvironment()
+    env.task.get_obs = lambda: pytest.fail("unexpected second camera observation")
+    hold = "{}" if protocol == PROTOCOL else '{"subtask":"Hold","action":{}}'
+    client = Client([hold] * 2)
+    runner.SparAgent(client, "paused", model_protocol=protocol).run_episode(env, "Lift", tmp_path)
+    assert env.observations == len(client.requests) == 2
+    assert not list(tmp_path.glob("*overview*"))
+    system = client.requests[0][0][0]["content"]
+    assert "dualarm3cam_aloha_agilex" in system and "midpoint between the fingertips" in system
+    assert "+x points toward the top of the image and +y toward the left" in system
+    assert "Guide ticks" not in system
+    last = env.task.now_obs["observation"]["head_camera"]["rgb"]
+    for i, rgb in enumerate((last[::-1], last), 1):
+        parts = client.requests[i - 1][0][-1]["content"]
+        for part, name, image in zip(parts[1::2], ("head", "left_camera", "right_camera"),
+                                     (Image.fromarray(rgb), env.views[1].image, env.views[2].image), strict=True):
+            jpeg = runner.encode_image(image)
+            assert (tmp_path / f"turn{i:03d}_{name}.jpg").read_bytes() == jpeg
+            assert part == runner.image_part(jpeg)
+
+
+@pytest.mark.parametrize("rgb", [
+    None, [], np.zeros((8, 8)), np.zeros((8, 8, 4), np.uint8), np.zeros((8, 8, 3), float),
+    np.zeros((0, 8, 3), np.uint8), np.zeros((8, 0, 3), np.uint8),
+])
+def test_missing_or_invalid_simulator_head_fails(runner, rgb):
+    env = Environment()
+    env.task.now_obs = {} if rgb is None else {"observation": {"head_camera": {"rgb": rgb}}}
+    agent = runner.SparAgent(Client([]), "paused", model_protocol=PROTOCOL)
+    with pytest.raises(ValueError, match="head_camera"):
+        agent.run_episode(env, "Lift")
+    del env.task.now_obs
+    env.task.get_obs = lambda: pytest.fail("do not render twice")
+    with pytest.raises(ValueError, match="head_camera"):
+        agent.run_episode(env, "Lift")
+
+
+@pytest.mark.parametrize("protocol", DELTA_PROTOCOLS)
 def test_multiturn_uses_new_measurements_images_and_upstream_judge(runner, tmp_path, protocol):
     fence = "```"
     reply = "Close now.</think>\n\n" + fence + 'json\n{"right_gripper":{"width":-3.1}}\n' + fence
@@ -189,13 +339,10 @@ def test_multiturn_uses_new_measurements_images_and_upstream_judge(runner, tmp_p
         assert len(images) == 3 and len({p["image_url"]["url"] for p in images}) == 3
     text = (tmp_path / "trace.json").read_text()
     assert "base64" not in text
-    assert [r["state"]["left_arm"]["x"] for r in json.loads(text)] == [
-        25,
-        26,
-        27,
-        28,
-        29,
-    ]
+    offset = -23.10 + 3.5 * observation()["left"]["approach"][0]
+    assert [r["state"]["left_arm"]["x"] for r in json.loads(text)] == pytest.approx(
+        [x + offset for x in range(25, 30)], abs=1e-12
+    )
     assert len(list(tmp_path.glob("turn*.jpg"))) == 15
 
 
@@ -235,7 +382,7 @@ def test_invalid_replies_do_not_act(runner, protocol, reply, reason):
         ("spar_actions_v3", "budget"),
     ],
 )
-def test_primitive_plan_respects_execution_and_budget(runner, protocol, scenario):
+def test_primitive_plan_respects_execution_and_budget(runner, protocol, scenario, tmp_path):
     class PlanEnvironment(Environment):
         def execute(self, actions):
             if self.steps_used:
@@ -259,11 +406,23 @@ def test_primitive_plan_respects_execution_and_budget(runner, protocol, scenario
     initial = [first] if scenario == "single_step" else [first, second]
     client = Client([response(initial), response([second])])
     env = PlanEnvironment()
+    env.task.now_obs = {}  # Primitives never read the stock head.
     if scenario == "budget":
         env.step_limit = 1
     result = runner.SparAgent(client, "paused", model_protocol=protocol).run_episode(
-        env, "Test task"
+        env, "Test task", tmp_path
     )
+    messages = client.requests[0][0]
+    assert "Guide ticks are 5 cm apart" in messages[0]["content"]
+    assert "3.5 cm short of their tips" in messages[0]["content"]
+    parts = messages[-1]["content"]
+    guide = runner.encode_image(env.views[0].image)
+    assert parts[1] == runner.image_part(guide)
+    assert (tmp_path / "turn001_overview.jpg").read_bytes() == guide
+    assert not (tmp_path / "turn001_head.jpg").exists()
+    left = json.loads(parts[-1]["text"].split("CURRENT STATE: ")[1])["left"]
+    assert left["position_cm"] == [25, -1.5, 30]
+    assert left["rpy_deg"] == pytest.approx(np.degrees([0.6, -0.5, 1.2]), abs=1e-5)
     assert result.model_protocol == protocol
     assert result.model_calls == (2 if scenario in ("single_step", "failed_step") else 1)
     if scenario == "failed_step":
@@ -336,6 +495,7 @@ def test_compact_dispatch_without_simulator(monkeypatch, protocol):
     monkeypatch.setitem(sys.modules, "nanoastra.steps", SimpleNamespace(
         ArmStep=namedtuple("ArmStep", "side motions gripper"), Command=namedtuple("Command", "kind axis value"),
         Step=namedtuple("Step", "left right"), execute_steps=None))
+    monkeypatch.delitem(sys.modules, "wmllm.eval.benchmarks.robotwin_delta", raising=False)
     runner = SimpleNamespace(**runpy.run_module("wmllm.eval.benchmarks.robotwin_delta", alter_sys=True))
     agent = runner.SparAgent(None, "paused", model_protocol=protocol)
     grip = runner.Gripper.calibrated(robot(), "left")
@@ -344,9 +504,92 @@ def test_compact_dispatch_without_simulator(monkeypatch, protocol):
     assert isinstance(policy, FastDeltaPolicy) and kwargs == {"enable_thinking": False}
     if protocol == "eef_delta_cm_rad_v3":
         assert policy.mode == "fast" and policy.include_subtask and "outcome" in policy.system
-    state = runner.measured_state(observation(), grip)
+    state = runner.calibrated_state(observation(), grip)
     with pytest.raises(ValueError):
         policy.parse('{"left_arm":{"x":2}}')
     reply = '{"subtask":"Grab","action":{"left_arm":{"x":2},"right_gripper":{"width":-4}}}'
     step, = agent._steps(policy.parse(reply), state, grip)
     assert step.left.motions == [("move", "x", 2)] and step.right.gripper == 0
+
+
+@pytest.mark.parametrize("protocol", DELTA_PROTOCOLS)
+@pytest.mark.parametrize("stalled", [("left",), ("right",), ("left", "right"), ()])
+def test_dual_motion_feedback_lasts_one_turn(runner, protocol, stalled):
+    class DualEnvironment(Environment):
+        step_limit = 3
+
+        def execute(self, actions):
+            assert self.steps_used == 0 and list(actions) == ["left", "right"]
+            self.steps_used += 1
+            failure = "motion planner could not reach the target: the arm did NOT move"
+            return [
+                {
+                    "command": part.text(), "kind": "motion", "arm": side,
+                    "ok": side not in stalled, "note": failure if side in stalled else "",
+                }
+                for side, part in actions.items()
+            ]
+
+    def reply(action):
+        return json.dumps(action if protocol == PROTOCOL else {"subtask": "Lift", "action": action})
+
+    client = Client([reply({"left_arm": {"x": 3}, "right_arm": {"roll": 0.2}}), reply({}), reply({})])
+    result = runner.SparAgent(client, "paused", model_protocol=protocol).run_episode(DualEnvironment(), "Lift")
+    assert result.steps_used == result.model_calls == 3
+    first, second, third = (messages for messages, _ in client.requests)
+    assert second[:2] == first and len(third) == 6
+    assert "barely changed" not in json.dumps([first, third])
+    text = second[-1]["content"][0]["text"]
+    if not stalled:
+        assert "barely changed" not in text
+        return
+    if len(stalled) == 2:
+        note = ("Neither arm reached its previous target. Both poses barely changed. "
+                "Try smaller steps or a different direction.")
+    else:
+        note = (f"The previous {stalled[0]} arm target was not reached. Its pose barely changed. "
+                "Try a smaller step or a different direction.")
+    assert text.split("\n\n")[1] == note
+    assert text.replace(note + "\n\n", "") == third[3]["content"][0]["text"]
+
+
+@pytest.mark.parametrize("change", [
+    {"ok": True}, {"kind": "gripper"}, {"kind": "wait"}, {"kind": "invalid"},
+    {"note": "step budget exhausted"}, {"note": "simulator error: the arm did NOT move"},
+    {"note": "the gripper turned only 12 deg"}, {"arm": "other"},
+])
+def test_no_spurious_motion_feedback(runner, change):
+    result = {"kind": "motion", "ok": False, "arm": "right", "note": "the arm did NOT move"}
+    assert runner._execution_note([dict(result, **change)]) is None
+
+
+class BlockedEnvironment(Environment):
+    def execute(self, actions):
+        command, = actions["left"].motions
+        assert (command.kind, command.axis, command.value) == ("move", "x", 3)
+        self.steps_used += 1
+        return [{
+            "command": "move", "kind": "motion", "arm": "left",
+            "ok": False, "note": "the arm did NOT move",
+        }]
+
+
+@pytest.mark.parametrize("error", [None, "bad JSON"])
+def test_stall_then_invalid_reply_consumes_note_without_execution(runner, error):
+    env = BlockedEnvironment()
+    env.step_limit = 2
+    client = Client(['{"left_arm":{"x":3}}', error, "{}"])
+    result = runner.SparAgent(client, "paused", model_protocol=PROTOCOL).run_episode(env, "Lift")
+    assert result.steps_used == 2 and result.model_calls == 3
+    assert "barely changed" in json.dumps(client.requests[1])
+    assert "barely changed" not in json.dumps(client.requests[2])
+
+
+@pytest.mark.parametrize("limit,reason", [(1, "step_limit"), (100, "max_turns")])
+def test_stall_never_retries_or_extends_budget(runner, limit, reason):
+    env = BlockedEnvironment()
+    env.step_limit = limit
+    client = Client(['{"left_arm":{"x":3}}'] * 45)
+    result = runner.SparAgent(client, "paused", model_protocol=PROTOCOL).run_episode(env, "Lift")
+    assert result.steps_used == result.model_calls == min(limit, 45)
+    assert result.finished_reason == reason

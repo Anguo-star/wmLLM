@@ -14,7 +14,11 @@ from wmllm.eval.benchmarks import (
     recipe,
     service,
 )
-from wmllm.eval.benchmarks.delta_policy import DELTA_CHAT_KWARGS, DeltaPolicy
+from wmllm.eval.benchmarks.delta_policy import (
+    DELTA_CHAT_KWARGS,
+    DeltaPolicy,
+    with_execution_note,
+)
 from wmllm.eval.benchmarks.primitive_policy import PrimitivePolicy
 from wmllm.eval.benchmarks.types import BenchmarkError, ExecutionOptions, RunRequest
 from wmllm.trainer import eval_benchmarks
@@ -198,6 +202,53 @@ def _images():
     return {
         k: {"type": "image_url", "image_url": {"url": k}} for k in ("wrist", "ext1")
     }
+
+
+@pytest.mark.parametrize("version", ["v4", "v5-9b", "v5-27b", "fast", "rollout"])
+def test_execution_note_is_transient(version):
+    from wmllm.eval.benchmarks.fast_delta_policy import FastDeltaPolicy
+    from wmllm.eval.benchmarks.rollout_delta_policy import RolloutDeltaPolicy
+
+    action = {"arm": {"x": 2}}
+    reply = json.dumps({"subtask": "Lift", "action": action})
+    if version == "v4":
+        policy = DeltaPolicy(**_profile())
+        reply = "Lift.</think>\n\n" + json.dumps(action)
+    elif version.startswith("v5"):
+        family = "qwen3_5_9b" if version == "v5-9b" else "qwen3_8_27b"
+        policy = FastDeltaPolicy(**_profile(), model_family=family)
+    else:
+        policy = RolloutDeltaPolicy(**_profile(), mode=version)
+        if version == "rollout":
+            steps = [{"action": action, "outcome": {}}, {"action": {}, "outcome": {}}]
+            reply = json.dumps({"subtask": "Lift", "rollout": steps})
+
+    note = "The previous target was not reached."
+    for turn in range(6):
+        messages = policy.messages(_state(), _images())
+        original = json.dumps(messages)
+        assert note not in original
+        assert with_execution_note(messages, None) is messages
+        assert with_execution_note(messages, "") is messages
+        outgoing = with_execution_note(messages, note)
+        assert json.dumps(messages) == original
+        assert outgoing[:-1] == messages[:-1] and outgoing[-1] is not messages[-1]
+        parts = outgoing[-1]["content"]
+        current = messages[-1]["content"]
+        state, instruction = current[0]["text"].split("\n\n", 1)
+        assert json.loads(state) == _state()
+        assert parts[0]["text"] == f"{state}\n\n{note}\n\n{instruction}"
+        assert parts[1:] == current[1:]
+        assert [p["image_url"]["url"] for p in parts[1::2]] == ["ext1", "wrist"]
+        assert note not in json.dumps(policy.pending)
+        assert policy.parse(reply)["arm"]["x"] == 2
+        assert len(policy.history) == min(turn + 1, 3)
+        assert note not in json.dumps(list(policy.history))
+
+
+def test_execution_note_rejects_missing_separator():
+    with pytest.raises(ValueError, match="observation"):
+        with_execution_note([{"content": [{"text": "{}"}]}], "Failed.")
 
 
 def test_control_history_wire_and_strict_reply():
@@ -455,23 +506,37 @@ def test_v5_rejects_non_boolean_mode(invalid):
         FastDeltaPolicy(**_profile(), include_subtask=invalid)
 
 
-@pytest.mark.parametrize("benchmark,original", [
-    ("robotwin", "9fd8b7cdb233a071873722c5da3dda8feec9b38bda86fee141c7c09f1abf242a"),
-    ("libero", "76051c9d34fe8e189b564183a2c0ea0cd23a3d74ad5df340d70f6c0ccb419e96"),
-])
-def test_delta_fingerprint_isolation(benchmark, original, monkeypatch):
+@pytest.mark.parametrize("benchmark", ["robotwin", "libero"])
+def test_delta_fingerprint_isolation(benchmark, monkeypatch):
     request = SimpleNamespace(benchmark=benchmark, model_protocol=DELTA)
     fast = SimpleNamespace(benchmark=benchmark, model_protocol="eef_delta_cm_rad_v2")
     fingerprint = model_protocol.policy_fingerprint
-    assert fingerprint(request) == original
+    original = fingerprint(request)
+    assert original == {
+        "robotwin": "6bcf1ce27a9d74a854b51c0f9b93e9d43351a4f9095b6475c681a3651264c039",
+        "libero": "5e488b61279f997cb3195c9c7cec59e12ea4d5742dd4a8f2313629880a4a3d48",
+    }[benchmark]
     v5 = fingerprint(fast)
     assert v5 == {
-        "robotwin": "12ab38f239f50138a5213478525becd2a831dfa0f7e1fab863616ebc4b91fad6",
-        "libero": "97cb0b818909ed7abdba71dc627ed7654784816a762e8487727bcaa246eed93b",
+        "robotwin": "7a101ea68029968a35b67aded16d3c4cf43ba33c79011b615554ed57975f7e7c",
+        "libero": "a2835ea2a2ee8a362c18981c67401869703110b759adc274adfa9a0ecdefd12a",
     }[benchmark]
     rollout = SimpleNamespace(benchmark=benchmark, model_protocol="eef_delta_cm_rad_v3")
     v6 = fingerprint(rollout)
     assert v6 not in (original, v5)
+    historical = {
+        "robotwin": (
+            "9fd8b7cdb233a071873722c5da3dda8feec9b38bda86fee141c7c09f1abf242a",
+            "12ab38f239f50138a5213478525becd2a831dfa0f7e1fab863616ebc4b91fad6",
+            "b4e304505c8c78370058b65b85bf28f37551570ae47f7e42637ec0819c5b4dec",
+        ),
+        "libero": (
+            "76051c9d34fe8e189b564183a2c0ea0cd23a3d74ad5df340d70f6c0ccb419e96",
+            "97cb0b818909ed7abdba71dc627ed7654784816a762e8487727bcaa246eed93b",
+            "50f3b0828c97cad88644806350913e382e82e129e5f268ddf140397a9b5fd430",
+        ),
+    }
+    assert set(historical[benchmark]).isdisjoint((original, v5, v6))
     read = Path.read_bytes
     for changed, target, other, expected in [
         ("eef_delta_cm_rad_v3/prompt.yaml", rollout, fast, v5),
@@ -485,6 +550,23 @@ def test_delta_fingerprint_isolation(benchmark, original, monkeypatch):
         monkeypatch.setattr(Path, "read_bytes", lambda p, suffix=changed: read(p) + (b"!" if str(p).endswith(suffix) else b""))
         assert fingerprint(target) not in (original, v5, v6)
         assert fingerprint(other) == expected
+
+    worker = f"{benchmark}_delta.py"
+    calibration = b"TIP_OFFSET_CM" if benchmark == "robotwin" else b"base.rotation"
+    for file, token, affected in [
+        (worker, calibration, (True, True, True)),
+        (worker, b"its previous target" if benchmark == "robotwin" else b"pose barely", (True, True, True)),
+        ("delta_policy.py", b"def with_execution_note", (True, True, True)),
+        (worker, b"eef_delta_cm_rad_v2", (False, True, True)),
+        (worker, b"eef_delta_cm_rad_v3", (False, False, True)),
+    ]:
+        def mutate(path, token=token, file=file):
+            data = read(path)
+            return data.replace(token, token + b"!") if path.name == file else data
+
+        monkeypatch.setattr(Path, "read_bytes", mutate)
+        actual = (fingerprint(request), fingerprint(fast), fingerprint(rollout))
+        assert tuple(a != b for a, b in zip(actual, (original, v5, v6), strict=True)) == affected
 
 
 @pytest.mark.parametrize("family,tp", [("qwen3_5_9b", 1), ("qwen3_8_27b", 4)])

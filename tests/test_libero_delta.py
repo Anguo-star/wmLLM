@@ -1,4 +1,4 @@
-"""Exercise the V4 and V5 LIBERO adapter on CPU without a renderer or a model server."""
+"""Exercise the LIBERO adapter on CPU without a renderer or a model server."""
 
 import json
 from types import SimpleNamespace
@@ -15,6 +15,8 @@ from wmllm.eval.benchmarks.service import BenchmarkService
 from wmllm.eval.benchmarks.types import BenchmarkError, RunRequest, WorkUnit
 from wmllm.protocols.action_primitives import parse_step
 from wmllm.protocols.eef_delta import parse_delta_reply
+
+DELTA_PROTOCOLS = ("eef_delta_cm_rad_v1", "eef_delta_cm_rad_v2", "eef_delta_cm_rad_v3")
 
 
 def _proprio(x=0.0, rpy=(0, 0, 0), width=4.0):
@@ -46,6 +48,82 @@ def test_measured_pose_and_world_rotation():
     expected = Rotation.from_euler("xyz", rpy + [0.1, -0.2, 0.3]) * offset
     assert after.as_matrix() == pytest.approx(expected.as_matrix())
     assert goal.action(_proprio(0.15, rpy + [0.1, -0.2, 0.3]), 4.5) is None
+
+
+@pytest.mark.parametrize("origin", [[-66, 0, 91.2], [-60, 0, 0], [-51, 0, 42], [-75, 0, 91.2]])
+def test_measured_root_and_translation_invariance(scene, origin):
+    assert libero._base_pose(scene) is None
+    pos = np.array(origin) / 100
+    mat = np.eye(3).ravel()
+    scene.robots = [SimpleNamespace(robot_model=SimpleNamespace(root_body="panda_mount"))]
+    scene.sim = SimpleNamespace(data=SimpleNamespace(
+        get_body_xpos={"panda_mount": pos}.__getitem__, get_body_xmat={"panda_mount": mat}.__getitem__,
+    ))
+    base = libero._base_pose(scene)
+    pos[:] = mat[:] = np.nan  # Simulator buffers may change on the next step.
+    assert base.origin_cm == pytest.approx(origin)
+    assert base.rotation == pytest.approx(np.eye(3))
+    proprio = _proprio(rpy=[0.6, -0.3, 3.1])
+    proprio[:3] = (np.array(origin) + [45, 0, 26]) / 100
+    state = delta.measurement(proprio, base)
+    assert list(state["arm"].values()) == pytest.approx([45, 0, 26, 0.6, -0.3, 3.1])
+    change = parse_delta_reply('{"arm":{"x":2,"yaw":0.2}}', view="control", arms=("arm",))
+    target = delta.Target.from_delta(state, change, base)
+    original = delta.Target.from_delta(delta.measurement(proprio), change)
+    assert target.action(proprio, 4) == pytest.approx(original.action(proprio, 4), abs=1e-12)
+
+
+@pytest.mark.parametrize("mount", [[0, 0, np.pi / 2], [0.8, -0.6, 1.2]])
+def test_rotated_base_roundtrip_and_world_osc(mount):
+    rotation = Rotation.from_euler("xyz", mount)
+    base = delta.BasePose([-51, 0, 42], rotation.as_matrix())
+    position = base.origin_cm + rotation.apply([45, 3, 26])
+    rpy = np.array([2.8, 0.3, -3.1])
+    hand = rotation * Rotation.from_euler("xyz", rpy)
+    proprio = [*(position / 100), *hand.as_quat(), 0.03, -0.03]
+    state = delta.measurement(proprio, base)
+    assert list(state["arm"].values()) == pytest.approx([45, 3, 26, *rpy])
+    assert state["gripper"]["width"] == pytest.approx(6)
+    change = parse_delta_reply('{"arm":{"x":2,"roll":0.1,"yaw":-0.2}}', view="control", arms=("arm",))
+    target = delta.Target.from_delta(state, change, base)
+    expected = rotation * Rotation.from_euler("xyz", rpy + [0.1, 0, -0.2])
+    action = target.action(proprio, 6)
+    assert target.position == pytest.approx(position + rotation.apply([2, 0, 0]))
+    assert action[:3] == pytest.approx(rotation.apply([0.4, 0, 0]))
+    if mount[0] == 0:
+        assert action[:3] == pytest.approx([0, 0.4, 0])
+    relative = Rotation.from_rotvec(np.array(action[3:6]) * 0.5)
+    assert (relative * hand).as_matrix() == pytest.approx(expected.as_matrix())
+    final = [*(target.position / 100), *expected.as_quat(), 0.03, -0.03]
+    assert target.action(final, 6) is None and target.reached
+
+
+@pytest.mark.parametrize("origin,rotation", [
+    ([0, 1], np.eye(3)), ([0, np.inf, 0], np.eye(3)), (np.zeros(3), np.eye(3).ravel()),
+    (np.zeros(3), np.full((3, 3), np.nan)), (np.zeros(3), np.diag([-1, 1, 1])),
+    (np.zeros(3), np.diag([0.5, 2, 1])),
+])
+def test_invalid_base_pose(origin, rotation):
+    with pytest.raises(ValueError, match="LIBERO base"):
+        delta.BasePose(origin, rotation)
+
+
+@pytest.mark.parametrize("interfaces", [{"robots": []}, {"sim": None}, {"robots": [None], "sim": None}])
+def test_partial_simulator_never_defaults_to_identity(interfaces):
+    with pytest.raises(ValueError, match="base pose"):
+        libero._base_pose(SimpleNamespace(**interfaces))
+
+
+def test_public_images_rotate_once(monkeypatch):
+    from wmllm.eval.benchmarks import rua
+
+    obs = _Env().set_init_state(b"selected")
+    pixels = np.arange(18, dtype=np.uint8).reshape(2, 3, 3)
+    obs["agentview_image"], obs["robot0_eye_in_hand_image"] = pixels, pixels + 20
+    monkeypatch.setattr(rua, "rgb", lambda rgb: rgb)
+    images = libero.public(obs)["images"]
+    np.testing.assert_array_equal(images["agentview"], pixels[::-1, ::-1])
+    np.testing.assert_array_equal(images["wrist"], pixels[::-1, ::-1] + 20)
 
 
 def test_finger_commands_and_hold():
@@ -173,7 +251,7 @@ def scene(monkeypatch):
     return env
 
 
-@pytest.mark.parametrize("protocol", ["eef_delta_cm_rad_v1", "eef_delta_cm_rad_v2", "eef_delta_cm_rad_v3"])
+@pytest.mark.parametrize("protocol", DELTA_PROTOCOLS)
 def test_multiturn_feedback_and_trajectory(monkeypatch, tmp_path, scene, protocol):
     monkeypatch.delenv("MODEL_DIR", raising=False)
     fast = protocol != "eef_delta_cm_rad_v1"
@@ -225,6 +303,12 @@ def test_multiturn_feedback_and_trajectory(monkeypatch, tmp_path, scene, protoco
     assert [m["role"] for m in second] == ["system", "user", "assistant", "user"]
     assert second[:2] == first
     assert "pick bowl" in first[0]["content"] and libero.FORMAT not in first[0]["content"]
+    system = first[0]["content"]
+    assert "its own fixed base frame" in system and "hand body orientation" in system
+    assert "+x points toward the bottom and +y toward the left" in system
+    assert "at yaw 0, +x points toward the top of the image and +y toward the right" in system
+    parts = first[-1]["content"]
+    assert parts[0]["text"].endswith("[ext1]") and parts[2]["text"] == "[wrist]"
     if fast:
         assert all('containing "subtask" and "action".' in m["content"][0]["text"] for m in second[1::2])
         assert second[2] == {"role": "assistant", "content": answers[0]}
@@ -285,6 +369,7 @@ def test_wrong_reply_is_invalid_action(monkeypatch, scene, protocol, reply):
 )
 def test_primitive_rollout(monkeypatch, scene, protocol, answer, commands):
     calls = []
+    scene.robots = []  # Accessing the robot root would fail.
 
     def post(request):
         calls.append(json.loads(request.data))
@@ -296,6 +381,7 @@ def test_primitive_rollout(monkeypatch, scene, protocol, answer, commands):
     assert scene.closed and row["model_calls"] == 1 and row["steps"] == 2
     assert [action[0] for action in scene.actions[-2:]] == pytest.approx(commands)
     (request,) = calls
+    assert "fixed world frame" in request["messages"][0]["content"]
     assert request["chat_template_kwargs"] == {"enable_thinking": False}
     assert request["max_tokens"] == (1536 if protocol == "spar_actions_v3" else 512)
     user = request["messages"][-1]["content"]
@@ -357,3 +443,84 @@ def test_v3_replans_after_unfinished_target(steps, dx, last):
     assert control.action(current, "model", complete, recorder) is None
     assert control.action(current, "model", complete, recorder)[-1] == 0
     assert len(calls) == 2 and [m["role"] for m in calls[-1]] == ["system", "user"]
+
+
+@pytest.mark.parametrize("protocol", DELTA_PROTOCOLS)
+def test_rollout_reads_root_once_after_warmup(monkeypatch, scene, protocol):
+    reads = []
+
+    def origin(name):
+        reads.append((name, len(scene.actions)))
+        return [-0.66, 0, 0.912]
+
+    scene.robots = [SimpleNamespace(robot_model=SimpleNamespace(root_body="robot0_base"))]
+    scene.sim = SimpleNamespace(data=SimpleNamespace(get_body_xpos=origin, get_body_xmat=lambda root: np.eye(3)))
+
+    def complete(model, *, messages, **kwargs):
+        arm = json.loads(messages[-1]["content"][0]["text"].splitlines()[0])["arm"]
+        assert (arm["x"], arm["z"]) == (66, -91.2)
+        move = {"arm": {"x": 2}}
+        return json.dumps(move if protocol == DELTA_PROTOCOLS[0] else {"subtask": "Move", "action": move})
+
+    monkeypatch.setitem(libero.STEPS["openvla-oft"], "libero_spatial", 1)
+    monkeypatch.setattr(libero, "complete", complete)
+    row = libero.rollout(_request(model_protocol=protocol), "libero_spatial:0", 1)
+    assert reads == [("robot0_base", libero.WARMUP)]
+    assert row["steps"] == 1 and scene.actions[-1] == pytest.approx([0.4, 0, 0, 0, 0, 0, 0])
+
+
+def test_native_ignores_robot_root(monkeypatch, scene):
+    scene.sim = None
+    monkeypatch.setattr(libero, "native", lambda *args: [libero.NOOP])
+    row = libero.rollout(_request(model_protocol="native"), "libero_spatial:0", 1)
+    assert row["steps"] == 4 and scene.closed
+
+
+@pytest.mark.parametrize("protocol", DELTA_PROTOCOLS)
+def test_stalled_motion_refreshes_images_and_notifies_once(monkeypatch, scene, protocol):
+    calls = []
+    note = ("The previous target was not reached. The arm pose barely changed. "
+            "Try a smaller step or a different direction.")
+
+    def complete(model, *, messages, **kwargs):
+        calls.append(messages)
+        action = {"arm": {"yaw": 0.5}} if len(calls) == 1 else {}
+        return json.dumps(action if protocol == DELTA_PROTOCOLS[0] else {"subtask": "Lift", "action": action})
+
+    def blocked_step(action):
+        scene.actions.append(action)
+        return scene.obs(), 0, False, {}
+
+    scene.step = blocked_step
+    monkeypatch.setattr(libero, "complete", complete)
+    monkeypatch.setitem(libero.STEPS["openvla-oft"], "libero_spatial", 7)
+    row = libero.rollout(_request(model_protocol=protocol), "libero_spatial:0", 1)
+    assert row["steps"] == 7 and row["model_calls"] == 3
+    assert len(scene.actions) == libero.WARMUP + 7
+    assert [a[5] for a in scene.actions[libero.WARMUP:]] == pytest.approx([1] * 5 + [0, 0])
+    first, second, third = calls
+    assert first[-1]["content"][1] != second[-1]["content"][1]
+    assert second[-1]["content"][0]["text"].split("\n\n")[1] == note
+    assert note not in json.dumps([first, third])
+    assert third[3]["content"][0]["text"] == first[-1]["content"][0]["text"]
+
+
+@pytest.mark.parametrize("reply,progress,steps", [
+    ("{}", lambda i: _proprio(), 1),
+    ('{"arm":{"x":0.2}}', lambda i: _proprio(), 1),
+    ('{"gripper":{"width":4}}', lambda i: _proprio(), 5),
+    ('{"gripper":{"width":-8}}', lambda i: _proprio(width=max(3, 8 - i)), 10),
+    ('{"arm":{"x":50}}', lambda i: _proprio(x=i / 100), 20),
+    ('{"arm":{"x":50}}', lambda i: _proprio(x=0.005 if i else 0), 6),
+    ('{"arm":{"x":50}}', lambda i: _proprio(rpy=[0, 0, np.radians(3)] if i else [0, 0, 0]), 5),
+    ('{"arm":{"x":50}}', lambda i: _proprio(width=4.11 if i else 4), 5),
+])
+def test_hold_grasp_or_measurable_progress_does_not_trigger_note(reply, progress, steps):
+    control = delta.Controller("Lift", DELTA_PROTOCOLS[0], base=delta.BasePose([-66, 0, 91.2], np.eye(3)))
+    recorder = SimpleNamespace()
+    first = {"proprio": progress(0), "images": {"agentview": "a", "wrist": "b"}}
+    assert control.action(first, "model", lambda *a, **kw: reply, recorder) is not None
+    for i in range(1, steps):
+        assert control.action({"proprio": progress(i)}, "model", None, recorder) is not None
+    assert control.action({"proprio": progress(steps)}, "model", None, recorder) is None
+    assert control.note is None and control.target is None and control.decisions == 1

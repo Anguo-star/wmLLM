@@ -1,6 +1,7 @@
 """SPAR checkpoint policies for the calibrated, paused nanoAstra RoboTwin runner."""
 
 import json
+import math
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -9,11 +10,12 @@ import numpy as np
 from nanoastra.agent import FAILED_REPLIES_ALLOWED, MAX_TURNS, EpisodeResult
 from nanoastra.client import encode_image, image_part
 from nanoastra.steps import ArmStep, Command, Step, execute_steps
+from PIL import Image
 from scipy.spatial.transform import Rotation
 
 from wmllm.protocols.robot_profile import ARMS
 
-from .delta_policy import DELTA_CHAT_KWARGS, DeltaPolicy
+from .delta_policy import DELTA_CHAT_KWARGS, DeltaPolicy, with_execution_note
 from .model_protocol import SPAR_PROTOCOLS, reply_budget
 
 _XYZ = ("x", "y", "z")
@@ -22,6 +24,48 @@ _VIEWS = {
     "overview": "head",
     "left_camera": "left_wrist",
     "right_camera": "right_wrist",
+}
+# ALOHA base joint midpoint in task coordinates and distance from grasp point to tips.
+BASE_ORIGIN_CM = np.array([23.10, -0.465, 78.15], dtype=float)
+TIP_OFFSET_CM = 3.5
+# SPAR local +x is the opening axis, -z points along the fingers.
+_WRIST_BASIS = np.array([[0.0, 0.0, -1.0], [1.0, 0.0, 0.0], [0.0, -1.0, 0.0]])
+_DELTA_PROFILE = {
+    "frame": (
+        "Both arms share a fixed base frame with +z up. "
+        "The origin is midway between the two arm bases at mounting height. "
+        "+x points forward and +y points to the robot's left. "
+        "The left arm starts on the +y side and the right arm on the -y side."
+    ),
+    "reference_point": (
+        "Position is the midpoint between the fingertips. "
+        "Euler angles use fixed x, y, z axes in order. "
+        "Both grippers start pointing forward at about (roll -1.57, pitch 0, yaw 1.57). "
+        "From this pose, adding 1.57 to roll points the fingers straight down. "
+        "When pointing down, yaw 1.57 pinches along y and yaw 0 pinches along x."
+    ),
+    "cameras": {
+        "head": (
+            "Fixed overhead camera looking forward and down. "
+            "On the workspace, +x points toward the top of the image and +y toward the left."
+        ),
+        "left_wrist": "Moving camera on the left gripper looking toward the fingers and workspace.",
+        "right_wrist": "Moving camera on the right gripper looking toward the fingers and workspace.",
+    },
+}
+_PRIMITIVE_PROFILE = {
+    "frame": "Both arms share a fixed task frame. +x is forward, +y is left, +z is up.",
+    "reference_point": (
+        "The grasp point is midway between the fingers, 3.5 cm short of their tips. "
+        "Wrist +x points along the fingers and wrist +y is the opening axis. "
+        "Euler angles use fixed axes x, y, z in order."
+    ),
+    "cameras": {
+        "head": "Fixed overview. Cyan L and orange R mark the grasp points. "
+        "Guide ticks are 5 cm apart and the legend shows the task axes.",
+        "left_wrist": "Moving camera on the left wrist.",
+        "right_wrist": "Moving camera on the right wrist.",
+    },
 }
 
 
@@ -80,20 +124,87 @@ def measured_state(observation, gripper):
     return state
 
 
+def _fixed_xyz(rotation):
+    m = rotation.as_matrix()
+    h = math.hypot(m[0, 0], m[1, 0])
+    yaw = math.atan2(m[1, 0], m[0, 0]) if h > 1e-12 else 0.0
+    pitch = math.atan2(-m[2, 0], h)
+    # Undo yaw first so roll stays well conditioned even near a vertical x axis.
+    row = math.cos(yaw) * m[1] - math.sin(yaw) * m[0]
+    roll = math.atan2(-row[2], row[1])
+    return np.array([roll, pitch, yaw])
+
+
+def calibrated_state(observation, gripper):
+    state = {}
+    for side in ARMS:
+        arm = observation[side]
+        approach = np.asarray(arm["approach"], dtype=float)
+        finger_axis = np.asarray(arm["finger_axis"], dtype=float)
+        pos = np.asarray(arm["position_cm"], dtype=float) - BASE_ORIGIN_CM + TIP_OFFSET_CM * approach
+        axes = np.column_stack((approach, finger_axis, np.cross(approach, finger_axis)))
+        wrist = Rotation.from_matrix(axes @ _WRIST_BASIS)
+        state[side + "_arm"] = dict(
+            zip(_XYZ + _RPY, pos.tolist() + _fixed_xyz(wrist).tolist(), strict=True)
+        )
+        state[side + "_gripper"] = {"width": gripper.measure(arm["gripper_measured"])}
+    return state
+
+
+def _head_image(task, overview):
+    if not hasattr(task, "now_obs") and not hasattr(task, "get_obs"):
+        return overview  # Synthetic environments without a simulator observation API.
+    try:
+        rgb = task.now_obs["observation"]["head_camera"]["rgb"]
+    except (AttributeError, KeyError, TypeError, IndexError) as exc:
+        raise ValueError("Missing RoboTwin head_camera RGB") from exc
+    if not (
+        isinstance(rgb, np.ndarray) and rgb.ndim == 3 and rgb.shape[2] == 3
+        and rgb.dtype == np.uint8 and rgb.shape[0] > 0 and rgb.shape[1] > 0
+    ):
+        raise ValueError("Invalid RoboTwin head_camera RGB")
+    return Image.fromarray(np.ascontiguousarray(rgb))
+
+
+def _execution_note(results):
+    stalled = set()
+    for item in results:
+        if item.get("kind") != "motion" or item.get("ok", True) or item.get("arm") not in ARMS:
+            continue
+        note = item.get("note", "")
+        if not note.startswith("simulator error:") and "the arm did NOT move" in note:
+            stalled.add(item["arm"])
+    if len(stalled) == 2:
+        return (
+            "Neither arm reached its previous target. Both poses barely changed. "
+            "Try smaller steps or a different direction."
+        )
+    if stalled:
+        return (
+            f"The previous {stalled.pop()} arm target was not reached. Its pose barely changed. "
+            "Try a smaller step or a different direction."
+        )
+    return None
+
+
 def delta_arm(side, state, delta, gripper):
     pose, jaw = side + "_arm", side + "_gripper"
     change = delta[pose]
     motions = []
+    move_cm = np.array([change[k] for k in _XYZ], dtype=float)
     if any(change[k] for k in _RPY):
-        # V4 adds to Euler coordinates. nanoAstra left-multiplies fixed-axis turns
-        # in order around the grasp point. Derive the relative rotation first.
-        before = [state[pose][k] for k in _RPY]
-        after = [state[pose][k] + change[k] for k in _RPY]
-        relative = Rotation.from_euler("xyz", after) * Rotation.from_euler("xyz", before).inv()
-        for axis, angle in zip(_RPY, relative.as_euler("xyz", degrees=True), strict=True):
-            if angle:
+        # nanoAstra turns about the grasp point. Compensate for the change
+        # in finger direction so the requested translation applies at the tips.
+        before = Rotation.from_euler("xyz", [state[pose][k] for k in _RPY])
+        after = Rotation.from_euler("xyz", [state[pose][k] + change[k] for k in _RPY])
+        relative = after * before.inv()
+        for axis, angle in zip(_RPY, np.degrees(_fixed_xyz(relative)), strict=True):
+            if abs(angle) > 1e-12:
                 motions.append(Command("rotate", axis, float(angle)))
-    motions.extend(Command("move", k, change[k]) for k in _XYZ if change[k])
+        move_cm += TIP_OFFSET_CM * (after.as_matrix()[:, 2] - before.as_matrix()[:, 2])
+    for axis, val in zip(_XYZ, move_cm, strict=True):
+        if abs(val) > 1e-12:
+            motions.append(Command("move", axis, float(val)))
     opening = gripper.command(state[jaw]["width"], delta[jaw]["width"])
     return ArmStep(side, motions, opening) if motions or opening is not None else None
 
@@ -129,6 +240,16 @@ class SparAgent:
             raise ValueError("Unknown SPAR policy")
         self.client = client
         self.model_protocol = model_protocol
+        is_delta = self.model_protocol == "eef_delta_cm_rad_v1"
+        # BEGIN SPAR V5
+        if self.model_protocol == "eef_delta_cm_rad_v2":
+            is_delta = True
+        # BEGIN SPAR V6
+        if self.model_protocol == "eef_delta_cm_rad_v3":
+            is_delta = True
+        # END SPAR V6
+        # END SPAR V5
+        self.is_delta = is_delta
 
     def _policy(self, **profile):
         if self.model_protocol == "eef_delta_cm_rad_v1":
@@ -151,16 +272,8 @@ class SparAgent:
         return PrimitivePolicy(self.model_protocol, **profile), PRIMITIVE_CHAT_KWARGS
 
     def _steps(self, parsed, state, gripper):
-        if self.model_protocol == "eef_delta_cm_rad_v1":
+        if self.is_delta:
             return [Step(*(delta_arm(side, state, parsed, gripper) for side in ARMS))]
-        # BEGIN SPAR V5
-        if self.model_protocol == "eef_delta_cm_rad_v2":
-            return [Step(*(delta_arm(side, state, parsed, gripper) for side in ARMS))]
-        # BEGIN SPAR V6
-        if self.model_protocol == "eef_delta_cm_rad_v3":
-            return [Step(*(delta_arm(side, state, parsed, gripper) for side in ARMS))]
-        # END SPAR V6
-        # END SPAR V5
         return [
             Step(*(primitive_arm(side, step[side], gripper) for side in ARMS)) for step in parsed
         ]
@@ -174,19 +287,8 @@ class SparAgent:
             task=instruction,
             embodiment="dualarm3cam_aloha_agilex",
             arms=ARMS,
-            frame="Both arms share a fixed task frame. +x is forward, +y is left, +z is up.",
-            reference_point=(
-                "The grasp point is midway between the fingers, 3.5 cm short of their tips. "
-                "Wrist +x points along the fingers and wrist +y is the opening axis. "
-                "Euler angles use fixed axes x, y, z in order."
-            ),
             width_cm=left.width_cm,
-            cameras={
-                "head": "Fixed overview. Cyan L and orange R mark the grasp points. "
-                "Guide ticks are 5 cm apart and the legend shows the task axes.",
-                "left_wrist": "Moving camera on the left wrist.",
-                "right_wrist": "Moving camera on the right wrist.",
-            },
+            **(_DELTA_PROFILE if self.is_delta else _PRIMITIVE_PROFILE),
         )
         generation = {
             "chat_template_kwargs": chat_kwargs,
@@ -202,18 +304,24 @@ class SparAgent:
         trace = []
         prompt_tokens = completion_tokens = failures = 0
         reason = "max_turns"
+        measure = calibrated_state if self.is_delta else measured_state
+        note = None
         for turn in range(1, MAX_TURNS["paused"] + 1):
             observation = env.observe()
-            state = measured_state(observation["state"], left)
+            state = measure(observation["state"], left)
             if [v.name for v in observation["views"]] != list(_VIEWS):
                 raise ValueError("Unexpected calibrated RoboTwin views")
             images = {}
             for view in observation["views"]:
-                jpeg = encode_image(view.image)
+                name, image = view.name, view.image
+                if self.is_delta and name == "overview":
+                    name, image = "head", _head_image(env.task, image)
+                jpeg = encode_image(image)
                 images[_VIEWS[view.name]] = image_part(jpeg)
                 if out_dir is not None:
-                    (out_dir / f"turn{turn:03d}_{view.name}.jpg").write_bytes(jpeg)
-            messages = policy.messages(state, images)
+                    (out_dir / f"turn{turn:03d}_{name}.jpg").write_bytes(jpeg)
+            messages = with_execution_note(policy.messages(state, images), note)
+            note = None
             reply = self.client.chat(messages, extra=generation)
             prompt_tokens += reply.prompt_tokens
             completion_tokens += reply.completion_tokens
@@ -234,7 +342,9 @@ class SparAgent:
                 continue
             failures = 0
             record["results"], _ = execute_steps(env, steps)
-            if self.model_protocol == "spar_actions_v3" and any(
+            if self.is_delta:
+                note = _execution_note(record["results"])
+            elif self.model_protocol == "spar_actions_v3" and any(
                 not item["ok"] for item in record["results"]
             ):
                 # V3 histories describe completed subtasks. Start a new window
