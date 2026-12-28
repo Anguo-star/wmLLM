@@ -15,7 +15,7 @@ from scipy.spatial.transform import Rotation
 
 from wmllm.protocols.robot_profile import ARMS
 
-from .delta_policy import DELTA_CHAT_KWARGS, DeltaPolicy, with_execution_note
+from .delta_policy import DELTA_CHAT_KWARGS, DeltaPolicy
 from .model_protocol import SPAR_PROTOCOLS, reply_budget
 
 _XYZ = ("x", "y", "z")
@@ -28,8 +28,9 @@ _VIEWS = {
 # ALOHA base joint midpoint in task coordinates and distance from grasp point to tips.
 BASE_ORIGIN_CM = np.array([23.10, -0.465, 78.15], dtype=float)
 TIP_OFFSET_CM = 3.5
-# SPAR local +x is the opening axis, -z points along the fingers.
-_WRIST_BASIS = np.array([[0.0, 0.0, -1.0], [1.0, 0.0, 0.0], [0.0, -1.0, 0.0]])
+# Map [approach, finger axis, normal] to RoboDesk [-normal, finger axis, approach].
+_WRIST_BASIS = np.array([[0.0, 0.0, 1.0], [0.0, 1.0, 0.0], [-1.0, 0.0, 0.0]])
+_IMAGE_SIZE = (480, 360)
 _DELTA_PROFILE = {
     "frame": (
         "Both arms share a fixed base frame with +z up. "
@@ -40,9 +41,8 @@ _DELTA_PROFILE = {
     "reference_point": (
         "Position is the midpoint between the fingertips. "
         "Euler angles use fixed x, y, z axes in order. "
-        "Both grippers start pointing forward at about (roll -1.57, pitch 0, yaw 1.57). "
-        "From this pose, adding 1.57 to roll points the fingers straight down. "
-        "When pointing down, yaw 1.57 pinches along y and yaw 0 pinches along x."
+        "Wrist +z points along the fingers and wrist +y is the opening axis. "
+        "A downward-facing gripper has roll near +3.14 or -3.14 and pitch near zero."
     ),
     "cameras": {
         "head": (
@@ -135,6 +135,20 @@ def _fixed_xyz(rotation):
     return np.array([roll, pitch, yaw])
 
 
+def _wrist_rpy(wrist):
+    """Choose the downward working branch at horizontal extension."""
+    m = wrist.as_matrix()
+    if math.hypot(m[0, 0], m[1, 0]) >= 1e-3:
+        return _fixed_xyz(wrist)
+    # Near a pole, tiny mounting errors dominate atan2 of the first column.
+    # Anchor roll and recover the coupled yaw from the horizontal approach.
+    pitch = math.copysign(math.pi / 2, -m[2, 0])
+    yaw = math.atan2(m[1, 2], m[0, 2])
+    if pitch > 0:
+        yaw = math.remainder(yaw + math.pi, math.tau)
+    return np.array([math.pi, pitch, yaw])
+
+
 def calibrated_state(observation, gripper):
     state = {}
     for side in ARMS:
@@ -145,49 +159,50 @@ def calibrated_state(observation, gripper):
         axes = np.column_stack((approach, finger_axis, np.cross(approach, finger_axis)))
         wrist = Rotation.from_matrix(axes @ _WRIST_BASIS)
         state[side + "_arm"] = dict(
-            zip(_XYZ + _RPY, pos.tolist() + _fixed_xyz(wrist).tolist(), strict=True)
+            zip(_XYZ + _RPY, pos.tolist() + _wrist_rpy(wrist).tolist(), strict=True)
         )
         state[side + "_gripper"] = {"width": gripper.measure(arm["gripper_measured"])}
     return state
 
 
-def _head_image(task, overview):
-    if not hasattr(task, "now_obs") and not hasattr(task, "get_obs"):
-        return overview  # Synthetic environments without a simulator observation API.
-    try:
-        rgb = task.now_obs["observation"]["head_camera"]["rgb"]
-    except (AttributeError, KeyError, TypeError, IndexError) as exc:
-        raise ValueError("Missing RoboTwin head_camera RGB") from exc
+def _raw_image(name, rgb):
     if not (
         isinstance(rgb, np.ndarray) and rgb.ndim == 3 and rgb.shape[2] == 3
         and rgb.dtype == np.uint8 and rgb.shape[0] > 0 and rgb.shape[1] > 0
     ):
-        raise ValueError("Invalid RoboTwin head_camera RGB")
-    return Image.fromarray(np.ascontiguousarray(rgb))
+        raise ValueError(f"Invalid RoboTwin {name} RGB")
+    image = Image.fromarray(np.ascontiguousarray(rgb))
+    image.thumbnail(_IMAGE_SIZE, Image.Resampling.LANCZOS)
+    return image
 
 
-def _execution_note(results):
-    stalled = set()
-    for item in results:
-        if item.get("kind") != "motion" or item.get("ok", True) or item.get("arm") not in ARMS:
-            continue
-        note = item.get("note", "")
-        if not note.startswith("simulator error:") and "the arm did NOT move" in note:
-            stalled.add(item["arm"])
-    if len(stalled) == 2:
-        return (
-            "Neither arm reached its previous target. Both poses barely changed. "
-            "Try smaller steps or a different direction."
-        )
-    if stalled:
-        return (
-            f"The previous {stalled.pop()} arm target was not reached. Its pose barely changed. "
-            "Try a smaller step or a different direction."
-        )
-    return None
+def _observe(env, is_delta):
+    if (
+        is_delta
+        and callable(getattr(env, "_overview_rgb", None))
+        and callable(getattr(env, "state", None))
+        and callable(getattr(env.task, "get_obs", None))
+    ):
+        # get_obs refreshes both wrist cameras. Capture the wide view once,
+        # before nanoAstra's contrast enhancement and coordinate overlays.
+        cameras = env.task.get_obs()["observation"]
+        views = {"overview": _raw_image("overview", env._overview_rgb())}
+        for name in ("left_camera", "right_camera"):
+            try:
+                rgb = cameras[name]["rgb"]
+            except (KeyError, TypeError) as exc:
+                raise ValueError(f"Missing RoboTwin {name} RGB") from exc
+            views[name] = _raw_image(name, rgb)
+        return env.state(), views
+
+    # Primitive policies and synthetic environments use the upstream API.
+    observation = env.observe()
+    if [v.name for v in observation["views"]] != list(_VIEWS):
+        raise ValueError("Unexpected calibrated RoboTwin views")
+    return observation["state"], {v.name: v.image for v in observation["views"]}
 
 
-def delta_arm(side, state, delta, gripper):
+def delta_arm(side, state, delta, gripper, *, approach=None):
     pose, jaw = side + "_arm", side + "_gripper"
     change = delta[pose]
     motions = []
@@ -201,7 +216,10 @@ def delta_arm(side, state, delta, gripper):
         for axis, angle in zip(_RPY, np.degrees(_fixed_xyz(relative)), strict=True):
             if abs(angle) > 1e-12:
                 motions.append(Command("rotate", axis, float(angle)))
-        move_cm += TIP_OFFSET_CM * (after.as_matrix()[:, 2] - before.as_matrix()[:, 2])
+        # The measured Euler representation is anchored near a pole. Use the
+        # physical axis for the exact tip displacement even in that region.
+        axis = before.as_matrix()[:, 2] if approach is None else np.asarray(approach)
+        move_cm += TIP_OFFSET_CM * (axis - relative.apply(axis))
     for axis, val in zip(_XYZ, move_cm, strict=True):
         if abs(val) > 1e-12:
             motions.append(Command("move", axis, float(val)))
@@ -271,9 +289,12 @@ class SparAgent:
 
         return PrimitivePolicy(self.model_protocol, **profile), PRIMITIVE_CHAT_KWARGS
 
-    def _steps(self, parsed, state, gripper):
+    def _steps(self, parsed, state, gripper, observation):
         if self.is_delta:
-            return [Step(*(delta_arm(side, state, parsed, gripper) for side in ARMS))]
+            return [Step(*(
+                delta_arm(side, state, parsed, gripper, approach=observation[side]["approach"])
+                for side in ARMS
+            ))]
         return [
             Step(*(primitive_arm(side, step[side], gripper) for side in ARMS)) for step in parsed
         ]
@@ -305,23 +326,18 @@ class SparAgent:
         prompt_tokens = completion_tokens = failures = 0
         reason = "max_turns"
         measure = calibrated_state if self.is_delta else measured_state
-        note = None
         for turn in range(1, MAX_TURNS["paused"] + 1):
-            observation = env.observe()
-            state = measure(observation["state"], left)
-            if [v.name for v in observation["views"]] != list(_VIEWS):
-                raise ValueError("Unexpected calibrated RoboTwin views")
+            observation, views = _observe(env, self.is_delta)
+            state = measure(observation, left)
             images = {}
-            for view in observation["views"]:
-                name, image = view.name, view.image
-                if self.is_delta and name == "overview":
-                    name, image = "head", _head_image(env.task, image)
+            for name, image in views.items():
                 jpeg = encode_image(image)
-                images[_VIEWS[view.name]] = image_part(jpeg)
+                images[_VIEWS[name]] = image_part(jpeg)
                 if out_dir is not None:
+                    if self.is_delta and name == "overview":
+                        name = "head"
                     (out_dir / f"turn{turn:03d}_{name}.jpg").write_bytes(jpeg)
-            messages = with_execution_note(policy.messages(state, images), note)
-            note = None
+            messages = policy.messages(state, images)
             reply = self.client.chat(messages, extra=generation)
             prompt_tokens += reply.prompt_tokens
             completion_tokens += reply.completion_tokens
@@ -331,7 +347,7 @@ class SparAgent:
                 record["error"] = "model_error"
             else:
                 try:
-                    steps = self._steps(policy.parse(reply.text), state, left)
+                    steps = self._steps(policy.parse(reply.text), state, left, observation)
                 except (ValueError, TypeError, OverflowError):
                     record["error"] = "parse_failure"
             if "error" in record:
@@ -342,9 +358,7 @@ class SparAgent:
                 continue
             failures = 0
             record["results"], _ = execute_steps(env, steps)
-            if self.is_delta:
-                note = _execution_note(record["results"])
-            elif self.model_protocol == "spar_actions_v3" and any(
+            if self.model_protocol == "spar_actions_v3" and any(
                 not item["ok"] for item in record["results"]
             ):
                 # V3 histories describe completed subtasks. Start a new window

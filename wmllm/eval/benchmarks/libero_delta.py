@@ -9,7 +9,7 @@ from scipy.spatial.transform import Rotation
 
 from wmllm.protocols.action_primitives import compose_rotation
 
-from .delta_policy import DELTA_CHAT_KWARGS, DeltaPolicy, with_execution_note
+from .delta_policy import DELTA_CHAT_KWARGS, DeltaPolicy
 from .model_protocol import reply_budget
 
 _XYZ = ("x", "y", "z")
@@ -28,6 +28,11 @@ _POSITION_TOL_CM = 0.5
 _ANGLE_TOL_RAD = 0.04
 _WIDTH_TOL_CM = _DRIVE_STEP_CM / 2
 _STABLE_WIDTH_CM = 0.05
+
+
+def delta_frame(rgb):
+    """Make OpenGL rows top-down, retaining the left/right order used by BDDL."""
+    return rgb[::-1]
 
 
 @dataclass
@@ -88,7 +93,6 @@ class Target:
         self.steps = self.last_progress = 0
         self.best = math.inf
         self.reached = False
-        self.motion_start = None
         self.closing = False
         self.widths = deque(maxlen=3)
 
@@ -117,22 +121,6 @@ class Target:
             elif cmd.kind not in ("wait", "rotate"):
                 raise ValueError("Unexpected LIBERO primitive")
         return cls(position, compose_rotation(commands, orientation), opening)
-
-    def execution_note(self, proprio):
-        if self.reached or self.motion_start is None:
-            return None
-        pos_0, rot_0, width_0 = self.motion_start
-        pos_1, rot_1, width_1 = _measured(proprio)
-        if (
-            np.linalg.norm(pos_1 - pos_0) < 0.5
-            and np.degrees((rot_1 * rot_0.inv()).magnitude()) < 2.0
-            and abs(width_1 - width_0) < 0.1
-        ):
-            return (
-                "The previous target was not reached. The arm pose barely changed. "
-                "Try a smaller step or a different direction."
-            )
-        return None
 
     def action(self, proprio, drive_cm):
         position, orientation, width = _measured(proprio)
@@ -220,13 +208,13 @@ class Controller:
                     "ext1": (
                         "Fixed exterior camera facing the robot. "
                         "The robot base is toward the top of the image. "
-                        "On the workspace, +x points toward the bottom and +y toward the left. "
+                        "On the workspace, +x points toward the bottom and +y toward the right. "
                         "+z points upward."
                     ),
                     "wrist": (
                         "Moving camera on the gripper looking toward the workspace. "
                         "When pointing straight down at yaw 0, +x points toward the top "
-                        "of the image and +y toward the right."
+                        "of the image and +y toward the left."
                     ),
                 },
             )
@@ -255,7 +243,6 @@ class Controller:
             self.chat_kwargs = DELTA_CHAT_KWARGS
         self.pending = deque()
         self.target = None
-        self.note = None
         self.decisions = 0
         # The ten standard open-gripper warmup steps saturate the drive.
         self.drive_cm = _OPEN_CM
@@ -269,11 +256,9 @@ class Controller:
                 key: {"type": "image_url", "image_url": {"url": current["images"][camera]}}
                 for key, camera in (("ext1", "agentview"), ("wrist", "wrist"))
             }
-            messages = with_execution_note(self.policy.messages(state, images), self.note)
-            self.note = None
             recorder.reply = complete(
                 model,
-                messages=messages,
+                messages=self.policy.messages(state, images),
                 budget=reply_budget(self.model_protocol),
                 chat_template_kwargs=self.chat_kwargs,
             )
@@ -285,8 +270,6 @@ class Controller:
                 self.pending.extend(step["arm"] for step in plan)
             else:
                 self.target = Target.from_delta(state, plan, self.base)
-                if any(plan["arm"][k] for k in _XYZ + _RPY):
-                    self.target.motion_start = _measured(proprio)
         while self.target is not None or self.pending:
             if self.target is None:
                 # Each primitive target starts from the latest measurement, even within a plan.
@@ -295,9 +278,7 @@ class Controller:
             if action is not None:
                 self.drive_cm -= action[-1] * _DRIVE_STEP_CM
                 return action
-            if not self.primitives:
-                self.note = self.target.execution_note(proprio)
-            elif not self.target.reached and self.model_protocol == "spar_actions_v3":
+            if not self.target.reached and self.model_protocol == "spar_actions_v3":
                 # A V3 history entry asserts the whole subtask completed.
                 self.pending.clear()
                 self.policy.history.clear()

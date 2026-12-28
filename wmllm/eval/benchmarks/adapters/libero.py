@@ -282,11 +282,15 @@ def proprio(obs):
     ]
 
 
-def public(obs):
+def _legacy_frame(rgb):
+    return rgb[::-1, ::-1]
+
+
+def public(obs, *, frame=_legacy_frame):
     from ..rua import rgb
 
     return {
-        "images": {k: rgb(obs[name][::-1, ::-1]) for k, name in CAMERAS.items()},
+        "images": {k: rgb(frame(obs[name])) for k, name in CAMERAS.items()},
         "proprio": proprio(obs),
     }
 
@@ -353,6 +357,11 @@ def rollout(req, key, episode, sink=None, preview_only=False, smoke=False):
     from ..rua import Episode
 
     _check_model_protocol(req)
+    is_delta = req.model_protocol.startswith("eef_delta_")
+    if is_delta:
+        from ..libero_delta import delta_frame as frame
+    else:
+        frame = _legacy_frame
     task, states = task_data(req.protocol, key)
     limit = STEPS[req.budget_profile][task.problem_folder]
     sample_id = f"{key}:{episode}"
@@ -372,7 +381,7 @@ def rollout(req, key, episode, sink=None, preview_only=False, smoke=False):
         for _ in range(WARMUP):
             obs, _, _, _ = env.step(NOOP)
         if preview_only:
-            images = public(obs)["images"]
+            images = public(obs, frame=frame)["images"]
             return Preview(
                 "libero",
                 req.protocol,
@@ -384,12 +393,12 @@ def rollout(req, key, episode, sink=None, preview_only=False, smoke=False):
             )
         if smoke:
             obs, _, done, _ = env.step(NOOP)
-            return len(public(obs)["images"]) == 2 and bool(done) == bool(env.check_success())
+            return len(public(obs, frame=frame)["images"]) == 2 and bool(done) == bool(env.check_success())
         controller = eef = None
         if req.model_protocol in SPAR_PROTOCOLS:
             from ..libero_delta import Controller
 
-            base = _base_pose(env) if req.model_protocol.startswith("eef_delta_") else None
+            base = _base_pose(env) if is_delta else None
             eef = Controller(task.language, req.model_protocol, base=base)
         elif req.execution_mode != "native":
             metadata = shadow_metadata(req)
@@ -421,7 +430,7 @@ def rollout(req, key, episode, sink=None, preview_only=False, smoke=False):
                 # During feedback the low-level controller needs only fresh proprioception.
                 current = (
                     {"proprio": proprio(obs)}
-                    if eef and eef.target is not None else public(obs)
+                    if eef and eef.target is not None else public(obs, frame=frame)
                 )
                 if controller:
                     actions = controller.actions(current, hold)
@@ -454,7 +463,7 @@ def rollout(req, key, episode, sink=None, preview_only=False, smoke=False):
                     # A chunk uses one model reply, but each executed action has its own state.
                     state = proprio(obs) if index and recorder.trajectory else current["proprio"]
                     if recorder.video:
-                        recorder.video.write(obs[CAMERAS["agentview"]][::-1, ::-1])
+                        recorder.video.write(frame(obs[CAMERAS["agentview"]]))
                     obs, _, done, _ = env.step(action)
                     hold = [0] * 6 + [action[-1]]
                     steps += 1
@@ -463,7 +472,7 @@ def rollout(req, key, episode, sink=None, preview_only=False, smoke=False):
                     if success or steps >= limit:
                         break
             if recorder.video:
-                recorder.video.write(obs[CAMERAS["agentview"]][::-1, ::-1])
+                recorder.video.write(frame(obs[CAMERAS["agentview"]]))
             extra = (
                 {
                     "finished_reason": finished_reason,

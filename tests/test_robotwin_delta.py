@@ -108,29 +108,33 @@ def test_base_and_home_poses(runner):
         }
     state = runner.calibrated_state(arms, grip)
     for side, xyz, yaw in [
-        ("left", [26.0165, 30.5673, 16.0498], 1.59080),
-        ("right", [26.1192, -30.0233, 15.9498], 1.58080),
+        ("left", [26.0165, 30.5673, 16.0498], 0.02 - np.pi),
+        ("right", [26.1192, -30.0233, 15.9498], 0.01 - np.pi),
     ]:
         pose = list(state[side + "_arm"].values())
         assert pose[:3] == pytest.approx(xyz, abs=1e-4)
-        assert pose[3:] == pytest.approx([-1.57079, 0, yaw], abs=1e-5)
+        assert pose[3:] == pytest.approx([np.pi, np.pi / 2, yaw], abs=1e-12)
         assert state[side + "_gripper"]["width"] == pytest.approx(8.847)
 
 
-@pytest.mark.parametrize("approach,axis,rpy", [
-    ([1, 0, 0], [0, 1, 0], [-np.pi / 2, 0, np.pi / 2]),
-    ([0, 0, -1], [0, 1, 0], [0, 0, np.pi / 2]),
-    ([0, 0, -1], [1, 0, 0], [0, 0, 0]),
+@pytest.mark.parametrize("axis,yaw", [
+    ([0, -1, 0], 0),
+    ([0, 1, 0], np.pi),
+    ([1, 0, 0], np.pi / 2),
+    ([-1, 0, 0], -np.pi / 2),
 ])
-def test_wrist_convention(runner, approach, axis, rpy):
+def test_downward_wrist_convention(runner, axis, yaw):
+    np.testing.assert_array_equal(runner._WRIST_BASIS, [[0, 0, 1], [0, 1, 0], [-1, 0, 0]])
     arms = observation()
-    arms["left"].update(approach=approach, finger_axis=axis)
+    arms["left"].update(approach=[0, 0, -1], finger_axis=axis)
     state = runner.calibrated_state(arms, runner.Gripper.calibrated(robot(), "left"))
-    assert list(state["left_arm"].values())[3:] == pytest.approx(rpy)
-    # Reversing the multiplication order (intrinsic XYZ) breaks these presets.
-    wrong_basis = Rotation.from_euler("XYZ", [-np.pi / 2, 0, np.pi / 2]).as_matrix()
-    raw = np.column_stack((approach, axis, np.cross(approach, axis)))
-    assert not np.allclose(raw @ wrong_basis, Rotation.from_euler("xyz", rpy).as_matrix())
+    r, p, y = list(state["left_arm"].values())[3:]
+    assert abs(r) == pytest.approx(np.pi)
+    assert p == pytest.approx(0)
+    assert np.exp(1j * y) == pytest.approx(np.exp(1j * yaw))
+    wrist = Rotation.from_euler("xyz", [r, p, y]).as_matrix()
+    np.testing.assert_allclose(wrist[:, 1], axis, atol=1e-12)
+    np.testing.assert_allclose(wrist[:, 2], [0, 0, -1], atol=1e-12)
 
 
 def _command(runner, grip, state, xyz=(0, 0, 0), rpy=(0, 0, 0), width=0):
@@ -152,18 +156,13 @@ def test_tip_compensation_and_preload(runner):
     move = _command(runner, grip, state, xyz=[2, 0, -4], width=1.5)
     assert move.gripper == pytest.approx((0.0225 + 0.01) / 0.055)
     assert move.motions == [runner.Command("move", "x", 2), runner.Command("move", "z", -4)]
-    down = _command(runner, grip, state, rpy=[np.pi / 2, 0, 0])
+    down = _command(runner, grip, state, rpy=[0, -np.pi / 2, 0])
     assert down.gripper is None
     assert [(c.kind, c.axis) for c in down.motions] == [("rotate", "pitch"), ("move", "x"), ("move", "z")]
     assert [c.value for c in down.motions] == pytest.approx([90, 3.5, 3.5])
 
 
-def _check_endpoint(runner, grip, wrist, xyz, drpy):
-    arms = observation()
-    arms["left"].update(approach=wrist[:, 0], finger_axis=wrist[:, 1])
-    state = runner.calibrated_state(arms, grip)
-    pose = list(state["left_arm"].values())
-    step = _command(runner, grip, state, xyz, drpy)
+def _replay(arms, wrist, step):
     # Replay fixed-axis commands at the original grasp point, independently
     # reconstructing the tip and wrist axes from the final physical pose.
     grasp = np.array(arms["left"]["position_cm"])
@@ -174,7 +173,16 @@ def _check_endpoint(runner, grip, wrist, xyz, drpy):
         else:
             grasp["xyz".index(command.axis)] += command.value
     actual_tip = grasp + 3.5 * wrist[:, 0] - [23.10, -0.465, 78.15]
-    actual_rotation = np.column_stack((wrist[:, 1], -wrist[:, 2], -wrist[:, 0]))
+    return actual_tip, np.column_stack((-wrist[:, 2], wrist[:, 1], wrist[:, 0]))
+
+
+def _check_endpoint(runner, grip, wrist, xyz, drpy):
+    arms = observation()
+    arms["left"].update(approach=wrist[:, 0], finger_axis=wrist[:, 1])
+    state = runner.calibrated_state(arms, grip)
+    pose = list(state["left_arm"].values())
+    step = _command(runner, grip, state, xyz, drpy)
+    actual_tip, actual_rotation = _replay(arms, wrist, step)
     expected = Rotation.from_euler("xyz", np.array(pose[3:]) + drpy)
     np.testing.assert_allclose(actual_rotation, expected.as_matrix(), atol=1e-9, rtol=0)
     np.testing.assert_allclose(actual_tip, np.array(pose[:3]) + xyz, atol=1e-9, rtol=0)
@@ -187,7 +195,7 @@ def test_random_calibrated_endpoints_and_yaw_wrap(runner):
         _check_endpoint(runner, grip, wrist, rng.normal(size=3), rng.normal(size=3))
     for yaw in (-3.13, 3.13):
         start = Rotation.from_euler("xyz", [0.2, -0.1, yaw]).as_matrix()
-        wrist = np.column_stack((-start[:, 2], start[:, 0], -start[:, 1]))
+        wrist = np.column_stack((start[:, 2], start[:, 1], -start[:, 0]))
         _check_endpoint(runner, grip, wrist, [2, 0, -4], [0.4, 0.25, np.sign(yaw) * 0.2])
 
 
@@ -203,9 +211,50 @@ def test_singular_relative_rotations(runner, sign, offset):
             assert recovered[2] == 0
         roundtrip = Rotation.from_euler("xyz", recovered).as_matrix()
         np.testing.assert_allclose(roundtrip, goal.as_matrix(), rtol=0, atol=1e-11)
-        # Downward x pinch starts at identity, so these are also relative turns.
-        wrist = np.array([[0, 1, 0], [0, 0, -1], [-1, 0, 0]], dtype=float)
+        # A physical wrist with approach +z, opening +y starts at identity.
+        wrist = np.array([[0, 0, -1], [0, 1, 0], [1, 0, 0]], dtype=float)
         _check_endpoint(runner, grip, wrist, [1, -1, 0], angles)
+
+
+@pytest.mark.parametrize("sign", [-1, 1])
+@pytest.mark.parametrize("offset", [0, 1.9e-5, 9.99e-4, 1.001e-3])
+def test_measurement_poles_preserve_heading(runner, sign, offset):
+    goal = Rotation.from_euler("xyz", [-0.89, sign * (np.pi / 2 - offset), -0.87])
+    angles = runner._wrist_rpy(goal)
+    if offset >= 1e-3:
+        np.testing.assert_allclose(angles, runner._fixed_xyz(goal), atol=1e-12)
+        return
+    assert angles[:2] == pytest.approx([np.pi, sign * np.pi / 2])
+    assert -np.pi <= angles[2] <= np.pi
+    actual = Rotation.from_euler("xyz", angles)
+    heading = goal.as_matrix()[:2, 2]
+    np.testing.assert_allclose(actual.as_matrix()[:2, 2], heading / np.linalg.norm(heading), atol=1e-12)
+    assert (actual * goal.inv()).magnitude() < 1e-3
+
+
+@pytest.mark.parametrize("tilt", [-1.2e-5, 0, 1.2e-5])
+def test_first_negative_pitch_lowers_fingers_without_tip_drift(runner, tilt):
+    grip = runner.Gripper.calibrated(robot(), "left")
+    # ALOHA's small initial tilt and twist used to flip the pitch response.
+    wrist = Rotation.from_euler("xyz", [-1.5e-5, tilt, 0.02]).as_matrix()
+    arms = observation()
+    arms["left"].update(approach=wrist[:, 0], finger_axis=wrist[:, 1])
+    state = runner.calibrated_state(arms, grip)
+    pose = list(state["left_arm"].values())
+    assert pose[3:] == pytest.approx([np.pi, np.pi / 2, 0.02 - np.pi], abs=1e-12)
+    agent = runner.SparAgent(None, "paused", model_protocol=PROTOCOL)
+    policy, _ = agent._policy(task="Lift", embodiment="ALOHA", arms=runner.ARMS,
+                              width_cm=grip.width_cm, **runner._DELTA_PROFILE)
+    assert agent._steps(policy.parse("{}"), state, grip, arms)[0].left is None
+    for angle in (0.01, 0.25, np.pi / 2):
+        parsed = policy.parse(json.dumps({"left_arm": {"pitch": -angle}}))
+        step, = agent._steps(parsed, state, grip, arms)
+        tip, rotated = _replay(arms, wrist, step.left)
+        np.testing.assert_allclose(tip, pose[:3], rtol=0, atol=1e-11)
+        assert rotated[2, 2] == pytest.approx(-np.sin(angle), abs=2e-5)
+        np.testing.assert_allclose(rotated[:, 1], wrist[:, 1], atol=2e-5)
+        angles = runner._wrist_rpy(Rotation.from_matrix(rotated))
+        np.testing.assert_allclose(Rotation.from_euler("xyz", angles).as_matrix(), rotated, atol=1e-11)
 
 
 class Environment:
@@ -260,53 +309,83 @@ class Client:
 
 
 @pytest.mark.parametrize("protocol", DELTA_PROTOCOLS)
-def test_clean_cached_head_and_wrist_views(runner, tmp_path, protocol):
-    class CachedEnvironment(Environment):
-        observations = 0
+def test_raw_overview_and_wrist_views(runner, tmp_path, protocol):
+    class RawEnvironment(Environment):
         step_limit = 2
 
-        def observe(self):
-            self.observations += 1
-            rgb = np.arange(12 * 16 * 3, dtype=np.uint8).reshape(12, 16, 3)[:, ::-1]
-            rgb = rgb if self.observations == 1 else rgb[::-1]
-            self.task.now_obs = {"observation": {"head_camera": {"rgb": rgb}}}
-            return super().observe()
+        def __init__(self):
+            super().__init__()
+            self.task.get_obs = self.get_obs
+            self.calls = []
+            self.frames = []
 
-    env = CachedEnvironment()
-    env.task.get_obs = lambda: pytest.fail("unexpected second camera observation")
+        def observe(self):
+            pytest.fail("delta must bypass the guide overlay and contrast enhancement")
+
+        def get_obs(self):
+            self.calls.append("wrist")
+            # Non-contiguous, asymmetric, low-contrast RGB exposes flips and enhancement.
+            rgb = np.arange(480 * 640 * 3, dtype=np.uint8).reshape(480, 640, 3) % 43
+            left = (rgb + 67 + self.steps_used)[:, ::-1]
+            right = (rgb + 122 + self.steps_used)[::-1]
+            self.frames.append([left, right])
+            return {"observation": {"left_camera": {"rgb": left}, "right_camera": {"rgb": right}}}
+
+        def _overview_rgb(self):
+            self.calls.append("overview")
+            head = np.arange(720 * 960 * 3, dtype=np.uint8).reshape(720, 960, 3) % 51
+            head += 80 + self.steps_used
+            self.frames[-1].insert(0, head)
+            return head
+
+        def state(self):
+            self.calls.append("state")
+            return observation(25.0 + self.steps_used)
+
+    env = RawEnvironment()
     hold = "{}" if protocol == PROTOCOL else '{"subtask":"Hold","action":{}}'
     client = Client([hold] * 2)
     runner.SparAgent(client, "paused", model_protocol=protocol).run_episode(env, "Lift", tmp_path)
-    assert env.observations == len(client.requests) == 2
+    assert env.calls == ["wrist", "overview", "state"] * 2
+    assert len(client.requests) == 2
     assert not list(tmp_path.glob("*overview*"))
     system = client.requests[0][0][0]["content"]
     assert "dualarm3cam_aloha_agilex" in system and "midpoint between the fingertips" in system
     assert "+x points toward the top of the image and +y toward the left" in system
-    assert "Guide ticks" not in system
-    last = env.task.now_obs["observation"]["head_camera"]["rgb"]
-    for i, rgb in enumerate((last[::-1], last), 1):
+    assert "Wrist +z points along the fingers and wrist +y is the opening axis" in system
+    assert all(x not in system for x in ("Guide ticks", "adding 1.57", "pinches along", "start pointing"))
+    for i, frames in enumerate(env.frames, 1):
         parts = client.requests[i - 1][0][-1]["content"]
-        for part, name, image in zip(parts[1::2], ("head", "left_camera", "right_camera"),
-                                     (Image.fromarray(rgb), env.views[1].image, env.views[2].image), strict=True):
+        for part, name, rgb in zip(parts[1::2], ("head", "left_camera", "right_camera"), frames, strict=True):
+            image = Image.fromarray(rgb).resize((480, 360), Image.Resampling.LANCZOS)
             jpeg = runner.encode_image(image)
             assert (tmp_path / f"turn{i:03d}_{name}.jpg").read_bytes() == jpeg
             assert part == runner.image_part(jpeg)
 
 
+@pytest.mark.parametrize("name", ["overview", "left_camera", "right_camera"])
 @pytest.mark.parametrize("rgb", [
     None, [], np.zeros((8, 8)), np.zeros((8, 8, 4), np.uint8), np.zeros((8, 8, 3), float),
     np.zeros((0, 8, 3), np.uint8), np.zeros((8, 0, 3), np.uint8),
 ])
-def test_missing_or_invalid_simulator_head_fails(runner, rgb):
+def test_missing_or_invalid_simulator_rgb_fails(runner, name, rgb):
     env = Environment()
-    env.task.now_obs = {} if rgb is None else {"observation": {"head_camera": {"rgb": rgb}}}
-    agent = runner.SparAgent(Client([]), "paused", model_protocol=PROTOCOL)
-    with pytest.raises(ValueError, match="head_camera"):
-        agent.run_episode(env, "Lift")
-    del env.task.now_obs
-    env.task.get_obs = lambda: pytest.fail("do not render twice")
-    with pytest.raises(ValueError, match="head_camera"):
-        agent.run_episode(env, "Lift")
+    valid = np.zeros((12, 16, 3), np.uint8)
+    cameras = {k: {"rgb": valid} for k in ("left_camera", "right_camera")}
+    if name != "overview":
+        cameras[name] = {} if rgb is None else {"rgb": rgb}
+    env.task.get_obs = lambda: {"observation": cameras}
+    env._overview_rgb = lambda: rgb if name == "overview" else valid
+    env.state = observation
+    with pytest.raises(ValueError, match=name):
+        runner._observe(env, True)
+
+
+def test_synthetic_observation_is_not_recaptured(runner):
+    env = Environment()
+    env.task.get_obs = lambda: pytest.fail("unexpected second observation")
+    _, views = runner._observe(env, True)
+    assert views["overview"] is env.views[0].image
 
 
 @pytest.mark.parametrize("protocol", DELTA_PROTOCOLS)
@@ -406,7 +485,9 @@ def test_primitive_plan_respects_execution_and_budget(runner, protocol, scenario
     initial = [first] if scenario == "single_step" else [first, second]
     client = Client([response(initial), response([second])])
     env = PlanEnvironment()
-    env.task.now_obs = {}  # Primitives never read the stock head.
+    env.task.get_obs = lambda: pytest.fail("primitives must use env.observe()")
+    env._overview_rgb = env.task.get_obs
+    env.state = observation
     if scenario == "budget":
         env.step_limit = 1
     result = runner.SparAgent(client, "paused", model_protocol=protocol).run_episode(
@@ -508,13 +589,13 @@ def test_compact_dispatch_without_simulator(monkeypatch, protocol):
     with pytest.raises(ValueError):
         policy.parse('{"left_arm":{"x":2}}')
     reply = '{"subtask":"Grab","action":{"left_arm":{"x":2},"right_gripper":{"width":-4}}}'
-    step, = agent._steps(policy.parse(reply), state, grip)
+    step, = agent._steps(policy.parse(reply), state, grip, observation())
     assert step.left.motions == [("move", "x", 2)] and step.right.gripper == 0
 
 
 @pytest.mark.parametrize("protocol", DELTA_PROTOCOLS)
 @pytest.mark.parametrize("stalled", [("left",), ("right",), ("left", "right"), ()])
-def test_dual_motion_feedback_lasts_one_turn(runner, protocol, stalled):
+def test_stall_is_logged_without_model_advice(runner, protocol, stalled, tmp_path):
     class DualEnvironment(Environment):
         step_limit = 3
 
@@ -534,33 +615,17 @@ def test_dual_motion_feedback_lasts_one_turn(runner, protocol, stalled):
         return json.dumps(action if protocol == PROTOCOL else {"subtask": "Lift", "action": action})
 
     client = Client([reply({"left_arm": {"x": 3}, "right_arm": {"roll": 0.2}}), reply({}), reply({})])
-    result = runner.SparAgent(client, "paused", model_protocol=protocol).run_episode(DualEnvironment(), "Lift")
+    result = runner.SparAgent(client, "paused", model_protocol=protocol).run_episode(DualEnvironment(), "Lift", tmp_path)
     assert result.steps_used == result.model_calls == 3
     first, second, third = (messages for messages, _ in client.requests)
     assert second[:2] == first and len(third) == 6
-    assert "barely changed" not in json.dumps([first, third])
-    text = second[-1]["content"][0]["text"]
-    if not stalled:
-        assert "barely changed" not in text
-        return
-    if len(stalled) == 2:
-        note = ("Neither arm reached its previous target. Both poses barely changed. "
-                "Try smaller steps or a different direction.")
-    else:
-        note = (f"The previous {stalled[0]} arm target was not reached. Its pose barely changed. "
-                "Try a smaller step or a different direction.")
-    assert text.split("\n\n")[1] == note
-    assert text.replace(note + "\n\n", "") == third[3]["content"][0]["text"]
-
-
-@pytest.mark.parametrize("change", [
-    {"ok": True}, {"kind": "gripper"}, {"kind": "wait"}, {"kind": "invalid"},
-    {"note": "step budget exhausted"}, {"note": "simulator error: the arm did NOT move"},
-    {"note": "the gripper turned only 12 deg"}, {"arm": "other"},
-])
-def test_no_spurious_motion_feedback(runner, change):
-    result = {"kind": "motion", "ok": False, "arm": "right", "note": "the arm did NOT move"}
-    assert runner._execution_note([dict(result, **change)]) is None
+    assert second[-1] == third[3]
+    for messages in (first, second, third):
+        text = json.dumps(messages)
+        assert all(x not in text for x in ("barely changed", "smaller step", "did NOT move"))
+        assert messages[-1]["content"][0]["text"].split("\n\n")[1].startswith("The current camera frames")
+    trace = json.loads((tmp_path / "trace.json").read_text())
+    assert [r["arm"] for r in trace[0]["results"] if "did NOT move" in r["note"]] == list(stalled)
 
 
 class BlockedEnvironment(Environment):
@@ -575,13 +640,13 @@ class BlockedEnvironment(Environment):
 
 
 @pytest.mark.parametrize("error", [None, "bad JSON"])
-def test_stall_then_invalid_reply_consumes_note_without_execution(runner, error):
+def test_stall_then_invalid_reply_does_not_execute_or_annotate(runner, error):
     env = BlockedEnvironment()
     env.step_limit = 2
     client = Client(['{"left_arm":{"x":3}}', error, "{}"])
     result = runner.SparAgent(client, "paused", model_protocol=PROTOCOL).run_episode(env, "Lift")
     assert result.steps_used == 2 and result.model_calls == 3
-    assert "barely changed" in json.dumps(client.requests[1])
+    assert client.requests[1] == client.requests[2]
     assert "barely changed" not in json.dumps(client.requests[2])
 
 

@@ -14,13 +14,10 @@ from wmllm.eval.benchmarks import (
     distributed,
     model_protocol,
     recipe,
+    registry,
     service,
 )
-from wmllm.eval.benchmarks.delta_policy import (
-    DELTA_CHAT_KWARGS,
-    DeltaPolicy,
-    with_execution_note,
-)
+from wmllm.eval.benchmarks.delta_policy import DELTA_CHAT_KWARGS, DeltaPolicy
 from wmllm.eval.benchmarks.primitive_policy import PrimitivePolicy
 from wmllm.eval.benchmarks.types import BenchmarkError, ExecutionOptions, RunRequest
 from wmllm.trainer import eval_benchmarks
@@ -209,7 +206,7 @@ def _images():
 
 
 @pytest.mark.parametrize("version", ["v4", "v5-9b", "v5-27b", "fast", "rollout"])
-def test_execution_note_is_transient(version):
+def test_only_training_instruction_follows_measurement(version):
     from wmllm.eval.benchmarks.fast_delta_policy import FastDeltaPolicy
     from wmllm.eval.benchmarks.rollout_delta_policy import RolloutDeltaPolicy
 
@@ -227,32 +224,23 @@ def test_execution_note_is_transient(version):
             steps = [{"action": action, "outcome": {}}, {"action": {}, "outcome": {}}]
             reply = json.dumps({"subtask": "Lift", "rollout": steps})
 
-    note = "The previous target was not reached."
+    from wmllm.protocols.eef_delta.fast import CONTROL_SUBTASK_REPLY
+    from wmllm.protocols.eef_delta.rollout import ROLLOUT_SUBTASK_REPLY
+
+    instruction = {
+        "v4": "End your response with one json block containing the next action.",
+        "rollout": ROLLOUT_SUBTASK_REPLY,
+    }.get(version, CONTROL_SUBTASK_REPLY)
+    expected = json.dumps(_state()) + "\n\nThe current camera frames follow. " + instruction + "[ext1]"
     for turn in range(6):
         messages = policy.messages(_state(), _images())
-        original = json.dumps(messages)
-        assert note not in original
-        assert with_execution_note(messages, None) is messages
-        assert with_execution_note(messages, "") is messages
-        outgoing = with_execution_note(messages, note)
-        assert json.dumps(messages) == original
-        assert outgoing[:-1] == messages[:-1] and outgoing[-1] is not messages[-1]
-        parts = outgoing[-1]["content"]
-        current = messages[-1]["content"]
-        state, instruction = current[0]["text"].split("\n\n", 1)
-        assert json.loads(state) == _state()
-        assert parts[0]["text"] == f"{state}\n\n{note}\n\n{instruction}"
-        assert parts[1:] == current[1:]
+        parts = messages[-1]["content"]
+        assert parts[0]["text"] == expected
+        assert parts[2]["text"] == "[wrist]"
         assert [p["image_url"]["url"] for p in parts[1::2]] == ["ext1", "wrist"]
-        assert note not in json.dumps(policy.pending)
         assert policy.parse(reply)["arm"]["x"] == 2
         assert len(policy.history) == min(turn + 1, 3)
-        assert note not in json.dumps(list(policy.history))
-
-
-def test_execution_note_rejects_missing_separator():
-    with pytest.raises(ValueError, match="observation"):
-        with_execution_note([{"content": [{"text": "{}"}]}], "Failed.")
+        assert "barely changed" not in json.dumps(list(policy.history))
 
 
 def test_control_history_wire_and_strict_reply():
@@ -515,32 +503,42 @@ def test_delta_fingerprint_isolation(benchmark, monkeypatch):
     request = SimpleNamespace(benchmark=benchmark, model_protocol=DELTA)
     fast = SimpleNamespace(benchmark=benchmark, model_protocol="eef_delta_cm_rad_v2")
     fingerprint = model_protocol.policy_fingerprint
-    original = fingerprint(request)
-    assert original == {
-        "robotwin": "6bcf1ce27a9d74a854b51c0f9b93e9d43351a4f9095b6475c681a3651264c039",
-        "libero": "5e488b61279f997cb3195c9c7cec59e12ea4d5742dd4a8f2313629880a4a3d48",
-    }[benchmark]
-    v5 = fingerprint(fast)
-    assert v5 == {
-        "robotwin": "7a101ea68029968a35b67aded16d3c4cf43ba33c79011b615554ed57975f7e7c",
-        "libero": "a2835ea2a2ee8a362c18981c67401869703110b759adc274adfa9a0ecdefd12a",
-    }[benchmark]
     rollout = SimpleNamespace(benchmark=benchmark, model_protocol="eef_delta_cm_rad_v3")
-    v6 = fingerprint(rollout)
-    assert v6 not in (original, v5)
+    original, v5, v6 = (fingerprint(r) for r in (request, fast, rollout))
+    assert (original, v5, v6) == {
+        "robotwin": (
+            "069589b1976aee0878ce3ed4d89e3371568d03e9ce9e74b9a6e939eedf694c3e",
+            "33c8274ee113aa7591e5749f9046db7838ebfc8100bdca47cce411993822433c",
+            "0b573d72808bd813b66d21e351e505ce142c991b6c895a872bcdda35570ae946",
+        ),
+        "libero": (
+            "7f8b4967b223f6d32d685012964f3607f3c2c6d96c254dd646f2f1a360baf9a9",
+            "0f7547c33406b9175ed4cee8c8f016231d656f5b7996fe88e6cacb3d56b62f18",
+            "dba5f37a3e6d02a2d958e20186ef15881ffe3b239c3aaf27e5813aca09d84b7b",
+        ),
+    }[benchmark]
+    assert len({original, v5, v6}) == 3
     historical = {
         "robotwin": (
             "9fd8b7cdb233a071873722c5da3dda8feec9b38bda86fee141c7c09f1abf242a",
             "12ab38f239f50138a5213478525becd2a831dfa0f7e1fab863616ebc4b91fad6",
             "b4e304505c8c78370058b65b85bf28f37551570ae47f7e42637ec0819c5b4dec",
+            # 148a1f2
+            "6bcf1ce27a9d74a854b51c0f9b93e9d43351a4f9095b6475c681a3651264c039",
+            "7a101ea68029968a35b67aded16d3c4cf43ba33c79011b615554ed57975f7e7c",
+            "eaf1b4851c6476ac04f6b34d9d00568f829bdc867988bb72cfac3f7dc704361f",
         ),
         "libero": (
             "76051c9d34fe8e189b564183a2c0ea0cd23a3d74ad5df340d70f6c0ccb419e96",
             "97cb0b818909ed7abdba71dc627ed7654784816a762e8487727bcaa246eed93b",
             "50f3b0828c97cad88644806350913e382e82e129e5f268ddf140397a9b5fd430",
+            # 148a1f2
+            "5e488b61279f997cb3195c9c7cec59e12ea4d5742dd4a8f2313629880a4a3d48",
+            "a2835ea2a2ee8a362c18981c67401869703110b759adc274adfa9a0ecdefd12a",
+            "59bcc5f08b531cb8f621c1b5ec83036b866a0446f244be707035462ae87ad135",
         ),
     }
-    assert set(historical[benchmark]).isdisjoint((original, v5, v6))
+    assert all(set(old).isdisjoint((original, v5, v6)) for old in historical.values())
     read = Path.read_bytes
     for changed, target, other, expected in [
         ("eef_delta_cm_rad_v3/prompt.yaml", rollout, fast, v5),
@@ -559,8 +557,8 @@ def test_delta_fingerprint_isolation(benchmark, monkeypatch):
     calibration = b"TIP_OFFSET_CM" if benchmark == "robotwin" else b"base.rotation"
     for file, token, affected in [
         (worker, calibration, (True, True, True)),
-        (worker, b"its previous target" if benchmark == "robotwin" else b"pose barely", (True, True, True)),
-        ("delta_policy.py", b"def with_execution_note", (True, True, True)),
+        (worker, b"_overview_rgb" if benchmark == "robotwin" else b"rgb[::-1]", (True, True, True)),
+        ("delta_policy.py", b"def _state", (True, True, True)),
         (worker, b"eef_delta_cm_rad_v2", (False, True, True)),
         (worker, b"eef_delta_cm_rad_v3", (False, False, True)),
     ]:
@@ -571,6 +569,43 @@ def test_delta_fingerprint_isolation(benchmark, monkeypatch):
         monkeypatch.setattr(Path, "read_bytes", mutate)
         actual = (fingerprint(request), fingerprint(fast), fingerprint(rollout))
         assert tuple(a != b for a, b in zip(actual, (original, v5, v6), strict=True)) == affected
+
+
+def test_delta_worker_changes_isolate_native_and_vqa_digests(tmp_path, monkeypatch):
+    from wmllm.eval.benchmarks.adapters import erqa, libero, nanoastra, vqa_common
+
+    # Use fixed local assets. Only the two SPAR workers change between plans.
+    dataset = tmp_path / "test.parquet"
+    dataset.write_bytes(b"fixed")
+    monkeypatch.setattr(erqa, "dataset", lambda: dataset)
+    monkeypatch.setattr(vqa_common.ParquetAdapter, "paths", lambda self: (dataset,))
+    monkeypatch.setattr(nanoastra, "fingerprint", lambda *args: "fixed")
+    locations = SimpleNamespace(info={"revision": "rev"}, lib=tmp_path, config=tmp_path, base=tmp_path)
+    monkeypatch.setattr(libero, "paths", lambda protocol: locations)
+    monkeypatch.setattr(libero, "digest", lambda path: path.name)
+    robots = [RunRequest("robotwin", "nanoastra", config="paused"),
+              RunRequest("libero", "libero_spatial", budget_profile="openvla-oft")]
+    unchanged = [*robots, RunRequest("erqa", "official"), RunRequest("cv-bench", "test"),
+                 RunRequest("mmmu", "validation")]
+    changed = [replace(req, model_protocol=p) for req in robots
+               for p in model_protocol.SPAR_PROTOCOLS if p.startswith("eef_delta_")]
+
+    def identity(req):
+        fp = registry.adapter(req.benchmark).fingerprint(req)
+        spec = registry.protocol(req.benchmark, req.protocol)
+        plan = SimpleNamespace(request=req, fingerprint=fp, version=spec.version,
+                               evaluator=spec.evaluator, selection=("sample",), manifest_digest="")
+        return fp, distributed.execution_digest(plan, ExecutionOptions())
+
+    before = {req: identity(req) for req in unchanged + changed}
+    read = Path.read_bytes
+    workers = {"robotwin_delta.py", "libero_delta.py"}
+    monkeypatch.setattr(Path, "read_bytes", lambda p: read(p) + (b"!" if p.name in workers else b""))
+    for req in unchanged:
+        assert identity(req) == before[req]
+    for req in changed:
+        fp, digest = identity(req)
+        assert fp != before[req][0] and digest != before[req][1]
 
 
 @pytest.mark.parametrize("family,tp", [("qwen3_5_9b", 1), ("qwen3_8_27b", 4)])

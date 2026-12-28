@@ -1,6 +1,7 @@
 """Exercise the LIBERO adapter on CPU without a renderer or a model server."""
 
 import json
+from dataclasses import replace
 from types import SimpleNamespace
 
 import numpy as np
@@ -251,6 +252,57 @@ def scene(monkeypatch):
     return env
 
 
+@pytest.mark.parametrize("protocol", ["native", "spar_steps_v1", "spar_actions_v3", *DELTA_PROTOCOLS])
+@pytest.mark.parametrize("mode", ["preview", "smoke", "rollout"])
+def test_camera_orientation_for_each_output(monkeypatch, scene, tmp_path, protocol, mode):
+    from wmllm.eval.benchmarks import recording, rua
+
+    raw = np.arange(18, dtype=np.uint8).reshape(2, 3, 3)
+    expected = raw[::-1] if protocol in DELTA_PROTOCOLS else raw[::-1, ::-1]
+    frames, video = [], []
+    original = scene.obs
+
+    def obs():
+        # A distinct asymmetric pattern per camera and physical step.
+        pixels = raw + len(scene.actions) - libero.WARMUP
+        return dict(original(), agentview_image=pixels, robot0_eye_in_hand_image=pixels + 30)
+
+    def encode(image):
+        frames.append(image.copy())
+        return f"data:image/png;base64,{len(frames)}"
+
+    def complete(model, *, messages, **kwargs):
+        parts = messages[-1]["content"]
+        urls = [p["image_url"]["url"] for p in parts if p["type"] == "image_url"]
+        assert urls == ["data:image/png;base64,1", "data:image/png;base64,2"]
+        if protocol == "spar_steps_v1":
+            return '{"progress":"Move","steps":[{"arm":["move x +2"]}]}'
+        if protocol == "spar_actions_v3":
+            return '{"subtask":"Move","actions":[{"arm":["move x +2"]}]}'
+        return "{}" if protocol == DELTA_PROTOCOLS[0] else '{"subtask":"Hold","action":{}}'
+
+    scene.obs = obs
+    scene.check_success = lambda: False
+    monkeypatch.setattr(rua, "rgb", encode)
+    monkeypatch.setattr(libero, "complete", complete)
+    monkeypatch.setattr(libero, "native", lambda *args: [libero.NOOP])
+    monkeypatch.setattr(recording, "Video", lambda path: SimpleNamespace(write=video.append, close=lambda: None))
+    monkeypatch.setitem(libero.STEPS["openvla-oft"], "libero_spatial", 1)
+    req = replace(_request(model_protocol=protocol), save_videos=True, save_trajectories=False)
+    value = libero.rollout(req, "libero_spatial:0", 1, sink=SimpleNamespace(upstream=tmp_path),
+                           preview_only=mode == "preview", smoke=mode == "smoke")
+    assert scene.closed and len(frames) == 2
+    np.testing.assert_array_equal(frames[0], expected + int(mode == "smoke"))
+    np.testing.assert_array_equal(frames[1], frames[0] + 30)
+    if mode == "rollout":
+        assert value["steps"] == 1
+        np.testing.assert_array_equal(video, [expected, expected + 1])
+    elif mode == "preview":
+        assert [p["camera"] for p in value.content] == ["agentview", "wrist"]
+    else:
+        assert value is True
+
+
 @pytest.mark.parametrize("protocol", DELTA_PROTOCOLS)
 def test_multiturn_feedback_and_trajectory(monkeypatch, tmp_path, scene, protocol):
     monkeypatch.delenv("MODEL_DIR", raising=False)
@@ -305,8 +357,8 @@ def test_multiturn_feedback_and_trajectory(monkeypatch, tmp_path, scene, protoco
     assert "pick bowl" in first[0]["content"] and libero.FORMAT not in first[0]["content"]
     system = first[0]["content"]
     assert "its own fixed base frame" in system and "hand body orientation" in system
-    assert "+x points toward the bottom and +y toward the left" in system
-    assert "at yaw 0, +x points toward the top of the image and +y toward the right" in system
+    assert "+x points toward the bottom and +y toward the right" in system
+    assert "at yaw 0, +x points toward the top of the image and +y toward the left" in system
     parts = first[-1]["content"]
     assert parts[0]["text"].endswith("[ext1]") and parts[2]["text"] == "[wrist]"
     if fast:
@@ -477,10 +529,8 @@ def test_native_ignores_robot_root(monkeypatch, scene):
 
 
 @pytest.mark.parametrize("protocol", DELTA_PROTOCOLS)
-def test_stalled_motion_refreshes_images_and_notifies_once(monkeypatch, scene, protocol):
+def test_stalled_motion_refreshes_images_without_advice(monkeypatch, scene, protocol):
     calls = []
-    note = ("The previous target was not reached. The arm pose barely changed. "
-            "Try a smaller step or a different direction.")
 
     def complete(model, *, messages, **kwargs):
         calls.append(messages)
@@ -500,8 +550,8 @@ def test_stalled_motion_refreshes_images_and_notifies_once(monkeypatch, scene, p
     assert [a[5] for a in scene.actions[libero.WARMUP:]] == pytest.approx([1] * 5 + [0, 0])
     first, second, third = calls
     assert first[-1]["content"][1] != second[-1]["content"][1]
-    assert second[-1]["content"][0]["text"].split("\n\n")[1] == note
-    assert note not in json.dumps([first, third])
+    assert second[-1]["content"][0]["text"] == first[-1]["content"][0]["text"]
+    assert all(x not in json.dumps(calls) for x in ("barely changed", "smaller step", "previous target"))
     assert third[3]["content"][0]["text"] == first[-1]["content"][0]["text"]
 
 
@@ -515,7 +565,7 @@ def test_stalled_motion_refreshes_images_and_notifies_once(monkeypatch, scene, p
     ('{"arm":{"x":50}}', lambda i: _proprio(rpy=[0, 0, np.radians(3)] if i else [0, 0, 0]), 5),
     ('{"arm":{"x":50}}', lambda i: _proprio(width=4.11 if i else 4), 5),
 ])
-def test_hold_grasp_or_measurable_progress_does_not_trigger_note(reply, progress, steps):
+def test_hold_grasp_and_progress_keep_physical_step_counts(reply, progress, steps):
     control = delta.Controller("Lift", DELTA_PROTOCOLS[0], base=delta.BasePose([-66, 0, 91.2], np.eye(3)))
     recorder = SimpleNamespace()
     first = {"proprio": progress(0), "images": {"agentview": "a", "wrist": "b"}}
@@ -523,4 +573,4 @@ def test_hold_grasp_or_measurable_progress_does_not_trigger_note(reply, progress
     for i in range(1, steps):
         assert control.action({"proprio": progress(i)}, "model", None, recorder) is not None
     assert control.action({"proprio": progress(steps)}, "model", None, recorder) is None
-    assert control.note is None and control.target is None and control.decisions == 1
+    assert control.target is None and control.decisions == 1
