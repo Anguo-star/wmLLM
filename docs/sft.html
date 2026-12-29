@@ -597,6 +597,54 @@ a.decision-line span{padding:9px 0;line-height:1.4;border-radius:6px}
 .v4-pics img{width:100%;max-height:178px;object-fit:contain;border-radius:8px;background:#08101e}
 .v4-pics figcaption{font-size:12px;color:var(--muted)}
 @media(max-width:680px){.v4-flow{grid-template-columns:1fr}.v4-case>summary{gap:6px}.v4-case>summary:after{margin-left:0}.v4-pics{grid-template-columns:repeat(2,minmax(0,1fr))}.v4-case .body{padding-inline:8px}}
+.spar-links,.spar-key{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0}
+.spar-links a,.spar-key label,.spar-badge{display:inline-block;border-radius:8px;padding:5px 10px;font:600 13px/1.55 system-ui,sans-serif}
+.spar-links a,.spar-key label{border:1px solid #365371;background:#11253e;color:#a9dfff;cursor:pointer}
+.spar-links a:hover,.spar-key label:hover,.spar-key input:checked+label{background:#205173;color:white;border-color:var(--a)}
+.spar-key input{position:absolute;opacity:0;width:1px;height:1px}
+.spar-key input:focus-visible+label{outline:2px solid var(--gold);outline-offset:3px}
+.spar-list{flex-basis:100%}
+.spar-list>div{display:grid;grid-template-columns:minmax(240px,27%) 1fr;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid var(--line);font-size:14px}
+.spar-list a{display:inline-block;text-decoration:underline;text-underline-offset:3px}
+.spar-badge{justify-self:start;background:#1b3757;color:#a7dcff}
+.spar-roll{background:#0c423d;color:#9efbe2}
+.spar-old{background:#413422;color:#ffda90}
+#spar-only6:checked~.spar-list>div:not(.for6),#spar-both:checked~.spar-list>div:not(.shared),#spar-only4:checked~.spar-list>div:not(.for4){display:none}
+.v4-case:target,#v6-measurements:target{outline:2px solid var(--a);outline-offset:2px}
+#v6-samples .spar-compare td:last-child,.spar-horizon section:last-child b,.spar-bars b{color:#8bf1d4}
+.spar-horizon section:last-child{border-color:var(--c)}
+.spar-counts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:14px 0}
+.spar-counts>div{background:#132338;border-radius:10px;padding:14px 16px;color:var(--muted);font-size:14px}
+.spar-counts b{display:block;font-size:23px;color:var(--a);font-variant-numeric:tabular-nums}
+.spar-counts>div:last-child b{color:var(--c)}
+.spar-bars>div{display:grid;grid-template-columns:116px 1fr 225px;align-items:center;gap:12px;font-size:14px;margin:10px 0;font-variant-numeric:tabular-nums}
+.spar-bar{background:#578bcb;border-radius:6px;height:10px;overflow:hidden}
+.spar-bar i{display:block;background:var(--c);height:100%;margin-left:auto}
+#v6-measurements{margin-top:22px;scroll-margin-top:14px;border-radius:10px;padding:2px clamp(10px,2vw,22px) 10px;background:#0b192b}
+#v6-measurements table{min-width:0;font-size:14px}
+#v6-measurements td,#v6-measurements th{text-align:right;padding:9px 10px}
+#v6-measurements th:first-child{text-align:left}
+#v6-measurements td:nth-last-child(-n+2){color:#94f2d4;background:#0e3133}
+#v6-measurements tr.angle td{background:transparent;color:var(--muted)}
+#v6-measurements tr:first-child td{font-weight:700;color:var(--gold)}
+#v6-measurements tbody tr:first-child th{color:var(--gold)}
+#v6-measurements strong{display:inline-block;max-width:100%}
+@media(max-width:700px){
+ .spar-counts,.spar-list>div{grid-template-columns:1fr;gap:6px}
+ .spar-counts b{font-size:18px;display:inline;margin-right:10px}
+ .spar-counts>div{padding:10px 12px}
+ .spar-bars>div{grid-template-columns:1fr auto;font-size:12px;gap:6px}
+ .spar-bar{grid-column:1/-1;grid-row:2}
+ .v4-case>summary{padding:12px;gap:7px}
+ .v4-case>summary .spar-badge{order:-1}
+ .v4-case>summary b{flex-basis:100%}
+ #v6-measurements tr{display:grid;grid-template-columns:repeat(6,minmax(0,1fr))}
+ #v6-measurements th{grid-column:1/-1}
+ #v6-measurements td{display:block;grid-column:span 2;padding:6px 2px;text-align:center}
+ #v6-measurements td:nth-last-child(-n+2){grid-column:span 3}
+ #v6-measurements td:before{display:block;font:12px/1.6 system-ui,sans-serif}
+ #v6-samples .scroll tr>:first-child{white-space:normal}
+}
 </style>
 </head>
 <body>
@@ -617,10 +665,10 @@ a.decision-line span{padding:9px 0;line-height:1.4;border-radius:6px}
 <main class="wrap">
 <div class="row lead"><div><div class="blue label">SPAR-CPT-RoboDesk　/　6 个来源 · 11 种本体</div>
 <h1>SFT 训练与样本审核</h1>
-<p class="sub">SPAR V6 / V5 / V4 · Qwen3.5-9B 和 Qwen3.8-27B　<a href="#v6-samples">两步推演样本</a>　<a href="#v6-prepare">并行训练与评测</a>　<a href="#v5-prepare">检查数据</a>　<a href="#v4-only">纯 SPAR</a>　<a href="#spar-eval">评测配套</a>　<a href="#v5-mask">V5 监督边界</a>　<a href="#spar-v5-recipe">选择训练配置</a>　<a href="experiments.html#results-spar-v4">查看验证记录</a><br><a href="#v3-audit">V3 阶段动作</a>　<a href="#v2-archive">V2 单步原语</a></p></div></div>
+<p class="sub">SPAR V6 / V5 / V4 · Qwen3.5-9B 和 Qwen3.8-27B　<a href="#v6-samples">版本对照</a>　<a href="#v6-measurements">核对夹爪读数</a>　<a href="#v6-prepare">并行训练与评测</a>　<a href="#v5-prepare">检查数据</a>　<a href="#v4-only">纯 SPAR</a>　<a href="#spar-eval">评测配套</a>　<a href="#v5-mask">V5 监督边界</a>　<a href="#spar-v5-recipe">选择训练配置</a>　<a href="experiments.html#results-spar-v4">查看验证记录</a><br><a href="#v3-audit">V3 阶段动作</a>　<a href="#v2-archive">V2 单步原语</a></p></div></div>
 <div id="toc" role="navigation" aria-label="本页目录">
   <div><a class="primary" href="#v6-samples"><b>01</b>真实样本</a>
-    <p><a href="#v5-cases">V5 样本</a><a href="#v4-flow">V4</a><a href="#overview">V3</a><a href="#examples">旧样本</a><a class="review-link" id="review-link" href="#review" hidden><span class="extra">逐轮</span>审核</a><a href="#system-prompt">旧提示<span class="extra">词</span></a><a href="#labels">标签</a></p></div>
+    <p><a href="#v5-cases">V5 / V6 共用</a><a href="#v4-archive">V4</a><a href="#overview">V3</a><a href="#examples">旧样本</a><a class="review-link" id="review-link" href="#review" hidden><span class="extra">逐轮</span>审核</a><a href="#system-prompt">旧提示<span class="extra">词</span></a><a href="#labels">标签</a></p></div>
   <div><a class="primary" href="#prepare"><b>02</b>数据准备</a>
     <p><a href="#downloads">下载</a><a href="#restore">还原</a><a href="#conversion">转换</a><a href="#validation">验收</a></p></div>
   <div><a class="primary" href="#spar-v4-recipe"><b>03</b>训练方案</a>
@@ -632,33 +680,57 @@ a.decision-line span{padding:9px 0;line-height:1.4;border-radius:6px}
 <section class="chapter" id="samples" aria-labelledby="samples-heading">
 <div class="chapter-head"><b>01</b><h2 id="samples-heading">训练数据长什么样</h2><small>V6 两步推演 · V5 单步对照 · V4 和旧版可展开</small><a class="back" href="#toc">目录 ↑</a></div>
 <section id="v6-samples" aria-labelledby="v6-heading">
-<h2 id="v6-heading">SPAR V6 短输出两步交错推演与 V5 并行对照</h2>
-<p><strong>下令闭合 7.9 cm，下一帧只合上 1.1 cm。</strong> 在<a href="#v6-control">取白板笔的样本</a>中，夹爪到再下一帧才又合上 6.3 cm。V6 让模型分别回答“要做什么”和“接下来会测到什么”。默认评测仍然每次只生成一个动作，执行后重新观察。</p>
-<noscript><p><a href="#v6-control">查看阶段与动作</a>　<a href="#v6-direct">查看纯动作</a>　<a href="#v6-prepare">跳至云端命令</a></p></noscript>
-<div class="scroll"><table><caption>V4、V5、V6 对比总表 · 同一规模均从对应 Qwen 原始权重开始</caption>
-<thead><tr><th>比较项</th><th>V4</th><th>V5</th><th>V6</th></tr></thead><tbody>
-<tr><th>初始化</th><td data-label="V4">原始权重</td><td data-label="V5">原始权重</td><td data-label="V6">原始权重，可与 V5 同时启动</td></tr>
-<tr><th>数据组成</th><td data-label="V4">RoboDesk</td><td data-label="V5">同一批对话与相机图</td><td data-label="V6">同源机器人窗口和过滤后的 HoneyDataV2 视觉问答，保留四步规划、逆动力学和定位</td></tr>
-<tr><th>控制回答</th><td data-label="V4">原推理和带围栏的 JSON</td><td data-label="V5">紧凑单步 JSON，可带阶段</td><td data-label="V6">单步 Fast，部分窗口末轮切为两步 Rollout。两种都可省略阶段</td></tr>
-<tr><th>实测结果监督</th><td data-label="V4">无</td><td data-label="V5">无</td><td data-label="V6">每步预测位置和夹爪开度的实测变化，精度 0.1 cm</td></tr>
-<tr><th>Honey 配比</th><td data-label="V4">0%</td><td data-label="V5">0%</td><td data-label="V6">按包 1.6%，按参与损失的 token 估计约 9.94%</td></tr>
-<tr><th>每个 16K 包的监督量</th><td colspan="2" data-label="V4 / V5">纯机器人，无需换算问答占比</td><td data-label="V6">抽样校准约 1,372 个机器人 token 或 9,312 个问答 token</td></tr>
-<tr><th>要验证什么</th><td data-label="V4">带推理的控制基线</td><td data-label="V5">缩短回答后，速度与成功率如何变化</td><td data-label="V6">引入结果预测和问答后，闭环控制与视觉理解能否兼顾</td></tr>
+<h2 id="v6-heading">V5 和 V6 训练同一批机器人数据，区别在哪里？</h2>
+<p><strong>V6 纳入 V5 全部 2,684,938 个 RoboDesk 窗口（约 268.5 万）。</strong> 唯一的消融变量是同阶段两步推演。V6 在部分控制对话的最后一轮，让模型连续两次回答“发出什么动作，下一帧会测到什么变化”。</p>
+<div class="spar-links"><a href="#v6-measurements">一次闭爪指令，为什么分两帧合拢？</a><a href="#spar-ownership">按版本找样本</a><a href="#v6-replay">核对抽样比例</a><a href="#v6-prepare">训练和评测</a></div>
+<noscript><p>离线可直接展开各卡片。<a href="#v6-control">取笔原文</a>　<a href="#v6-direct">纯动作原文</a>　<a href="#v5-samples">共用样本</a>　<a href="#v4-archive">V4 归档</a></p></noscript>
+<div class="scroll"><table class="spar-compare"><caption>V4、V5、V6 对比总表 · 同一规模均从对应 Qwen 原始权重开始</caption>
+<thead><tr><th scope="col">比较项</th><th scope="col">V4</th><th scope="col">V5</th><th scope="col">V6</th></tr></thead><tbody>
+<tr><th scope="row">训练数据</th><td data-label="V4">100% SPAR RoboDesk</td><td data-label="V5">同一批机器人窗口</td><td data-label="V6">完整沿用 V5，只用机器人数据</td></tr>
+<tr><th scope="row">控制回答</th><td data-label="V4">保留思考与代码块围栏</td><td data-label="V5">每轮单步，紧凑 JSON</td><td data-label="V6">约 95% 仍为单步，部分末轮推演两步</td></tr>
+<tr><th scope="row">实测变化</th><td data-label="V4">不预测</td><td data-label="V5">不预测</td><td data-label="V6">仅推演轮预测位置和开度的变化</td></tr>
+<tr><th scope="row">辅助任务</th><td data-label="V4">四步规划、逆动力学、定位</td><td data-label="V5">三项均改用紧凑 JSON</td><td data-label="V6">三项输入、系统提示与答案均与 V5 相同</td></tr>
+<tr><th scope="row">默认闭环评测</th><td data-label="V4">v1 · 每次执行一个动作</td><td data-label="V5">v2 · 阶段和单步动作</td><td data-label="V6">v3 · 同样只请求阶段和单步动作</td></tr>
 </tbody></table></div>
-<h3>一个窗口只选一个切点</h3>
-<p>从至少有三轮的控制窗口中随机抽取约 30%，选一个还剩两次状态变化的时刻 <code>t</code>。其余窗口全程单步回答。每段只按可见轮次判断阶段是否可靠，首轮缺失时整段省略 <code>subtask</code>。</p>
-<div class="v4-flow" aria-label="窗口时间线">
-<div>先看历史 · 0 到 t−1<b>逐轮 Fast</b><span>每次观测配一个动作。前面的图只编码一次，不重复拼接前缀。</span></div>
-<div>当前观测 · t<b>最后一轮 Rollout</b><span>同一条用户消息请求两步推演。先给第一步动作，再预测执行结果。</span></div>
-<div>后续 · t+1、t+2<b>只用于计算答案</b><span>读取动作与实测数值。后续相机图的读取量为 0，未来阶段文字不进入提示。</span></div>
+<p class="inset"><strong>保持不变的条件</strong>　同规模 V5、V6 的基座、全量数据、16K 装包规则、训练超参和默认单步评测方式完全相同。两版独立训练，无需先训 V5。<code>robot_percent: 100</code>，Honey VQA 占 0%。推演窗口只展示到选中的时刻，实际读图数和监督量随之变化。</p>
+<h3>为什么规划固定四步，控制推演固定两步？</h3>
+<div class="pair spar-horizon">
+<section><b>4 步 · 从一帧规划动作</b><p><a href="#v5-future">[FUTURE_ACTION]</a> 只给同一时刻的状态与相机图，不给历史。一次预测四个开环动作，不预测中间状态。</p>
+<div class="v4-mask"><span>动作 1</span> → <span>动作 2</span> → <span>动作 3</span> → <span>动作 4</span></div>
+<p class="note">独立辅助任务。V5、V6 均保留全部 460,707 个窗口，占全库窗口的 17.16%。</p></section>
+<section><b>2 步 · 在闭环对话中预判结果</b><p><a href="#v6-control">[ROBOT_CONTROL]</a> 可读此前的观测和动作。两步能看到下令后夹爪继续合拢的过程，也能覆盖接触前后的变化。</p>
+<div class="v4-mask"><span>动作 1</span> → <span class="v4-train">实测变化 1</span> → <span>动作 2</span> → <span class="v4-train">实测变化 2</span></div>
+<p class="note">固定两步便于控制回复长度。抽样最长 326 token，低于评测的 512 token 回复上限。阶段边界决定是否推演，步数不随阶段长短变化。</p></section>
 </div>
-<div class="v4-mask" aria-label="两步推演的生成顺序"><span>当前观测</span> → <span>subtask（可选）</span> → <span>action₀</span> → <span class="v4-train">outcome₀</span> → <span>action₁</span> → <span class="v4-train">outcome₁</span></div>
-<p><code>action</code> 沿用厘米和弧度增量。<code>outcome</code> 用下一帧减当前帧，只保留手臂 x、y、z 和夹爪 width。四舍五入后省略零值，空对象表示这些量没有可分辨的变化。第二步能参考第一步结果，第一步无法看到后面的答案。部署时若请求两步，只执行第一步，历史问答恢复为对应的单步格式。</p>
-<p>按第一个训练周期、种子 42 回放打乱后的前 128 块，共 8,175 份对话。4,215 个控制窗口中有 4,064 个符合条件，1,211 个选中推演，其中 867 个先单步再推演。控制图从 78,708 张减到 65,430 张。按控制回答中参与损失的 token 统计，推演占 14.51%，单步占 85.49%。两种模型的推演回答长度中位数均为 162 个 token，最长 326 个，含结束符。</p>
-<p class="inset"><strong>如何阅读</strong>　右栏绿色块展示训练时实际计入交叉熵损失的完整范围。末尾 <code>&lt;|im_end|&gt;</code> 是 Qwen 对话模板自动追加并参与停止监督的特殊结束 token；原始 <code>messages</code> 里的 JSON 字符串以及推理引擎返回的文本均不含 <code>&lt;|im_end|&gt;</code>。</p>
-<details id="v6-control" class="v4-case" open><summary><b>阶段与动作</b><span>左臂拿起未盖帽的白板笔<small>3 轮 · 9 张图 · 切点 t = 2</small></span></summary><div class="body">
+<h3>哪一轮会变成推演？</h3>
+<div class="v4-flow">
+<div>01 · 选窗口<b>至少三轮，按 30% 抽取</b><span>控制窗口有 n ≥ 3 轮时，按 <code>rollout_percent: 30</code> 抽样，再随机选一个仍有两次实测变化的时刻 t。未抽中就保留整窗单步。</span></div>
+<div>02 · 核对阶段<b>已知阶段不能跨界</b><span>t 有可靠阶段时，t+1 必须处于同一阶段。只有动作计划时沿用原阶段。若阶段切换、标注缺失或无效，整窗回退到单步，不另选时刻。</span></div>
+<div>03 · 生成答案<b>只替换最后一个可见回答</b><span>保留 t 之前的单步历史。模型只看到 t 及以前的图与状态。t+1 和 t+2 的读数只用于计算答案，后续图像和阶段文字不进入输入。</span></div>
+</div>
+<p>有阶段时，单步 Fast 返回阶段与动作，推演则交替写入动作（a）与实测变化（o）。<a href="#v6-direct">从起点就没有可靠阶段</a>的纯动作对话仍可推演，两个格式都省略 <code>subtask</code>，不推断阶段。</p>
+<div class="inset"><strong>单步结构</strong>　<code>{"subtask":"…","action":a0}</code><br><strong>两步结构</strong>　<code>{"subtask":"…","rollout":[{"action":a0,"outcome":o0},{"action":a1,"outcome":o1}]}</code></div>
+<p><code>action</code> 描述目标增量，<code>outcome</code> 描述相邻观测的实测差。推演第二步可以参考第一步结果。默认评测只问单步，单独诊断两步时也只执行第一步，用单步问答记录历史，然后重新观察。</p>
+<h3 id="v6-replay">30% 抽窗口，为什么约 95% 的回答仍是单步？</h3>
+<p>每个入选窗口最多只有一轮推演。种子 42、第一个训练周期打乱后的前 128 块共有 8,175 份对话，含 4,215 个控制窗口。下列比例只描述这批回放。</p>
+<div class="spar-counts">
+<div><b>4,064</b>至少三轮的控制窗口</div>
+<div><b>1,211</b>候选窗口，其中 30 个因跨阶段回退</div>
+<div><b>1,181</b>末轮推演，812 个同阶段、369 个纯动作</div>
+</div>
+<div class="spar-bars">
+<div><span>控制回答轮数</span><div class="spar-bar" aria-hidden="true"><i style="width:5.36%"></i></div><span>单步 94.64%　<b>推演 5.36%</b></span></div>
+<div><span>控制监督 token</span><div class="spar-bar" aria-hidden="true"><i style="width:14.10%"></i></div><span>单步 85.90%　<b>推演 14.10%</b></span></div>
+</div>
+<details><summary>复核抽样顺序、图像数和分词口径</summary><div class="body">
+<p>按 <a href="../wmllm/dataset/spar_v6.py"><code>spar_v6.py</code></a> 的全局块顺序，先用 <code>Random("42/0")</code> 打乱索引中的 64 条一块的列表。前 128 块逐条按 <code>Random("42/0/分片号/片内块号/块内原行号")</code> 调用 <code>v6_sample</code>，编号从 0 开始。30 个回退均为阶段切换，标注失效回退 0 个。</p>
+<p>1,181 个推演窗口中有 842 个先回答单步。控制图像从 78,708 张降到 65,736 张，控制轮数从 26,388 降到 22,042，其中单步 20,861 轮。另有 3,960 个辅助任务窗口，与 V5 逐条核对消息和图像引用一致。</p>
+<p>分别用 Qwen3.5-9B 和 Qwen3.8-27B 词表对控制回答分词，逐轮计入一个结束符，排除提示、图像、空思考前缀与辅助任务。两者结果相同，推演 213,980 / 1,517,522 token，单步 1,303,542 token。推演回答中位数 162 token，最长 326 token。</p>
+</div></details>
+<p class="inset"><strong>如何阅读</strong>　绿色回答框内的内容都参与训练。末尾 <code>&lt;|im_end|&gt;</code> 是 Qwen 对话模板自动追加并参与停止监督的特殊结束 token；原始 <code>messages</code> 里的 JSON 字符串以及推理引擎返回的文本均不含 <code>&lt;|im_end|&gt;</code>。</p>
+<details id="v6-control" class="v4-case" open><summary><span class="spar-badge spar-roll">V6 独有 · 同阶段两步推演</span><b>阶段与动作</b><span>左臂拿起未盖帽的白板笔<small>3 轮 · 9 张图 · 切点 t = 2</small></span></summary><div class="body">
 <p><code>chunk_0066_agibotworld-beta__dualarm3cam_agibot</code>　原始 row 2309 / doc 1　还原文件第 10994 行</p>
-<p><b>任务原文</b>　Pick up the uncapped whiteboard marker on the table with left arm.</p><p>窗口共五轮，前两轮回答单步动作，第 3 轮请求两步。观察左夹爪开度从 7.9 到 6.8 再到 0.5 cm 的变化。最后两个数仅用来计算答案，不能据此断言抓取成功。</p>
+<p><b>任务原文</b>　Pick up the uncapped whiteboard marker on the table with left arm.</p><p>窗口共五轮，前两轮回答单步动作，第 3 轮请求两步。观察左夹爪开度从 7.9 到 6.8 再到 0.5 cm 的变化。最后两帧只用来计算答案。<a href="#v6-measurements">跳到逐帧相减表 ↓</a></p>
 <details><summary>完整系统提示</summary><div class="body"><pre>[ROBOT_CONTROL]
 ## ROBOT AND FRAME
 dualarm3cam_agibot controls left_arm, right_arm, left_gripper and right_gripper. Both arms share a fixed base frame with +z up.
@@ -714,10 +786,34 @@ The current camera frames follow. Reply with compact JSON only, containing "subt
 <div class="pair"><section><b>输入 · User</b><pre>{"left_arm": {"x": 39.5, "y": 36, "z": -25.4, "roll": 3.11, "pitch": 0.72, "yaw": 1.81}, "right_arm": {"x": 43.2, "y": -31.5, "z": -16.5, "roll": -3, "pitch": 0.69, "yaw": -1.42}, "left_gripper": {"width": 7.9}, "right_gripper": {"width": 0.6}}
 
 The current camera frames follow. Predict a 2-step rollout. Reply with compact JSON only, containing "subtask" and "rollout".[head]&lt;image&gt;[left_wrist]&lt;image&gt;[right_wrist]&lt;image&gt;</pre></section><section><b class="v4-on">回答 · Assistant</b><pre class="v4-reply">{"subtask":"Pick up the uncapped whiteboard marker on the table with left arm","rollout":[{"action":{"left_gripper":{"width":-7.9}},"outcome":{"left_arm":{"y":0.1},"left_gripper":{"width":-1.1}}},{"action":{"left_arm":{"x":0.6,"y":-5.4,"z":5.8,"roll":-0.03,"pitch":0.09,"yaw":-0.23}},"outcome":{"left_arm":{"x":0.6,"y":-5.4,"z":5.7},"left_gripper":{"width":-6.3}}}]}&lt;|im_end|&gt;</pre></section></div>
+<section id="v6-measurements" aria-labelledby="pen-readings">
+<h3 id="pen-readings">白板笔 · t₂ → t₃ → t₄ 的原始读数</h3>
+<p><strong>为什么 outcome ≠ action？</strong> <code>action</code> 是控制器下发的目标增量。<code>outcome</code> = 下一帧实测值 − 本步起始实测值。第二步从 t₃ 重新起算。</p>
+<table><caption>还原文件第 10994 行 · t₂ 是第 3 轮输入，t₃ 和 t₄ 仅供核验。金色为左夹爪，绿色为纳入结果的差值。</caption>
+<thead><tr><th scope="col">传感器分量</th><th scope="col">t₂ 当前</th><th scope="col">t₃ 下一帧</th><th scope="col">t₄ 再下一帧</th><th scope="col">第 1 步 · t₃ − t₂</th><th scope="col">第 2 步 · t₄ − t₃</th></tr></thead>
+<tbody>
+<tr><th scope="row">左夹爪 width (cm)</th><td data-label="t₂">7.9</td><td data-label="t₃">6.8</td><td data-label="t₄">0.5</td><td data-label="第 1 步 · t₃ − t₂">-1.1</td><td data-label="第 2 步 · t₄ − t₃">-6.3</td></tr>
+<tr><th scope="row">左臂 x (cm)</th><td data-label="t₂">39.5</td><td data-label="t₃">39.5</td><td data-label="t₄">40.1</td><td data-label="第 1 步 · t₃ − t₂">0.0</td><td data-label="第 2 步 · t₄ − t₃">+0.6</td></tr>
+<tr><th scope="row">左臂 y (cm)</th><td data-label="t₂">36.0</td><td data-label="t₃">36.1</td><td data-label="t₄">30.7</td><td data-label="第 1 步 · t₃ − t₂">+0.1</td><td data-label="第 2 步 · t₄ − t₃">-5.4</td></tr>
+<tr><th scope="row">左臂 z (cm)</th><td data-label="t₂">-25.4</td><td data-label="t₃">-25.4</td><td data-label="t₄">-19.7</td><td data-label="第 1 步 · t₃ − t₂">0.0</td><td data-label="第 2 步 · t₄ − t₃">+5.7</td></tr>
+<tr class="angle"><th scope="row">左臂 roll (rad)</th><td data-label="t₂">3.11</td><td data-label="t₃">3.12</td><td data-label="t₄">3.08</td><td data-label="第 1 步 · t₃ − t₂">+0.01</td><td data-label="第 2 步 · t₄ − t₃">-0.04</td></tr>
+<tr class="angle"><th scope="row">左臂 pitch (rad)</th><td data-label="t₂">0.72</td><td data-label="t₃">0.73</td><td data-label="t₄">0.81</td><td data-label="第 1 步 · t₃ − t₂">+0.01</td><td data-label="第 2 步 · t₄ − t₃">+0.08</td></tr>
+<tr class="angle"><th scope="row">左臂 yaw (rad)</th><td data-label="t₂">1.81</td><td data-label="t₃">1.81</td><td data-label="t₄">1.57</td><td data-label="第 1 步 · t₃ − t₂">0.00</td><td data-label="第 2 步 · t₄ − t₃">-0.24</td></tr>
+</tbody></table>
+<p class="note">原字段为 <code>left_arm</code> 和 <code>left_gripper.width</code>。位置与开度的差值四舍五入至 0.1 cm，零值省略。三行欧拉角仅供核对，<code>outcome</code> 不含角度。</p>
+<div class="pair">
+<section><b>第 1 步 · 要求全闭，实际刚开始合拢</b>
+<p>指令 <code>width: -7.9</code> 把目标设到 0 cm。下一帧仍有 6.8 cm，因此实际变化为 <strong>6.8 − 7.9 = -1.1 cm</strong>。左臂没有位移指令，y 仍测到 <strong>36.1 − 36.0 = +0.1 cm</strong>。</p></section>
+<section><b>第 2 步 · 没有新夹爪指令，仍继续合拢</b>
+<p>原始夹爪增量为 0，紧凑 JSON 省略该字段，维持上一步闭合目标。开度变化为 <strong>0.5 − 6.8 = -6.3 cm</strong>。左臂同时转腕，目标位移为 (+0.6, -5.4, +5.8) cm，实测为 (+0.6, -5.4, +5.7) cm。</p></section>
+</div>
+<p>两步合计 <code>-1.1 + (-6.3) = -7.4 cm</code>，与 <code>0.5 − 7.9</code> 一致。把指令加到起始值只能得到目标。这与电机响应滞后相符，0.5 cm 的间隙也可能来自接触笔身。记录未提供逐帧时间戳或接触信号，不能据此确认固定 1 Hz 采样、接触时刻或抓取成功。</p>
+<p><a href="#v6-control">回看第 1 至 3 轮</a>　<a href="#spar-ownership">查样本归属</a></p>
+</section>
 </div></details>
-<details id="v6-direct" class="v4-case" open><summary><b>纯动作</b><span>右臂从粉色盘子旁移开<small>2 轮 · 6 张图 · 切点 t = 1</small></span></summary><div class="body">
+<details id="v6-direct" class="v4-case" open><summary><span class="spar-badge spar-roll">V6 独有 · 同阶段两步推演</span><b>纯动作</b><span>右臂从粉色盘子旁移开<small>2 轮 · 6 张图 · 切点 t = 1</small></span></summary><div class="body">
 <p><code>chunk_0095_let-base__dualarm3cam_let</code>　原始 row 1224 / doc 2　还原文件第 5494 行</p>
-<p><b>任务原文</b>　Right robotic arm moves away from the pink plate to the table's lower right edge.</p><p>首轮没有 Subtask 标注，因此两轮都省略阶段。右臂主动移动时，左臂实测也有 0.1 cm 的微小变化。第 2 轮的 rollout 保留了这一差异。</p>
+<p><b>任务原文</b>　Right robotic arm moves away from the pink plate to the table's lower right edge.</p><p>首轮没有可靠的 Subtask 标注，两轮都省略阶段。这里无法确认阶段边界，按纯动作分支生成两步。右臂主动移动时，左臂实测也有 0.1 cm 的微小变化。第 2 轮的 rollout 保留了这一差异。</p>
 <details><summary>完整系统提示</summary><div class="body"><pre>[ROBOT_CONTROL]
 ## ROBOT AND FRAME
 dualarm3cam_let controls left_arm, right_arm, left_gripper and right_gripper. Both arms share a fixed base frame with +z up.
@@ -766,24 +862,20 @@ The current camera frames follow. Reply with compact JSON only, containing "acti
 The current camera frames follow. Predict a 2-step rollout. Reply with compact JSON only, containing "rollout" only.[head]&lt;image&gt;[left_wrist]&lt;image&gt;[right_wrist]&lt;image&gt;</pre></section><section><b class="v4-on">回答 · Assistant</b><pre class="v4-reply">{"rollout":[{"action":{"right_arm":{"x":3.9,"y":4.8,"z":2.7,"roll":0.21,"pitch":-0.53,"yaw":0.26}},"outcome":{"left_arm":{"x":0.1},"right_arm":{"x":3.9,"y":4.8,"z":2.7}}},{"action":{"right_arm":{"x":3.2,"y":4.2,"z":2.5,"roll":-0.03,"pitch":-0.37,"yaw":0.23}},"outcome":{"left_arm":{"x":0.1,"y":-0.1},"right_arm":{"x":3.3,"y":4.2,"z":2.5}}}]}&lt;|im_end|&gt;</pre></section></div>
 </div></details>
 <h3 id="v6-prepare">V5 与 V6 云侧并行启动与独立评测</h3>
-<p>先<a href="#restore">还原 RoboDesk 对话</a>，保留 <code>SPAR-CPT-RoboDesk/shards</code> 下的相机文件。两版各建一次索引，已有且通过校验的索引直接复用。V6 另需 <code>HoneyDataV2/Honey-Data-V2</code>，评测图指纹已随代码提供。训练节点无需挂载评测图片。</p>
+<p>训练只需要 SPAR。先<a href="#restore">还原 RoboDesk 对话</a>，保留 <code>SPAR-CPT-RoboDesk/shards</code> 下的相机文件。两版各建一次索引，已有且通过校验的索引直接复用。V6 两份训练配置均使用 <code>robot_percent: 100</code> 和 <code>rollout_percent: 30</code>。</p>
 <pre><code>python -m tools.data.build_spar_v5 --data "${DATA_DIR}/SPAR-SFT-RoboDesk"
 python -m tools.data.build_spar_v6 --data "${DATA_DIR}/SPAR-SFT-RoboDesk"</code></pre>
 <p>每行对应一个独立云任务。在相同规模下给 V5、V6 分配不同的节点组，分别设置训练入口 <code>bash scripts/train/run_sft.sh</code> 和下表的 <code>TRAIN_CONFIG</code>。<a href="experiments.html#results-spar-v6">查看配置文件</a>。不同实验的输出目录和日志名已分开。首次运行用空目录，<code>resume: auto</code> 会接续同目录中的完整断点。</p>
 <div class="scroll"><table><thead><tr><th>任务</th><th>训练配置</th><th>独立评测配置</th><th>张量并行</th></tr></thead><tbody>
-<tr><td>V5 · 9B</td><td data-label="训练"><code>configs/training/sft/spar/v5_qwen3_5_9b_fsdp2_bf16_spar_only.yaml</code></td><td data-label="评测"><code>configs/eval/sft/spar/v5_qwen3_5_9b_fsdp2_bf16_spar_only.yaml</code></td><td data-label="并行">TP 1</td></tr>
-<tr><td>V6 · 9B</td><td data-label="训练"><code>configs/training/sft/spar/v6_qwen3_5_9b_fsdp2_bf16_spar_honey_vqa.yaml</code></td><td data-label="评测"><code>configs/eval/sft/spar/v6_qwen3_5_9b_fsdp2_bf16_spar_honey_vqa.yaml</code></td><td data-label="并行">TP 1</td></tr>
-<tr><td>V5 · 27B</td><td data-label="训练"><code>configs/training/sft/spar/v5_qwen3_8_27b_fsdp2_bf16_spar_only.yaml</code></td><td data-label="评测"><code>configs/eval/sft/spar/v5_qwen3_8_27b_fsdp2_bf16_spar_only.yaml</code></td><td data-label="并行">TP 4</td></tr>
-<tr><td>V6 · 27B</td><td data-label="训练"><code>configs/training/sft/spar/v6_qwen3_8_27b_fsdp2_bf16_spar_honey_vqa.yaml</code></td><td data-label="评测"><code>configs/eval/sft/spar/v6_qwen3_8_27b_fsdp2_bf16_spar_honey_vqa.yaml</code></td><td data-label="并行">TP 4</td></tr>
+<tr><td>V5 · 9B</td><td data-label="训练"><a href="../configs/training/sft/spar/v5_qwen3_5_9b_fsdp2_bf16_spar_only.yaml"><code>configs/training/sft/spar/v5_qwen3_5_9b_fsdp2_bf16_spar_only.yaml</code></a></td><td data-label="评测"><a href="../configs/eval/sft/spar/v5_qwen3_5_9b_fsdp2_bf16_spar_only.yaml"><code>configs/eval/sft/spar/v5_qwen3_5_9b_fsdp2_bf16_spar_only.yaml</code></a></td><td data-label="并行">TP 1</td></tr>
+<tr><td>V6 · 9B</td><td data-label="训练"><a href="../configs/training/sft/spar/v6_qwen3_5_9b_fsdp2_bf16_spar_only.yaml"><code>configs/training/sft/spar/v6_qwen3_5_9b_fsdp2_bf16_spar_only.yaml</code></a></td><td data-label="评测"><a href="../configs/eval/sft/spar/v6_qwen3_5_9b_fsdp2_bf16_spar_only.yaml"><code>configs/eval/sft/spar/v6_qwen3_5_9b_fsdp2_bf16_spar_only.yaml</code></a></td><td data-label="并行">TP 1</td></tr>
+<tr><td>V5 · 27B</td><td data-label="训练"><a href="../configs/training/sft/spar/v5_qwen3_8_27b_fsdp2_bf16_spar_only.yaml"><code>configs/training/sft/spar/v5_qwen3_8_27b_fsdp2_bf16_spar_only.yaml</code></a></td><td data-label="评测"><a href="../configs/eval/sft/spar/v5_qwen3_8_27b_fsdp2_bf16_spar_only.yaml"><code>configs/eval/sft/spar/v5_qwen3_8_27b_fsdp2_bf16_spar_only.yaml</code></a></td><td data-label="并行">TP 4</td></tr>
+<tr><td>V6 · 27B</td><td data-label="训练"><a href="../configs/training/sft/spar/v6_qwen3_8_27b_fsdp2_bf16_spar_only.yaml"><code>configs/training/sft/spar/v6_qwen3_8_27b_fsdp2_bf16_spar_only.yaml</code></a></td><td data-label="评测"><a href="../configs/eval/sft/spar/v6_qwen3_8_27b_fsdp2_bf16_spar_only.yaml"><code>configs/eval/sft/spar/v6_qwen3_8_27b_fsdp2_bf16_spar_only.yaml</code></a></td><td data-label="并行">TP 4</td></tr>
 </tbody></table></div>
-<p>也可以在各自作业里使用以下命令。先选择模型和版本，再运行训练段。六节点各八卡时，全局批量为 1,296，每卡累积 27 次。两版都训练 2,000 步，预热 60 步，语言和视觉学习率分别为 1.5×10⁻⁵ 和 3.75×10⁻⁶。</p>
+<p>可在各自作业里使用以下命令。先选择模型和版本，再运行训练段。六节点各八卡时，全局批量为 1,296，每卡累积 27 次。两版都训练 2,000 步，预热 60 步，语言和视觉学习率分别为 1.5×10⁻⁵ 和 3.75×10⁻⁶。</p>
 <pre><code>family=qwen3_5_9b    # 27B 改为 qwen3_8_27b
 version=v6            # V5 作业改为 v5
-case "$version" in
-  v5) mix=spar_only ;;
-  v6) mix=spar_honey_vqa ;;
-esac
-config=configs/training/sft/spar/${version}_${family}_fsdp2_bf16_${mix}.yaml
+config=configs/training/sft/spar/${version}_${family}_fsdp2_bf16_spar_only.yaml
 bash scripts/train/run_sft.sh --TRAIN_CONFIG="$config" --dry-run
 bash scripts/train/run_sft.sh --TRAIN_CONFIG="$config"</code></pre>
 <p>每 400 步保存一次。把 <code>RUN_DIR</code> 设为本次含 <code>wm_launch.json</code> 的目录，在单机上导出权重。将 <code>config</code> 设为上表中的训练配置路径，独立评测使用同名文件和相同的共享路径。对齐 400、800、1,200、1,600、2,000 步比较成功率、非法输出率、延迟和三项视觉问答成绩。</p>
@@ -793,11 +885,23 @@ CUDA_VISIBLE_DEVICES="" "${WM_RUNTIME}/envs/swift-fp8-py312/bin/python" -m wmllm
 eval_config=configs/eval/sft/spar/${config##*/}
 bash scripts/eval/run_eval.sh --EVAL_CONFIG="$eval_config" --MODEL_DIR="$ckpt/hf" --dry-run
 bash scripts/eval/run_eval.sh --EVAL_CONFIG="$eval_config" --MODEL_DIR="$ckpt/hf"</code></pre>
-<p>机器人和问答都遮住空思考前缀。保留 <code>loss_type: flash_ce</code>，不要添加 <code>loss_scale</code>，否则会退出快速交叉熵计算路径。<a href="experiments.html#results-spar-v6">查看配比、姿态反例与纯机器人对照</a>　<a href="#v5-samples">下看 V5 样本</a></p>
+<p>两版都只监督紧凑 JSON 和结束符，空思考前缀不计损失。保留 <code>loss_type: flash_ce</code>，不要添加 <code>loss_scale</code>，否则会退出快速交叉熵计算路径。<a href="experiments.html#results-spar-v6">查看单变量对照与姿态示例</a>　<a href="#v5-samples">查看共用样本</a></p>
 </section>
+<h3 id="spar-ownership">样本归属速查</h3>
+<div class="spar-key" role="radiogroup" aria-labelledby="spar-ownership">
+<input type="radio" name="spar-key" id="spar-all" checked><label for="spar-all">全部</label>
+<input type="radio" name="spar-key" id="spar-only6"><label for="spar-only6">V6 独有</label>
+<input type="radio" name="spar-key" id="spar-both"><label for="spar-both">V5 与 V6 共用</label>
+<input type="radio" name="spar-key" id="spar-only4"><label for="spar-only4">V4 专属</label>
+<div class="spar-list">
+<div class="for6"><span class="spar-badge spar-roll">V6 独有 · 同阶段两步推演</span><span><a href="#v6-control">白板笔</a>、<a href="#v6-direct">粉色盘子</a>　历史轮都是单步，末轮才有两组动作和实测变化。纯动作例省略阶段。</span></div>
+<div class="shared"><span class="spar-badge">V5 与 V6 共用 · 单步闭环控制</span><span><a href="#v5-control">擦把手</a>、<a href="#v5-rotation">抓杯入袋</a>、<a href="#v5-control-direct">放入购物车</a>　V5 全部控制轮和 V6 约 95% 的控制轮共用回答格式。V6 控制系统提示另说明推演分支。</span></div>
+<div class="shared"><span class="spar-badge">V5 与 V6 100% 共用 · 辅助空间动作任务</span><span><a href="#v5-future">[FUTURE_ACTION] 四步规划</a>、<a href="#v5-idm">[INVERSE_DYNAMICS] 逆动力学</a>、<a href="#v5-grounding">2D–3D 定位</a>　同一窗口的输入、系统提示与监督答案逐字节一致。定位任务 <code>grounding_2d3d</code> 的实际提示标识为 <code>[GROUNDING]</code>。</span></div>
+<div class="for4"><span class="spar-badge spar-old">V4 专属 · 带思考与代码块围栏</span><span><a href="#v4-archive">展开五张原始样本卡</a>　对照 V5 和 V6 去掉思考和围栏后的紧凑 JSON。</span></div>
+</div></div>
 <section id="v5-samples" aria-labelledby="v5-heading">
-<h2 id="v5-heading">SPAR V5 · 按指令输出当前阶段和动作</h2>
-<p>模型每轮看到任务、历史、实测状态和有序相机图。控制问题有两种问法，整段对话只用其中一种。<a href="#v5-control">擦拭把手</a>的四轮回答都带阶段，<a href="#v5-rotation">抓杯入袋</a>在第 4 轮切换阶段，<a href="#v5-control-direct">放入购物车</a>只回答动作。</p>
+<h2 id="v5-heading">V5 与 V6 共用样本 · 单步控制和三项辅助任务</h2>
+<p>以下卡片展示 V5 的完整原文。V6 的单步控制沿用相同的输入和回答格式，系统提示另有推演说明。模型每轮看到任务、历史、实测状态和有序相机图。控制问题有两种问法，整段对话只用其中一种。<a href="#v5-control">擦拭把手</a>的四轮回答都带阶段，<a href="#v5-rotation">抓杯入袋</a>在第 4 轮切换阶段，<a href="#v5-control-direct">放入购物车</a>只回答动作。</p>
 <div class="v4-flow" id="v5-flow">
 <div><span>01　确定整段指令</span><b>从首轮读取阶段</b>有明确的 Subtask 就采用原文，即使它与总任务相同。后续只有 Action plan 时沿用上一阶段，出现新标注时切换。</div>
 <div><span>02　逐轮生成紧凑 JSON</span><b>按用户要求写字段</b>单步增量写入 <code>action</code>。用户要求阶段时，先写 <code>subtask</code>。首轮缺阶段或任一轮标注无效时，整段只问动作，不用总任务补写阶段。</div>
@@ -826,7 +930,7 @@ bash scripts/eval/run_eval.sh --EVAL_CONFIG="$eval_config" --MODEL_DIR="$ckpt/hf
 <tr><td><a href="#v5-grounding">2D–3D 定位</a></td><td>单一外部视角，保留两点全部坐标</td><td>1</td><td>1</td></tr>
 </tbody></table></div>
 <p class="inset"><strong>如何阅读</strong>　展开每条样本可查看完整 System Prompt 和逐轮原图。左栏显示 User 原文，右栏显示受监督的 Assistant 紧凑 JSON 及模板自动追加的单轮停止 token <code>&lt;|im_end|&gt;</code>（实际 JSON 字符串与推理返回值均不含此标记）。可展开稠密 JSON 逐项核对动作。<a href="#v4-samples">对照 V4 原文</a></p>
-<details id="v5-control" class="v4-case" open><summary><b>多轮控制 · 含单阶段子任务</b><span>左手擦拭水龙头把手<small>[ROBOT_CONTROL] · 4 轮 · 12 张图</small></span></summary><div class="body">
+<details id="v5-control" class="v4-case" open><summary><span class="spar-badge">V5 与 V6 共用 · 单步闭环控制</span><b>多轮控制 · 含单阶段子任务</b><span>左手擦拭水龙头把手<small>[ROBOT_CONTROL] · 4 轮 · 12 张图</small></span></summary><div class="body">
 <p><code>chunk_0000_agibotworld-beta__dualarm3cam_agibot</code>　原始 row 3 / doc 2　还原文件第 12 行</p>
 <p><b>任务原文</b>　Wipe the stains on the faucet handle with the held cloth using left arm.</p>
 <p>首轮明确标注了擦拭把手这个阶段。去掉末尾的两个句点后，阶段描述与任务原文一致。后三轮没有新阶段，继续使用同一个 <code>subtask</code>。</p>
@@ -901,7 +1005,7 @@ The current camera frames follow. Reply with compact JSON only, containing "subt
 <details><summary>对比发布版稠密 JSON</summary><div class="body"><pre>{"left_arm": {"x": -2, "y": 6.3, "z": 0, "roll": 0.01, "pitch": -0.04, "yaw": -0.01}, "right_arm": {"x": 0, "y": 0, "z": 0, "roll": 0, "pitch": 0, "yaw": 0}, "left_gripper": {"width": 0}, "right_gripper": {"width": 0}}</pre></div></details>
 </div></details>
 </div></details>
-<details id="v5-rotation" class="v4-case"><summary><b>旋转增强 · 多阶段子任务切换与保持</b><span>抓取蓝杯并放入袋中<small>[ROBOT_CONTROL] · 7 轮 · 21 张图</small></span></summary><div class="body">
+<details id="v5-rotation" class="v4-case"><summary><span class="spar-badge">V5 与 V6 共用 · 单步闭环控制</span><b>旋转增强 · 阶段切换</b><span>抓取蓝杯并放入袋中<small>[ROBOT_CONTROL] · 7 轮 · 21 张图</small></span></summary><div class="body">
 <p><code>chunk_0000_agibotworld-beta__dualarm3cam_agibot</code>　原始 row 6 / doc 0　还原文件第 21 行</p>
 <p><b>任务原文</b>　Place the dark blue cup and pink rectangular snack box into the open clear plastic bag.</p>
 <p>第 1–3 轮抓杯，第 4–7 轮放杯入袋。阶段名称沿用上游标注，物体名称与总任务的用词略有不同。<a href="#v5-switch">跳到第 4 轮</a>　<a href="#v5-last">核对第 7 轮</a></p>
@@ -1010,7 +1114,7 @@ The current camera frames follow. Reply with compact JSON only, containing "subt
 <details><summary>对比发布版稠密 JSON</summary><div class="body"><pre>{"left_arm": {"x": 0, "y": 0, "z": 0, "roll": 0, "pitch": 0, "yaw": 0}, "right_arm": {"x": 0.9, "y": 0.9, "z": -0.4, "roll": 0.02, "pitch": 0.01, "yaw": -0.03}, "left_gripper": {"width": 0}, "right_gripper": {"width": 0}}</pre></div></details>
 </div></details>
 </div></details>
-<details id="v5-control-direct" class="v4-case"><summary><b>多轮控制 · 缺失阶段标注（纯动作指令）</b><span>将白色包装食品放入购物车<small>[ROBOT_CONTROL] · 2 轮 · 6 张图</small></span></summary><div class="body">
+<details id="v5-control-direct" class="v4-case"><summary><span class="spar-badge">V5 与 V6 共用 · 单步闭环控制</span><b>多轮控制 · 纯动作</b><span>将白色包装食品放入购物车<small>[ROBOT_CONTROL] · 2 轮 · 6 张图</small></span></summary><div class="body">
 <p><code>chunk_0000_agibotworld-beta__dualarm3cam_agibot</code>　原始 row 11 / doc 3　还原文件第 50 行</p>
 <p><b>任务原文</b>　Place the white packaged food on the upper shelf into the shopping cart.</p>
 <p>两轮上游 <code>&lt;think&gt;</code> 都为空。用户只要求 <code>action</code>，两轮都省略 <code>subtask</code>。</p>
@@ -1063,7 +1167,7 @@ The current camera frames follow. Reply with compact JSON only, containing "acti
 <details><summary>对比发布版稠密 JSON</summary><div class="body"><pre>{"left_arm": {"x": 0, "y": 0, "z": 0, "roll": 0, "pitch": 0, "yaw": 0}, "right_arm": {"x": 3.9, "y": 4.4, "z": -10, "roll": 0.05, "pitch": -0.21, "yaw": -0.18}, "left_gripper": {"width": 0}, "right_gripper": {"width": 0}}</pre></div></details>
 </div></details>
 </div></details>
-<details id="v5-future" class="v4-case"><summary><b>四步规划</b><span>右手将盖子放到桌上<small>[FUTURE_ACTION] · 1 轮 · 3 张图</small></span></summary><div class="body">
+<details id="v5-future" class="v4-case"><summary><span class="spar-badge">V5 与 V6 100% 共用 · 辅助空间动作任务</span><b>四步规划</b><span>右手将盖子放到桌上<small>[FUTURE_ACTION] · 1 轮 · 3 张图</small></span></summary><div class="body">
 <p><code>chunk_0000_agibotworld-beta__dualarm3cam_agibot</code>　原始 row 34 / doc 0　还原文件第 155 行</p>
 <p><b>任务原文</b>　Place the held lid on the table with the right arm.</p>
 <details><summary>查看本条完整 System Prompt</summary><div class="body"><pre>[FUTURE_ACTION]
@@ -1104,7 +1208,7 @@ Place the held lid on the table with the right arm.</pre></div></details>
 Plan the next 4 actions. Reply with compact JSON only, containing "actions".[head]&lt;image&gt;[left_wrist]&lt;image&gt;[right_wrist]&lt;image&gt;</pre></section><section><b class="v4-on">回答 · Assistant</b><pre class="v4-reply">{"actions":[{"right_arm":{"x":1.5,"y":0.3,"z":-5.5,"roll":-0.14,"pitch":-0.03,"yaw":-0.2}},{"right_gripper":{"width":8}},{"right_arm":{"x":-0.6,"y":-0.4,"z":7.2,"roll":-0.27,"pitch":0.07,"yaw":-0.21}},{"right_arm":{"x":1.3,"y":5.4,"z":-2.7,"roll":-0.91,"pitch":-0.35,"yaw":-0.9}}]}&lt;|im_end|&gt;</pre></section></div>
 <details><summary>对比发布版稠密 JSON</summary><div class="body"><pre>[{"left_arm": {"x": 0, "y": 0, "z": 0, "roll": 0, "pitch": 0, "yaw": 0}, "right_arm": {"x": 1.5, "y": 0.3, "z": -5.5, "roll": -0.14, "pitch": -0.03, "yaw": -0.2}, "left_gripper": {"width": 0}, "right_gripper": {"width": 0}}, {"left_arm": {"x": 0, "y": 0, "z": 0, "roll": 0, "pitch": 0, "yaw": 0}, "right_arm": {"x": 0, "y": 0, "z": 0, "roll": 0, "pitch": 0, "yaw": 0}, "left_gripper": {"width": 0}, "right_gripper": {"width": 8}}, {"left_arm": {"x": 0, "y": 0, "z": 0, "roll": 0, "pitch": 0, "yaw": 0}, "right_arm": {"x": -0.6, "y": -0.4, "z": 7.2, "roll": -0.27, "pitch": 0.07, "yaw": -0.21}, "left_gripper": {"width": 0}, "right_gripper": {"width": 0}}, {"left_arm": {"x": 0, "y": 0, "z": 0, "roll": 0, "pitch": 0, "yaw": 0}, "right_arm": {"x": 1.3, "y": 5.4, "z": -2.7, "roll": -0.91, "pitch": -0.35, "yaw": -0.9}, "left_gripper": {"width": 0}, "right_gripper": {"width": 0}}]</pre></div></details>
 </div></details>
-<details id="v5-idm" class="v4-case"><summary><b>逆动力学</b><span>对比两组画面，反推夹爪动作<small>[INVERSE_DYNAMICS] · 1 轮 · 6 张图</small></span></summary><div class="body">
+<details id="v5-idm" class="v4-case"><summary><span class="spar-badge">V5 与 V6 100% 共用 · 辅助空间动作任务</span><b>逆动力学</b><span>对比两组画面，反推夹爪动作<small>[INVERSE_DYNAMICS] · 1 轮 · 6 张图</small></span></summary><div class="body">
 <p><code>chunk_0000_agibotworld-beta__dualarm3cam_agibot</code>　原始 row 12 / doc 7　还原文件第 58 行</p>
 <details><summary>查看本条完整 System Prompt</summary><div class="body"><pre>[INVERSE_DYNAMICS]
 ## ROBOT AND FRAME
@@ -1147,7 +1251,7 @@ Camera frames AFTER the action:[after:head]&lt;image&gt;[after:left_wrist]&lt;im
 Reply with compact JSON only, containing "action" for the BEFORE to AFTER transition.</pre></section><section><b class="v4-on">回答 · Assistant</b><pre class="v4-reply">{"action":{"left_gripper":{"width":5.6}}}&lt;|im_end|&gt;</pre></section></div>
 <details><summary>对比发布版稠密 JSON</summary><div class="body"><pre>{"left_arm": {"x": 0, "y": 0, "z": 0, "roll": 0, "pitch": 0, "yaw": 0}, "right_arm": {"x": 0, "y": 0, "z": 0, "roll": 0, "pitch": 0, "yaw": 0}, "left_gripper": {"width": 5.6}, "right_gripper": {"width": 0}}</pre></div></details>
 </div></details>
-<details id="v5-grounding" class="v4-case"><summary><b>2D–3D 定位</b><span>标出起点和目标点，给出运动增量<small>[GROUNDING] · 1 轮 · 1 张图</small></span></summary><div class="body">
+<details id="v5-grounding" class="v4-case"><summary><span class="spar-badge">V5 与 V6 100% 共用 · 辅助空间动作任务</span><b>2D–3D 定位</b><span>标出起点和目标点，给出运动增量<small>[GROUNDING] · 1 轮 · 1 张图</small></span></summary><div class="body">
 <p><code>chunk_0147_droid__oxe_droid</code>　原始 row 18 / doc 0　还原文件第 81 行</p>
 <p><b>任务原文</b>　Right robotic arm moves toward the silver sink faucet.</p>
 <details><summary>查看本条完整 System Prompt</summary><div class="body"><pre>[GROUNDING]
@@ -1205,7 +1309,7 @@ Right robotic arm moves toward the silver sink faucet.</pre></div></details>
 <tr><td><a href="#v4-grounding">2D–3D 定位</a></td><td>单个外部视角、状态和指令</td><td>两个二维点及三维动作</td><td>53,886</td></tr>
 </tbody></table></div>
 <p class="inset"><strong>如何审核</strong>　下方五份样本分别来自真实源文档。每条都能核对原图、训练时的指令、状态、逐轮回答和稠密动作。任务沿用各自的原文，可能只是阶段目标。四步规划没有中途实测值，不推算物体变化或下一次夹爪实测结果。</p>
-<details id="v4-control" class="v4-case" open><summary><b>多轮控制</b><span>左手擦拭水龙头把手<small>[ROBOT_CONTROL] · 4 轮 · 12 张图</small></span></summary><div class="body">
+<details id="v4-control" class="v4-case" open><summary><span class="spar-badge spar-old">V4 专属 · 带思考与代码块围栏</span><b>多轮控制</b><span>左手擦拭水龙头把手<small>[ROBOT_CONTROL] · 4 轮 · 12 张图</small></span></summary><div class="body">
 <p><code>chunk_0000_agibotworld-beta__dualarm3cam_agibot</code>　原始 row 3 / doc 2　还原文件第 12 行</p>
 <p><b>任务原文</b>　Wipe the stains on the faucet handle with the held cloth using left arm.</p>
 <details><summary>查看本条完整 System Prompt</summary><div class="body"><pre>[ROBOT_CONTROL]
@@ -1303,7 +1407,7 @@ Action plan: move left_arm (-x 2.0cm, +y 6.3cm).
 <details><summary>对比发布版稠密 JSON</summary><div class="body"><pre>{"left_arm": {"x": -2, "y": 6.3, "z": 0, "roll": 0.01, "pitch": -0.04, "yaw": -0.01}, "right_arm": {"x": 0, "y": 0, "z": 0, "roll": 0, "pitch": 0, "yaw": 0}, "left_gripper": {"width": 0}, "right_gripper": {"width": 0}}</pre></div></details>
 </div></details>
 </div></details>
-<details id="v4-rotation" class="v4-case"><summary><b>旋转增强</b><span>将杯子和零食盒装入透明袋<small>[ROBOT_CONTROL] · 7 轮 · 21 张图</small></span></summary><div class="body">
+<details id="v4-rotation" class="v4-case"><summary><span class="spar-badge spar-old">V4 专属 · 带思考与代码块围栏</span><b>旋转增强</b><span>将杯子和零食盒装入透明袋<small>[ROBOT_CONTROL] · 7 轮 · 21 张图</small></span></summary><div class="body">
 <p><code>chunk_0000_agibotworld-beta__dualarm3cam_agibot</code>　原始 row 6 / doc 0　还原文件第 21 行</p>
 <p><b>任务原文</b>　Place the dark blue cup and pink rectangular snack box into the open clear plastic bag.</p>
 <details><summary>查看本条完整 System Prompt</summary><div class="body"><pre>[ROBOT_CONTROL]
@@ -1452,7 +1556,7 @@ Action plan: hold position.
 <details><summary>对比发布版稠密 JSON</summary><div class="body"><pre>{"left_arm": {"x": 0, "y": 0, "z": 0, "roll": 0, "pitch": 0, "yaw": 0}, "right_arm": {"x": 0.9, "y": 0.9, "z": -0.4, "roll": 0.02, "pitch": 0.01, "yaw": -0.03}, "left_gripper": {"width": 0}, "right_gripper": {"width": 0}}</pre></div></details>
 </div></details>
 </div></details>
-<details id="v4-future" class="v4-case"><summary><b>四步规划</b><span>右手将盖子放到桌上<small>[FUTURE_ACTION] · 1 轮 · 3 张图</small></span></summary><div class="body">
+<details id="v4-future" class="v4-case"><summary><span class="spar-badge spar-old">V4 专属 · 带思考与代码块围栏</span><b>四步规划</b><span>右手将盖子放到桌上<small>[FUTURE_ACTION] · 1 轮 · 3 张图</small></span></summary><div class="body">
 <p><code>chunk_0000_agibotworld-beta__dualarm3cam_agibot</code>　原始 row 34 / doc 0　还原文件第 155 行</p>
 <p><b>任务原文</b>　Place the held lid on the table with the right arm.</p>
 <details><summary>查看本条完整 System Prompt</summary><div class="body"><pre>[FUTURE_ACTION]
@@ -1499,7 +1603,7 @@ Plan the next 4 actions.[head]&lt;image&gt;[left_wrist]&lt;image&gt;[right_wrist
 ```&lt;|im_end|&gt;</pre></section></div>
 <details><summary>对比发布版稠密 JSON</summary><div class="body"><pre>[{"left_arm": {"x": 0, "y": 0, "z": 0, "roll": 0, "pitch": 0, "yaw": 0}, "right_arm": {"x": 1.5, "y": 0.3, "z": -5.5, "roll": -0.14, "pitch": -0.03, "yaw": -0.2}, "left_gripper": {"width": 0}, "right_gripper": {"width": 0}}, {"left_arm": {"x": 0, "y": 0, "z": 0, "roll": 0, "pitch": 0, "yaw": 0}, "right_arm": {"x": 0, "y": 0, "z": 0, "roll": 0, "pitch": 0, "yaw": 0}, "left_gripper": {"width": 0}, "right_gripper": {"width": 8}}, {"left_arm": {"x": 0, "y": 0, "z": 0, "roll": 0, "pitch": 0, "yaw": 0}, "right_arm": {"x": -0.6, "y": -0.4, "z": 7.2, "roll": -0.27, "pitch": 0.07, "yaw": -0.21}, "left_gripper": {"width": 0}, "right_gripper": {"width": 0}}, {"left_arm": {"x": 0, "y": 0, "z": 0, "roll": 0, "pitch": 0, "yaw": 0}, "right_arm": {"x": 1.3, "y": 5.4, "z": -2.7, "roll": -0.91, "pitch": -0.35, "yaw": -0.9}, "left_gripper": {"width": 0}, "right_gripper": {"width": 0}}]</pre></div></details>
 </div></details>
-<details id="v4-idm" class="v4-case"><summary><b>逆动力学</b><span>对比两组画面，反推夹爪动作<small>[INVERSE_DYNAMICS] · 1 轮 · 6 张图</small></span></summary><div class="body">
+<details id="v4-idm" class="v4-case"><summary><span class="spar-badge spar-old">V4 专属 · 带思考与代码块围栏</span><b>逆动力学</b><span>对比两组画面，反推夹爪动作<small>[INVERSE_DYNAMICS] · 1 轮 · 6 张图</small></span></summary><div class="body">
 <p><code>chunk_0000_agibotworld-beta__dualarm3cam_agibot</code>　原始 row 12 / doc 7　还原文件第 58 行</p>
 <details><summary>查看本条完整 System Prompt</summary><div class="body"><pre>[INVERSE_DYNAMICS]
 ## ROBOT AND FRAME
@@ -1548,7 +1652,7 @@ Comparing before and after frames: open left_gripper.
 ```&lt;|im_end|&gt;</pre></section></div>
 <details><summary>对比发布版稠密 JSON</summary><div class="body"><pre>{"left_arm": {"x": 0, "y": 0, "z": 0, "roll": 0, "pitch": 0, "yaw": 0}, "right_arm": {"x": 0, "y": 0, "z": 0, "roll": 0, "pitch": 0, "yaw": 0}, "left_gripper": {"width": 5.6}, "right_gripper": {"width": 0}}</pre></div></details>
 </div></details>
-<details id="v4-grounding" class="v4-case"><summary><b>2D–3D 定位</b><span>标出起点和目标点，给出运动增量<small>[GROUNDING] · 1 轮 · 1 张图</small></span></summary><div class="body">
+<details id="v4-grounding" class="v4-case"><summary><span class="spar-badge spar-old">V4 专属 · 带思考与代码块围栏</span><b>2D–3D 定位</b><span>标出起点和目标点，给出运动增量<small>[GROUNDING] · 1 轮 · 1 张图</small></span></summary><div class="body">
 <p><code>chunk_0147_droid__oxe_droid</code>　原始 row 18 / doc 0　还原文件第 81 行</p>
 <p><b>任务原文</b>　Right robotic arm moves toward the silver sink faucet.</p>
 <details><summary>查看本条完整 System Prompt</summary><div class="body"><pre>[GROUNDING]
@@ -7250,7 +7354,7 @@ tok=../../models/Qwen/Qwen3.5-9B/tokenizer.json
 <section class="chapter" id="training" aria-labelledby="training-heading">
 <div class="chapter-head"><b>03</b><h2 id="training-heading">模型如何训练</h2><small>先看训练目标，再核对数据配比和启动配置</small><a class="back" href="#toc">目录 ↑</a></div>
 <details class="guide"><summary>训练方案　<small>多任务 SFT、推理 SFT 与闭环验收</small></summary><div class="body" id="plan">
-<p><a href="#spar-v4-recipe">V4</a> 和 <a href="#spar-v5-recipe">V5</a> 均使用 16K 纯机器人包。<a href="#v6-prepare">V6</a> 按包混入视觉问答。以下 <a href="#spar-v3-recipe">V3 · Qwen3.8-27B</a> 的训练说明保留作对照。<a href="#v2-recipes">其他模型和旧版配方</a>保留作对照。</p>
+<p><a href="#spar-v4-recipe">V4</a>、<a href="#spar-v5-recipe">V5</a> 和 <a href="#v6-prepare">V6</a> 均使用 16K 纯机器人包。<a href="#spar-v3-recipe">V3 · Qwen3.8-27B</a> 与<a href="#v2-recipes">其他模型和旧版配方</a>保留作对照。</p>
 <p><strong>主问题</strong>　给模型同样的任务、当前画面和动作接口，先学过多轮真机互动，再用同一份自标数据微调，关闭 Think 后能否更好地把物体搬到目的地、放稳并自行纠错？</p>
 <p><strong>执行顺序</strong>　先按目标模型选择<a href="#mix">六源混合配方</a>做具身多任务 SFT，接着用自标数据与教师交互轨迹做推理 SFT，最后用在线 RL 学习失败恢复与停止判断。</p>
 <h3>SPAR 的四类任务与训练阶段</h3>
@@ -7447,7 +7551,7 @@ mkdir -p .wm_runtime
 </div></details>
 <a class="back" href="#toc">回到目录 ↑</a></div></details>
 <details class="guide"><summary>VQA 配方　<small>SPAR 论文、公开数据与本地缺项</small></summary><div class="body" id="vqa">
-<p><strong>V1–V3 使用 Honey VQA。增量动作基线 V4、V5 只用 SPAR，V6 按包混入 1.6% 过滤后的 Honey。</strong> 已下载的 <a href="https://huggingface.co/datasets/manyuan97/SPAR-CPT-RoboDesk">RoboDesk</a> 有真机动作和标定定位题，另一个 <a href="https://huggingface.co/collections/manyuan97/spar">CoSFT-Sim 包</a> 只有仿真轨迹。两者均未附论文的完整视觉语言混合数据。</p>
+<p><strong>V1–V3 使用 Honey VQA。增量动作 V4、V5 和 V6 均只用 SPAR。</strong> 已下载的 <a href="https://huggingface.co/datasets/manyuan97/SPAR-CPT-RoboDesk">RoboDesk</a> 有真机动作和标定定位题，另一个 <a href="https://huggingface.co/collections/manyuan97/spar">CoSFT-Sim 包</a> 只有仿真轨迹。两者均未附论文的完整视觉语言混合数据。</p>
 <p>按 <a href="https://arxiv.org/html/2612.22941v1#S2.SS3">SPAR §2.3 图 3</a> 的第一阶段初始配比折算。表中总预算按 35% 机器人加 65% 视觉语言计算。<a href="https://arxiv.org/html/2612.22941v1#A3">附录 C</a> 给出代表性来源，未列出可逐项重放的全量采样清单。</p>
 <div class="scroll"><table><thead><tr><th>任务</th><th>占视觉语言部分</th><th>占总预算</th><th>本地可用与建议</th></tr></thead><tbody>
 <tr><td>真机轨迹</td><td>—</td><td>35%</td><td>六来源均已接入，包含 DROID 定位与动作</td></tr>
@@ -7466,7 +7570,7 @@ mkdir -p .wm_runtime
 <div id="v4-only" class="inset">
 <h3>先验证机器人能力 · 9B 与 27B 纯 SPAR</h3>
 <p>只用 211 个已还原的 SPAR 分片和原图，无需 Honey。多轮控制、旋转增强、四步规划、IDM 和 2D–3D 定位全部保留。全库打乱读取，关闭后段双臂加采。<a href="experiments.html#results-9b-纯-spar-验证">查看排程和覆盖</a> · <a href="experiments.html#results-八卡训练效率">八卡训练效率</a></p>
-<p>两个模型均用 <code>spar_v4</code>，每轮按上游边界监督 <code>&lt;think&gt;</code> 后的内容。<code>enable_thinking: false</code> 和 <code>add_non_thinking_prefix: false</code> 让原对话提供起始标记。V4 与 V5 的机器人包占比都是 100%，V6 混训见<a href="#v6-prepare">并行对照</a>。</p>
+<p>两个模型均用 <code>spar_v4</code>，每轮按上游边界监督 <code>&lt;think&gt;</code> 后的内容。<code>enable_thinking: false</code> 和 <code>add_non_thinking_prefix: false</code> 让原对话提供起始标记。V4、V5、V6 的机器人包占比都是 100%。<a href="#v6-prepare">查看 V5 与 V6 的单变量对照</a>。</p>
 <p><strong>训练和评测分开运行。</strong> 纯 SPAR 关闭训前、训练中和训后评测。每 400 步保存完整续训断点，最多保留最近 5 份。2,000 步训练留下第 400、800、1,200、1,600、2,000 步五份，分别<a href="#spar-eval">导出并独立评测</a>。断点按更新步数保存，第 400 步覆盖约 99.8% 的对话。各版本、模型使用独立输出目录。</p>
 <pre><code>config=configs/training/sft/spar/v4_qwen3_5_9b_fsdp2_bf16_spar_only.yaml
 bash scripts/train/run_sft.sh --TRAIN_CONFIG="$config" --dry-run
@@ -7677,10 +7781,11 @@ evaluation:
 </div>
 <h3 id="spar-eval">同一组任务，按权重选择推理接口</h3>
 <p><strong>RoboTwin 复用 nanoAstra 的 50 项任务、每项 10 个固定种子和成功判定。</strong> <code>protocol: nanoastra</code> 选择这套环境，<code>model_protocol</code> 决定模型看到的提示、实测状态、图像顺序和动作格式。LIBERO 的四个单臂套件也走对应模型接口，每组 500 局。只在执行前换算到仿真器控制量。</p>
+<p class="inset"><strong>LIBERO 需要重测，训练不用改。</strong> 三版共用 Panda 法兰位置和夹爪全开校准。保留原权重、路径、实验名和步数，以 <code>resume: true</code> 重启即可。只改了 LIBERO 时，已完成且指纹一致的 RoboTwin 和问答分片自动复用，无需删目录。<a href="assets/experiments/spar_v4_eval_alignment_rca.md">查看校准与重启说明</a></p>
 <p>V4、V5、V6 的独立评测 YAML 与训练配置同名。训练快照注释保留历史路径，启动时请用下表中的文件名。</p>
 <div class="scroll"><table><thead><tr><th>SPAR 权重</th><th>模型协议</th><th>每次观测后的输出</th><th>评测配置</th></tr></thead><tbody>
-<tr><td>V6 · 9B SPAR 与 Honey</td><td><code>eef_delta_cm_rad_v3</code></td><td>Fast 单步动作，TP 1</td><td><code>configs/eval/sft/spar/v6_qwen3_5_9b_fsdp2_bf16_spar_honey_vqa.yaml</code></td></tr>
-<tr><td>V6 · 27B SPAR 与 Honey</td><td><code>eef_delta_cm_rad_v3</code></td><td>Fast 单步动作，TP 4</td><td><code>configs/eval/sft/spar/v6_qwen3_8_27b_fsdp2_bf16_spar_honey_vqa.yaml</code></td></tr>
+<tr><td>V6 · 9B 纯 SPAR</td><td><code>eef_delta_cm_rad_v3</code></td><td>Fast 单步动作，TP 1</td><td><a href="../configs/eval/sft/spar/v6_qwen3_5_9b_fsdp2_bf16_spar_only.yaml"><code>configs/eval/sft/spar/v6_qwen3_5_9b_fsdp2_bf16_spar_only.yaml</code></a></td></tr>
+<tr><td>V6 · 27B 纯 SPAR</td><td><code>eef_delta_cm_rad_v3</code></td><td>Fast 单步动作，TP 4</td><td><a href="../configs/eval/sft/spar/v6_qwen3_8_27b_fsdp2_bf16_spar_only.yaml"><code>configs/eval/sft/spar/v6_qwen3_8_27b_fsdp2_bf16_spar_only.yaml</code></a></td></tr>
 <tr><td>V5 · 9B 纯 SPAR</td><td><code>eef_delta_cm_rad_v2</code></td><td><code>subtask</code> 和 <code>action</code>，TP 1</td><td><code>configs/eval/sft/spar/v5_qwen3_5_9b_fsdp2_bf16_spar_only.yaml</code></td></tr>
 <tr><td>V5 · 27B 纯 SPAR</td><td><code>eef_delta_cm_rad_v2</code></td><td><code>subtask</code> 和 <code>action</code>，TP 4</td><td><code>configs/eval/sft/spar/v5_qwen3_8_27b_fsdp2_bf16_spar_only.yaml</code></td></tr>
 <tr><td>V4 · 9B 纯 SPAR</td><td><code>eef_delta_cm_rad_v1</code></td><td>一个增量目标，缺项补零</td><td><code>configs/eval/sft/spar/v4_qwen3_5_9b_fsdp2_bf16_spar_only.yaml</code></td></tr>
@@ -7689,7 +7794,7 @@ evaluation:
 <tr><td>V1 / V2 · 9B、27B、35B-A3B</td><td><code>spar_steps_v1</code></td><td><code>progress</code> 和单步 <code>steps</code></td><td>见历史训练配置的 <code>evaluation</code></td></tr>
 </tbody></table></div>
 <p><strong>V4 每轮</strong>　实测位置和宽度用厘米，欧拉角用弧度。按训练模板给出思考起始标记，允许空内容。只取一次控制回答，<code>{}</code> 表示保持，成功由环境裁定。接着读新的观测，最多保留前三轮图像与有效回答。四步规划、IDM 和定位只用于训练。ERQA、CV-Bench 和 MMMU 仍按原题作答。</p>
-<p><strong>V5 每轮</strong>　两种环境都要求先写 <code>subtask</code>，再把非零增量写入 <code>action</code>。例如 <code>{"subtask":"Reach the cup","action":{}}</code> 表示保持位置。缺少任一字段、阶段为空、非空推理、代码围栏和额外说明均判为非法动作。历史保留最近三轮完整 JSON 与对应观测，9B 显式补空思考前缀，27B 由模板补齐。</p>
+<p><strong>V5 与 V6 默认单步评测</strong>　两种环境都要求先写 <code>subtask</code>，再把非零增量写入 <code>action</code>。例如 <code>{"subtask":"Reach the cup","action":{}}</code> 表示保持位置。缺少任一字段、阶段为空、非空推理、代码围栏和额外说明均判为非法动作。历史保留最近三轮完整 JSON 与对应观测，9B 显式补空思考前缀，27B 由模板补齐。</p>
 <details open><summary>纯 SPAR · 从训练断点独立评测</summary><div class="body">
 <p><strong>先导出，再评测。</strong> 保存的 FSDP2 分片和优化器供续训使用。选一个已完成的断点，在单台机器用训练环境的 Python 合并模型分片。只在断点下新增 <code>hf</code> 导出，完整导出可复用。训练进程不会等待评测结果。</p>
 <pre><code># RUN_DIR 指向这次训练包含 wm_launch.json 的版本目录。每次选择 400、800、1200、1600 或 2000。

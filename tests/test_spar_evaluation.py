@@ -512,9 +512,9 @@ def test_delta_fingerprint_isolation(benchmark, monkeypatch):
             "0b573d72808bd813b66d21e351e505ce142c991b6c895a872bcdda35570ae946",
         ),
         "libero": (
-            "7f8b4967b223f6d32d685012964f3607f3c2c6d96c254dd646f2f1a360baf9a9",
-            "0f7547c33406b9175ed4cee8c8f016231d656f5b7996fe88e6cacb3d56b62f18",
-            "dba5f37a3e6d02a2d958e20186ef15881ffe3b239c3aaf27e5813aca09d84b7b",
+            "7a006b16eac77c8873b9f8a0f9ca53c0ca1953e6b76e4b168f1052010ebc1b71",
+            "079f9447e0a3dbbe4c47b180a04915531c05810cf2cebc4a03df13bef4d0c6a8",
+            "135c37c4cd3f846815ae478f742fc06d12d41978ed031fbd16fb794f48e8cdbf",
         ),
     }[benchmark]
     assert len({original, v5, v6}) == 3
@@ -536,6 +536,10 @@ def test_delta_fingerprint_isolation(benchmark, monkeypatch):
             "5e488b61279f997cb3195c9c7cec59e12ea4d5742dd4a8f2313629880a4a3d48",
             "a2835ea2a2ee8a362c18981c67401869703110b759adc274adfa9a0ecdefd12a",
             "59bcc5f08b531cb8f621c1b5ec83036b866a0446f244be707035462ae87ad135",
+            # Grip-site position and uncalibrated full opening.
+            "7f8b4967b223f6d32d685012964f3607f3c2c6d96c254dd646f2f1a360baf9a9",
+            "0f7547c33406b9175ed4cee8c8f016231d656f5b7996fe88e6cacb3d56b62f18",
+            "dba5f37a3e6d02a2d958e20186ef15881ffe3b239c3aaf27e5813aca09d84b7b",
         ),
     }
     assert all(set(old).isdisjoint((original, v5, v6)) for old in historical.values())
@@ -554,10 +558,12 @@ def test_delta_fingerprint_isolation(benchmark, monkeypatch):
         assert fingerprint(other) == expected
 
     worker = f"{benchmark}_delta.py"
-    calibration = b"TIP_OFFSET_CM" if benchmark == "robotwin" else b"base.rotation"
+    shared = {
+        "robotwin": (b"TIP_OFFSET_CM", b"_overview_rgb"),
+        "libero": (b"base.rotation", b"rgb[::-1]", b"_FLANGE_TO_SITE_CM", b"_OPEN_FINGER_M"),
+    }[benchmark]
     for file, token, affected in [
-        (worker, calibration, (True, True, True)),
-        (worker, b"_overview_rgb" if benchmark == "robotwin" else b"rgb[::-1]", (True, True, True)),
+        *((worker, token, (True, True, True)) for token in shared),
         ("delta_policy.py", b"def _state", (True, True, True)),
         (worker, b"eef_delta_cm_rad_v2", (False, True, True)),
         (worker, b"eef_delta_cm_rad_v3", (False, False, True)),
@@ -618,8 +624,7 @@ def test_compact_standalone_dry_run(tmp_path, family, tp, version, protocol, des
 
     data = {"train": [{"type": f"spar_{version}"}]}
     hf = _weights(tmp_path / "run", family, data, step=400)
-    mix = "spar_only" if version == "v5" else "spar_honey_vqa"
-    path = EVAL / f"{version}_{family}_fsdp2_bf16_{mix}.yaml"
+    path = EVAL / f"{version}_{family}_fsdp2_bf16_spar_only.yaml"
     env = {"PATH": os.environ["PATH"], "HOME": os.environ["HOME"], "MODEL_DIR": hf,
            "WM_DOWNLOAD_DIR": str(tmp_path), "WM_RUNTIME": str(tmp_path), "NPROC_PER_NODE": "8",
            "CUDA_VISIBLE_DEVICES": ""}

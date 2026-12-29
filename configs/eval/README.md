@@ -40,13 +40,17 @@ V4、V5、V6 的六份独立评测配置与[训练配置](../training/sft/spar/)
 
 | SPAR 训练版本 | 五项机器人任务的 `model_protocol` | 独立评测 YAML |
 |---|---|---|
-| V6 SPAR 与 Honey | `eef_delta_cm_rad_v3` 默认单步 Fast，输出 `subtask` 和 `action` | [9B · TP 1](sft/spar/v6_qwen3_5_9b_fsdp2_bf16_spar_honey_vqa.yaml) · [27B · TP 4](sft/spar/v6_qwen3_8_27b_fsdp2_bf16_spar_honey_vqa.yaml) |
+| V6 纯 SPAR（同阶段两步推演） | `eef_delta_cm_rad_v3` 默认单步 Fast，输出 `subtask` 和 `action` | [9B · TP 1](sft/spar/v6_qwen3_5_9b_fsdp2_bf16_spar_only.yaml) · [27B · TP 4](sft/spar/v6_qwen3_8_27b_fsdp2_bf16_spar_only.yaml) |
 | V5 纯 SPAR | `eef_delta_cm_rad_v2` 无围栏的紧凑 JSON，先写 `subtask`，再将非零增量写入 `action` | [9B](sft/spar/v5_qwen3_5_9b_fsdp2_bf16_spar_only.yaml) · [27B](sft/spar/v5_qwen3_8_27b_fsdp2_bf16_spar_only.yaml) |
 | V4 纯 SPAR | `eef_delta_cm_rad_v1` 每轮一个稀疏增量目标，厘米和弧度 | [9B](sft/spar/v4_qwen3_5_9b_fsdp2_bf16_spar_only.yaml) · [27B](sft/spar/v4_qwen3_8_27b_fsdp2_bf16_spar_only.yaml) |
 | V3 | `spar_actions_v3` 当前阶段的 `subtask` 和 `actions` | 见训练配置中的 `evaluation` |
 | V1、V2 | `spar_steps_v1` 单步 `progress` 和 `steps` | 见训练配置中的 `evaluation` |
 
-[V6 对照实验](../../docs/sft.html#v6-prepare)从原始权重启动。两种模型均关闭思考。机器人默认每轮用 V6 系统提示请求一个动作。单独诊断时可在 Python 中使用 `RolloutDeltaPolicy(mode="rollout")`，两步都必须有合法的 `action` 和 `outcome`。只执行第一步，将历史中的问题与回答还原成单步格式，再用新观测决策。正式评测保持默认 Fast，避免将推演延迟混入主对照。
+[V6 对照实验](../../docs/sft.html#v6-prepare)与同规模 V5 从相同原始权重启动，只训练 RoboDesk。至少三轮的控制窗口按 30% 抽样，已知阶段切换或失效时整窗保留单步。两步推演只替换入选对话的末轮。
+
+三版复用 [LIBERO 的法兰和全开校准](../../docs/assets/experiments/spar_v4_eval_alignment_rca.md)，各自使用表中对应协议。V4 原权重按原命令重启，保留 `distributed.resume: true`。仅 LIBERO 指纹变化时，失效的 LIBERO 分片自动重跑，校验通过的 RoboTwin 和问答分片直接复用，无需删目录。
+
+V6 两种模型均关闭思考。机器人默认每轮用 V6 系统提示请求一个动作。单独诊断时可在 Python 中使用 `RolloutDeltaPolicy(mode="rollout")`，两步都必须有合法的 `action` 和 `outcome`。只执行第一步，将历史中的问题与回答还原成单步格式，再用新观测决策。正式评测保持默认 Fast，避免将推演延迟混入主对照。
 
 [V5 训练配置](../training/sft/spar) 使用 `v5_*_spar_only.yaml`，训练前用 `python -m tools.data.build_spar_v5 --data "${DATA_DIR}/SPAR-SFT-RoboDesk"` 建索引。V5 机器人与视觉问答统一设置 `enable_thinking: false`。V4 保留上游推理，机器人请求需要思考前缀，`{}` 表示保持。两版均使用厘米、欧拉角弧度增量。
 

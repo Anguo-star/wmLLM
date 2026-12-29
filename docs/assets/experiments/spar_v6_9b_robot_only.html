@@ -1,12 +1,16 @@
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>SPAR V6 · Qwen3.5-9B · 机器人与视觉问答 · wmLLM</title><style>*{box-sizing:border-box}body{margin:0;background:#f5f7fa;color:#162c40;font:16px/1.75 system-ui,sans-serif;overflow-wrap:anywhere}header{background:#102c44;color:white;padding:16px max(5vw,16px)}header a{color:#a1f2e0;margin-left:18px}main{width:min(1060px,94%);margin:30px auto 64px}h1{font-size:clamp(24px,4vw,36px);line-height:1.3}h2,h3{line-height:1.45}a{color:#06685d;text-underline-offset:4px}section,article,details{background:white;border-radius:14px;border:1px solid #d9e3eb;margin:16px 0;padding:clamp(12px,2vw,24px);min-width:0}summary{cursor:pointer;font-weight:650;color:#06685d}pre,code{font:14px/1.65 ui-monospace,monospace;overflow-wrap:anywhere;white-space:pre-wrap}pre{padding:16px;color:#deeeff;background:#102c44;border-radius:9px}.grid,.v4-pics{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:14px}.stage{border-top:4px solid #148273}.stage b,small{color:#06685d}.stage b{display:block;font-size:19px}img{display:block;width:100%;height:auto;border-radius:9px}figure{margin:0;min-width:0}figcaption{font-size:14px;color:#425c70}.intro{font-size:18px}.links{display:flex;flex-wrap:wrap;gap:12px}section:target,article:target{outline:2px solid #148273}@media(max-width:580px){.grid,.v4-pics{grid-template-columns:1fr}main{margin-top:18px}header a{margin-left:8px}pre{padding:10px}}</style></head>
+<title>SPAR V6 · Qwen3.5-9B · 纯 SPAR · 同阶段两步推演 · wmLLM</title><style>*{box-sizing:border-box}body{margin:0;background:#f5f7fa;color:#162c40;font:16px/1.75 system-ui,sans-serif;overflow-wrap:anywhere}header{background:#102c44;color:white;padding:16px max(5vw,16px)}header a{color:#a1f2e0;margin-left:18px}main{width:min(1060px,94%);margin:30px auto 64px}h1{font-size:clamp(24px,4vw,36px);line-height:1.3}h2,h3{line-height:1.45}a{color:#06685d;text-underline-offset:4px}section,article,details{background:white;border-radius:14px;border:1px solid #d9e3eb;margin:16px 0;padding:clamp(12px,2vw,24px);min-width:0}summary{cursor:pointer;font-weight:650;color:#06685d}pre,code{font:14px/1.65 ui-monospace,monospace;overflow-wrap:anywhere;white-space:pre-wrap}pre{padding:16px;color:#deeeff;background:#102c44;border-radius:9px}.grid,.v4-pics{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:14px}.stage{border-top:4px solid #148273}.stage b,small{color:#06685d}.stage b{display:block;font-size:19px}img{display:block;width:100%;height:auto;border-radius:9px}figure{margin:0;min-width:0}figcaption{font-size:14px;color:#425c70}.intro{font-size:18px}.links{display:flex;flex-wrap:wrap;gap:12px}section:target,article:target{outline:2px solid #148273}@media(max-width:580px){.grid,.v4-pics{grid-template-columns:1fr}main{margin-top:18px}header a{margin-left:8px}pre{padding:10px}}</style></head>
 <body><header><b>wmLLM</b><a href="../index.html#runs">实验目录</a><a href="../../sft.html#v6-samples">样本手册</a></header>
-<main><noscript><a href="#content">跳至正文</a></noscript><h1 id="content">SPAR V6 · Qwen3.5-9B · 机器人与视觉问答</h1>
-<p class="intro">同规模 V5 对照，从原始权重启动。机器人包占 98.4%，约 30% 的合格窗口以两步推演结束。问答包占 1.6%，过滤与评测相似的图片。</p>
-<div class="links"><a href="../data/spar_v6.html">样本</a><a href="../sft/spar_v6.html#analysis">两种模型</a><a href="#config">训练配置</a><a href="#eval">独立评测</a><a href="../../sft.html#v6-prepare">云端命令</a></div>
+<main><noscript><a href="#content">跳至正文</a></noscript><h1 id="content">SPAR V6 · Qwen3.5-9B · 纯 SPAR · 同阶段两步推演</h1>
+<p class="intro">与同规模 V5 从相同的 Qwen 基座独立训练。两版都用 100% SPAR RoboDesk，唯一变量是控制对话中的同阶段两步推演。</p>
+<p>在至少三轮的控制窗口中按 30% 抽样。已知阶段在下一步切换或失效时，整窗保留单步。起初就无可靠阶段时可只预测动作和结果。四步规划、逆动力学、定位、16K 装包与训练超参均沿用 V5。</p>
+<div class="links"><a href="../data/spar_v6.html">样本</a><a href="../sft/spar_v6.html#spar_v6_9b_robot_only">实验记录</a><a href="#config">训练配置</a><a href="#eval">独立评测</a><a href="../../sft.html#v6-prepare">云端命令</a></div>
 <section id="steps"><h2>评测记录 · 待训练</h2><p>计划比较第 400、800、1,200、1,600 和 2,000 步。默认单步控制，评测采用 TP 1。关注 RoboTwin 和 LIBERO 任务成功率、延迟、非法回答及三项视觉问答得分。</p></section>
-<section id="config"><h2>训练配置</h2><p><code>configs/training/sft/spar/v6_qwen3_5_9b_fsdp2_bf16_spar_honey_vqa.yaml</code></p><p>SHA-256　<code>4f3d40ca57497888d48b1f49bd1f71c4c23e6337121cdb02e806376e2a0d4813</code></p><details open><summary>展开或收起训练 YAML</summary><pre># SPAR V6 单步与两步控制，保留四步规划、IDM 和定位。另混入过滤后的 Honey 视觉问答。
+<section id="config"><h2>训练配置</h2>
+<p><a href="../../../configs/training/sft/spar/v6_qwen3_5_9b_fsdp2_bf16_spar_only.yaml"><code>configs/training/sft/spar/v6_qwen3_5_9b_fsdp2_bf16_spar_only.yaml</code></a></p>
+<p>SHA-256　<code>0cd77fbf5770d2900f6ffb02311415ba0ad33baac1bd936e506b1ced68136944</code></p>
+<details open><summary>展开或收起训练 YAML</summary><pre># SPAR V6 仅训练机器人数据。控制窗口可抽取两步推演，已知阶段不跨界，保留四步规划、IDM 和定位。
 # 首次使用前执行 python -m tools.data.build_spar_v6 --data ${DATA_DIR}/SPAR-SFT-RoboDesk
 ENV:
   TRAIN_BACKEND: swift
@@ -20,7 +24,7 @@ ENV:
 loss_type: flash_ce
 external_plugins: ["${CODE_DIR}/wmllm/loss/flash_ce_sft.py"]
 model: ${MODELS_DIR}/Qwen/Qwen3.5-9B
-output_dir: ${RUNTIME_DIR}/outputs/v6_qwen3_5_9b_fsdp2_bf16_spar_honey_vqa
+output_dir: ${RUNTIME_DIR}/outputs/v6_qwen3_5_9b_fsdp2_bf16_spar_only
 resume: auto
 streaming: true
 strict: true
@@ -33,10 +37,8 @@ datasets:
       path: ${DATA_DIR}/SPAR-SFT-RoboDesk/v6
       options:
         shards_root: ${DATA_DIR}/SPAR-CPT-RoboDesk/shards
-        honey_root: ${DATA_DIR}/HoneyDataV2/Honey-Data-V2
-        robot_percent: 98.4  # 按包分配，Honey 约占监督 token 的 10%。
+        robot_percent: 100
         rollout_percent: 30
-        decontaminate_honey: true
 
 parallel:
   sp_size: 1
@@ -65,7 +67,7 @@ bf16: true
 attn_impl: flash_attn
 enable_thinking: false
 add_non_thinking_prefix: true
-# 机器人只监督紧凑 JSON 和结束符，视觉问答遮住空思考前缀，在各卡独立装包。Swift 仅负责隔离文档，不再二次打包。
+# 只监督紧凑 JSON 和结束符，在各卡独立装包。Swift 仅负责隔离文档，不再二次打包。
 max_length: 16384
 packing: false
 padding_free: true
@@ -97,10 +99,10 @@ dataset_num_proc: 4
 seed: 42
 report_to: [swanlab]
 swanlab_project: wmLLM
-swanlab_exp_name: v6_qwen3_5_9b_fsdp2_bf16_spar_honey_vqa
-run_name: v6_qwen3_5_9b_fsdp2_bf16_spar_honey_vqa
+swanlab_exp_name: v6_qwen3_5_9b_fsdp2_bf16_spar_only
+run_name: v6_qwen3_5_9b_fsdp2_bf16_spar_only
 
-# 默认只训练。独立评测用 configs/eval/sft/spar/v6_qwen3_5_9b.yaml。
+# 默认只训练。独立评测用 configs/eval/sft/spar/v6_qwen3_5_9b_fsdp2_bf16_spar_only.yaml。
 evaluation:
   enabled: false
   before_train: false
@@ -198,7 +200,10 @@ evaluation:
       tp_size: 1
       mem_fraction_static: 0.60
 </pre></details></section>
-<section id="eval"><h2>独立评测</h2><p><code>configs/eval/sft/spar/v6_qwen3_5_9b_fsdp2_bf16_spar_honey_vqa.yaml</code></p><details><summary>查看评测 YAML</summary><pre># SPAR V6 · Qwen3.5-9B。用 --MODEL_DIR 指定本次训练导出的 HF 权重目录。
+<section id="eval"><h2>独立评测配置</h2>
+<p><a href="../../../configs/eval/sft/spar/v6_qwen3_5_9b_fsdp2_bf16_spar_only.yaml"><code>configs/eval/sft/spar/v6_qwen3_5_9b_fsdp2_bf16_spar_only.yaml</code></a></p>
+<p>SHA-256　<code>34f1ae7c69578c445435233ee5e37fb3b3c048712a0723ec9c6779160d8a7e54</code></p>
+<details open><summary>展开或收起独立评测 YAML</summary><pre># SPAR V6 · Qwen3.5-9B。用 --MODEL_DIR 指定本次训练导出的 HF 权重目录。
 # 同一轮评测的所有节点应使用相同的权重路径。
 ENV:
   PYTORCH_CUDA_ALLOC_CONF: "expandable_segments:False"

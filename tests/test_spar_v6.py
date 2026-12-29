@@ -16,6 +16,7 @@ import yaml
 from PIL import Image
 from test_spar_v5 import CAMERAS, LIFT, PLAN, PREFIX, _dense, _dialogue
 
+from wmllm.dataset import create_dataset_source, parse_datasets_config
 from wmllm.dataset import spar_v6 as v6
 from wmllm.dataset.spar_v5 import encoded_v5_dialogue, v5_sample
 from wmllm.eval.benchmarks.rollout_delta_policy import RolloutDeltaPolicy
@@ -33,8 +34,13 @@ DATA = Path(os.getenv("DATA_DIR", ""))
 MODELS = ("Qwen3.5-9B", "Qwen3.8-27B")
 
 
-def window(subtask=True):
-    doc = _dialogue(thoughts=[LIFT, PLAN, PLAN] if subtask else None)
+def training_recipe(model):
+    family = model.lower().replace(".", "_").replace("-", "_")
+    return ROOT / f"configs/training/sft/spar/v6_{family}_fsdp2_bf16_spar_only.yaml"
+
+
+def window(subtask=True, *, current=PLAN, following=PLAN):
+    doc = _dialogue(thoughts=[LIFT if subtask else PLAN, current, following])
     doc["messages"].extend(deepcopy(doc["messages"][-2:]))
     doc["images"].extend(CAMERAS)
     return doc
@@ -44,9 +50,9 @@ def render(doc):
     return v6.v6_sample(doc, random.Random("0/0/0/0/0"), 100)
 
 
-@pytest.mark.parametrize("subtask", [False, True])
-def test_causal_window(subtask):
-    doc = window(subtask)
+@pytest.mark.parametrize("subtask,following", [(False, PLAN), (False, LIFT), (False, ""), (True, PLAN), (True, LIFT)])
+def test_causal_window(subtask, following):
+    doc = window(subtask, following=following)
     messages, refs = render(doc)
     assert len(messages) == 5 and refs == list(CAMERAS) * 2
     assert messages[0]["content"].startswith("[ROBOT_CONTROL]") and "outcome" in messages[0]["content"]
@@ -54,17 +60,36 @@ def test_causal_window(subtask):
     assert (ROLLOUT_SUBTASK_REPLY if subtask else ROLLOUT_ONLY_REPLY) in messages[3]["content"]
     reply = json.loads(messages[4]["content"])
     assert ("subtask" in reply) == subtask
+    if subtask:
+        assert reply["subtask"] == "Lift"
     assert reply["rollout"] == [
         {"action": {"arm": {"z": 1}}, "outcome": {"arm": {"z": 1}}},
         {"action": {}, "outcome": {}},
     ]
-    doc["messages"][6]["content"] = doc["messages"][6]["content"].replace(PLAN, "")
+    doc["messages"][6]["content"] = doc["messages"][6]["content"].replace(PLAN, "Action plan: hidden.")
     doc["messages"][-1]["content"] = "hidden"
     assert render(doc) == (messages, refs)
 
 
-def binary_doc(tmp_path):
-    doc = window()
+@pytest.mark.parametrize("following", ["Subtask: Grasp. " + PLAN, LIFT, "", "Subtask: Missing plan."])
+def test_stage_mismatch_keeps_full_fast_window(tmp_path, following):
+    doc = window(current="Subtask: Reach. " + PLAN, following=following)
+    # The deterministic cut is t=1. Falling back must not resample a different cut.
+    rng = random.Random("0/0/0/0/0")
+    messages, refs = v6.v6_sample(doc, rng, 100)
+    expected = random.Random("0/0/0/0/0")
+    expected.randrange(100)
+    assert expected.randrange(2) == 1 and rng.getstate() == expected.getstate()
+    fast, _ = v5_sample(doc)
+    assert messages[1:] == fast[1:] and "outcome" in messages[0]["content"]
+    assert len(messages) == 9 and refs == list(CAMERAS) * 4
+    assert all("action" in json.loads(m["content"]) for m in messages[2::2])
+    doc, binary = binary_doc(tmp_path, doc)
+    row = v6.read_record(doc, binary, seed=0, location=(0, 0, 0, 0), rollout_percent=100)
+    assert row["messages"] == messages and len(row["images"]) == len(refs)
+
+
+def binary_doc(tmp_path, doc):
     binary = tmp_path / "part-0000_frames.bin"
     binary.write_bytes(b"\xff\xd8ab" * len(doc["images"]))
     doc["images"] = [{"bin_path": binary.name, "offset": 4 * i, "length": 4, "is_video": False}
@@ -72,8 +97,9 @@ def binary_doc(tmp_path):
     return doc, binary
 
 
-def test_no_future_pread(tmp_path, monkeypatch):
-    doc, binary = binary_doc(tmp_path)
+@pytest.mark.parametrize("subtask", [False, True])
+def test_no_future_pread(tmp_path, monkeypatch, subtask):
+    doc, binary = binary_doc(tmp_path, window(subtask))
     calls = []
     pread = os.pread
 
@@ -169,10 +195,19 @@ def test_bad_schedule(options):
         v6.SparV6Source(".", shards_root=".", honey_root=".", **options)
 
 
+def test_robot_only_default(monkeypatch):
+    source = v6.SparV6Source(".", shards_root=".")
+    assert source.robot_permille == 1000 and source.rollout_percent == 30
+    assert source.honey is None
+    monkeypatch.setattr(source, "manifest", list)
+    monkeypatch.setattr(v6, "eval_hashes", lambda: pytest.fail("Robot-only validation read Honey hashes"))
+    source.validate()
+
+
 def test_quota():
     with pytest.raises(ValueError, match="honey_root"):
-        v6.SparV6Source(".", shards_root=".")
-    ratio = v6.SparV6Source(".", shards_root=".", honey_root=".").robot_permille
+        v6.SparV6Source(".", shards_root=".", robot_percent=98.4)
+    ratio = v6.SparV6Source(".", shards_root=".", robot_percent=98.4, honey_root=".").robot_permille
     assert ratio == 984
     assert v6._permille_quota(2000 * 1296, ratio) == 2550528
     counts = [0] * 48
@@ -210,7 +245,7 @@ def test_honey_filter_and_mask():
 
 @pytest.mark.parametrize("ratio", [100, 50])
 def test_cross_cycle_replay(tmp_path, monkeypatch, ratio):
-    doc, binary = binary_doc(tmp_path)
+    doc, binary = binary_doc(tmp_path, window())
     records = tmp_path / "records"
     records.write_text(json.dumps(doc) + "\n")
     shards = [{"records": records, "images": binary, "offsets": [0, records.stat().st_size]}]
@@ -291,7 +326,8 @@ def test_real_cv_bench_overlaps():
 
 
 @pytest.mark.parametrize("model", MODELS)
-def test_real_template_and_packs(model):
+@pytest.mark.parametrize("mixed", [False, True])
+def test_real_template_and_packs(model, mixed, monkeypatch):
     pytest.importorskip("swift")
     from tools.data.check_spar_template import check_batch, load_train_template
     from wmllm.trainer.backends.swift.packed_stream import PackedStream, _v6_reader_key
@@ -331,20 +367,34 @@ def test_real_template_and_packs(model):
             assert agent.parse(messages[4]["content"]) == _dense(1)
 
     if not (DATA / "SPAR-SFT-RoboDesk/v6/index.json").is_file():
-        pytest.skip("Set DATA_DIR for real SPAR and Honey packs")
-    source = v6.SparV6Source(DATA / "SPAR-SFT-RoboDesk/v6", shards_root=DATA / "SPAR-CPT-RoboDesk/shards",
-                            honey_root=DATA / "HoneyDataV2/Honey-Data-V2")
-    source.validate()
+        pytest.skip("Set DATA_DIR for real SPAR packs")
+    recipe = yaml.safe_load(training_recipe(model).read_text())
+    (spec,), _, _ = parse_datasets_config(recipe["datasets"], os.environ, seed=recipe["seed"])
+    if mixed:
+        honey = DATA / "HoneyDataV2/Honey-Data-V2"
+        if not honey.is_dir():
+            pytest.skip("Requires HoneyDataV2 for explicit mixing")
+        spec.options.update(robot_percent=98.4, honey_root=str(honey))
+    else:
+        monkeypatch.setattr(v6, "HASH_FILE", DATA / "unused-honey-hashes.json")
+        monkeypatch.setattr(v6, "_honey_packs", lambda *args: pytest.fail("Unexpected Honey reader"))
+    source = create_dataset_source(spec)
+    assert (source.honey is not None) == mixed
     stream = PackedStream(source, source.manifest(), template)
     key = _v6_reader_key(stream, 1)
     source.rollout_percent = 31
     assert key != _v6_reader_key(stream, 1)
     source.rollout_percent = 30
     stream.training, stream.world = True, 48
-    for rank in (0, 31):  # first robot and first Honey slot
+    for rank in (0, 31):  # Rank 31 gets Honey only in the explicit 98.4% mix.
         stream.rank = rank
         _, cursor, pack = next(iter(stream))
-        assert ("next" in json.loads(cursor)["honey"]) == (rank == 31)
+        state = json.loads(cursor)
+        assert ("next" in state["robot"]) == (not mixed or rank == 0)
+        if mixed:
+            assert ("next" in state["honey"]) == (rank == 31)
+        else:
+            assert "honey" not in state
         assert 0 < sum(len(row["input_ids"]) for row in pack) <= 16384
         check_batch(template, pack)
         assert template.data_collator([dict(r) for r in pack]).get("loss_scale") is None
@@ -360,18 +410,29 @@ def test_real_template_and_packs(model):
 
 
 @pytest.mark.parametrize("model", MODELS)
-def test_cloud_recipe(model, tmp_path):
-    family = model.lower().replace(".", "_").replace("-", "_")
-    folder = ROOT / "configs/training/sft/spar"
-    path = folder / f"v6_{family}_fsdp2_bf16_spar_honey_vqa.yaml"
+def test_cloud_recipe(model):
+    path = training_recipe(model)
     spec = yaml.safe_load(path.read_text())
     assert "loss_scale" not in spec and spec["loss_type"] == "flash_ce"
     assert spec["enable_thinking"] is False and spec["add_non_thinking_prefix"] is True
     assert spec["resume"] == "auto"
-    previous = yaml.safe_load((folder / f"v5_{family}_fsdp2_bf16_spar_only.yaml").read_text())
-    for key in ("fsdp", "max_global_batch_size", "max_steps", "save_interval", "learning_rate", "vit_lr",
-                "warmup_steps", "max_length", "seed", "parallel"):
-        assert spec[key] == previous[key]
+    expected = yaml.safe_load(path.with_name(path.name.replace("v6_", "v5_")).read_text())
+    expected.update(output_dir="${RUNTIME_DIR}/outputs/" + path.stem, swanlab_exp_name=path.stem, run_name=path.stem)
+    train, = expected["datasets"]["train"]
+    train.update(type="spar_v6", path="${DATA_DIR}/SPAR-SFT-RoboDesk/v6")
+    train["options"] = {"shards_root": "${DATA_DIR}/SPAR-CPT-RoboDesk/shards", "robot_percent": 100,
+                        "rollout_percent": 30}
+    for task in expected["evaluation"]["tasks"]:
+        if task["task"] in ("robotwin", "libero"):
+            task["model_protocol"] = "eef_delta_cm_rad_v3"
+    assert spec == expected
+    standalone = yaml.safe_load((ROOT / "configs/eval/sft/spar" / path.name).read_text())
+    assert len(standalone["tasks"]) == 8 and standalone["tasks"] == spec["evaluation"]["tasks"]
+
+
+@pytest.mark.parametrize("model", MODELS)
+def test_cloud_recipe_dry_run(model, tmp_path):
+    path = training_recipe(model)
     if not (DATA / "SPAR-SFT-RoboDesk/v6/index.json").is_file() or not os.getenv("MODELS_DIR"):
         pytest.skip("Requires cloud data and weights for trainer dry-run")
     env = dict(os.environ, RUNTIME_DIR=str(tmp_path), CODE_DIR=str(ROOT), NNODES="6", NPROC_PER_NODE="8",

@@ -351,6 +351,17 @@ def _base_pose(env):
     return BasePose(origin_cm, rotation)
 
 
+def _gripper_contact(env):
+    if not hasattr(env, "robots") and not hasattr(env, "sim"):
+        return False
+    try:
+        # OffScreenRenderEnv exposes the robots but keeps check_contact on the wrapped task.
+        task = getattr(env, "env", env)
+        return bool(task.check_contact(env.robots[0].gripper))
+    except (AttributeError, IndexError, KeyError, TypeError, ValueError) as exc:
+        raise ValueError("Cannot read LIBERO gripper contact") from exc
+
+
 def rollout(req, key, episode, sink=None, preview_only=False, smoke=False):
     from wmllm.agent.rua import Shadow
 
@@ -432,6 +443,8 @@ def rollout(req, key, episode, sink=None, preview_only=False, smoke=False):
                     {"proprio": proprio(obs)}
                     if eef and eef.target is not None else public(obs, frame=frame)
                 )
+                if eef and eef.target is None and is_delta:
+                    current["gripper_contact"] = _gripper_contact(env)
                 if controller:
                     actions = controller.actions(current, hold)
                     recorder.reply = controller.last_reply

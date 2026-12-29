@@ -353,9 +353,10 @@ a:hover{color:white}.reference pre{white-space:pre-wrap;overflow-wrap:anywhere}
 <article class="block reference" id="results">
 <div class="report-head">
   <h1 class="chapter-title">Fast Action 与 SPAR 实验记录</h1>
-  <p><a href="sft.html#speed">八卡测速大表 · 9B / 27B / 35B-A3B →</a>　<a href="sft.html#v4-samples">审核 SPAR V4 真实样本 →</a></p>
-  <div class="subtoc"><a href="#results-实验总对比表">结果对比</a><a href="#results-各版改动">版本迭代</a><a href="#results-spar-v5">SPAR V5</a><a href="#results-spar-v4">SPAR V4</a><a href="#results-spar-v3">SPAR V3</a><a href="#results-数据目录与训练配置">复现清单</a><a href="#results-全部断点的闭环结果">全部断点</a><a href="assets/experiments/fast_action.md" type="text/markdown">Markdown 源文件</a></div>
+  <p><a href="sft.html#speed">八卡测速大表 · 9B / 27B / 35B-A3B →</a>　<a href="sft.html#spar-ownership">按版本查看 SPAR 样本 →</a>　<a href="sft.html#v4-samples">审核 SPAR V4 真实样本 →</a></p>
+  <div class="subtoc"><a href="#results-实验总对比表">结果对比</a><a href="#results-各版改动">版本迭代</a><a href="#results-spar-v6">SPAR V6</a><a href="#results-spar-v5">SPAR V5</a><a href="#results-spar-v4">SPAR V4</a><a href="#results-spar-v3">SPAR V3</a><a href="#results-数据目录与训练配置">复现清单</a><a href="#results-全部断点的闭环结果">全部断点</a><a href="assets/experiments/fast_action.md" type="text/markdown">Markdown 源文件</a></div>
 </div>
+<noscript><p><a href="#results-spar-v6">跳至 V6 两步推演对照</a>　<a href="#results-spar-v4">跳至 V4 与 LIBERO 评测</a></p></noscript>
 <!-- begin results -->
 <h2 id="results-实验背景">实验背景</h2>
 <p>机器人根据画面、指令和双臂状态生成动作，执行后再看新画面。用真实操作数据微调，能否让它在 RoboTwin 新场景里完成更多任务？</p>
@@ -536,8 +537,9 @@ a:hover{color:white}.reference pre{white-space:pre-wrap;overflow-wrap:anywhere}
 </tbody>
 </table></div>
 <h2 id="results-spar-v6">SPAR V6</h2>
-<p><strong>让模型预测执行结果，能否改善下一次决策？</strong> V4 和 V5 用相同的机器人窗口，主要比较保留原推理与直接输出紧凑 JSON。两者学到的动作可能接近，但 V5 的监督量减少了 20.38%，仍需实测成功率、非法输出率和延迟。V6 另学动作产生的物理变化，并混入视觉问答。各版从同规模 Qwen 原始权重独立启动，V6 无需等待 V5。</p>
-<p><strong>保留单步和四步规划。</strong> 单步 Fast 用于实时闭环。四步规划只给初始图，学习连续动作。两步 Rollout 则在每个动作后预测一次结果。三种问题提供的信息不同，V6 保留原生四步规划、逆动力学和定位。至少三轮的控制窗口约有 30% 在一个切点结束，之前每轮仍用 Fast。看<a href="sft.html#v6-samples">真实相机图和逐轮回答</a>。</p>
+<p><strong>只增加同阶段两步推演，能否改善闭环控制？</strong> V5 和 V6 都只训练 SPAR RoboDesk（<code>robot_percent: 100</code>）。同规模实验从相同的 Qwen 原始权重独立启动。两版共享全部 2,684,938 个窗口、16K 装包规则、训练超参和默认单步评测方式。视觉问答只用于评测。</p>
+<p><strong>只改部分控制窗口的末轮。</strong> 在至少三轮的窗口中按 30% 抽样，随机选一个还能观察两次变化的时刻。已知阶段在第二步切换或失效时，整窗保留单步。没有可靠初始阶段的窗口可用纯动作推演。历史仍每轮只回答一个动作，末轮才按“动作、实测变化、动作、实测变化”的顺序回答。<a href="sft.html#spar-ownership">按版本查看样本</a>。</p>
+<p><strong>四步规划保持原样。</strong> 它从同一时刻的图像和状态预测四个开环动作，不看历史、不预测结果。V5、V6 的四步规划、逆动力学与定位共用相同的输入和答案。两步推演则能在控制对话中呈现执行滞后，例如<a href="sft.html#v6-measurements">左臂取笔的三帧读数</a>。</p>
 <div class="tablebox"><table>
 <thead>
 <tr>
@@ -554,16 +556,36 @@ a:hover{color:white}.reference pre{white-space:pre-wrap;overflow-wrap:anywhere}
 </tr>
 <tr>
 <td>第二步</td>
-<td>左臂抬高 5.8 cm</td>
-<td>抬高 5.7 cm，左夹爪又闭合 6.3 cm</td>
+<td>左臂抬高 5.8 cm，夹爪维持原目标</td>
+<td>抬高 5.7 cm，开度从 6.8 降到 0.5 cm，又闭合 6.3 cm</td>
 </tr>
 </tbody>
 </table></div>
 <p><strong>为什么要分开预测？</strong> 在 22,173 次观测转移中，2,982 条非零夹爪指令有 2,512 条与实测变化相差超过 0.5 cm（84.24%）。这种差异可能来自执行延迟或受阻，仅凭一次读数无法判定接触或抓取成功。训练第二步时模型看到第一步的实测结果，推理时看到预测结果，误差可能累积。主评测用单步 Fast。诊断时可请求两步，执行第一步后重新观察。</p>
 <p><strong>为什么结果里没有转角？</strong> RoboDesk 中有一例，欧拉角从 [−2.55, 0.70, 2.24] 变成 [1.74, 1.20, 0.46]，指令为 [1.15, 1.24, 1.36] rad。把角度差折回 ±π 后得到 [−1.99, 0.50, −1.78] rad，第一项绝对值超过 1.9，按三维旋转（SO(3)）计算的目标姿态与实测姿态误差却只有 0.0035 rad。同一姿态可用不同欧拉角表示。因此 <code>action</code> 仍有平移、欧拉角和开度，<code>outcome</code> 只监督 x、y、z 与 width 的实测差，按 0.1 cm 取整并省略零值。</p>
-<p><strong>为什么 1.6% 的问答包接近 10% 的监督量？</strong> 两类各回放 1,536 个 16K 包，机器人每包平均有 1,372.36 个参与损失的 token，过滤后的 Honey 有 9,312.36 个。设置 <code>robot_percent: 98.4</code>，问答占比估计为 0.016 × 9,312.36 ÷ (0.984 × 1,372.36 + 0.016 × 9,312.36) ≈ 9.94%。按 48 卡、2,000 步计算，机器人 2,550,528 包，问答 41,472 包，每卡 864 个问答包。实际监督占比随样本长度而变。</p>
-<p><strong>怎样减少评测重合？</strong> V6 General 排除 SPAR-CoSFT-Sim，其中包含 LIBERO 和 RoboTwin 轨迹，其他仿真来源的坐标和夹爪定义也尚未逐一核对。Honey 的 SVIT、ALLaVA 中发现了 CV-Bench 同图。训练前对 ERQA、CV-Bench、MMMU 共 4,250 张图提取 3,739 个不同的 64 位灰度指纹（dHash）。Honey 任一图片与指纹库相差不超过 4 位就跳过整条对话。相似图可能被误排，裁剪或大改图仍可能漏过。更新评测集后可运行 <code>python -m tools.data.build_spar_v6_dhashes --data "${DATA_DIR}"</code> 重建清单。</p>
-<p><strong>怎样比较？</strong> 训练 2,000 步，保留 400 步间隔的五个断点。统一关闭思考，用 <code>eef_delta_cm_rad_v3</code> 请求阶段和单步动作。比较同一步的 RoboTwin、LIBERO 成功率及三项视觉问答分数。V5 与 V6 主实验同时改变两个因素，只能说明整体效果。单独检验推演时，在独立输出目录将 V6 的 <code>robot_percent</code> 改为 <code>100</code>，可移除 <code>honey_root</code>。</p>
+<p><strong>约 95% 的控制轮仍然是单步。</strong> 按种子 42 回放第一个周期的前 128 块，共 8,175 份对话。4,215 个控制窗口中，4,064 个至少三轮，抽中 1,211 个，30 个因阶段切换回退。实际推演 1,181 个，其中 812 个有同一已知阶段，369 个省略阶段。控制图像从 78,708 张减至 65,736 张。</p>
+<div class="tablebox"><table>
+<thead>
+<tr>
+<th>同一批控制回答</th>
+<th style="text-align:right">单步</th>
+<th style="text-align:right">两步推演</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>回答轮数</td>
+<td style="text-align:right">20,861（94.64%）</td>
+<td style="text-align:right">1,181（5.36%）</td>
+</tr>
+<tr>
+<td>计入损失的 token，含结束符</td>
+<td style="text-align:right">1,303,542（85.90%）</td>
+<td style="text-align:right">213,980（14.10%）</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>怎样比较？</strong> 两版均训练 2,000 步，每 400 步对照同规模、同进度的权重。关闭思考，V5 使用 <code>eef_delta_cm_rad_v2</code>，V6 使用 <code>eef_delta_cm_rad_v3</code>，两者默认都请求阶段和一个动作。比较 RoboTwin 和 LIBERO 成功率、非法输出率、延迟及三项问答成绩，同时报告实际窗口数和监督量。<a href="sft.html#v6-replay">复核抽样与分词</a>。</p>
 <div class="tablebox"><table>
 <thead>
 <tr>
@@ -575,19 +597,19 @@ a:hover{color:white}.reference pre{white-space:pre-wrap;overflow-wrap:anywhere}
 <tbody>
 <tr>
 <td>Qwen3.5-9B</td>
-<td><a href="../configs/training/sft/spar/v6_qwen3_5_9b_fsdp2_bf16_spar_honey_vqa.yaml">9B 配置</a></td>
-<td><a href="../configs/eval/sft/spar/v6_qwen3_5_9b_fsdp2_bf16_spar_honey_vqa.yaml">TP 1</a></td>
+<td><a href="../configs/training/sft/spar/v6_qwen3_5_9b_fsdp2_bf16_spar_only.yaml">9B 配置</a></td>
+<td><a href="../configs/eval/sft/spar/v6_qwen3_5_9b_fsdp2_bf16_spar_only.yaml">TP 1</a></td>
 </tr>
 <tr>
 <td>Qwen3.8-27B</td>
-<td><a href="../configs/training/sft/spar/v6_qwen3_8_27b_fsdp2_bf16_spar_honey_vqa.yaml">27B 配置</a></td>
-<td><a href="../configs/eval/sft/spar/v6_qwen3_8_27b_fsdp2_bf16_spar_honey_vqa.yaml">TP 4</a></td>
+<td><a href="../configs/training/sft/spar/v6_qwen3_8_27b_fsdp2_bf16_spar_only.yaml">27B 配置</a></td>
+<td><a href="../configs/eval/sft/spar/v6_qwen3_8_27b_fsdp2_bf16_spar_only.yaml">TP 4</a></td>
 </tr>
 </tbody>
 </table></div>
 <p><a href="sft.html#v6-prepare">并行启动、权重导出与独立评测命令</a>　·　<a href="assets/sft/spar_v6.html#analysis">实验记录</a></p>
 <h2 id="results-spar-v5">SPAR V5</h2>
-<p><strong>实验问题</strong>　去掉数值动作计划、保留可靠的阶段描述，能否减少控制延迟，同时保持非零动作召回率和任务成功率？V4 和 V5 都只训练 SPAR。V6 另加入实测结果监督和视觉问答。</p>
+<p><strong>实验问题</strong>　去掉数值动作计划、保留可靠的阶段描述，能否减少控制延迟，同时保持非零动作召回率和任务成功率？V4、V5、V6 都只训练 SPAR。V6 在 V5 基础上增加同阶段两步推演。</p>
 <p><strong>整段选择控制指令</strong>　首轮明确标注阶段时，保留原文，即使阶段与整个任务相同。后续仅有动作计划就沿用上一阶段，出现新阶段时更新。若首轮缺失阶段，或任一轮为空或无效，整段只问动作。全部 1,387,569 份控制对话中，68.85% 按指令先写 <code>subtask</code> 再写 <code>action</code>，31.15% 只写 <code>action</code>。<a href="sft.html#v5-samples">六份原图与问答</a>覆盖这两种指令和三类辅助任务。</p>
 <p><strong>监督边界</strong>　审计的 6,411,091 轮非空 <code>&lt;think&gt;</code> 中，223,460 轮写了 <code>hold position.</code>，却有非零增量。<a href="sft.html#v5-last">抓杯入袋第 7 轮</a>就有六个右臂增量。V5 保留真实动作，移除推理正文、数值计划和 Markdown 围栏。</p>
 <div class="tablebox"><table>
@@ -762,8 +784,9 @@ a:hover{color:white}.reference pre{white-space:pre-wrap;overflow-wrap:anywhere}
 <p><strong>推理延迟</strong>　基线关闭思考，V4 在输出动作前先生成一段简短推理，延长了机器人等待指令的时间。汇总报告只列出各项评测的总耗时，无法据此算出单次动作增加了多少延迟。</p>
 <p><strong>降分根因与第 800 步进展</strong>　第 400 步在 RoboTwin 的 22,431 轮中没有解析失败或空动作。基座模型可用预设朝向、一轮走多步，V4 每轮只走一步。旧评测使用地面坐标，手腕转角含义和相机方向说明也有偏差。按旧方法评测，第 800 步成功率为 <strong>2.00%（10/500）</strong>，单臂运动未达标率从 76.12% 降到 43.91%，发出闭爪指令的局数从 90 增至 193。两次成功的场景没有重合。</p>
 <p><strong>手臂受阻后容易重复动作。</strong> RoboTwin 中，所有收到运动指令的手臂都几乎没动时，下一轮重复同一动作的比例在第 400、800 步分别为 <strong>88.30%、65.74%</strong>。LIBERO 第 400 步在目标受阻且手臂和夹爪几乎没动时，这一比例为 <strong>90.56%（20,843 / 23,015）</strong>。</p>
-<p><strong>评测侧修正已落地并通过 CPU 几何与回归单测。</strong> RoboTwin 改用底座中点、指尖位置和无刻度头顶图，统一转腕方向，避开垂直下抓时 <code>pitch = ±π/2</code> 的转轴重合。LIBERO 按场景读取底座，说明迎面相机中 <code>+x</code> 向下、<code>+y</code> 向左。实测 40 个任务，底座位置随场景变化。桌面和厨房为 <code>[-66, 0, 91.2]</code>、地面 <code>[-60, 0, 0]</code>、客厅 <code>[-51, 0, 42]</code>、书房 <code>[-75, 0, 91.2]</code>（厘米）。</p>
-<p>两种环境都只在受阻后的下一轮提示，保留 RoboTwin 45 轮和 LIBERO 各套件原有步数。V4、V5、V6 训练校验文件差异均为 0 字节。成功率变化待第 800 步同权重 GPU 配对评测确认。详见<a href="assets/experiments/spar_v4_eval_alignment_rca.md">轨迹证据、四种底座位置与重启命令</a>。</p>
+<p><strong>LIBERO 旧分数受评测偏差影响。</strong> RoboTwin 使用底座中点、指尖位置和无刻度头顶图。LIBERO 按场景读取 Panda 底座，迎面相机中 +x 向下、+y 向右。模型看到的末端位置从 <code>grip_site</code> 沿手腕局部 +z 反向回退 9.65 cm 到法兰，执行时用目标姿态补回偏移，避免转腕引入额外位移。</p>
+<p>预热 10 步后，全开读数可能为 7.7446 cm，按一位小数会显示 7.7 cm。仅当驱动目标全开、双指均接近外限且无外部接触时，向模型报告 8.0 cm。受阻或夹持时保留实测反馈。两种环境都沿用原执行预算，受阻后提供新观测。</p>
+<p><strong>用原权重重测 LIBERO。</strong> V4、V5、V6 共用校准后的物理转换，各用同名评测配置。保留原路径与启动参数，<code>resume: true</code> 会重跑指纹失效的分片。仅 LIBERO 变化时，已完成且校验通过的 RoboTwin 和问答分片直接复用。无需删目录或重训。成功率改善幅度及剩余能力差距需同权重、同种子复测确认。<a href="assets/experiments/spar_v4_eval_alignment_rca.md">查看几何校准、训练分布与重启命令</a>。</p>
 <h3 id="results-9b-纯-spar-验证">9B 纯 SPAR 验证</h3>
 <p>每步最多 1,296 个 16K 包，计划 2,000 步，预热 60 步，每 400 步保存完整续训断点，最多保留 5 份。两种模型都关闭自动评测。</p>
 <p>纯 SPAR 训练的 100% 只说明每个目标都来自机器人。机器人输入仍含相机图像、实测状态和指令，目标占输入的 10.28%。2,000 步共有 13,473,712 次对话抽取和 49,670,185 个回答。3,883 份对话被读取四次，2,628,150 份五次，52,905 份六次。每次保存前各卡写入已消费数据的位置。</p>
@@ -855,7 +878,7 @@ a:hover{color:white}.reference pre{white-space:pre-wrap;overflow-wrap:anywhere}
 </table></div>
 <p><strong>适用范围</strong>　每条控制对话有多轮问答，控制与旋转增强合计占监督的 82.17%。这版优先验证控制能力。逆动力学和定位的回答较短，需要分别报告分项结果。表中百分比独立四舍五入。</p>
 <p><strong>云端训练与独立评测</strong>　V4 9B <code>v1-20261226-155851</code> 已完成 <strong>2,000 / 2,000</strong> 步，保存了第 1,200、1,600、2,000 步断点。配置关闭了自动评测（<code>evaluation.enabled: false</code>）。第 400、800 和 2,000 步已导出 HF 权重，可用<a href="../configs/eval/sft/spar/v4_qwen3_5_9b_fsdp2_bf16_spar_only.yaml">同名评测配置</a>依次评测。校准前的成绩保存在 <code>_not_aligned</code> 目录。每步 8 项成绩齐全后再更新 Excel。V5 9B <code>v0-20261227-202602</code> 正在云端训练。</p>
-<p>早期的<a href="assets/experiments/spar_sampling_history.md">混合采样回放与吞吐记录</a>仅供追溯，视觉问答混训推迟到后续版本（如 V6）。</p>
+<p>早期的<a href="assets/experiments/spar_sampling_history.md">混合采样回放与吞吐记录</a>仅供追溯。V4、V5、V6 均只训练机器人数据。</p>
 <h3 id="results-spar-的定位题占多少">SPAR 的定位题占多少</h3>
 <p>机器人 2D–3D 定位同时预测夹爪当前像素点、目标像素点和三维增量动作。<a href="https://github.com/manyuan97/spar/blob/main/spar/data_engine/robodesk.py#L1128-L1186">公开生成示例</a> 要求相机内外参可用，且轨迹未做旋转增强。从可选动作中随机试最多四个，首个两帧投影都有效的候选生成一道题，然后停止。<a href="https://github.com/manyuan97/spar/blob/main/spar/data_engine/cpt_packer.py#L481-L508">公开装包示例</a> 统一打包机器人文档，再按机器人和 VLM 两条流分配，没有给该题型单独加权。<a href="https://github.com/manyuan97/spar/blob/main/examples/train/stage1_cpt/run_cpt.sh#L17-L25">默认训练脚本</a> 的 <code>EEF_SELECTION</code> 为空，<code>EEF_RATIO</code> 为 0.35。<a href="https://github.com/manyuan97/spar/blob/main/spar/training/cpt_dataset.py#L120-L144">训练读取器</a> 可以按行选择数据，只有机器人流时其份额为 100%。</p>
 <div class="tablebox"><table>

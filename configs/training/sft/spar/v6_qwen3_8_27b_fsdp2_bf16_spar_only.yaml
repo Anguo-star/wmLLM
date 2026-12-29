@@ -1,4 +1,4 @@
-# SPAR V6 单步与两步控制，保留四步规划、IDM 和定位。另混入过滤后的 Honey 视觉问答。
+# SPAR V6 仅训练机器人数据。控制窗口可抽取两步推演，已知阶段不跨界，保留四步规划、IDM 和定位。
 # 首次使用前执行 python -m tools.data.build_spar_v6 --data ${DATA_DIR}/SPAR-SFT-RoboDesk
 ENV:
   TRAIN_BACKEND: swift
@@ -11,8 +11,8 @@ ENV:
 # 标准逐 token 交叉熵，避免为 16K 长回答保留完整的 FP32 softmax。
 loss_type: flash_ce
 external_plugins: ["${CODE_DIR}/wmllm/loss/flash_ce_sft.py"]
-model: ${MODELS_DIR}/Qwen/Qwen3.5-9B
-output_dir: ${RUNTIME_DIR}/outputs/v6_qwen3_5_9b_fsdp2_bf16_spar_honey_vqa
+model: ${MODELS_DIR}/Qwen/Qwen3.8-27B
+output_dir: ${RUNTIME_DIR}/outputs/v6_qwen3_8_27b_fsdp2_bf16_spar_only
 resume: auto
 streaming: true
 strict: true
@@ -25,10 +25,8 @@ datasets:
       path: ${DATA_DIR}/SPAR-SFT-RoboDesk/v6
       options:
         shards_root: ${DATA_DIR}/SPAR-CPT-RoboDesk/shards
-        honey_root: ${DATA_DIR}/HoneyDataV2/Honey-Data-V2
-        robot_percent: 98.4  # 按包分配，Honey 约占监督 token 的 10%。
+        robot_percent: 100
         rollout_percent: 30
-        decontaminate_honey: true
 
 parallel:
   sp_size: 1
@@ -36,8 +34,7 @@ parallel:
 fsdp:
   fsdp_version: 2
   auto_wrap_policy: TRANSFORMER_BASED_WRAP
-  reshard_after_forward: false
-  retain_params_across_accumulation: true  # 累积期间保留 BF16 全量参数，最后一个微批次反向后再分片。
+  reshard_after_forward: true
   activation_checkpointing: true
   cpu_offload: false
   cpu_ram_efficient_loading: true
@@ -57,7 +54,7 @@ bf16: true
 attn_impl: flash_attn
 enable_thinking: false
 add_non_thinking_prefix: true
-# 机器人只监督紧凑 JSON 和结束符，视觉问答遮住空思考前缀，在各卡独立装包。Swift 仅负责隔离文档，不再二次打包。
+# 只监督紧凑 JSON 和结束符，在各卡独立装包。Swift 仅负责隔离文档，不再二次打包。
 max_length: 16384
 packing: false
 padding_free: true
@@ -89,10 +86,10 @@ dataset_num_proc: 4
 seed: 42
 report_to: [swanlab]
 swanlab_project: wmLLM
-swanlab_exp_name: v6_qwen3_5_9b_fsdp2_bf16_spar_honey_vqa
-run_name: v6_qwen3_5_9b_fsdp2_bf16_spar_honey_vqa
+swanlab_exp_name: v6_qwen3_8_27b_fsdp2_bf16_spar_only
+run_name: v6_qwen3_8_27b_fsdp2_bf16_spar_only
 
-# 默认只训练。独立评测用 configs/eval/sft/spar/v6_qwen3_5_9b.yaml。
+# 默认只训练。独立评测用 configs/eval/sft/spar/v6_qwen3_8_27b_fsdp2_bf16_spar_only.yaml。
 evaluation:
   enabled: false
   before_train: false
@@ -174,7 +171,7 @@ evaluation:
       backend: sglang
       serve_mode: tp_pool
       gpus: auto
-      tp: 1
+      tp: 4
       mem_fraction: 0.60
       enable_thinking: false
       backend_args:
@@ -187,5 +184,5 @@ evaluation:
   backend_args:
     sglang:
       <<: *benchmark_sglang
-      tp_size: 1
+      tp_size: 4
       mem_fraction_static: 0.60

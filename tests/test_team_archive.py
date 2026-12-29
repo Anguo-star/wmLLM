@@ -254,10 +254,9 @@ def test_template_and_checkpoints(workbook):
         for row, model, family, size in zip(rows, ("Qwen3.5-9B", "Qwen3.8-27B"),
                                              ("3_5_9b", "3_8_27b"), (9, 27), strict=True):
             assert values[f"E{row}"] == model
-            suffix = "spar_honey_vqa" if version == 6 else "spar_only"
-            assert values[f"G{row}"] == f"configs/training/sft/spar/v{version}_qwen{family}_fsdp2_bf16_{suffix}.yaml"
-            archive = "spar_honey_vqa" if version == 6 else "robot_only"
-            assert links[f"R{row}"] == page + f"#spar_v{version}_{size}b_{archive}"
+            config = f"v{version}_qwen{family}_fsdp2_bf16_spar_only.yaml"
+            assert values[f"G{row}"] == f"configs/training/sft/spar/{config}"
+            assert links[f"R{row}"] == page + f"#spar_v{version}_{size}b_robot_only"
             assert f"I{row}" not in values or not values[f"R{row}"].startswith("计划")
     assert values["I" + str(tasks["SPAR SFT V1"])] == "2500"
     for row in (tasks["Fast Action V1"], tasks["Fast Action V1"] + 1):
@@ -740,20 +739,27 @@ def test_v6_snapshots(sample_payload):
 
     data = Snapshot(ASSETS / "data/spar_v6.html")
     assert data.stages == data.samples == 3 and data.fallback
-    assert Snapshot(ASSETS / "sft/spar_v6.html").fallback
+    archive = Snapshot(ASSETS / "sft/spar_v6.html")
+    assert archive.fallback
     assert "../assets/data/spar_v6.html" in Snapshot(TEAM / "samples.html").links
-    for size in ("9B", "27B"):
+    for size, family in (("9B", "3_5_9b"), ("27B", "3_8_27b")):
         spec = sample_payload["configs"][f"SP6-{size}"]
+        assert spec["config_path"] == f"configs/training/sft/spar/v6_qwen{family}_fsdp2_bf16_spar_only.yaml"
         config = DOCS.parent / spec["config_path"]
         assert spec["sha256"] == sha256(config.read_bytes()).hexdigest()
-        assert spec["train"]["options"]["robot_percent"] == 98.4
-        assert spec["train"]["options"]["rollout_percent"] == 30
-        page = ASSETS / f"experiments/spar_v6_{size.lower()}_spar_honey_vqa.html"
+        assert spec["train"]["options"] == {
+            "shards_root": "${DATA_DIR}/SPAR-CPT-RoboDesk/shards",
+            "robot_percent": 100,
+            "rollout_percent": 30,
+        }
+        page = ASSETS / f"experiments/spar_v6_{size.lower()}_robot_only.html"
+        assert f"../experiments/{page.name}#config" in archive.links
         assert Snapshot(page).fallback and spec["sha256"] in page.read_text()
         training, evaluation = re.findall(r"<pre>(.*?)</pre>", page.read_text(), re.DOTALL)
         assert unescape(training) == config.read_text()
         path = DOCS.parent / "configs/eval/sft/spar" / config.name
         assert f"<code>{path.relative_to(DOCS.parent).as_posix()}</code>" in page.read_text()
+        assert sha256(path.read_bytes()).hexdigest() in page.read_text()
         assert unescape(evaluation) == path.read_text()
 
 

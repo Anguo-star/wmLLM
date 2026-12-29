@@ -14,6 +14,8 @@ from .model_protocol import reply_budget
 
 _XYZ = ("x", "y", "z")
 _RPY = ("roll", "pitch", "yaw")
+# Along hand +z, link7 to grip_site is 10.65 + 9.70 cm, link7 to panda_link8 is 10.70 cm.
+_FLANGE_TO_SITE_CM = 9.65
 _OPEN_CM = 8.0
 # PandaGripper integrates 0.01 of its [-1, 1] drive range per 2 ms substep.
 # At 20 Hz one nonzero control input advances the jaw setpoint by 1 cm.
@@ -27,6 +29,7 @@ STALL_STEPS = 5
 _POSITION_TOL_CM = 0.5
 _ANGLE_TOL_RAD = 0.04
 _WIDTH_TOL_CM = _DRIVE_STEP_CM / 2
+_OPEN_FINGER_M = (_OPEN_CM - _WIDTH_TOL_CM) / 200
 _STABLE_WIDTH_CM = 0.05
 
 
@@ -67,8 +70,19 @@ def _measured(proprio):
     return position, orientation, width
 
 
-def measurement(proprio, base=None):
-    position, orientation, width = _measured(proprio)
+def measurement(proprio, base=None, *, flange=False, drive_cm=None, gripper_contact=False):
+    values = np.asarray(proprio, dtype=float)
+    position, orientation, width = _measured(values)
+    if flange:
+        position = position - _FLANGE_TO_SITE_CM * orientation.as_matrix()[:, 2]
+        # An unobstructed full-open drive can settle slightly inside both joint limits.
+        if (
+            drive_cm == _OPEN_CM
+            and values[7] >= _OPEN_FINGER_M
+            and values[8] <= -_OPEN_FINGER_M
+            and not gripper_contact
+        ):
+            width = _OPEN_CM
     if base is not None:
         position = base.rotation.T @ (position - base.origin_cm)
         orientation = Rotation.from_matrix(base.rotation).inv() * orientation
@@ -97,13 +111,16 @@ class Target:
         self.widths = deque(maxlen=3)
 
     @classmethod
-    def from_delta(cls, state, delta, base=None):
+    def from_delta(cls, state, delta, base=None, *, flange=False):
         arm = {k: v + delta["arm"][k] for k, v in state["arm"].items()}
         position = np.array([arm[k] for k in _XYZ])
         orientation = Rotation.from_euler("xyz", [arm[k] for k in _RPY])
         if base is not None:
             position = base.origin_cm + base.rotation @ position
             orientation = Rotation.from_matrix(base.rotation) * orientation
+        if flange:
+            # OSC tracks the site, which swings around the flange during a wrist turn.
+            position = position + _FLANGE_TO_SITE_CM * orientation.as_matrix()[:, 2]
         width = delta["gripper"]["width"]
         # A zero command holds the Panda actuator setpoint, including grasp force.
         opening = np.clip(state["gripper"]["width"] + width, 0, _OPEN_CM) if width else None
@@ -200,7 +217,8 @@ class Controller:
                     "Euler angles use fixed x, y, z axes in order."
                 ),
                 reference_point=(
-                    "Position is the grip site between the fingers. "
+                    "Keep the recorded end-effector reference point. "
+                    "Position is measured at the Panda flange, not the fingertips. "
                     "Orientation is the hand body orientation. "
                     "A downward-facing gripper has roll near +3.14 or -3.14 and pitch near zero."
                 ),
@@ -251,7 +269,10 @@ class Controller:
         recorder.reply = None
         proprio = current["proprio"]
         if self.target is None:
-            state = measurement(proprio, self.base)
+            state = measurement(
+                proprio, self.base, flange=not self.primitives, drive_cm=self.drive_cm,
+                gripper_contact=bool(current.get("gripper_contact")),
+            )
             images = {
                 key: {"type": "image_url", "image_url": {"url": current["images"][camera]}}
                 for key, camera in (("ext1", "agentview"), ("wrist", "wrist"))
@@ -269,7 +290,7 @@ class Controller:
                     raise ValueError("Empty LIBERO primitive plan")
                 self.pending.extend(step["arm"] for step in plan)
             else:
-                self.target = Target.from_delta(state, plan, self.base)
+                self.target = Target.from_delta(state, plan, self.base, flange=True)
         while self.target is not None or self.pending:
             if self.target is None:
                 # Each primitive target starts from the latest measurement, even within a plan.

@@ -1,4 +1,7 @@
-"""SPAR V6. One causal prefix per control window, mixed with filtered Honey packs."""
+"""SPAR V6 adds two-step control rollouts to robot-only training by default.
+
+Known subtasks constrain both steps to the same stage. Filtered Honey packs are opt-in.
+"""
 
 import hashlib
 import json
@@ -45,9 +48,10 @@ def overlaps_eval(image, hashes):
 
 
 def v6_sample(doc, rng, rollout_percent=30, *, binary=None):
-    """Slice before V5 checks stage annotations or reads its contiguous JPEG range."""
+    """Keep the full Fast window if the sampled rollout would leave its known stage."""
     from wmllm.protocols.action_primitives import strict_json
     from wmllm.protocols.eef_delta import _step
+    from wmllm.protocols.eef_delta.fast import subtask_update
     from wmllm.protocols.eef_delta.rollout import (
         measured_outcome,
         rollout_system,
@@ -65,7 +69,13 @@ def v6_sample(doc, rng, rollout_percent=30, *, binary=None):
         cameras = raw[1]["content"].count("<image>")
         if len(raw) != 2 * n + 1 or len(doc["images"]) != n * cameras:
             raise ValueError("Malformed SPAR control window")
-        visible = dict(doc, messages=raw[:2 * t + 3], images=doc["images"][:(t + 1) * cameras])
+        # Only the prefix determines the prompt. The next label can veto the cut.
+        stages = spar_v5._control_stages(raw[2:2 * t + 3:2])
+        if stages is not None:
+            update = subtask_update(raw[2 * t + 4]["content"])
+            rollout = update is None or update == stages[-1]
+        if rollout:
+            visible = dict(doc, messages=raw[:2 * t + 3], images=doc["images"][:(t + 1) * cameras])
     if binary is None:
         messages, images = spar_v5.v5_sample(visible)
     else:
@@ -116,7 +126,7 @@ def dialogues(shards, limit, seed, rollout_percent):
 
 @register_dataset_class("spar_v6")
 class SparV6Source(BaseDatasetSource):
-    def __init__(self, path, *, shards_root, honey_root=None, robot_percent: float = 98.4,
+    def __init__(self, path, *, shards_root, honey_root=None, robot_percent: float = 100,
                  rollout_percent: int = 30, decontaminate_honey: bool = True, split="train", seed=42):
         super().__init__(path, split=split, seed=seed)
         if (type(robot_percent) not in (int, float) or not 0 < robot_percent <= 100
@@ -131,7 +141,7 @@ class SparV6Source(BaseDatasetSource):
         self.robot_permille = round(robot_percent * 10)
         self.rollout_percent = rollout_percent
         self.decontaminate_honey = decontaminate_honey
-        self.honey = Path(honey_root) if honey_root and self.robot_permille < 1000 else None
+        self.honey = Path(honey_root) if self.robot_permille < 1000 and honey_root else None
         if self.robot_permille < 1000 and self.honey is None:
             raise ValueError("SPAR V6 mixing requires honey_root")
 
