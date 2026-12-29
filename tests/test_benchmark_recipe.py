@@ -1202,7 +1202,11 @@ def event(action):
 if sys.argv[2] == "wmllm.serving":
     assert "WM_BENCHMARK_BASE_URL" not in env
     assert env["CUDA_VISIBLE_DEVICES"] == "3,5"
-    args = dict(s.split("=", 1) for s in sys.argv[3:])
+    args = dict(s.split("=", 1) for s in sys.argv[3:] if s != "--STREAM_STARTUP")
+    index = ["3", "5"].index(args["--GPU"])
+    assert args["--LOG_PREFIX"] == f"node-{int(rank):02d}-sglang-{index:02d}_"
+    assert Path(args["--LOG_DIR"]) == Path(env["TMPDIR"]) / "out with spaces/trial" / f"iter-{step}" / "logs"
+    assert sys.argv.count("--STREAM_STARTUP") == (index == 0)
     assert args["--MODEL_DIR"].endswith("/checkpoint-" + step + "/hf")
     ready = Path(args["--READY_FILE"])
     def stop(*_):

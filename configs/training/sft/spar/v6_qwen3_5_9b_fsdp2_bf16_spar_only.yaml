@@ -92,7 +92,6 @@ run_name: v6_qwen3_5_9b_fsdp2_bf16_spar_only
 
 # 默认只训练。独立评测用 configs/eval/sft/spar/v6_qwen3_5_9b_fsdp2_bf16_spar_only.yaml。
 evaluation:
-  enabled: false
   before_train: false
   interval: 0
   after_train: false

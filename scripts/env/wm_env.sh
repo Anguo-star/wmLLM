@@ -199,6 +199,7 @@ wm_stage_local() {
         unpack=$(mktemp -d -- "$cache_base/.stage-$name.XXXXXX") || exit 1
         trap 'rm -rf -- "$unpack"' EXIT
 
+        local stage_start=$SECONDS
         if [[ -s "$bundle" ]]; then
             printf '[wm-env] Staging local NVMe %s from %s -> %s ...\n' "$name" "$bundle" "$local_root" >&2
             tar -xf "$bundle" -C "$unpack" || exit 1
@@ -241,7 +242,8 @@ wm_stage_local() {
         fi
         printf '%s\n' "$expected_stamp" > "$unpack/.wm-local-stamp"
         rm -rf -- "$local_root"
-        mv -T -- "$unpack" "$local_root"
+        mv -T -- "$unpack" "$local_root" || exit 1
+        printf '[wm-env] Staged local NVMe %s -> %s in %ss\n' "$name" "$local_root" "$((SECONDS - stage_start))" >&2
         trap - EXIT
     ) 9>"$cache_base/.$name-stage.lock" || {
         printf '[wm-env] Local staging failed; falling back to shared venv %s\n' "$shared_venv" >&2

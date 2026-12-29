@@ -4,7 +4,7 @@ ENV:
   TRAIN_BACKEND: swift
   WM_SWIFT_PROFILE: fp8
   TRAIN_PRECISION: bf16
-  WM_SGLANG_START_TIMEOUT: 1200
+  WM_SGLANG_START_TIMEOUT: 1800
   HF_DATASETS_CACHE: ${DATA_DIR}/processed/llm_wm/sft_arrow/hf_cache
 
 loss: default
@@ -116,7 +116,6 @@ swanlab_exp_name: v1_qwen3_5_9b_fsdp2_bf16_spar_honey_vqa
 run_name: v1_qwen3_5_9b_fsdp2_bf16_spar_honey_vqa
 
 evaluation:
-  enabled: true
   before_train: false
   interval: 0
   after_train: true
@@ -124,6 +123,7 @@ evaluation:
   on_unavailable: fail
   backend: sglang
   enable_thinking: false
+  round_timeout: 43200
 
   # protocol 选择评测环境和任务集，model_protocol 选择训练时的提示、状态与动作单位。
   tasks:
@@ -184,12 +184,13 @@ evaluation:
   distributed:
     stagger_seconds: 1
     min_free_gpu_mb: 8192
-    node_timeout: 600
+    node_timeout: 1800
     poll_interval: 1
 
   after_train_options:
     ENV:
-      WM_SGLANG_START_TIMEOUT: 1200
+      PYTORCH_CUDA_ALLOC_CONF: "expandable_segments:False"
+      WM_SGLANG_START_TIMEOUT: 1800
     serving:
       backend: sglang
       serve_mode: tp_pool

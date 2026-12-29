@@ -1,6 +1,7 @@
 """Launch and supervise an OpenAI-compatible endpoint for inference or evaluation."""
 
 import argparse
+import codecs
 import json
 import math
 import os
@@ -11,7 +12,7 @@ import socket
 import subprocess
 import sys
 from collections import deque
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 from time import monotonic, sleep
@@ -155,6 +156,15 @@ def _launch(model_dir, out_dir, gpu, *, max_length=None, backend_options=True, m
     return args, env
 
 
+def inference_allocator(env):
+    """Keep other allocator settings while disabling expandable segments for CUDA graphs."""
+    return {
+        key: env[key].replace("expandable_segments:True", "expandable_segments:False")
+        for key in ("PYTORCH_CUDA_ALLOC_CONF", "PYTORCH_ALLOC_CONF")
+        if key in env
+    }
+
+
 @contextmanager
 def node_replica(model_dir, out_dir, gpu, *, max_length=None, control_token=None, loopback=False, model_name=None):
     """One node leader owns its inference service until global scoring finishes."""
@@ -168,11 +178,14 @@ def node_replica(model_dir, out_dir, gpu, *, max_length=None, control_token=None
     with TemporaryDirectory() as tmp:
         ready = Path(tmp) / "endpoint"
         args, env = _launch(model_dir, None, gpu, max_length=max_length, model_name=model_name)
+        env.update(inference_allocator(env))
+        if out_dir is not None and os.environ.get("WM_BENCHMARK_SAVE_LOGS", "true").lower() != "false":
+            args.extend([
+                f"--LOG_DIR={Path(out_dir) / 'logs'}",
+                f"--LOG_PREFIX={env.get('EVAL_BACKEND', 'sglang')}-00_",
+                "--STREAM_STARTUP",
+            ])
         if control_token:
-            # Sleeping inference workers need a memory pool without expandable segments.
-            for key in ("PYTORCH_CUDA_ALLOC_CONF", "PYTORCH_ALLOC_CONF"):
-                if key in env:
-                    env[key] = env[key].replace("expandable_segments:True", "expandable_segments:False")
             env["WM_EVAL_CONTROL_TOKEN"] = control_token
             env["VLLM_SERVER_DEV_MODE"] = "0"
         process = subprocess.Popen([*args, f"--LISTEN_HOST={host}", f"--READY_FILE={ready}"], env=env, cwd=env["CODE_DIR"])
@@ -315,6 +328,9 @@ def _parse_args(argv):
     parser.add_argument("--server-arg", "--SERVER_ARG", action="append", default=[], help="Repeat for each backend token")
     parser.add_argument("--router-config", "--ROUTER_CONFIG", help="Serve a LiteLLM router")
     parser.add_argument("--ready-file", "--READY_FILE", type=Path, help="Publish the URL and model on two lines")
+    parser.add_argument("--log-dir", "--log_dir", "--LOG_DIR", type=Path, default=os.getenv("WM_SERVE_LOG_DIR") or None)
+    parser.add_argument("--log-prefix", "--log_prefix", "--LOG_PREFIX")
+    parser.add_argument("--stream-startup", "--stream_startup", "--STREAM_STARTUP", action="store_true")
     parser.add_argument("--dry-run", action="store_true", help="Preview commands without staging or starting services")
     split = argv.index("--") if "--" in argv else len(argv)
     args = parser.parse_args(argv[:split])
@@ -466,17 +482,44 @@ def _stop_group(process):
     process.wait()
 
 
-def _dump_log_tail(path, header=None):
+def _dump_log_tail(path, header=None, *, token=None):
     if not path:
         return
     try:
         with open(path, errors="replace") as stream:
             if header:
                 print(header, file=sys.stderr, flush=True)
-            sys.stderr.writelines(deque(stream, maxlen=50))
+            tail = "".join(deque(stream, maxlen=50))
+            sys.stderr.write(tail.replace(token, "[REDACTED]") if token else tail)
             sys.stderr.flush()
     except OSError:
         pass
+
+
+@contextmanager
+def _startup_log(path, token):
+    # A health probe can split both a UTF-8 character and a credential across reads.
+    decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+    pending = ""
+    with open(path, "rb") as log:
+        def drain(final=False):
+            nonlocal pending
+            text = pending + decoder.decode(log.read(), final=final)
+            pending = ""
+            if token:
+                text = text.replace(token, "[REDACTED]")
+                if not final:
+                    for size in range(min(len(text), len(token) - 1), 0, -1):
+                        if text.endswith(token[:size]):
+                            text, pending = text[:-size], text[-size:]
+                            break
+            if text:
+                print(text, end="", file=sys.stdout, flush=True)
+
+        try:
+            yield drain
+        finally:
+            drain(final=True)
 
 
 def _supervise(args, cmd, env):
@@ -485,8 +528,12 @@ def _supervise(args, cmd, env):
     opener = build_opener(ProxyHandler({}))
     timeout = int(env.get("WM_SGLANG_START_TIMEOUT", 600))
     # ResidentInference hot-reloads later checkpoints over HTTP; never auto-restart onto stale step-0 CLI weights.
-    default_restarts = "0" if env.get("WM_EVAL_CONTROL_TOKEN") else "3"
+    token = env.get("WM_EVAL_CONTROL_TOKEN")
+    default_restarts = "0" if token else "3"
     max_restarts = int(env.get("WM_SERVE_MAX_RESTARTS", default_restarts))
+    if args.log_dir is not None:
+        args.log_dir.mkdir(parents=True, exist_ok=True)
+    prefix = args.log_prefix or f"wmllm_eval_{args.backend}_{args.port}_"
     deadline = monotonic() + timeout
     server = client = None
     log_path = None
@@ -498,12 +545,15 @@ def _supervise(args, cmd, env):
         stopped = 128 + signum
 
     def healthy():
-        while not stopped and server.poll() is None and monotonic() < deadline:
-            try:
-                with opener.open(probe, timeout=5):
-                    return server.poll() is None
-            except OSError:
-                sleep(0.5)
+        with _startup_log(log_path, token) if args.stream_startup else nullcontext() as drain:
+            while not stopped and server.poll() is None and monotonic() < deadline:
+                if drain:
+                    drain()
+                try:
+                    with opener.open(probe, timeout=5):
+                        return server.poll() is None
+                except OSError:
+                    sleep(0.5)
         return False
 
     signals = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
@@ -524,8 +574,7 @@ def _supervise(args, cmd, env):
         for attempt in range(2):
             if stopped:
                 return False
-            prefix = f"wmllm_eval_{args.backend}_{args.port}_"
-            with NamedTemporaryFile(prefix=prefix, suffix=".log", delete=False) as log:
+            with NamedTemporaryFile(prefix=prefix, suffix=".log", dir=args.log_dir, delete=False) as log:
                 log_path = log.name
                 print(f"[wm-serve] Starting {args.backend} on {url} (log: {log.name})", flush=True)
                 server = subprocess.Popen(
@@ -557,7 +606,8 @@ def _supervise(args, cmd, env):
                             flush=True,
                         )
                         continue
-            _dump_log_tail(log_path)
+            if not args.stream_startup:
+                _dump_log_tail(log_path, token=token)
             if monotonic() >= deadline:
                 raise SystemExit(f"[wm-serve] {args.backend} health check timed out after {timeout}s")
             raise SystemExit(f"[wm-serve] {args.backend} startup failed")
@@ -584,6 +634,7 @@ def _supervise(args, cmd, env):
                 _dump_log_tail(
                     log_path,
                     f"[wm-serve] {args.backend} on {url} exited unexpectedly (rc={rc}); last log lines:",
+                    token=token,
                 )
                 _stop_group(server)
                 server = None

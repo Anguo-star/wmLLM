@@ -308,7 +308,12 @@ def test_libero_upstream_judge(monkeypatch, tmp_path, mode, profile, save_trajec
     task = SimpleNamespace(language="pick", problem_folder="libero_goal", name="pick_table_3")
     monkeypatch.setattr(libero, "task_data", lambda *a: (task, [[0]]))
     monkeypatch.setattr(libero, "create_env", Fake)
-    monkeypatch.setattr(libero, "public", lambda obs: {"images": {}, "proprio": []})
+
+    def public(obs, *, frame=libero._legacy_frame):
+        assert frame is libero._legacy_frame
+        return {"images": {}, "proprio": []}
+
+    monkeypatch.setattr(libero, "public", public)
     monkeypatch.setattr(libero, "native", lambda *a: [libero.NOOP])
     simulate = mode == "rua-sim" and profile == "default"
     calls = iter(
@@ -404,9 +409,11 @@ def test_libero_physical_steps_and_agentview(tmp_path, monkeypatch):
     task = SimpleNamespace(language="pick", problem_folder="libero_goal", name="pick_table_3")
     monkeypatch.setattr(libero, "task_data", lambda *args: (task, [[0]]))
     monkeypatch.setattr(libero, "create_env", lambda *args: Env())
-    monkeypatch.setattr(
-        libero, "public", lambda obs: {"images": {}, "proprio": libero.proprio(obs)}
-    )
+    def public(obs, *, frame):
+        assert frame is libero._legacy_frame
+        return {"images": {}, "proprio": libero.proprio(obs)}
+
+    monkeypatch.setattr(libero, "public", public)
     reply = json.dumps({"action": libero.NOOP})
     monkeypatch.setattr(libero, "complete", lambda *args: reply)
     frames = []

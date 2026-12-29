@@ -723,7 +723,7 @@ a.decision-line span{padding:9px 0;line-height:1.4;border-radius:6px}
 <div><span>控制监督 token</span><div class="spar-bar" aria-hidden="true"><i style="width:14.10%"></i></div><span>单步 85.90%　<b>推演 14.10%</b></span></div>
 </div>
 <details><summary>复核抽样顺序、图像数和分词口径</summary><div class="body">
-<p>按 <a href="../wmllm/dataset/spar_v6.py"><code>spar_v6.py</code></a> 的全局块顺序，先用 <code>Random("42/0")</code> 打乱索引中的 64 条一块的列表。前 128 块逐条按 <code>Random("42/0/分片号/片内块号/块内原行号")</code> 调用 <code>v6_sample</code>，编号从 0 开始。30 个回退均为阶段切换，标注失效回退 0 个。</p>
+<p>按 <code>spar_v6.py</code> 的全局块顺序，先用 <code>Random("42/0")</code> 打乱索引中的 64 条一块的列表。前 128 块逐条按 <code>Random("42/0/分片号/片内块号/块内原行号")</code> 调用 <code>v6_sample</code>，编号从 0 开始。30 个回退均为阶段切换，标注失效回退 0 个。</p>
 <p>1,181 个推演窗口中有 842 个先回答单步。控制图像从 78,708 张降到 65,736 张，控制轮数从 26,388 降到 22,042，其中单步 20,861 轮。另有 3,960 个辅助任务窗口，与 V5 逐条核对消息和图像引用一致。</p>
 <p>分别用 Qwen3.5-9B 和 Qwen3.8-27B 词表对控制回答分词，逐轮计入一个结束符，排除提示、图像、空思考前缀与辅助任务。两者结果相同，推演 213,980 / 1,517,522 token，单步 1,303,542 token。推演回答中位数 162 token，最长 326 token。</p>
 </div></details>
@@ -867,10 +867,10 @@ The current camera frames follow. Predict a 2-step rollout. Reply with compact J
 python -m tools.data.build_spar_v6 --data "${DATA_DIR}/SPAR-SFT-RoboDesk"</code></pre>
 <p>每行对应一个独立云任务。在相同规模下给 V5、V6 分配不同的节点组，分别设置训练入口 <code>bash scripts/train/run_sft.sh</code> 和下表的 <code>TRAIN_CONFIG</code>。<a href="experiments.html#results-spar-v6">查看配置文件</a>。不同实验的输出目录和日志名已分开。首次运行用空目录，<code>resume: auto</code> 会接续同目录中的完整断点。</p>
 <div class="scroll"><table><thead><tr><th>任务</th><th>训练配置</th><th>独立评测配置</th><th>张量并行</th></tr></thead><tbody>
-<tr><td>V5 · 9B</td><td data-label="训练"><a href="../configs/training/sft/spar/v5_qwen3_5_9b_fsdp2_bf16_spar_only.yaml"><code>configs/training/sft/spar/v5_qwen3_5_9b_fsdp2_bf16_spar_only.yaml</code></a></td><td data-label="评测"><a href="../configs/eval/sft/spar/v5_qwen3_5_9b_fsdp2_bf16_spar_only.yaml"><code>configs/eval/sft/spar/v5_qwen3_5_9b_fsdp2_bf16_spar_only.yaml</code></a></td><td data-label="并行">TP 1</td></tr>
-<tr><td>V6 · 9B</td><td data-label="训练"><a href="../configs/training/sft/spar/v6_qwen3_5_9b_fsdp2_bf16_spar_only.yaml"><code>configs/training/sft/spar/v6_qwen3_5_9b_fsdp2_bf16_spar_only.yaml</code></a></td><td data-label="评测"><a href="../configs/eval/sft/spar/v6_qwen3_5_9b_fsdp2_bf16_spar_only.yaml"><code>configs/eval/sft/spar/v6_qwen3_5_9b_fsdp2_bf16_spar_only.yaml</code></a></td><td data-label="并行">TP 1</td></tr>
-<tr><td>V5 · 27B</td><td data-label="训练"><a href="../configs/training/sft/spar/v5_qwen3_8_27b_fsdp2_bf16_spar_only.yaml"><code>configs/training/sft/spar/v5_qwen3_8_27b_fsdp2_bf16_spar_only.yaml</code></a></td><td data-label="评测"><a href="../configs/eval/sft/spar/v5_qwen3_8_27b_fsdp2_bf16_spar_only.yaml"><code>configs/eval/sft/spar/v5_qwen3_8_27b_fsdp2_bf16_spar_only.yaml</code></a></td><td data-label="并行">TP 4</td></tr>
-<tr><td>V6 · 27B</td><td data-label="训练"><a href="../configs/training/sft/spar/v6_qwen3_8_27b_fsdp2_bf16_spar_only.yaml"><code>configs/training/sft/spar/v6_qwen3_8_27b_fsdp2_bf16_spar_only.yaml</code></a></td><td data-label="评测"><a href="../configs/eval/sft/spar/v6_qwen3_8_27b_fsdp2_bf16_spar_only.yaml"><code>configs/eval/sft/spar/v6_qwen3_8_27b_fsdp2_bf16_spar_only.yaml</code></a></td><td data-label="并行">TP 4</td></tr>
+<tr><td>V5 · 9B</td><td data-label="训练"><code>configs/training/sft/spar/v5_qwen3_5_9b_fsdp2_bf16_spar_only.yaml</code></td><td data-label="评测"><code>configs/eval/sft/spar/v5_qwen3_5_9b_fsdp2_bf16_spar_only.yaml</code></td><td data-label="并行">TP 1</td></tr>
+<tr><td>V6 · 9B</td><td data-label="训练"><code>configs/training/sft/spar/v6_qwen3_5_9b_fsdp2_bf16_spar_only.yaml</code></td><td data-label="评测"><code>configs/eval/sft/spar/v6_qwen3_5_9b_fsdp2_bf16_spar_only.yaml</code></td><td data-label="并行">TP 1</td></tr>
+<tr><td>V5 · 27B</td><td data-label="训练"><code>configs/training/sft/spar/v5_qwen3_8_27b_fsdp2_bf16_spar_only.yaml</code></td><td data-label="评测"><code>configs/eval/sft/spar/v5_qwen3_8_27b_fsdp2_bf16_spar_only.yaml</code></td><td data-label="并行">TP 4</td></tr>
+<tr><td>V6 · 27B</td><td data-label="训练"><code>configs/training/sft/spar/v6_qwen3_8_27b_fsdp2_bf16_spar_only.yaml</code></td><td data-label="评测"><code>configs/eval/sft/spar/v6_qwen3_8_27b_fsdp2_bf16_spar_only.yaml</code></td><td data-label="并行">TP 4</td></tr>
 </tbody></table></div>
 <p>可在各自作业里使用以下命令。先选择模型和版本，再运行训练段。六节点各八卡时，全局批量为 1,296，每卡累积 27 次。两版都训练 2,000 步，预热 60 步，语言和视觉学习率分别为 1.5×10⁻⁵ 和 3.75×10⁻⁶。</p>
 <pre><code>family=qwen3_5_9b    # 27B 改为 qwen3_8_27b
@@ -7571,7 +7571,7 @@ mkdir -p .wm_runtime
 <h3>先验证机器人能力 · 9B 与 27B 纯 SPAR</h3>
 <p>只用 211 个已还原的 SPAR 分片和原图，无需 Honey。多轮控制、旋转增强、四步规划、IDM 和 2D–3D 定位全部保留。全库打乱读取，关闭后段双臂加采。<a href="experiments.html#results-9b-纯-spar-验证">查看排程和覆盖</a> · <a href="experiments.html#results-八卡训练效率">八卡训练效率</a></p>
 <p>两个模型均用 <code>spar_v4</code>，每轮按上游边界监督 <code>&lt;think&gt;</code> 后的内容。<code>enable_thinking: false</code> 和 <code>add_non_thinking_prefix: false</code> 让原对话提供起始标记。V4、V5、V6 的机器人包占比都是 100%。<a href="#v6-prepare">查看 V5 与 V6 的单变量对照</a>。</p>
-<p><strong>训练和评测分开运行。</strong> 纯 SPAR 关闭训前、训练中和训后评测。每 400 步保存完整续训断点，最多保留最近 5 份。2,000 步训练留下第 400、800、1,200、1,600、2,000 步五份，分别<a href="#spar-eval">导出并独立评测</a>。断点按更新步数保存，第 400 步覆盖约 99.8% 的对话。各版本、模型使用独立输出目录。</p>
+<p><strong>纯 SPAR 默认只训练。</strong> V4～V6 可单独传入 <code>--evaluation_before_train=true</code>、<code>--evaluation_interval=400</code> 或 <code>--evaluation_after_train=true</code> 开启对应评测。每 400 步保存完整续训断点，最多保留最近 5 份。2,000 步训练留下第 400、800、1,200、1,600、2,000 步五份，分别<a href="#spar-eval">导出并独立评测</a>。断点按更新步数保存，第 400 步覆盖约 99.8% 的对话。各版本、模型使用独立输出目录。</p>
 <pre><code>config=configs/training/sft/spar/v4_qwen3_5_9b_fsdp2_bf16_spar_only.yaml
 bash scripts/train/run_sft.sh --TRAIN_CONFIG="$config" --dry-run
 bash scripts/train/run_sft.sh --TRAIN_CONFIG="$config"</code></pre>
@@ -7666,9 +7666,8 @@ swanlab_project: wmLLM
 swanlab_exp_name: v4_qwen3_5_9b_fsdp2_bf16_spar_only
 run_name: v4_qwen3_5_9b_fsdp2_bf16_spar_only
 
-# 默认只训练。独立评测用 configs/eval/sft/spar/v4_qwen3_5_9b.yaml。
+# 默认只训练。独立评测用 configs/eval/sft/spar/v4_qwen3_5_9b_fsdp2_bf16_spar_only.yaml。
 evaluation:
-  enabled: false
   before_train: false
   interval: 0
   after_train: false
@@ -7781,11 +7780,11 @@ evaluation:
 </div>
 <h3 id="spar-eval">同一组任务，按权重选择推理接口</h3>
 <p><strong>RoboTwin 复用 nanoAstra 的 50 项任务、每项 10 个固定种子和成功判定。</strong> <code>protocol: nanoastra</code> 选择这套环境，<code>model_protocol</code> 决定模型看到的提示、实测状态、图像顺序和动作格式。LIBERO 的四个单臂套件也走对应模型接口，每组 500 局。只在执行前换算到仿真器控制量。</p>
-<p class="inset"><strong>LIBERO 需要重测，训练不用改。</strong> 三版共用 Panda 法兰位置和夹爪全开校准。保留原权重、路径、实验名和步数，以 <code>resume: true</code> 重启即可。只改了 LIBERO 时，已完成且指纹一致的 RoboTwin 和问答分片自动复用，无需删目录。<a href="assets/experiments/spar_v4_eval_alignment_rca.md">查看校准与重启说明</a></p>
-<p>V4、V5、V6 的独立评测 YAML 与训练配置同名。训练快照注释保留历史路径，启动时请用下表中的文件名。</p>
+<p class="inset"><strong>LIBERO 需要重测，训练不用改。</strong> 三版共用 Panda 法兰位置和夹爪全开校准。保留原权重、路径、实验名和步数，以 <code>resume: true</code> 重启即可。只改了 LIBERO 时，已完成且指纹一致的 RoboTwin 和问答分片自动复用，无需删目录。<a href="experiments.html#results-9b-第-400-步与第-800-步评测">查看校准与重启说明</a></p>
+<p>V4、V5、V6 的独立评测 YAML 与训练配置同名。将训练路径中的 <code>configs/training/</code> 换成 <code>configs/eval/</code> 即可。</p>
 <div class="scroll"><table><thead><tr><th>SPAR 权重</th><th>模型协议</th><th>每次观测后的输出</th><th>评测配置</th></tr></thead><tbody>
-<tr><td>V6 · 9B 纯 SPAR</td><td><code>eef_delta_cm_rad_v3</code></td><td>Fast 单步动作，TP 1</td><td><a href="../configs/eval/sft/spar/v6_qwen3_5_9b_fsdp2_bf16_spar_only.yaml"><code>configs/eval/sft/spar/v6_qwen3_5_9b_fsdp2_bf16_spar_only.yaml</code></a></td></tr>
-<tr><td>V6 · 27B 纯 SPAR</td><td><code>eef_delta_cm_rad_v3</code></td><td>Fast 单步动作，TP 4</td><td><a href="../configs/eval/sft/spar/v6_qwen3_8_27b_fsdp2_bf16_spar_only.yaml"><code>configs/eval/sft/spar/v6_qwen3_8_27b_fsdp2_bf16_spar_only.yaml</code></a></td></tr>
+<tr><td>V6 · 9B 纯 SPAR</td><td><code>eef_delta_cm_rad_v3</code></td><td>Fast 单步动作，TP 1</td><td><code>configs/eval/sft/spar/v6_qwen3_5_9b_fsdp2_bf16_spar_only.yaml</code></td></tr>
+<tr><td>V6 · 27B 纯 SPAR</td><td><code>eef_delta_cm_rad_v3</code></td><td>Fast 单步动作，TP 4</td><td><code>configs/eval/sft/spar/v6_qwen3_8_27b_fsdp2_bf16_spar_only.yaml</code></td></tr>
 <tr><td>V5 · 9B 纯 SPAR</td><td><code>eef_delta_cm_rad_v2</code></td><td><code>subtask</code> 和 <code>action</code>，TP 1</td><td><code>configs/eval/sft/spar/v5_qwen3_5_9b_fsdp2_bf16_spar_only.yaml</code></td></tr>
 <tr><td>V5 · 27B 纯 SPAR</td><td><code>eef_delta_cm_rad_v2</code></td><td><code>subtask</code> 和 <code>action</code>，TP 4</td><td><code>configs/eval/sft/spar/v5_qwen3_8_27b_fsdp2_bf16_spar_only.yaml</code></td></tr>
 <tr><td>V4 · 9B 纯 SPAR</td><td><code>eef_delta_cm_rad_v1</code></td><td>一个增量目标，缺项补零</td><td><code>configs/eval/sft/spar/v4_qwen3_5_9b_fsdp2_bf16_spar_only.yaml</code></td></tr>
@@ -7931,9 +7930,8 @@ swanlab_project: wmLLM
 swanlab_exp_name: v4_qwen3_5_9b_fsdp2_bf16_spar_only
 run_name: v4_qwen3_5_9b_fsdp2_bf16_spar_only
 
-# 默认只训练。独立评测用 configs/eval/sft/spar/v4_qwen3_5_9b.yaml。
+# 默认只训练。独立评测用 configs/eval/sft/spar/v4_qwen3_5_9b_fsdp2_bf16_spar_only.yaml。
 evaluation:
-  enabled: false
   before_train: false
   interval: 0
   after_train: false
@@ -8119,9 +8117,8 @@ swanlab_project: wmLLM
 swanlab_exp_name: v4_qwen3_8_27b_fsdp2_bf16_spar_only
 run_name: v4_qwen3_8_27b_fsdp2_bf16_spar_only
 
-# 默认只训练。独立评测用 configs/eval/sft/spar/v4_qwen3_8_27b.yaml。
+# 默认只训练。独立评测用 configs/eval/sft/spar/v4_qwen3_8_27b_fsdp2_bf16_spar_only.yaml。
 evaluation:
-  enabled: false
   before_train: false
   interval: 0
   after_train: false
@@ -8308,9 +8305,8 @@ swanlab_project: wmLLM
 swanlab_exp_name: v5_qwen3_5_9b_fsdp2_bf16_spar_only
 run_name: v5_qwen3_5_9b_fsdp2_bf16_spar_only
 
-# 默认只训练。独立评测用 configs/eval/sft/spar/v5_qwen3_5_9b.yaml。
+# 默认只训练。独立评测用 configs/eval/sft/spar/v5_qwen3_5_9b_fsdp2_bf16_spar_only.yaml。
 evaluation:
-  enabled: false
   before_train: false
   interval: 0
   after_train: false
@@ -8496,9 +8492,8 @@ swanlab_project: wmLLM
 swanlab_exp_name: v5_qwen3_8_27b_fsdp2_bf16_spar_only
 run_name: v5_qwen3_8_27b_fsdp2_bf16_spar_only
 
-# 默认只训练。独立评测用 configs/eval/sft/spar/v5_qwen3_8_27b.yaml。
+# 默认只训练。独立评测用 configs/eval/sft/spar/v5_qwen3_8_27b_fsdp2_bf16_spar_only.yaml。
 evaluation:
-  enabled: false
   before_train: false
   interval: 0
   after_train: false
@@ -8721,7 +8716,6 @@ swanlab_exp_name: v3_qwen3_8_27b_fsdp2_bf16_spar_honey_vqa
 run_name: v3_qwen3_8_27b_fsdp2_bf16_spar_honey_vqa
 
 evaluation:
-  enabled: true
   before_train: false
   interval: 0
   after_train: true
@@ -8795,6 +8789,7 @@ evaluation:
 
   after_train_options:
     ENV:
+      PYTORCH_CUDA_ALLOC_CONF: "expandable_segments:False"
       WM_SGLANG_START_TIMEOUT: 1800
     serving:
       backend: sglang
@@ -8840,14 +8835,15 @@ config=configs/training/sft/spar/v3_qwen3_8_27b_fsdp2_bf16_spar_honey_vqa.yaml
 <p class="inset"><strong>单机八卡</strong>　35B-A3B 需加 <code>--parallel.ep=8</code>，设为 1 可关闭专家并行。参考<a href="#speed">八卡短测</a>，9B 建议先试批量 128，27B 和 35B-A3B 先试 32。为保持 576,000 条预算，步数分别改为 4,500 和 18,000。长样本、保存和恢复的显存峰值仍需实测。</p>
 </div></details>
 <h3>训练结束后评测八项 · 2,500 局仿真与 3,938 道问答</h3>
-<p>默认只在训练成功结束后评测。云端参数用小写，按 YAML 路径用下划线连接。只传需要修改的项，未传时读 YAML，再用下表的默认值。</p>
+<p>V1～V3 默认只测训后，V4～V6 默认三项全关。云端参数用小写，按 YAML 路径用下划线连接。未传的参数沿用 YAML，YAML 未指定时使用下表的默认值。</p>
 <table><thead><tr><th>YAML 路径</th><th>云端参数</th><th>默认值</th><th>执行时机</th></tr></thead><tbody>
 <tr><td><code>evaluation.before_train</code></td><td><code>evaluation_before_train</code></td><td>false</td><td>首次更新前</td></tr>
-<tr><td><code>evaluation.interval</code></td><td><code>evaluation_interval</code></td><td>0</td><td>0 关闭中途评测。正整数表示每隔多少步评测，跳过最后一步</td></tr>
+<tr><td><code>evaluation.interval</code></td><td><code>evaluation_interval</code></td><td>0</td><td>0 关闭周期评测。正整数 N 表示每 N 步评测一次，包含恰好命中的最终步</td></tr>
 <tr><td><code>evaluation.after_train</code></td><td><code>evaluation_after_train</code></td><td>true</td><td>训练成功退出后</td></tr>
 </tbody></table>
-<p>需要比较训前与训后时，在默认命令后加 <code>--evaluation_before_train=true</code>。总开关 <code>--evaluation_enabled=false</code> 可关闭全部基准评测。顶层 <code>eval_interval</code> 只管验证集 loss。SPAR 没有配置验证集，<code>eval_strategy</code> 为 <code>no</code>。每 500 步保存权重与上述两个间隔独立。</p>
-<p>训练进程退出后，SGLang 加载最终导出的权重，关闭思考，按以下顺序执行。任务不可用时直接报错，保留轨迹和日志，不保存视频。</p>
+<p>每个任务分别取 <code>before_train</code>、<code>interval</code> 和 <code>after_train</code> 的目标步并集，同一步只评测一次。最终步命中周期或开启训后评测时，统一在训练成功退出后评测。例如 V4～V6 只设 <code>--evaluation_interval=400</code>，会评测第 400、800、1,200、1,600、2,000 步。再加 <code>--evaluation_after_train=true</code>，第 2,000 步仍只测一次。</p>
+<p><code>--evaluation_enabled=false</code> 可关闭全部基准评测。顶层 <code>eval_interval</code> 只管验证集 loss，<code>save_interval</code> 单独控制保存间隔。SPAR 没有配置验证集，<code>eval_strategy</code> 为 <code>no</code>。</p>
+<p>训后评测时，SGLang 加载最终导出的权重，关闭思考，按以下顺序执行。任务不可用时直接报错，保留轨迹和日志，不保存视频。</p>
 <ul>
 <li>RoboTwin 使用 <code>nanoastra</code> 协议与 <code>paused</code> 配置，50 个任务各运行 10 局，共 500 局。</li>
 <li>原版 LIBERO 依次运行 <code>libero_spatial</code>、<code>libero_object</code>、<code>libero_goal</code>、<code>libero_10</code>。每套 10 个任务，每个任务 50 局，四套共 2,000 局。</li>

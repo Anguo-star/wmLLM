@@ -6,6 +6,7 @@ import subprocess
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
@@ -20,7 +21,7 @@ from wmllm.eval.benchmarks import (
 from wmllm.eval.benchmarks.delta_policy import DELTA_CHAT_KWARGS, DeltaPolicy
 from wmllm.eval.benchmarks.primitive_policy import PrimitivePolicy
 from wmllm.eval.benchmarks.types import BenchmarkError, ExecutionOptions, RunRequest
-from wmllm.trainer import eval_benchmarks
+from wmllm.trainer import eval_benchmarks, sft
 
 ROOT = Path(__file__).resolve().parents[1]
 TRAIN = ROOT / "configs/training/sft/spar"
@@ -642,12 +643,59 @@ def test_compact_standalone_dry_run(tmp_path, family, tp, version, protocol, des
     assert "iter-400" in result.stdout
 
 
+@pytest.mark.parametrize("training", sorted(TRAIN.glob("v[456]_*.yaml")), ids=lambda path: path.stem)
+@pytest.mark.parametrize("args,expected", [
+    ([], []),
+    (["--evaluation_before_train=true"], [0]),
+    (["--evaluation_interval=400"], [400, 800, 1200, 1600, 2000]),
+    (["--evaluation_after_train=true"], [2000]),
+    (["--evaluation_interval=400", "--evaluation_after_train=true"], [400, 800, 1200, 1600, 2000]),
+    (["--evaluation_before_train=true", "--evaluation_interval=400", "--evaluation_after_train=true",
+      "--evaluation_enabled=false"], []),
+], ids=["default", "before", "interval", "after", "interval-and-after", "disabled"])
+def test_pure_spar_evaluation_switches(training, args, expected, tmp_path, monkeypatch):
+    source = recipe.load_recipe_data(training)
+    last = source["max_steps"]
+    assert last == 2000
+    family = training.stem.split("_fsdp2")[0].split("_", 1)[1]
+    env = {
+        "TRAIN_CONFIG": str(training),
+        "MODEL_DIR": _weights(tmp_path, family, source["datasets"]),
+        "NNODES": "6", "NPROC_PER_NODE": "8", "RESUME": "false",
+    }
+    # Only skip opening the training corpus. Exercise the real CLI, recipe and launch plan.
+    monkeypatch.setattr(sft, "create_dataset_source", Mock())
+    _, native = sft.read_options(args, env)
+    _, _, command, _ = sft.build_launch(env, native, output=tmp_path)
+    assert any(arg.endswith("transformers_eval_callback.py") for arg in command) == bool(expected)
+    assert ("WM_AFTER_TRAIN_HANDOFF" in env) == (last in expected)
+    if not expected:
+        assert "WM_TRAIN_BENCHMARKS" not in env
+        return
+
+    plan = json.loads(env["WM_TRAIN_BENCHMARKS"])
+    assert plan["after_train_enabled"] == ("--evaluation_after_train=true" in args)
+    schedule = eval_benchmarks.planned_steps(plan, last)
+    assert schedule["steps"] == expected
+    assert [task["steps"] for task in schedule["tasks"]] == [expected] * 8
+    assert len(eval_benchmarks.due_tasks(plan, 0, last, baseline=True)) == (8 if 0 in expected else 0)
+    assert not eval_benchmarks.due_tasks(plan, last, last)
+    final = eval_benchmarks.final_tasks(plan, last)
+    assert [(t["task"], t["protocol"]) for t in final] == [
+        (t["task"], t["protocol"]) for t in source["evaluation"]["tasks"] if last in expected
+    ]
+
+
 def test_spar_eval_mirrors_current_training_recipes():
     expected = {p.name for p in TRAIN.glob("v[456]_*.yaml")}
     assert len(expected) == 6
     assert {p.name for p in EVAL.iterdir() if not p.name.startswith(".")} == expected
     for name in expected:
         evaluation = recipe.load_recipe_data(TRAIN / name)["evaluation"]
+        assert "enabled" not in evaluation
+        assert evaluation["before_train"] is evaluation["after_train"] is False
+        assert evaluation["interval"] == 0
+        assert f"独立评测用 configs/eval/sft/spar/{name}。" in (TRAIN / name).read_text()
         data = recipe.load_recipe_data(EVAL / name)
         assert data["name"] is None and len(data["tasks"]) == 8
         for key in ("tasks", "recording", "purpose", "on_unavailable"):

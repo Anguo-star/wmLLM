@@ -119,9 +119,8 @@ swanlab_project: wmLLM
 swanlab_exp_name: v5_qwen3_5_9b_fsdp2_bf16_spar_only
 run_name: v5_qwen3_5_9b_fsdp2_bf16_spar_only
 
-# 默认只训练。独立评测用 configs/eval/sft/spar/v5_qwen3_5_9b.yaml。
+# 默认只训练。独立评测用 configs/eval/sft/spar/v5_qwen3_5_9b_fsdp2_bf16_spar_only.yaml。
 evaluation:
-  enabled: false
   before_train: false
   interval: 0
   after_train: false
@@ -216,4 +215,4 @@ evaluation:
       &lt;&lt;: *benchmark_sglang
       tp_size: 1
       mem_fraction_static: 0.60
-</pre></details><p class="sub"><small>SHA-256　</small><code>b3eec6498315afff08e74223ef6596aa10af1df258638c872c39200d136f8e9d</code></p></section><section><h2>运行依据</h2><p class="sub">记录来源　<code>docs/assets/experiments/fast_action.md · SPAR V5</code></p><p class="sub">运行目录　<code>${RUNTIME_DIR}/outputs/v5_qwen3_5_9b_fsdp2_bf16_spar_only</code></p><p class="sub">原实验编号　<code>SP5-9B-ONLY</code></p></section></main></body></html>
+</pre></details><p class="sub"><small>SHA-256　</small><code>5efca9e9f0d8649e5f4503984ef346f21013fbaed18187b22a0e35c6ba6cb11d</code></p></section><section><h2>运行依据</h2><p class="sub">记录来源　<code>docs/assets/experiments/fast_action.md · SPAR V5</code></p><p class="sub">运行目录　<code>${RUNTIME_DIR}/outputs/v5_qwen3_5_9b_fsdp2_bf16_spar_only</code></p><p class="sub">原实验编号　<code>SP5-9B-ONLY</code></p></section></main></body></html>

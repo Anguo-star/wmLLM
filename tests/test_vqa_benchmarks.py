@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import signal
 import socket
 import subprocess
@@ -14,6 +15,28 @@ from wmllm.eval import vqa_benchmarks as vqa
 from wmllm.trainer.sft import read_options, read_recipe
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_local_staging_reports_time_only_on_extraction(tmp_path):
+    script = r"""
+set -e
+source "$CODE_DIR/scripts/env/wm_env.sh"
+df() { printf 'header\nlocal 0 0 30000000\n'; }
+mkdir -p "$WM_RUNTIME/overlays" bundle/{envs/test/bin,python/cpython/bin}
+touch bundle/python/cpython/bin/python3
+chmod +x bundle/python/cpython/bin/python3
+tar -C bundle -cf "$WM_RUNTIME/overlays/test.tar" .
+echo stamp > "$WM_RUNTIME/overlays/test.stamp"
+wm_stage_local test
+test -x "$WM_VENV/bin/python"
+wm_stage_local test
+"""
+    env = dict(os.environ, WM_LOCAL_ENV_ROOT=str(tmp_path / "cache"), WM_LOCAL_ENV_CACHE="auto",
+               RUNTIME_DIR=str(tmp_path / "runtime"), WM_VENV="", CODE_DIR=str(ROOT))
+    result = subprocess.run(["bash", "-c", script], cwd=tmp_path, env=env, capture_output=True, text=True, check=True)
+    assert not result.stdout
+    assert result.stderr.count("Staging local NVMe") == result.stderr.count("Staged local NVMe") == 1
+    assert re.search(r"Staged local NVMe test -> .*cache/test in \d+s\n", result.stderr)
 
 
 def test_eval_launcher_ignores_changes_after_main_starts(tmp_path):
@@ -133,8 +156,10 @@ if (root / "retry").exists():
     (root / "retry").unlink()
     sys.exit("DistNetworkError: EADDRINUSE")
 
+print("loading", os.getenv("WM_EVAL_CONTROL_TOKEN", ""), flush=True)
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
+        print("handling", self.path, flush=True)
         (root / "health").write_text("http://" + self.headers["Host"] + self.path)
         if (root / "interrupt").exists():
             os.kill(os.getppid(), signal.SIGHUP)
@@ -221,6 +246,52 @@ def test_serve_ready_retry_and_command_cleanup(tmp_path, fake_server, port):
     assert (tmp_path / "health").read_text().strip() == f"http://127.0.0.1:{port}/health"
     assert (tmp_path / "started").read_text().splitlines()[1] == "1,0"
     assert (tmp_path / "stopped").exists() and (tmp_path / "worker-stopped").exists()
+
+
+@pytest.mark.parametrize("backend", ["sglang", "vllm"])
+def test_native_startup_stream_then_file_only(tmp_path, fake_server, port, backend):
+    logs = tmp_path / "native logs"
+    if backend == "sglang":
+        (tmp_path / "retry").touch()
+    command = [
+        sys.executable, "-m", "wmllm.serving", f"--MODEL_DIR={tmp_path}", f"--BACKEND={backend}",
+        f"--PORT={port}", f"--LOG_DIR={logs}", f"--LOG_PREFIX=node-00-{backend}-00_", "--STREAM_STARTUP",
+        "--", sys.executable, "-c",
+        (f"from http.client import HTTPConnection; c=HTTPConnection('127.0.0.1',{port}); "
+         "c.request('GET','/request'); c.getresponse().read()"),
+    ]
+    env = dict(os.environ, WM_EVAL_CONTROL_TOKEN="private-key", WM_SERVE_LOG_DIR=str(tmp_path / "unused"))
+    result = subprocess.run(command, env=env, capture_output=True, text=True, timeout=20, check=False)
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert not (tmp_path / "unused").exists()
+    files = list(logs.glob(f"node-00-{backend}-00_*.log"))
+    assert len(files) == (2 if backend == "sglang" else 1)
+    if backend == "sglang":
+        assert result.stdout.count("DistNetworkError: EADDRINUSE") == 1
+    assert "private-key" not in result.stdout + result.stderr
+    assert result.stdout.count("loading [REDACTED]") == 1
+    assert result.stdout.index("handling /health") < result.stdout.index("ready at")
+    assert "/request" not in result.stdout + result.stderr
+    assert sum("handling /request" in path.read_text() for path in files) == 1
+
+
+def test_incremental_native_output_redacts_split_tokens(tmp_path, capsys, monkeypatch):
+    from wmllm import serving
+
+    monkeypatch.setenv("WM_SERVE_LOG_DIR", str(tmp_path))
+    for spelling in ("--stream-startup", "--stream_startup", "--STREAM_STARTUP"):
+        args = serving._parse_args(["--MODEL_DIR=model", "--GPU=0", spelling])
+        assert args.log_dir == tmp_path and args.stream_startup and args.log_prefix is None
+    path = tmp_path / "server.log"
+    with path.open("wb", buffering=0) as output, serving._startup_log(path, "secret") as drain:
+        output.write(b"starting\nkey=sec")
+        drain()
+        assert capsys.readouterr().out == "starting\nkey="
+        output.write(b"ret\n" + "完成".encode()[:2])
+        drain()
+        assert capsys.readouterr().out == "[REDACTED]\n"
+        output.write("完成".encode()[2:])
+    assert capsys.readouterr().out == "完成"
 
 
 def test_node_replica_serves_until_terminated(tmp_path, fake_server):
@@ -610,7 +681,7 @@ def test_sglang_accepts_dash_prefixed_control_token(monkeypatch, client_key):
 
 
 @pytest.mark.parametrize("key", ["PYTORCH_CUDA_ALLOC_CONF", "PYTORCH_ALLOC_CONF"])
-def test_expandable_segments_disabled_only_for_resident_workers(tmp_path, monkeypatch, key):
+def test_expandable_segments_disabled_for_all_inference_workers(tmp_path, monkeypatch, key):
     import os
 
     from wmllm.eval import serving
@@ -624,10 +695,17 @@ def test_expandable_segments_disabled_only_for_resident_workers(tmp_path, monkey
     start = Mock(side_effect=launch)
     monkeypatch.setattr(serving.subprocess, "Popen", start)
     monkeypatch.setenv("CODE_DIR", str(ROOT))
+    monkeypatch.setenv("EVAL_BACKEND", "vllm")
+    monkeypatch.delenv("WM_BENCHMARK_SAVE_LOGS", raising=False)
     monkeypatch.setenv(key, "max_split_size_mb:128,expandable_segments:True")
-    for token, enabled in [(None, True), ("test", False)]:
+    for token in (None, "test"):
         with serving.node_replica("model", tmp_path, "0", control_token=token):
-            assert start.call_args.kwargs["env"][key] == f"max_split_size_mb:128,expandable_segments:{enabled}"
+            assert start.call_args.kwargs["env"][key] == "max_split_size_mb:128,expandable_segments:False"
+            args = start.call_args.args[0]
+            assert {f"--LOG_DIR={tmp_path / 'logs'}", "--LOG_PREFIX=vllm-00_", "--STREAM_STARTUP"} <= set(args)
+    monkeypatch.setenv("WM_BENCHMARK_SAVE_LOGS", "False")
+    with serving.node_replica("model", tmp_path, "0"):
+        assert not any(arg.startswith(("--LOG_", "--STREAM_STARTUP")) for arg in start.call_args.args[0])
     assert os.environ[key] == "max_split_size_mb:128,expandable_segments:True"
 
 
@@ -744,14 +822,19 @@ def test_historical_sft_recipes_keep_vqa_and_validation(tmp_path, monkeypatch, p
     _, backend, command, record = sft.build_launch(env, [], data, tmp_path)
     assert "WM_VQA_TASKS" not in env
     assert env["EVALUATION_BEFORE_TRAIN"] == str(config["before_train"]).lower()
-    assert env["EVALUATION_ENABLED"] == str(config["enabled"]).lower()
+    if path in SPAR_RECIPES:
+        assert "enabled" not in config
     expected = str(config["interval"])
     for key in ("save_interval", "eval_interval"):
         if key in original:
             expected = expected.replace("${" + key + "}", str(original[key]))
     assert env["EVALUATION_INTERVAL"] == expected
+    active = config.get("enabled", True) and bool(
+        config.get("before_train", False) or expected != "0" or config.get("after_train", True)
+    )
+    assert env["EVALUATION_ENABLED"] == str(active).lower()
     callback = "transformers_eval_callback.py" if backend == "swift" else "sft_eval_callback.py"
-    if config["enabled"]:
+    if active:
         plan = json.loads(env["WM_TRAIN_BENCHMARKS"])
         if path.parent.name == "spar" or path.stem.startswith("v11_"):
             assert expected == "0" and config["after_train"] is True
@@ -762,7 +845,7 @@ def test_historical_sft_recipes_keep_vqa_and_validation(tmp_path, monkeypatch, p
             assert [t["task"] for t in plan["after_train"]["tasks"]] == ["mmmu", "erqa", "cv-bench"]
     else:
         assert "WM_TRAIN_BENCHMARKS" not in env
-    assert any(arg.endswith("/" + callback) for arg in command) == config["enabled"]
+    assert any(arg.endswith("/" + callback) for arg in command) == active
     if "eval_interval" in original:
         assert command[command.index("--eval_steps") + 1] == str(original["eval_interval"])
     assert command[command.index("--save_steps") + 1] == str(original["save_interval"])
@@ -927,8 +1010,6 @@ server.serve_forever()
 
 
 def test_resident_control_token_disables_auto_restart_to_prevent_stale_weights(tmp_path, fake_server, port, monkeypatch):
-    import time
-
     ready = tmp_path / "endpoint"
     (tmp_path / "crash_once").touch()
     server_bin = tmp_path / "envs/areal-py312/bin/python"
@@ -986,6 +1067,6 @@ server.serve_forever()
         text=True,
     )
     out, err = proc.communicate(timeout=15)
-    assert proc.returncode == 7
+    assert proc.returncode == 7, (out, err)
     assert (tmp_path / "starts").read_text() == "1"
     assert "Restarting" not in out

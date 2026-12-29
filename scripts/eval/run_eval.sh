@@ -316,6 +316,13 @@ for s in sockets:
             "$py" -c 'import shlex, sys; print("[benchmark] server", shlex.join(sys.argv[1:]))' "${cmd[@]}"
             endpoints+=("http://127.0.0.1:$port/v1")
         else
+            if [[ ${WM_BENCHMARK_SAVE_LOGS:-} == true && -n ${recipe_dir:-} ]]; then
+                cmd+=("--LOG_DIR=$recipe_dir/logs"
+                      "--LOG_PREFIX=$(printf 'node-%02d-%s-%02d_' "${NODE_RANK:-0}" "$BACKEND" "$i")")
+            fi
+            if (( i == 0 )) && [[ ${WM_BENCHMARK_SAVE_LOGS:-} == true || -t 1 ]]; then
+                cmd+=(--STREAM_STARTUP)
+            fi
             setsid env -u WM_VENV -u WORLD_SIZE -u RANK -u LOCAL_RANK -u LOCAL_WORLD_SIZE -u GROUP_RANK \
                 -u MASTER_ADDR -u MASTER_PORT -u NNODES -u NODE_RANK -u NPROC_PER_NODE "${recipe_env[@]}" "${cmd[@]}" &
             servers+=("$!")

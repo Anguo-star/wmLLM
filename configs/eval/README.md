@@ -34,7 +34,7 @@ bash scripts/eval/run_eval.sh --EVAL_CONFIG=configs/eval/sft/fast_action/v9_qwen
 
 ### SPAR 权重与评测协议
 
-V4、V5、V6 的六份独立评测配置与[训练配置](../training/sft/spar/)一一同名。将路径中的 `configs/training/` 换成 `configs/eval/` 即可。历史训练配置的注释可能仍列出旧文件名，请以下表为准。
+V4、V5、V6 的六份独立评测配置与[训练配置](../training/sft/spar/)一一同名。将路径中的 `configs/training/` 换成 `configs/eval/` 即可。六份训练 YAML 的注释也列出了对应路径。
 
 训练内的 `evaluation.tasks` 和独立 YAML 的 `tasks` 使用相同规则。`protocol: nanoastra` 选择 RoboTwin 的固定任务、种子和判分。`model_protocol` 选择模型使用的系统提示、实测状态、动作格式和单位。四个 LIBERO 套件复用对应的单臂模型接口。三个问答任务沿用各自的答题格式。
 
@@ -115,6 +115,7 @@ iters: [400, 800, 2000]
 | `summary.md` | 每个评测集一行，列出协议、状态、主指标、成绩、分项、完成数、耗时和结果链接。CV-Bench 分列 2D 和 3D 成绩，各评测集独立计分。 |
 | `summary.json` | 同一时刻的完整数据，含模型、权重、服务配置、记录开关和各项原始统计，可用于后续分析。 |
 | `logs/node-*.log` | 各节点本次启动的控制台输出。重启会生成新文件。 |
+| `logs/node-*-sglang-*.log` | 开启 `recording.save_logs` 时，每个 SGLang 实例单独保存原生日志。每个节点仅将 0 号实例的启动输出同步到控制台。 |
 
 `01-robotwin-nanoastra-paused/`、`02-libero_spatial/` 等相对链接按任务顺序指向 `<output_dir>/benchmarks/<benchmark>/<run_id>/`。`summary.json` 中的 `artifacts` 相对于摘要目录，`run_id` 可用于查询和对比。始终保留配置、状态、事件、逐样本结果和评分。以下三个开关相互独立，按需节省磁盘空间。
 
@@ -122,7 +123,7 @@ iters: [400, 800, 2000]
 |---|---|---|
 | `recording.save_trajectories` | `true` | nanoAstra 的提示、回合图片和 `trace.json`。LIBERO 和 InSpatio 的 `upstream/trajectories/*.jsonl` 记录每次真实执行动作前的状态、指令、动作、适用的模型回复及最终判定。RUA 另存决策和工具调用，关闭后仍保留审计。 |
 | `recording.save_videos` | `false` | nanoAstra 每局目录内的 `video.mp4`、LIBERO 主视角和 InSpatio 正面相机的 `upstream/videos/*.mp4`。需要可用的视频编码器，缺少视频或文件为空时该项失败。 |
-| `recording.save_logs` | `true` | 节点控制台、成功进程的 `worker.log` 和 ERQA、CV-Bench、MMMU 的 `upstream/response-*.json`。关闭后仍保留失败分片的日志。 |
+| `recording.save_logs` | `true` | 节点控制台、推理服务原生日志、成功进程的 `worker.log` 和 ERQA、CV-Bench、MMMU 的 `upstream/response-*.json`。关闭后仍保留失败分片的日志。 |
 
 例如只保存视频，先预览生效的设置。
 
@@ -204,8 +205,9 @@ tasks:
 
 ```yaml
 evaluation:
-  enabled: true
+  before_train: false
   interval: 1000
+  after_train: true
   tasks:
     - task: erqa
     - task: cv-bench
@@ -217,8 +219,10 @@ evaluation:
 | 训练设置 | 执行时机 |
 |---|---|
 | `before_train` | 默认 `false`。设为 `true` 在首次更新前评测当前权重。 |
-| `interval` | 默认 `0`，中间不测。正整数表示每 N 步测一次，跳过最后一步。单项可指定自己的周期。 |
+| `interval` | 默认 `0` 关闭周期评测。正整数 N 表示每 N 步评测一次，包含恰好命中的最终步。单项可指定自己的周期。 |
 | `after_train` | 默认 `true`。训练成功结束后对最终权重评测一次。 |
+
+每个任务分别取训前、周期和训后的目标步并集，同一步只评测一次。命中最终步的任务统一在训练成功退出后执行。SPAR V4～V6 默认三项全关。只传 `--evaluation_interval=400`，训练 2,000 步时会评测第 400、800、1,200、1,600、2,000 步。再加 `--evaluation_after_train=true`，第 2,000 步仍只测一次。`--evaluation_enabled=false` 强制关闭全部基准评测。
 
 命令行参数为 `--evaluation_before_train`、`--evaluation_interval`、`--evaluation_after_train`。单项的 `when: after_train` 将该项限定为训后执行，与单项 `interval` 互斥。也可以用 `evaluation.after_train_options.config` 引用独立 YAML 替换训后任务，此时请移除单项的 `when: after_train`。训练期间仿真和推理共用显卡，建议将推理显存比例调到 0.60 或更低，或把耗时仿真安排到训后。评测结果从 `<训练版本目录>/benchmarks/step-<步数>/periodic` 或 `after_train` 查看。详见[训练配置说明](../../wmllm/trainer/README.md)。
 

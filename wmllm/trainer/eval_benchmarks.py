@@ -27,6 +27,7 @@ from wmllm.eval.serving import (
     replica_count,
 )
 from wmllm.eval.vqa_benchmarks import TASKS
+from wmllm.serving import inference_allocator
 from wmllm.trainer.checkpoints import has_model_weights
 
 MODEL = "wm-training"
@@ -183,6 +184,8 @@ def _after_recipe(options, tasks, defaults, root, variables, env=None):
         data = recipe._mapping(recipe.load_recipe_data(root / path), "after_train_options.config").copy()
     else:
         data = {**defaults, "tasks": tasks}
+        if allocator := inference_allocator(env or {}):
+            data["ENV"] = allocator
         opt_serving = recipe._mapping(options.get("serving", {}), "serving") if "serving" in options else {}
         active_backend = opt_serving.get("backend") or defaults["serving"]["backend"]
         inherited = _inherited_serving(env or {}, variables, active_backend)
@@ -236,6 +239,7 @@ def build_plan(evaluation, env, variables, root, *, recipe_env_keys=()):
     timeout = evaluation.get("round_timeout", 7200)
     require(type(timeout) is int and timeout > 0, "round_timeout 必须为正整数秒")
     before = env.get("EVALUATION_BEFORE_TRAIN", "false").lower() == "true"
+    after = env.get("EVALUATION_AFTER_TRAIN", "true").lower() == "true"
     interval = _period(env.get("EVALUATION_INTERVAL", "0"), variables, global_interval=True)
     tasks, schedules = _schedule(evaluation.get("tasks", []), interval, variables)
     defaults = {key: evaluation[key] for key in SHARED if key in evaluation}
@@ -250,15 +254,18 @@ def build_plan(evaluation, env, variables, root, *, recipe_env_keys=()):
         "round_timeout": timeout,
         "periodic": [],
         "recipe": defaults,
+        "after_train_enabled": after,
         "after_train": None,
+        "final_recipe": None,
         "recipe_env_keys": sorted(set(recipe_env_keys)),
     }
     options = recipe._mapping(evaluation.get("after_train_options", {}), "after_train_options", AFTER)
     require(tasks or "config" in options, "请指定 evaluation.tasks 或 after_train_options.config")
-    if env.get("EVALUATION_AFTER_TRAIN", "true").lower() == "true":
+    if after:
         # A separate recipe replaces the final suite. Explicit post-only tasks cannot be combined with it.
         if "config" in options:
             require("after_train" not in schedules, "after_train_options.config 与内联训后任务互斥")
+            plan["external_final"] = True
         plan["after_train"] = _after_recipe(
             options, [] if "config" in options else tasks, defaults, root, variables, env=env
         )
@@ -269,11 +276,16 @@ def build_plan(evaluation, env, variables, root, *, recipe_env_keys=()):
     resolved = recipe.resolve_recipe_data(data, environ={}, indices=indices)
     if "download_dir" in defaults:
         defaults["download_dir"] = resolved.environment["WM_DOWNLOAD_DIR"]
-    for (request, policy), index in zip(resolved.items, indices):
+    for position, ((request, policy), index) in enumerate(zip(resolved.items, indices, strict=True)):
         when = schedules[index]
         if when != "after_train" and (when or before):
-            plan["periodic"].append({"request": request, "policy": policy, "interval": when})
+            # Keep the expanded position: collections and multiple protocols can share a name.
+            plan["periodic"].append({"request": request, "policy": policy, "interval": when, "index": position})
     periodic = plan["periodic"]
+    if not after and any(t["interval"] for t in periodic):
+        # A disabled external suite must not replace an inline interval hit.
+        inline = {key: value for key, value in options.items() if key != "config"}
+        plan["final_recipe"] = _after_recipe(inline, tasks, defaults, root, variables, env=env)
     multiple_cv = sum(x["request"]["benchmark"] == "cv-bench" for x in periodic) > 1
     names = set()
     for task in periodic:
@@ -287,17 +299,95 @@ def build_plan(evaluation, env, variables, root, *, recipe_env_keys=()):
 def due_tasks(plan, step, last, *, baseline=False):
     if baseline:
         return plan["periodic"] if plan["before_train"] else []
-    # Only the post-training switch owns the final step, including exact multiples.
+    # The last weights are evaluated by the parent after Swift releases the GPUs.
     if step <= 0 or (last and last > 0 and step >= last):
         return []
     return [t for t in plan["periodic"] if t["interval"] and step % t["interval"] == 0]
 
 
+def final_recipe(plan):
+    return plan["after_train"] or plan.get("final_recipe")
+
+
+def _final_indices(plan, step, scored_step=None, scored_indices=None):
+    data = final_recipe(plan)
+    if not data or step <= 0:
+        return []
+    if plan.get("external_final"):
+        return range(len(data["tasks"]))
+    due = {t["index"] for t in due_tasks(plan, step, None)}
+    after = plan.get("after_train_enabled", plan["after_train"] is not None)
+    selected = set(range(len(data["tasks"]))) if after else due
+    if scored_step == step:
+        selected = selected - (due if scored_indices is None else scored_indices)
+    return sorted(selected)
+
+
+def final_tasks(plan, step, *, scored_step=None, scored_indices=None):
+    """Select standalone entries once, in recipe order, including an actual early stop."""
+    positions = _final_indices(plan, step, scored_step, scored_indices)
+    return [final_recipe(plan)["tasks"][index] for index in positions]
+
+
+class BenchmarkSchedule:
+    """Shared save/stop decisions for Swift's two callback APIs."""
+
+    def __init__(self, plan):
+        self.plan = plan
+        self.scored_step = self.handoff_step = None
+        self.scored_indices = None
+
+    def record_scores(self, step, tasks, scores):
+        # A partially failed periodic round only satisfies its successful items.
+        self.scored_step = step
+        self.scored_indices = {t["index"] for t in tasks if any(name in scores for name in t["metrics"].values())}
+
+    def pending(self, step, last, stopping=False):
+        """Return (tasks, final). An empty final selection still requires a skip handoff."""
+        if self.handoff_step == step:
+            return None, False
+        if stopping or (last and last > 0 and step >= last):
+            if not final_recipe(self.plan):
+                return None, False
+            tasks = final_tasks(self.plan, step, scored_step=self.scored_step, scored_indices=self.scored_indices)
+            return tasks or None, True
+        if self.scored_step == step:
+            return None, False
+        return due_tasks(self.plan, step, last) or None, False
+
+    def handoff(self, version, step, model, checkpoint, group, tasks):
+        write_handoff(self.plan, version, step, model, checkpoint, group, tasks=tasks or [])
+        self.handoff_step = step
+
+
+def planned_steps(plan, max_steps):
+    """Return per-task and global step unions for a known training horizon."""
+    require(type(max_steps) is int and max_steps > 0, "max_steps 必须为正整数")
+    external = plan.get("external_final")
+    data = final_recipe(plan)
+    entries = [] if external or not data else data["tasks"]
+    rows = {i: dict(entry, steps=[]) for i, entry in enumerate(entries)}
+    for task in plan["periodic"]:
+        index = task["index"]
+        if index not in rows:
+            rows[index] = recipe.task_entry(task["request"], task["policy"])
+        steps = [0] if plan["before_train"] else []
+        if interval := task["interval"]:
+            steps.extend(range(interval, max_steps, interval))
+        rows[index]["steps"] = steps
+    tasks = list(rows.values())
+    if external:
+        tasks.extend(dict(entry, steps=[max_steps]) for entry in data["tasks"])
+    else:
+        for index in _final_indices(plan, max_steps):
+            rows[index]["steps"].append(max_steps)
+    return {"tasks": tasks, "steps": sorted({step for task in tasks for step in task["steps"]})}
+
+
 def legacy_due(step, last, interval):
     """The original string-list VQA callback scores the final weights in place."""
-    if step == last and step > 0:
-        return os.getenv("EVALUATION_AFTER_TRAIN", "true").lower() == "true"
-    return step > 0 and interval > 0 and step % interval == 0
+    after = step == last and os.getenv("EVALUATION_AFTER_TRAIN", "true").lower() == "true"
+    return step > 0 and (after or (interval > 0 and step % interval == 0))
 
 
 def check_server_flags(env):
@@ -341,16 +431,18 @@ def _configure_service(plan, env):
     env["WM_EVAL_BACKEND_ARGS"] = effective["WM_EVAL_BACKEND_ARGS"]
 
 
-def configure(plan, env):
+def configure(plan, env, *, max_steps=None):
     """Check the final allocation and print the schedule in both dry and live launches."""
     if plan["periodic"]:
         _configure_service(plan, env)
+        if "save_logs" in plan["recipe"].get("recording", {}):
+            env.setdefault("WM_BENCHMARK_SAVE_LOGS", str(plan["recipe"]["recording"]["save_logs"]).lower())
     for task in plan["periodic"]:
         when = "before_train " if plan["before_train"] else ""
         if task["interval"]:
             when += f"interval={task['interval']}"
         print(f"[wm-eval] {recipe.task_summary(task['request'])} {when}".rstrip())
-    if data := plan["after_train"]:
+    if data := final_recipe(plan):
         post = _preflight(data)
         serving = post.environment
         mask = serving["GPU"] if serving["GPU"] != "auto" else env.get("CUDA_VISIBLE_DEVICES")
@@ -362,8 +454,16 @@ def configure(plan, env):
         else:
             flags = ["--tensor-parallel-size", serving["TP"], *post.server_args]
             replica_count(serving["BACKEND"], flags, count)
-        for req, _ in post.items:
-            print(f"[wm-eval] {recipe.task_summary(req)} when=after_train")
+        if plan["after_train"]:
+            for req, _ in post.items:
+                print(f"[wm-eval] {recipe.task_summary(req)} when=after_train")
+    if max_steps is None:
+        max_steps = env.get("MAX_STEPS") or env.get("TRAIN_ITERS")
+    if re.fullmatch("[1-9][0-9]*", str(max_steps)):
+        schedule = planned_steps(plan, int(max_steps))
+        for task in schedule["tasks"]:
+            print(f"[wm-eval] {task['task']}/{task['protocol']} steps={task['steps']}")
+        print(f"[wm-eval] steps={schedule['steps']}")
 
 
 def _clean_env(env, data, *, recipe_env_keys=()):
@@ -436,6 +536,7 @@ def _clean_env(env, data, *, recipe_env_keys=()):
         drop.update(set(recipe_env_keys) & set(data["ENV"]))
     prefixes = ("TORCHELASTIC_", "WM_BENCHMARK_SAVE_", "WM_SWIFT_", "WM_EVAL_")
     clean = {k: v for k, v in env.items() if k not in drop and not k.startswith(prefixes)}
+    clean.update(inference_allocator(clean))
     clean.update(NNODES=env.get("NNODES", "1"), NODE_RANK=env.get("NODE_RANK", "0"))
     bypass = clean.get("no_proxy") or clean.get("NO_PROXY") or ""
     clean["no_proxy"] = clean["NO_PROXY"] = f"127.0.0.1,localhost,{bypass}".rstrip(",")
@@ -498,7 +599,7 @@ def _run_node(plan, tasks, endpoint, gpu, version, run_key, identity, deadline, 
     # Use the active checkpoint for template selection, never the parent training override.
     if model_dir and any(t.get("model_protocol", "native") != "native" for t in data["tasks"]):
         data["model"] = str(Path(model_dir).absolute())
-    env = _clean_env(os.environ, data)
+    env = _clean_env(os.environ, data, recipe_env_keys=plan.get("recipe_env_keys", ()))
     python = os.getenv("WM_BENCHMARK_PYTHON") or sys.executable
     env.update(
         WM_EVAL_OUTPUT=str(version),
@@ -657,11 +758,12 @@ def evaluate(
     return on_rank_zero(publish, group, "publish scores")
 
 
-def write_handoff(plan, version_dir, final_step, model_dir, source_checkpoint, group):
+def write_handoff(plan, version_dir, final_step, model_dir, source_checkpoint, group, *, tasks=None):
     from wmllm.trainer.train_eval_switch import on_rank_zero
 
-    model_dir = Path(model_dir).absolute()
-    key = _run_key(plan, final_step, "after_train", group)
+    if tasks is None:
+        tasks = final_tasks(plan, final_step)
+    payload = {"skip": True, "final_step": final_step}
 
     def check_weights():
         require(
@@ -669,29 +771,33 @@ def write_handoff(plan, version_dir, final_step, model_dir, source_checkpoint, g
             f"最终 HF 权重不完整：{model_dir}",
         )
 
+    if tasks:
+        model_dir = Path(model_dir).absolute()
+        on_rank_zero(check_weights, group, "check final weights")
+        payload = {
+            "version_dir": str(Path(version_dir).absolute()),
+            "final_step": final_step,
+            "model_dir": str(model_dir),
+            "source_checkpoint": str(Path(source_checkpoint).absolute()),
+            "run_key": _run_key(plan, final_step, "after_train", group),
+            "tasks": tasks,
+        }
+
     def write():
         if int(os.getenv("LOCAL_RANK", "0")) == 0:
             path = Path(os.environ["WM_AFTER_TRAIN_HANDOFF"])
             path.parent.mkdir(parents=True, exist_ok=True)
-            results.atomic(
-                path,
-                {
-                    "version_dir": str(Path(version_dir).absolute()),
-                    "final_step": final_step,
-                    "model_dir": str(model_dir),
-                    "source_checkpoint": str(Path(source_checkpoint).absolute()),
-                    "run_key": key,
-                },
-            )
+            results.atomic(path, payload)
 
-    on_rank_zero(check_weights, group, "check final weights")
     _all(write, group, "write final weights handoff")
 
 
 def run_after_train(env, console):
     """Called by the parent only after a successful Swift exit."""
-    root = Path(env["CODE_DIR"])
     final = results.read(Path(env["WM_AFTER_TRAIN_HANDOFF"]))
+    if final.get("skip") is True:
+        return 0
+    root = Path(env["CODE_DIR"])
     version, step, key = Path(final["version_dir"]), final["final_step"], final["run_key"]
     summary = _summary_path(version, key)
     report = results.read(summary) if summary.is_file() else {}
@@ -699,8 +805,9 @@ def run_after_train(env, console):
         print(f"[wm-eval] {key} 已完成，跳过重复评测")
     else:
         plan = json.loads(env["WM_TRAIN_BENCHMARKS"])
-        data = plan["after_train"]
+        data = final_recipe(plan)
         data.update(
+            tasks=final.get("tasks", data["tasks"]),
             layout="legacy", model=final["model_dir"], model_name=f"wm-final-{key}",
             run_key=key, output_dir=str(version),
         )

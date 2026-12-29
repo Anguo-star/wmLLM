@@ -13,10 +13,10 @@ import sys
 import traceback
 from collections import deque
 from contextlib import redirect_stderr, redirect_stdout
-from datetime import datetime, timezone
 from pathlib import Path
 from string import Template
 from tempfile import NamedTemporaryFile, mkdtemp
+from time import gmtime, strftime
 
 _WM_ROOT = Path(__file__).resolve().parents[2]
 if str(_WM_ROOT) not in sys.path:
@@ -477,12 +477,12 @@ def read_recipe(env, root):
         try:
             check_server_flags(env)
             if env.get("EVALUATION_ENABLED", "").lower() != "false":
-                env.pop("OPENAI_API_KEY", None)
                 plan = build_plan(
                     evaluation, env, variables, root, recipe_env_keys=sorted(recipe_applied_env)
                 )
                 check_plan(datasets_cfg, plan)
                 if plan["periodic"] or plan["after_train"]:
+                    env.pop("OPENAI_API_KEY", None)
                     env["WM_TRAIN_BENCHMARKS"] = json.dumps(plan, ensure_ascii=False)
                 else:
                     env["EVALUATION_ENABLED"] = "false"
@@ -836,7 +836,7 @@ def output_directory(env):
         fail("NNODES must be a positive integer.", 2)
     if int(nodes) > 1 and not save_dir:
         fail("Set SAVE_DIR to the same shared directory on every node.", 2)
-    timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    timestamp = strftime("%Y%m%dT%H%M%SZ", gmtime())
     return Path(
         expand(save_dir, env)
         if save_dir
@@ -903,9 +903,14 @@ def build_launch(env, swift_args, recipe_data=None, output=None):
         from wmllm.eval.serving import configure_eval_parallelism
         try:
             if plan:
-                from wmllm.trainer.eval_benchmarks import configure
-                configure(plan, env)
-                if plan["after_train"]:
+                from wmllm.trainer.eval_benchmarks import configure, final_recipe
+                flag = "train_iters" if backend == "megatron" else "max_steps"
+                parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+                parser.add_argument(f"--{flag}", "--" + flag.replace("_", "-"), dest="steps",
+                                    default=env.get("MAX_STEPS") or recipe.get(flag))
+                options, _ = parser.parse_known_args(swift_args)
+                configure(plan, env, max_steps=options.steps)
+                if final_recipe(plan):
                     run = env.get("WM_CONSOLE_RUN") or f"node-{env.get('NODE_RANK', '0')}"
                     env["WM_AFTER_TRAIN_HANDOFF"] = str(output / "logs" / "console" / f"{run}.handoff.json")
             else:
@@ -1159,7 +1164,7 @@ def train_with_console(env, swift_args, recipe_data, output):
     console_dir = output / "logs" / "console"
     console_dir.mkdir(parents=True, exist_ok=True)
     node = int(env.get("NODE_RANK") or "0")
-    timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    timestamp = strftime("%Y%m%dT%H%M%SZ", gmtime())
     with NamedTemporaryFile(
         mode="w",
         encoding="utf-8",

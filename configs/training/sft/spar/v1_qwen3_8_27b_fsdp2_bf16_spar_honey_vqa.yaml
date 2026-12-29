@@ -116,7 +116,6 @@ swanlab_exp_name: v1_qwen3_8_27b_fsdp2_bf16_spar_honey_vqa
 run_name: v1_qwen3_8_27b_fsdp2_bf16_spar_honey_vqa
 
 evaluation:
-  enabled: true
   before_train: false
   interval: 0
   after_train: true
@@ -190,6 +189,7 @@ evaluation:
 
   after_train_options:
     ENV:
+      PYTORCH_CUDA_ALLOC_CONF: "expandable_segments:False"
       WM_SGLANG_START_TIMEOUT: 1800
     serving:
       backend: sglang

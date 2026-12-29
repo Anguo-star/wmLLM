@@ -291,7 +291,7 @@ def test_full_spar_recipe(recipe, tmp_path, filename):
     keys = {"router_aux_loss_coef", "freeze_parameters_regex"}
     assert full["parallel"] == (MOE_PARALLEL if moe else {"sp_size": 1})
     assert {"external_plugins", "experts_impl"}.isdisjoint(full)
-    assert full["ENV"]["WM_SGLANG_START_TIMEOUT"] == (1800 if model in {"Qwen4-35B-A3B", "Qwen3.8-27B"} else 1200)
+    assert full["ENV"]["WM_SGLANG_START_TIMEOUT"] == 1800
     if moe:
         assert full["attn_impl"] == "sdpa" and full["ENV"]["NGRAM_EMBEDDING_CPU_OFFLOAD"] == 1
         assert all(full[key] == recipe[key] for key in keys)
@@ -360,14 +360,22 @@ def test_spar_v2_changes_only_sampling_and_run_identity(recipe, filename):
     assert str(v2.relative_to(CONFIG.parents[4])) in (CONFIG.parents[4] / "docs/sft.html").read_text()
 
 
-@pytest.mark.parametrize("filename", [*FULL, *(n.replace("v1_", "v2_", 1) for n in FULL), CONFIG.name])
-def test_training_evaluation_plan(filename, capsys):
+V11 = CONFIG.parents[1] / "fast_action/v11_qwen4_35b_a3b_fsdp2_ep_bf16_action_history_honey_vqa_num_loss.yaml"
+
+
+@pytest.mark.parametrize("path,tp", [
+    *((CONFIG.with_name(name.replace("v1_", version, 1)), tp)
+      for version in ("v1_", "v2_") for name, (_, tp) in FULL.items()),
+    (CONFIG.with_name("v3_qwen3_8_27b_fsdp2_bf16_spar_honey_vqa.yaml"), 4),
+    (V11, 4),
+    (CONFIG, None),
+], ids=lambda value: value.stem if isinstance(value, Path) else None)
+def test_training_evaluation_plan(path, tp, capsys):
     from wmllm.trainer import eval_benchmarks, sft
 
-    path = CONFIG.with_name(filename)
     env = {"TRAIN_CONFIG": str(path), "NPROC_PER_NODE": "8"}
     _, _, native, _, _ = sft.read_recipe(env, CONFIG.parents[4])
-    assert native["eval_strategy"] == "no"
+    assert native["eval_strategy"] == ("steps" if path == V11 else "no")
     if path == CONFIG:
         assert "WM_TRAIN_BENCHMARKS" not in env
         assert yaml.safe_load(path.read_text())["evaluation"] == {"enabled": False}
@@ -379,23 +387,23 @@ def test_training_evaluation_plan(filename, capsys):
     post = schedule["after_train"]
     assert post["purpose"] == "experiment" and post["on_unavailable"] == "fail"
     assert post["recording"] == {"save_trajectories": True, "save_videos": False, "save_logs": True}
-    assert schedule["round_timeout"] == (43200 if "27b" in filename else 7200)
-    assert post["ENV"]["WM_SGLANG_START_TIMEOUT"] == (
-        1800 if ("27b" in filename or "qwen4" in filename) else 1200
-    )
+    assert env["WM_SGLANG_START_TIMEOUT"] == "1800"
+    assert schedule["round_timeout"] == 43200
+    assert post["ENV"]["WM_SGLANG_START_TIMEOUT"] == 1800
+    assert post["ENV"]["PYTORCH_CUDA_ALLOC_CONF"] == "expandable_segments:False"
     assert post["distributed"] == {
         "stagger_seconds": 1,
         "min_free_gpu_mb": 8192,
-        "node_timeout": 1800 if "27b" in filename else 600,
+        "node_timeout": 1800,
         "poll_interval": 1,
     }
     serving = post["serving"]
-    assert serving["tp"] == FULL[filename.replace("v2_", "v1_", 1)][1] and serving["mem_fraction"] == 0.60
+    assert serving["tp"] == tp and serving["mem_fraction"] == 0.60
     assert serving["backend"] == "sglang" and serving["serve_mode"] == "tp_pool"
     assert serving["gpus"] == "auto" and serving["enable_thinking"] is False
     backend = serving["backend_args"]["sglang"]
     common = {"dtype": "bfloat16", "context_length": 16384, "max_running_requests": 8}
-    if "qwen4" in filename:
+    if "qwen4" in path.name:
         common.update(trust_remote_code=True, reasoning_parser="qwen4", default_chat_template_kwargs={"reasoning_effort": "off"},
                       ple_offload_embedding=False, disable_decode_cuda_graph=True, disable_prefill_cuda_graph=True)
     assert backend == common
@@ -591,7 +599,8 @@ def test_pure_spar_recipe_and_evaluation(version, model, tp):
     assert Path(config["output_dir"]).name == path.stem
     assert config["model"].endswith("Qwen3.5-9B" if model == "3_5_9b" else "Qwen3.8-27B")
     evaluation = config["evaluation"]
-    assert all(evaluation[key] is False for key in ("enabled", "before_train", "after_train", "enable_thinking"))
+    assert "enabled" not in evaluation
+    assert all(evaluation[key] is False for key in ("before_train", "after_train", "enable_thinking"))
     protocol = "eef_delta_cm_rad_v2" if version == "v5" else "eef_delta_cm_rad_v1"
     assert evaluation["interval"] == 0
     for previous, task in zip(v3["evaluation"]["tasks"], evaluation["tasks"], strict=True):

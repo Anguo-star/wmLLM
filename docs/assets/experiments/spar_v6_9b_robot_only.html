@@ -9,7 +9,7 @@
 <section id="steps"><h2>评测记录 · 待训练</h2><p>计划比较第 400、800、1,200、1,600 和 2,000 步。默认单步控制，评测采用 TP 1。关注 RoboTwin 和 LIBERO 任务成功率、延迟、非法回答及三项视觉问答得分。</p></section>
 <section id="config"><h2>训练配置</h2>
 <p><a href="../../../configs/training/sft/spar/v6_qwen3_5_9b_fsdp2_bf16_spar_only.yaml"><code>configs/training/sft/spar/v6_qwen3_5_9b_fsdp2_bf16_spar_only.yaml</code></a></p>
-<p>SHA-256　<code>0cd77fbf5770d2900f6ffb02311415ba0ad33baac1bd936e506b1ced68136944</code></p>
+<p>SHA-256　<code>e6fd31a005e601745bb00d3de3307446a0264acd2152fc9e6fd136ade8cd8e22</code></p>
 <details open><summary>展开或收起训练 YAML</summary><pre># SPAR V6 仅训练机器人数据。控制窗口可抽取两步推演，已知阶段不跨界，保留四步规划、IDM 和定位。
 # 首次使用前执行 python -m tools.data.build_spar_v6 --data ${DATA_DIR}/SPAR-SFT-RoboDesk
 ENV:
@@ -104,7 +104,6 @@ run_name: v6_qwen3_5_9b_fsdp2_bf16_spar_only
 
 # 默认只训练。独立评测用 configs/eval/sft/spar/v6_qwen3_5_9b_fsdp2_bf16_spar_only.yaml。
 evaluation:
-  enabled: false
   before_train: false
   interval: 0
   after_train: false

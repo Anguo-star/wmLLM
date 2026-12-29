@@ -161,6 +161,7 @@ evaluation:
   on_unavailable: fail
   backend: sglang
   enable_thinking: false
+  round_timeout: 43200
   tasks:
     - task: robotwin
       protocol: nanoastra
@@ -212,10 +213,11 @@ evaluation:
   distributed:
     stagger_seconds: 1
     min_free_gpu_mb: 8192
-    node_timeout: 600
+    node_timeout: 1800
     poll_interval: 1
   after_train_options:
     ENV:
+      PYTORCH_CUDA_ALLOC_CONF: &quot;expandable_segments:False&quot;
       WM_SGLANG_START_TIMEOUT: 1800
     serving:
       backend: sglang
@@ -242,4 +244,4 @@ evaluation:
       &lt;&lt;: *benchmark_sglang
       tp_size: 4
       mem_fraction_static: 0.60
-</pre></details><p class="sub"><small>SHA-256　</small><code>6432f1357942ae0d791ee992eb48a7c3e0beb96d3ddf694701e142888ab0f1ab</code></p></section><section><h2>运行依据</h2><p class="sub">记录来源　<code>docs/assets/experiments/fast_action.md · V11 历史图像</code></p><p class="sub">运行目录　<code>${RUNTIME_DIR}/outputs/qwen4_35b_a3b_fsdp2_ep_bf16_action_history_honey_vqa_num_loss</code></p><p class="sub">原实验编号　<code>FA11-Q4</code></p></section></main></body></html>
+</pre></details><p class="sub"><small>SHA-256　</small><code>ac0b0a8be8fd803cf7ec1b6e9e4d1388aab45672674803dc947c5b3aa2f9306e</code></p></section><section><h2>运行依据</h2><p class="sub">记录来源　<code>docs/assets/experiments/fast_action.md · V11 历史图像</code></p><p class="sub">运行目录　<code>${RUNTIME_DIR}/outputs/qwen4_35b_a3b_fsdp2_ep_bf16_action_history_honey_vqa_num_loss</code></p><p class="sub">原实验编号　<code>FA11-Q4</code></p></section></main></body></html>

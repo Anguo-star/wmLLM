@@ -98,22 +98,18 @@ class TransformersEvalCallback(TrainerCallback):
         if self.plan is None:
             self.tasks = json.loads(os.environ["WM_VQA_TASKS"])
             self.interval = int(os.environ.get("EVALUATION_INTERVAL", "0"))
-        self.after_train = self.plan is not None and self.plan["after_train"] is not None
-        self.handoff_step = None
-        self.scored_step = None
+        self.schedule = bench.BenchmarkSchedule(self.plan) if self.plan is not None else None
         self.best_strategy = None
         self.keep_last = False
         self.group = create_eval_group()
 
-    def _due_tasks(self, state):
+    def _scheduled(self, state, control):
         # Legacy [] means the default VQA suite. None means no evaluation at this step.
-        if self.plan is not None:
-            if self.scored_step == state.global_step:  # An epoch save can follow a step save.
-                return None
-            return bench.due_tasks(self.plan, state.global_step, state.max_steps) or None
+        if self.schedule:
+            return self.schedule.pending(state.global_step, state.max_steps, getattr(control, "should_training_stop", False))
         if bench.legacy_due(state.global_step, state.max_steps, self.interval):
-            return self.tasks
-        return None
+            return self.tasks, False
+        return None, False
 
     def _hf_target(self, checkpoint, files, persistent=False):
         """Resolve by saved format. Only rank zero touches the shared filesystem."""
@@ -166,7 +162,7 @@ class TransformersEvalCallback(TrainerCallback):
             model_dir, export = on_rank_zero(
                 lambda: self._hf_target(checkpoint, files, final), self.group, "resolve weights")
             version = Path(args.output_dir)
-            pause = self._pause(checkpoint, model_dir, export, persistent=final, scoring=self.plan is None or bool(tasks))
+            pause = self._pause(checkpoint, model_dir, export, persistent=final, scoring=not final)
             scores = {}
             if self.plan is None:
                 scores = evaluate_training_checkpoint(
@@ -174,20 +170,19 @@ class TransformersEvalCallback(TrainerCallback):
                     self.tasks, self.group, service=self.service, max_length=self.max_length,
                     training_pause=pause, source_checkpoint=checkpoint,
                 )
-            elif tasks:
+            elif not final:
                 scores = bench.evaluate(
                     self.plan, tasks, step=state.global_step, model_dir=model_dir, version_dir=version,
                     source_checkpoint=checkpoint, group=self.group, service=self.service,
                     max_length=self.max_length, training_pause=pause,
                 )
-                self.scored_step = state.global_step
+                self.schedule.record_scores(state.global_step, tasks, scores)
             elif export:
                 # Export while FSDP communication and the live optimizer are still available.
                 with _across_ranks(pause, self.group, "export", "restore") if self.group is not None else pause:
                     pass
             if final:
-                bench.write_handoff(self.plan, version, state.global_step, model_dir, checkpoint, self.group)
-                self.handoff_step = state.global_step
+                self.schedule.handoff(version, state.global_step, model_dir, checkpoint, self.group, tasks)
         if scores or self.plan is None:
             self.trainer.log(scores)
 
@@ -202,24 +197,19 @@ class TransformersEvalCallback(TrainerCallback):
             checkpoint = Path(args.resume_from_checkpoint) if args.resume_from_checkpoint else self.base
             self.evaluate(args, state, checkpoint, tasks=tasks)
 
-    def _final(self, state, control):
-        return self.after_train and self.handoff_step != state.global_step and (
-            (state.max_steps > 0 and state.global_step == state.max_steps) or getattr(control, "should_training_stop", False)
-        )
-
     def on_step_end(self, args, state, control, **kwargs):
-        if self._due_tasks(state) is not None or self._final(state, control):
+        if self._scheduled(state, control)[0] is not None:
             control.should_save = True
 
     def on_epoch_end(self, args, state, control, **kwargs):
-        if (self.plan is not None and getattr(args, "save_strategy", None) == "epoch"
-                and state.global_step in (self.scored_step, self.handoff_step) and state.global_step > 0):
+        if (self.schedule and getattr(args, "save_strategy", None) == "epoch"
+                and state.global_step in (self.schedule.scored_step, self.schedule.handoff_step) and state.global_step > 0):
             control.should_save = False
 
     def on_evaluate(self, args, state, control, **kwargs):
         # After validation Trainer overwrites should_save for "best", even on the final
         # step. Keep best-metric tracking, but let this scheduled save go through.
-        if self.plan is not None and (self._due_tasks(state) or self._final(state, control)):
+        if self.schedule and self._scheduled(state, control)[0]:
             control.should_save = True
             if getattr(args, "save_strategy", None) == "best":
                 self.best_strategy = args.save_strategy
@@ -229,9 +219,8 @@ class TransformersEvalCallback(TrainerCallback):
         if self.best_strategy is not None:
             args.save_strategy = self.best_strategy
             self.best_strategy = None
-        final = self._final(state, control)
-        tasks = None if final else self._due_tasks(state)
-        if tasks is not None or final:
+        tasks, final = self._scheduled(state, control)
+        if tasks is not None:
             checkpoint = Path(args.output_dir) / f"checkpoint-{state.global_step}"
             self.evaluate(args, state, checkpoint, tasks=tasks, final=final)
             # Transformers may otherwise delete the exported final weights before on_train_end.
@@ -243,9 +232,15 @@ class TransformersEvalCallback(TrainerCallback):
     def on_train_end(self, args, state, control, **kwargs):
         if self.keep_last:
             args.save_total_limit = 1
-        if self.after_train and self.handoff_step != state.global_step:
+        if self.schedule:
+            tasks, final = self.schedule.pending(state.global_step, state.max_steps, stopping=True)
+            if not final:
+                return
+            if not tasks:
+                self.schedule.handoff(args.output_dir, state.global_step, None, None, self.group, tasks)
+                return
             checkpoint = Path(args.output_dir) / f"checkpoint-{state.global_step}"
-            self.evaluate(args, state, checkpoint, final=True)
+            self.evaluate(args, state, checkpoint, tasks=tasks, final=True)
 
 
 def install():

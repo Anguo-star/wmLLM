@@ -128,12 +128,16 @@ SPAR 训练与独立评测使用同一套[权重与评测协议](../../configs/e
 
 | YAML 路径 | 云端变量或命令行参数名 | 默认值 | 作用 |
 |---|---|---|---|
-| `evaluation.enabled` | `evaluation_enabled` | `true` | 基准评测总开关 |
+| `evaluation.enabled` | `evaluation_enabled` | `true` | 设为 `false` 强制关闭全部基准评测 |
 | `evaluation.before_train` | `evaluation_before_train` | `false` | 第一次更新前评测当前权重 |
-| `evaluation.interval` | `evaluation_interval` | `0` | 训练中每 N 步评测，0 关闭 |
+| `evaluation.interval` | `evaluation_interval` | `0` | 每 N 步评测，包含恰好命中的最终步。0 关闭周期评测 |
 | `evaluation.after_train` | `evaluation_after_train` | `true` | Swift 成功退出后用最终权重评测 |
 
-例如配置如下时，ERQA 在第 500、1000、1500 步等中间步骤执行。若训练共 3000 步，第 3000 步只走训后评测。将 `after_train` 设为 `false` 会跳过最后一步的基准评测。
+每个任务分别取 `before_train`、`interval` 和 `after_train` 的目标步并集，同一步只执行一次。命中最终步的任务统一在 Swift 成功退出、释放显存后执行。即使 `after_train: false`，周期命中的最终步仍会评测。
+
+SPAR V4～V6 默认三项全关。单独传入 `--evaluation_before_train=true`、`--evaluation_interval=400` 或 `--evaluation_after_train=true` 即可启用对应评测。以 2,000 步训练为例，只设周期 400 会评测第 400、800、1,200、1,600、2,000 步。再开启训后评测，第 2,000 步仍只测一次。
+
+下例训练 3,000 步时，ERQA 每 500 步测一次，CV-Bench 每 1,000 步测一次。第 3,000 步两项与 RoboTwin 一起在训后执行。如果关闭 `after_train`，最后一轮只测 ERQA 和 CV-Bench。
 
 ```yaml
 evaluation:
@@ -167,7 +171,7 @@ bash scripts/train/run_sft.sh --dry-run \
 - ERQA、CV-Bench、MMMU 只需题库和问答环境。仿真还要准备对应的独立 Python 环境、资产与渲染依赖。所有节点共享训练版本目录和评测数据。RoboTwin 的 `nanoastra` 使用本机 OpenAI 兼容服务，`official` 另需 XPolicyLab 服务。
 - 同一步到期的任务只保存、导出和暂停一次。每节点启动一个本机推理服务和一个评测主管。默认 `reuse_service: true`，空闲时服务休眠。只做训后评测时，训练期间无需启动推理服务。
 - 周期仿真建议将 `backend_args.sglang.mem_fraction_static` 或 `backend_args.vllm.gpu_memory_utilization` 设为 0.60 或更低。用 `distributed.workers_per_node` 限制每节点进程数，也可设置 `stagger_seconds`、`min_free_gpu_mb`、`node_timeout` 和 `poll_interval`。
-- `round_timeout` 默认 7200 秒。服务或评测进程失败时，训练器清理进程、恢复训练，只上报已完成的有效分数。通信或训练状态恢复失败会终止训练。`on_unavailable` 默认 `fail`，设为 `skip` 可跳过预检确认不可用的评测集。
+- `round_timeout` 默认 7,200 秒。SPAR 和 Fast Action V11 的八项评测配方将每轮超时设为 43,200 秒，启服超时 `WM_SGLANG_START_TIMEOUT` 和节点超时 `distributed.node_timeout` 均为 1,800 秒。服务或评测进程失败时，训练器清理进程、恢复训练，只上报已完成的有效分数。通信或训练状态恢复失败会终止训练。`on_unavailable` 默认 `fail`，设为 `skip` 可跳过预检确认不可用的评测集。
 - 内联训后任务继承 `purpose`、`download_dir`、`on_unavailable`、`enable_thinking`、`recording` 和 `distributed` 等共用设置。可以在 `after_train_options` 中覆盖，并用 `serving` 配置新的本地服务，`ENV` 设置额外环境变量。外部配置在启动训练前校验。训后评测需要加载最终权重，不能指向其他模型的现成服务。
 
 **查看结果**
@@ -182,8 +186,11 @@ bash scripts/train/run_sft.sh --dry-run \
     │   └── after_train -> ../recipes/<训后目录>
     └── recipes/<本轮目录>/
         ├── summary.md
-        └── summary.json
+        ├── summary.json
+        └── logs/
 ```
+
+开启 `recording.save_logs` 时，训前和周期评测的 SGLang 原生日志写入 `benchmarks/step-N/node-<节点号>/logs/sglang-00_*.log`。训后和独立评测在评测目录的 `logs/node-*-sglang-*.log` 中按节点、实例分别记录。每个节点只在启动期间将 0 号实例的原生输出同步到控制台，服务就绪后可继续查看日志文件。
 
 基线和周期评测使用 `eval_bench_*` 指标，例如 `eval_bench_erqa_official_accuracy`、`eval_bench_cv_bench_2d`、`eval_bench_cv_bench_3d`、`eval_bench_cv_bench_weighted`。同名子集通过协议、清单或子任务等字段区分，仍有重名会在训练前报错。跳过和失败项不填零。
 

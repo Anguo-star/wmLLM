@@ -75,8 +75,7 @@ class BenchmarkCallback(MegatronCallback):
         self.group = group
         self.initial_scores = initial_scores
         self.plan = plan
-        self.after_train = plan is not None and plan["after_train"] is not None
-        self.handoff_step = None
+        self.schedule = bench.BenchmarkSchedule(plan) if plan is not None else None
         self.keep_last = False
 
     def on_train_begin(self):
@@ -84,7 +83,7 @@ class BenchmarkCallback(MegatronCallback):
             self.trainer.call_event("on_log", logs=self.initial_scores)
 
     def on_step_end(self):
-        if self._due_tasks() is not None or (self.after_train and self.state.iteration == self.args.train_iters):
+        if self._scheduled()[0] is not None:
             self._reserve_checkpoint()
             self.state.should_save = True
 
@@ -100,40 +99,45 @@ class BenchmarkCallback(MegatronCallback):
             self.args.save_total_limit = 1
             self.keep_last = False
 
-    def _due_tasks(self):
+    def _scheduled(self):
         step = self.state.iteration
-        if self.plan is not None:
-            return bench.due_tasks(self.plan, step, self.args.train_iters) or None
+        if self.schedule:
+            return self.schedule.pending(step, self.args.train_iters, getattr(self.state, "should_training_stop", False))
         if bench.legacy_due(step, self.args.train_iters, self.interval):
-            return self.tasks
-        return None
+            return self.tasks, False
+        return None, False
 
-    def _handoff(self, checkpoint):
-        bench.write_handoff(self.plan, Path(self.args.output_dir), self.state.iteration,
-                            Path(checkpoint), Path(checkpoint), self.group)
-        self.handoff_step = self.state.iteration
+    def _handoff(self, checkpoint, tasks):
+        self.schedule.handoff(self.args.output_dir, self.state.iteration, checkpoint, checkpoint, self.group, tasks)
 
     def on_save(self, output_dir):
         self._restore_limit()
-        tasks = self._due_tasks()
-        if tasks is not None:
-            metrics = evaluate_checkpoint(output_dir, self.args.output_dir, tasks, self.group, self.trainer,
-                                          service=self.service, plan=self.plan)
-            if metrics or self.plan is None:
-                self.trainer.call_event("on_log", logs=metrics)
-        if self.after_train and self.state.iteration == self.args.train_iters:
-            self._handoff(output_dir)
+        tasks, final = self._scheduled()
+        if tasks is None:
+            return
+        if final:
+            self._handoff(output_dir, tasks)
+            return
+        metrics = evaluate_checkpoint(output_dir, self.args.output_dir, tasks, self.group, self.trainer,
+                                      service=self.service, plan=self.plan)
+        if self.schedule:
+            self.schedule.record_scores(self.state.iteration, tasks, metrics)
+        if metrics or self.plan is None:
+            self.trainer.call_event("on_log", logs=metrics)
 
     def on_train_end(self):
-        if self.after_train and self.handoff_step != self.state.iteration:
+        if self.schedule:
+            tasks, final = self.schedule.pending(self.state.iteration, self.args.train_iters, stopping=True)
+            if not final:
+                return
             checkpoint = Path(self.args.output_dir) / f"checkpoint-{self.state.iteration}"
-            if not on_rank_zero(lambda: has_model_weights(checkpoint), self.group, "check final weights"):
+            if tasks and not on_rank_zero(lambda: has_model_weights(checkpoint), self.group, "check final weights"):
                 self._reserve_checkpoint()
                 try:
                     self.trainer.save_checkpoint()
                 finally:
                     self._restore_limit()
-            self._handoff(checkpoint)
+            self._handoff(checkpoint, tasks)
 
 
 def install():
@@ -165,7 +169,7 @@ def install():
             tasks = bench.due_tasks(plan, 0, args.train_iters, baseline=True)
             before = bool(tasks)
             interval = 0
-            needs_save = plan["after_train"] is not None or any(t["interval"] for t in plan["periodic"])
+            needs_save = bench.final_recipe(plan) is not None
         if args.tuner_type != "full" or args.mcore_adapter:
             raise ValueError("Same-GPU benchmarks currently support full SFT weights")
         if needs_save and (args.async_save or not args.save_safetensors):

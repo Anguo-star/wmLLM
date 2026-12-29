@@ -131,6 +131,7 @@ evaluation:
   on_unavailable: fail
   backend: sglang
   enable_thinking: false
+  round_timeout: 43200
   tasks:
     - task: robotwin
       protocol: nanoastra
@@ -182,10 +183,11 @@ evaluation:
   distributed:
     stagger_seconds: 1
     min_free_gpu_mb: 8192
-    node_timeout: 600
+    node_timeout: 1800
     poll_interval: 1
   after_train_options:
     ENV:
+      PYTORCH_CUDA_ALLOC_CONF: "expandable_segments:False"
       WM_SGLANG_START_TIMEOUT: 1800
     serving:
       backend: sglang
