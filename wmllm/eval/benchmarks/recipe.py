@@ -6,7 +6,9 @@ import json
 import math
 import os
 import re
+import subprocess
 import sys
+import time
 from dataclasses import dataclass, fields
 from pathlib import Path
 
@@ -20,7 +22,12 @@ from wmllm.trainer.checkpoints import has_model_weights
 from . import recipe_layout, registry
 from .collections import collection_requests
 from .distributed import batch_barrier, validate_execution
-from .model_protocol import check_checkpoint, identify_family
+from .model_protocol import (
+    check_checkpoint,
+    check_family,
+    identify_family,
+    training_protocol,
+)
 from .recipe_summary import expected_count, report_dir
 from .service import COMMON, BenchmarkService, validate
 from .types import (
@@ -75,6 +82,7 @@ class Recipe:
     execution: ExecutionOptions
     environment: dict[str, str]
     server_args: list[str]
+    export_base: Path | None = None
 
 
 class _RecipeLoader(UniqueKeyLoader):
@@ -465,7 +473,34 @@ def _steps(data, overrides):
     return steps
 
 
-def _resolve_iter_checkpoint(base, step):
+def _hf_complete(target):
+    required = ["config.json", "tokenizer.json"]
+    if target.name == "hf":
+        required.extend(("processor_config.json", "generation_config.json"))
+    try:
+        return all((target / f).is_file() for f in required) and has_model_weights(target)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return False
+
+
+def _export_base(folder, paths):
+    launch = folder.parent / "wm_launch.json"
+    if not (
+        (folder / "pytorch_model_fsdp_0/.metadata").is_file()
+        and (folder / "trainer_state.json").is_file()
+        and launch.is_file()
+    ):
+        return None
+    record = _mapping(json.loads(launch.read_text(encoding="utf8")), str(launch))
+    recorded = Path(_text(record.get("model_dir"), "model_dir"))
+    models = Path(paths["MODELS_DIR"])
+    for base in (recorded, models / "Qwen" / recorded.name, models / recorded.name):
+        if (base / "config.json").is_file():
+            return base
+    raise BenchmarkError(f"{folder} 缺少本地基础模型 {recorded.name}/config.json，请检查 MODELS_DIR")
+
+
+def _resolve_iter_checkpoint(base, step, *, paths, dry_run):
     """Keep hf lexical for serving, bind its resolved export separately."""
     folder = base.parent if base.name == "hf" else base
     if re.fullmatch(r"checkpoint-[0-9]+", folder.name):
@@ -482,19 +517,31 @@ def _resolve_iter_checkpoint(base, step):
         folder = matches[0]
     hf = folder / "hf"
     exported = hf.exists() or hf.is_symlink()
+    if dry_run and not exported and (export_base := _export_base(folder, paths)):
+        return hf, export_base
     target = hf if exported else folder
-    required = ["config.json", "tokenizer.json"]
-    if exported:
-        required.extend(("processor_config.json", "generation_config.json"))
-    try:
-        complete = all((target / f).is_file() for f in required) and has_model_weights(target)
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        complete = False
     require(
-        complete,
+        _hf_complete(target),
         f"{target} 的 HF 权重未导出或不完整，请检查后单独执行 python -m wmllm.trainer.export_hf {folder}",
     )
-    return target
+    return target, None
+
+
+def _selected_checkpoint(base, iteration, batch):
+    """Distinguish an iteration label from a request to look up Swift weights."""
+    numeric = re.fullmatch(r"(?:iter-)?(\d+)", str(iteration))
+    if batch:
+        return int(numeric[1])
+    folder = base.parent if base.name == "hf" else base
+    if match := re.fullmatch(r"checkpoint-(\d+)", folder.name):
+        if (folder / "pytorch_model_fsdp_0").is_dir() or (base == folder and (folder / "hf/config.json").is_file()):
+            return int((numeric or match)[1])
+        return None
+    if numeric and not (base / "config.json").is_file() and (
+        any(base.glob("checkpoint-*")) or any(base.glob("v[0-9]*-*/checkpoint-*"))
+    ):
+        return int(numeric[1])
+    return None
 
 
 def _training_signature(record):
@@ -525,7 +572,8 @@ def _check_lineage(recipes):
         path = Path(recipe.execution.checkpoint)
         folder = path.parent if path.name == "hf" else path
         selected.setdefault(folder.parent, []).append(int(recipe.execution.iter[5:]))
-        config = _mapping(json.loads((path / "config.json").read_text(encoding="utf8")), "config.json")
+        config_path = (recipe.export_base or path) / "config.json"
+        config = _mapping(json.loads(config_path.read_text(encoding="utf8")), "config.json")
         families.add((config.get("model_type"), identify_family(config)))
     require(len(families) == 1, "各断点模型类型或规模不一致")
     if len(selected) < 2:
@@ -570,8 +618,14 @@ def resolve_recipe_data(data, **overrides):
     return resolve_recipe_list(data, _single=True, **overrides)[0]
 
 
-def resolve_recipe_list(data, *, environ=None, batch_snapshot=None, _single=False, **overrides):
+def resolve_recipe_list(data, *, environ=None, iters=None, batch_snapshot=None, _single=False, **overrides):
     environ = os.environ if environ is None else environ
+    if iters is None:
+        iters = environ.get("ITERS")
+    if iters is not None:
+        values = [value.strip() for value in iters.split(",")] if isinstance(iters, str) else iters
+        data = dict(_mapping(data, "评测配置"), iters=values)
+        data.pop("iter", None)
     if not isinstance(data, dict) or "iters" not in data:
         require(batch_snapshot is None, "批量评测配置缺少 iters")
         return [_resolve_one(data, environ=environ, **overrides)]
@@ -581,7 +635,9 @@ def resolve_recipe_list(data, *, environ=None, batch_snapshot=None, _single=Fals
     if isinstance(model, os.PathLike) or (isinstance(model, str) and "/" in model):
         environ = dict(environ, MODEL_DIR=os.fspath(overrides.pop("model")))
     location = environ.get("MODEL_DIR")
-    if "iter" not in overrides and location and (Path(location) / "config.json").is_file():
+    if iters is None and "iter" not in overrides and location and (
+        (Path(location) / "config.json").is_file() or re.fullmatch(r"checkpoint-\d+", Path(location).name)
+    ):
         # Use the regular single-checkpoint resolver, including for an alias such as latest.
         # Keep the identity and launcher snapshot checks below for every parse.
         data = {key: value for key, value in data.items() if key != "iters"}
@@ -635,7 +691,7 @@ def resolve_recipe_list(data, *, environ=None, batch_snapshot=None, _single=Fals
     return recipes
 
 
-def _resolve_one(data, *, model=None, environ=None, indices=None, recipe_path=None, **overrides):
+def _resolve_one(data, *, model=None, environ=None, indices=None, recipe_path=None, dry_run=False, **overrides):
     """Resolve in memory. Training can preflight with isolated launcher overrides."""
     environ = os.environ if environ is None else environ
     if isinstance(data, dict) and "benchmarks" in data:
@@ -645,14 +701,13 @@ def _resolve_one(data, *, model=None, environ=None, indices=None, recipe_path=No
     paths = _paths(data.get("download_dir"), environ)
     iteration = overrides.get("iter", data.get("iter"))
     location = environ.get("MODEL_DIR") or data.get("model")
-    if "iters" in data or (location and re.fullmatch(r"(?:iter-)?[0-9]+", str(iteration))):
+    export_base = None
+    if "iters" in data or location:
         base = Path(_expand(_text(location, "model"), paths))
-        if "iters" in data or (
-            not (base / "config.json").is_file()
-            and (any(base.glob("checkpoint-*")) or any(base.glob("v[0-9]*-*/checkpoint-*")))
-        ):
-            step = int(str(iteration).removeprefix("iter-"))
-            environ = dict(environ, MODEL_DIR=str(_resolve_iter_checkpoint(base, step)))
+        step = _selected_checkpoint(base, iteration, "iters" in data)
+        if step is not None:
+            target, export_base = _resolve_iter_checkpoint(base, step, paths=paths, dry_run=dry_run)
+            environ = dict(environ, MODEL_DIR=str(target))
     env = _environment(data, paths, environ)
     recording = _recording(data, overrides, environ)
     for key, value in recording.items():
@@ -687,7 +742,15 @@ def _resolve_one(data, *, model=None, environ=None, indices=None, recipe_path=No
             overrides.setdefault("checkpoint_identity", identity)
         elif env["SERVE_MODE"] != "none":
             overrides.setdefault("checkpoint_identity", checkpoint)
-    key = check_checkpoint(checkpoint, data.get("model_family"), items)
+    family = data.get("model_family")
+    # The training record belongs to the selected checkpoint, even when its HF config
+    # must be previewed from the base model on a different mount.
+    key = check_checkpoint(checkpoint, None if export_base else family, items)
+    if export_base and family:
+        check_family(json.loads((export_base / "config.json").read_text(encoding="utf8")), family)
+        launch = Path(checkpoint).parents[1] / "wm_launch.json"
+        require(training_protocol(json.loads(launch.read_text(encoding="utf8")).get("datasets")),
+                f"无法核对训练协议，请检查 {launch}")
     if layout == "legacy" and key and "run_key" not in data and not environ.get("RUN_ID"):
         data = dict(data, run_key=key)
     if env["GPU"] != "auto":
@@ -702,7 +765,7 @@ def _resolve_one(data, *, model=None, environ=None, indices=None, recipe_path=No
             env[field.upper()] = recipe_value(getattr(options, field))
     for key, value in env.items():
         require(not re.search(r"[\r\n\0]", value), f"{key} 不能包含换行或空字符")
-    return Recipe(items, options, env, args)
+    return Recipe(items, options, env, args, export_base)
 
 
 def recording_summary(request):
@@ -761,8 +824,14 @@ def task_summary(request, plan=None):
     return " ".join(parts) + f" count={count if count is not None else '?'} {unit}"
 
 
+def export_note(target, base):
+    return f"FSDP2 auto-export on rank 0: {target} (base={base})"
+
+
 def _summary(recipe):
     env = recipe.environment
+    if recipe.export_base:
+        yield export_note(env["MODEL_DIR"], recipe.export_base)
     yield f"model={env['MODEL_DIR'] or 'null'} model_name={env['MODEL']}"
     yield f"run_key={recipe.execution.run_id or recipe.execution.run_key} enable_thinking={env['WM_BENCHMARK_ENABLE_THINKING'] or 'null'}"
     yield recording_summary(recipe.items[0][0])
@@ -805,9 +874,61 @@ def _check_snapshot(recipe, snapshot):
         raise BenchmarkError("评测配置或权重在预检后发生变化", "PLAN_CHANGED", 409)
 
 
+def _export_python(runtime):
+    for name in ("swift-fp8-py312", "swift-py311"):
+        python = Path(runtime) / "envs" / name / "bin/python"
+        if python.is_file() and os.access(python, os.X_OK):
+            return str(python)
+    return os.getenv("WM_EXPORT_HF_PYTHON") or os.getenv("WM_BENCHMARK_PYTHON") or sys.executable
+
+
+def _export_missing_hf(target, base, runtime, options, dry_run):
+    """Only the leader writes. publish_hf atomically links the finished payload."""
+    if dry_run:
+        print("@summary=" + export_note(target, base))
+        return
+    if options.node_rank == 0:
+        print(f"[benchmark] {export_note(target, base)}", flush=True)
+        python = _export_python(runtime)
+        subprocess.run(
+            [python, "-m", "wmllm.trainer.export_hf", str(target.parent), "--model-dir", str(base)],
+            env=dict(os.environ, CUDA_VISIBLE_DEVICES=""), check=True,
+        )
+        require(_hf_complete(target), f"HF 导出不完整：{target}")
+    else:
+        print(f"[benchmark] Waiting for rank 0 to export {target}", flush=True)
+        deadline = time.monotonic() + options.node_timeout
+        while not _hf_complete(target):
+            remaining = deadline - time.monotonic()
+            require(remaining > 0, f"等待节点 0 导出 HF 超时：{target}")
+            time.sleep(min(remaining, options.poll_interval))
+
+
+def _prepare_exports(path, overrides, dry_run):
+    # A -- run/suite invocation can supply a Swift checkpoint without a recipe.
+    folder = Path(path)
+    if folder.is_dir() and (match := re.fullmatch(r"checkpoint-(\d+)", folder.name)):
+        paths = _paths(None, os.environ)
+        target, base = _resolve_iter_checkpoint(folder, int(match[1]), paths=paths, dry_run=True)
+        if base:
+            options = ExecutionOptions(
+                node_rank=int(os.getenv("NODE_RANK", "0")),
+                node_timeout=float(os.getenv("NODE_TIMEOUT", "600")),
+                poll_interval=float(os.getenv("POLL_INTERVAL", "1")),
+            )
+            _export_missing_hf(target, base, paths["RUNTIME_DIR"], options, dry_run)
+        return
+
+    # Resolve the entire selection, including lineage and directory bindings, before writing.
+    for recipe in load_recipes(path, dry_run=True, **overrides):
+        if recipe.export_base:
+            env = recipe.environment
+            _export_missing_hf(Path(env["MODEL_DIR"]), recipe.export_base, env["RUNTIME_DIR"], recipe.execution, dry_run)
+
+
 def _plan_batch(path, overrides, synchronize):
     data = load_recipe_data(path)
-    if not isinstance(data, dict) or "iters" not in data:
+    if not isinstance(data, dict) or ("iters" not in data and "iters" not in overrides and "ITERS" not in os.environ):
         return
     recipes = resolve_recipe_list(data, recipe_path=path, **overrides)
     snapshots = [_snapshot(recipe) for recipe in recipes]
@@ -818,6 +939,9 @@ def _plan_batch(path, overrides, synchronize):
         os.environ["WM_EVAL_OUTPUT"] = snapshots[0]["output"]
         session = batch_barrier(options, "plan", plan_digest=digest)
     for index, snapshot in enumerate(snapshots):
+        if recipes[index].export_base:
+            # stdout is the machine-readable batch plan consumed by run_eval.sh.
+            print("@summary=" + export_note(snapshot["model_dir"], recipes[index].export_base), file=sys.stderr)
         row = {"batch_index": index, "plan_digest": digest, "session": session, "recipe": snapshot}
         print(index, snapshot["iter"], json.dumps(row, separators=(",", ":")))
 
@@ -836,6 +960,24 @@ def _finish_batch(snapshot, rc):
     return batch_barrier(options, "finish", session=row["session"], rc=int(rc))
 
 
+def _print_recipe(recipe, args):
+    env = recipe.environment
+    os.environ.update(env)
+    directory = report_dir(recipe.execution)
+    if args.prepare_logs and not args.dry_run and (
+        args.batch_snapshot or env["WM_BENCHMARK_SAVE_LOGS"] == "true"
+    ):
+        recipe_layout.check_identity(directory, recipe.execution, create=True)
+    for key, value in env.items():
+        print(f"{key}={value}")
+    print(f"@directory={directory}")
+    for token in recipe.server_args:
+        print(f"@arg={token}")
+    if args.dry_run:
+        for line in _summary(recipe):
+            print("@summary=" + " ".join(line.splitlines()))
+
+
 def main():
     """One checked key=value per line. The shell never evaluates YAML as code."""
     parser = argparse.ArgumentParser(allow_abbrev=False)
@@ -843,6 +985,8 @@ def main():
     parser.add_argument("--model")
     parser.add_argument("--name", default=argparse.SUPPRESS)
     parser.add_argument("--iter", default=argparse.SUPPRESS)
+    parser.add_argument("--iters", default=argparse.SUPPRESS)
+    parser.add_argument("--export-missing-hf", action="store_true")
     parser.add_argument("--prepare-logs", action="store_true")
     parser.add_argument("--plan-batch", action="store_true")
     parser.add_argument("--synchronize", action="store_true")
@@ -851,7 +995,11 @@ def main():
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
     try:
-        overrides = {k: v for k, v in vars(args).items() if k in ("model", "name", "iter")}
+        overrides = {k: v for k, v in vars(args).items() if k in ("model", "name", "iter", "iters")}
+        if args.export_missing_hf:
+            _prepare_exports(args.path, overrides, args.dry_run)
+            return 0
+        overrides["dry_run"] = args.dry_run
         if args.plan_batch:
             _plan_batch(args.path, overrides, args.synchronize and not args.dry_run)
             return 0
@@ -859,23 +1007,12 @@ def main():
             return _finish_batch(*args.finish_batch)
         if args.batch_snapshot is not None:
             overrides["batch_snapshot"] = args.batch_snapshot
-        recipe = load_recipe(args.path, **overrides)
-        env = recipe.environment
-        os.environ.update(env)
-        directory = report_dir(recipe.execution)
-        if args.prepare_logs and not args.dry_run and (
-            args.batch_snapshot or env["WM_BENCHMARK_SAVE_LOGS"] == "true"
-        ):
-            recipe_layout.check_identity(directory, recipe.execution, create=True)
-        for key, value in env.items():
-            print(f"{key}={value}")
-        print(f"@directory={directory}")
-        for token in recipe.server_args:
-            print(f"@arg={token}")
         if args.dry_run:
-            for line in _summary(recipe):
-                print("@summary=" + " ".join(line.splitlines()))
-    except (ValueError, OSError, ImportError) as exc:
+            for recipe in load_recipes(args.path, **overrides):
+                _print_recipe(recipe, args)
+        else:
+            _print_recipe(load_recipe(args.path, **overrides), args)
+    except (ValueError, OSError, ImportError, subprocess.CalledProcessError) as exc:
         code = f"{exc.code} " if isinstance(exc, BenchmarkError) else ""
         print(f"[benchmark] {code}{exc}", file=sys.stderr)
         return 1

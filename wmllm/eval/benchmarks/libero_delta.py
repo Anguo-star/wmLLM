@@ -206,6 +206,10 @@ class Controller:
         # BEGIN SPAR V6
         if model_protocol == "eef_delta_cm_rad_v3":
             self.primitives = False
+        # BEGIN SPAR V7
+        if model_protocol == "eef_delta_cm_rad_v4":
+            self.primitives = False
+        # END SPAR V7
         # END SPAR V6
         # END SPAR V5
         self.base = None if self.primitives else base
@@ -254,6 +258,15 @@ class Controller:
 
             self.policy = RolloutDeltaPolicy(**profile)
             self.chat_kwargs = FAST_DELTA_CHAT_KWARGS
+        # BEGIN SPAR V7
+        elif model_protocol == "eef_delta_cm_rad_v4":
+            from .models import enable_thinking
+            from .unified_delta_policy import UnifiedDeltaPolicy
+
+            self.policy = UnifiedDeltaPolicy(**profile, think_mode="cot" if enable_thinking() else "fast")
+            self.chat_kwargs = self.policy.chat_kwargs
+            self._v7_plan = None
+        # END SPAR V7
         # END SPAR V6
         # END SPAR V5
         else:
@@ -265,9 +278,60 @@ class Controller:
         # The ten standard open-gripper warmup steps saturate the drive.
         self.drive_cm = _OPEN_CM
 
+    # BEGIN SPAR V5
+    # BEGIN SPAR V6
+    # BEGIN SPAR V7
+    def _advance_v7(self, current, state=None):
+        from wmllm.protocols.eef_delta.unified import snap_closed
+
+        proprio = current["proprio"]
+        plan = self._v7_plan
+        while self.pending:
+            delta = self.pending[0]
+            if self.target is None:
+                if state is None:
+                    state = measurement(
+                        proprio, self.base, flange=True, drive_cm=self.drive_cm,
+                        gripper_contact=bool(current.get("gripper_contact")),
+                    )
+                self.target = Target.from_delta(state, delta, self.base, flange=True)
+                if snap_closed(state["gripper"]["width"], delta["gripper"]["width"]):
+                    self.target.width = 0.0
+            action = self.target.action(proprio, self.drive_cm)
+            if action is not None:
+                self.drive_cm -= action[-1] * _DRIVE_STEP_CM
+                return action
+            reached = self.target.reached
+            self.target = None
+            if not reached and any(any(part.values()) for part in delta.values()):
+                completed = len(plan.steps) - len(self.pending)
+                self.policy.record_execution(plan, plan.steps[:completed], feedback={
+                    "status": "stalled", "planned_steps": len(plan.steps),
+                    "executed_steps": completed, "skipped_steps": len(self.pending),
+                })
+                self.pending.clear()
+                self._v7_plan = None
+                return None
+            self.pending.popleft()
+            state = None
+        self.policy.record_execution(plan, plan.steps)
+        self._v7_plan = None
+        return None
+
+    # END SPAR V7
+    # END SPAR V6
+    # END SPAR V5
     def action(self, current, model, complete, recorder):
         recorder.reply = None
         proprio = current["proprio"]
+        # BEGIN SPAR V5
+        # BEGIN SPAR V6
+        # BEGIN SPAR V7
+        if self.model_protocol == "eef_delta_cm_rad_v4" and self._v7_plan is not None:
+            return self._advance_v7(current)
+        # END SPAR V7
+        # END SPAR V6
+        # END SPAR V5
         if self.target is None:
             state = measurement(
                 proprio, self.base, flange=not self.primitives, drive_cm=self.drive_cm,
@@ -284,6 +348,16 @@ class Controller:
                 chat_template_kwargs=self.chat_kwargs,
             )
             self.decisions += 1
+            # BEGIN SPAR V5
+            # BEGIN SPAR V6
+            # BEGIN SPAR V7
+            if self.model_protocol == "eef_delta_cm_rad_v4":
+                self._v7_plan = self.policy.parse_plan(recorder.reply)
+                self.pending.extend(self._v7_plan.steps)
+                return self._advance_v7(current, state)
+            # END SPAR V7
+            # END SPAR V6
+            # END SPAR V5
             plan = self.policy.parse(recorder.reply)
             if self.primitives:
                 if not plan:

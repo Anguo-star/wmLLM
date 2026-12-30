@@ -528,7 +528,7 @@ class BenchmarkService:
         ]
         return self._run_items(collection_id, requests, options, dry_run)
 
-    def run_recipe(self, items, *, dry_run=False, execution=None):
+    def run_recipe(self, items, *, dry_run=False, execution=None, continue_on_error: bool = False):
         """Preflight the entire recipe before running the first item in declaration order."""
         from .distributed import validate_execution
         from .recipe_summary import publication
@@ -541,7 +541,7 @@ class BenchmarkService:
         ]
         with publication(resolved, options, dry_run) as report:
             prepared = self._preflight(resolved, options, dry_run)
-            result = self._run_items(None, prepared, options, dry_run, report)
+            result = self._run_items(None, prepared, options, dry_run, report, continue_on_error=continue_on_error)
             if options.layout == "named":
                 result.update(name=options.name, iter=options.iter)
             result["recording"] = {k: resolved[0][0][k] for k in RECORDING}
@@ -575,12 +575,13 @@ class BenchmarkService:
                 raise ready
         return prepared
 
-    def _run_items(self, collection_id, requests, options, dry_run, report=None):
+    def _run_items(self, collection_id, requests, options, dry_run, report=None, *, continue_on_error: bool = False):
         from .distributed import resolve_run_id
 
         key = options.run_id or options.run_key or uuid.uuid4().hex
         namespace = recipe_layout.namespace(options, key) if options.layout == "named" else key
         items = []
+        first_error = None
         for i, (request, _, ready) in enumerate(requests):
             child = f"{namespace}/{i}-{request['benchmark']}-{request['protocol']}-{request.get('config', '')}"
             item = {"request": request, "run_key": child}
@@ -601,18 +602,25 @@ class BenchmarkService:
                     kwargs["on_progress"] = report.progress
                 value = self.run(request, dry_run=dry_run, execution=child_options, **kwargs)
             except BenchmarkError as error:
-                if not dry_run:
+                if dry_run:
+                    item.update(status="unavailable", failure=error.response())
+                else:
                     error.details.update(collection=collection_id, item=i, request=request)
-                    raise
-                item.update(status="unavailable", failure=error.response())
+                    if not continue_on_error:
+                        raise
+                    item.update(status="failed", failure=error.response())
+                    first_error = first_error or error
             else:
                 if dry_run:
                     item.update(status="planned", plan=value)
                 else:
                     item.update(status=value["status"], summary=value)
-                    if report:
-                        report.finish_item(i, item)
+            if report:
+                report.finish_item(i, item)
             items.append(item)
+        if first_error is not None:
+            # Let publication commit the failed recipe after every row has been finalized.
+            raise first_error
         return {
             "collection": collection_id,
             "run_key": key,

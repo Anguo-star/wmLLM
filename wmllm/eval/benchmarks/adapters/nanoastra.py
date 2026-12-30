@@ -258,7 +258,9 @@ def _is_signal_exit(returncode):
     return isinstance(returncode, int) and (returncode < 0 or returncode >= 128)
 
 
-def _wait_for_endpoint(base_url, *, timeout=90.0, interval=2.0):
+def _wait_for_endpoint(base_url, *, timeout=None, interval=2.0):
+    if timeout is None:
+        timeout = float(os.getenv("WM_BENCHMARK_ENDPOINT_RECOVERY_TIMEOUT", "300.0"))
     opener = build_opener(ProxyHandler({}))
     root_url = base_url.rstrip("/")
     probes = (root_url.removesuffix("/v1") + "/health", root_url + "/models")

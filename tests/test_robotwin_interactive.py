@@ -168,3 +168,44 @@ def test_final_sample_holds_the_drive_without_another_plan(worker):
     assert outcome.observation.timestamp_s == pytest.approx(0.408)
     rejected = backend.step(ActionChunk.from_batch(_batch({"left": [_FAR]}), metadata={"settle": True}))
     assert rejected.execution_error and len(calls) == 101
+
+
+@pytest.mark.parametrize("interactive", [False, True])
+def test_v7_worker_remeasures_on_second_step_and_preloads(worker, interactive):
+    from wmllm.api.protocol import EefDeltaProtocol
+
+    backend, env, calls = worker
+    env.check_success = lambda: False
+    backend.reset(_task(interactive=interactive))
+    raw = env.get_obs()
+    targets = []
+
+    def measure_first_step():
+        # The first target is 3 cm, but only 2 cm was physically achieved.
+        raw["endpose"]["left_endpose"][0] = 0.02
+
+    if interactive:
+        def path(pose):
+            targets.append(pose[0])
+            measure_first_step()
+            return _plan(pose)
+
+        env.robot.left_plan_path = path
+    else:
+        def take_action(ee, action_type):
+            assert action_type == "ee"
+            env.take_action_cnt += 1
+            targets.append(ee[0])
+            calls.append(ee[7])
+            measure_first_step()
+
+        env.take_action = take_action
+    batch = EefDeltaProtocol(embodiment="ALOHA").parse_response(
+        '{"subtask":"Grasp","actions":[{"left_arm":{"x":3}},'
+        '{"left_arm":{"x":1},"left_gripper":{"width":-8.8}}]}'
+    )
+    result = backend.step(ActionChunk.from_batch(batch))
+    assert result.executed_steps == 2 and result.execution_error is None
+    assert targets == pytest.approx([0.03, 0.03])
+    drive = calls[-1]["left_gripper"]["result"][-1] if interactive else calls[-1]
+    assert drive == 0

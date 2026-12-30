@@ -71,15 +71,18 @@ def test_serve_model_dry_run(tmp_path, backend, venv, parallel, memory):
 
 
 @pytest.mark.parametrize("backend,tp,config,native,protected", [
-    ("sglang", 4, {"model_type": "qwen3_5"}, [], True),
-    ("sglang", 2, {"text_config": {"model_type": "qwen3_5"}}, [], True),
-    ("sglang", None, {"model_type": "qwen3_5"}, ["--tp-size", "4"], True),
-    ("sglang", None, {"model_type": "qwen3_5"}, ["--tensor-parallel-size=4"], True),
-    ("sglang", 4, {"model_type": "qwen3_5"}, ["--tp-size=1"], False),
-    ("sglang", 1, {"model_type": "qwen3_5"}, [], False),
-    ("sglang", 4, {"model_type": "qwen3_5_moe"}, [], False),
-    ("sglang", 4, None, [], False),
-    ("vllm", 4, {"model_type": "qwen3_5"}, [], False),
+    ("sglang", 4, {"model_type": "qwen3_5"}, [], (1, 1)),
+    ("sglang", 2, {"text_config": {"model_type": "qwen3_5"}}, [], (1, 1)),
+    ("sglang", None, {"model_type": "qwen3_5"}, ["--tp-size", "4"], (1, 1)),
+    ("sglang", None, {"model_type": "qwen3_5"}, ["--tensor-parallel-size=4"], (1, 1)),
+    ("sglang", 4, {"model_type": "qwen3_5"}, ["--tp-size=1"], (1, 0)),
+    ("sglang", 1, {"model_type": "qwen3_5"}, [], (1, 0)),
+    ("sglang", 1, {"model_type": "qwen3_5"}, ["--disable-cuda-graph=false"], (0, 0)),
+    ("sglang", 1, {"model_type": "qwen3_5"}, ["--cuda-graph-max-bs=4"], (0, 0)),
+    ("sglang", None, {"text_config": {"model_type": "qwen3_5"}}, [], (1, 0)),
+    ("sglang", 4, {"model_type": "qwen3_5_moe"}, [], (0, 0)),
+    ("sglang", 4, None, [], (0, 0)),
+    ("vllm", 4, {"model_type": "qwen3_5"}, [], (0, 0)),
 ])
 def test_qwen_sglang_tp_defaults(tmp_path, backend, tp, config, native, protected):
     from wmllm import serving
@@ -89,7 +92,7 @@ def test_qwen_sglang_tp_defaults(tmp_path, backend, tp, config, native, protecte
     args = serving._parse_args([f"--model-dir={tmp_path}", f"--backend={backend}", "--dry-run",
                                 *([f"--tp={tp}"] if tp else []), *(f"--server-arg={arg}" for arg in native)])
     cmd = serving._backend_args(args)
-    assert cmd.count("--disable-cuda-graph") == cmd.count("--disable-custom-all-reduce") == int(protected)
+    assert (cmd.count("--disable-cuda-graph"), cmd.count("--disable-custom-all-reduce")) == protected
     assert "--disable-decode-cuda-graph" not in cmd
     assert args.server_arg == native
 
@@ -303,6 +306,67 @@ def test_node_replica_serves_until_terminated(tmp_path, fake_server):
         assert "wmllm.eval.serving" in (tmp_path / "started").read_text()
         assert not (tmp_path / "stopped").exists()
     assert (tmp_path / "stopped").exists() and not (tmp_path / "scored").exists()
+
+
+@pytest.mark.parametrize("flags", [
+    ["--tp-size", "2", "--data-parallel-size=2"],
+    ["--tp=2", "--dp-size", "2"],
+    ["-tp", "2", "-dp=2"],
+    ["--tensor-parallel-size=2", "--data-parallel-size", "2"],
+])
+def test_node_tp_pool_topology_and_cleanup(tmp_path, monkeypatch, flags):
+    from wmllm.eval import serving
+
+    monkeypatch.setenv("CODE_DIR", str(ROOT))
+    monkeypatch.setenv("EVAL_BACKEND", "sglang")
+    monkeypatch.setenv("WM_EVAL_BACKEND_ARGS", json.dumps({"sglang": [*flags, "--dtype", "bfloat16"]}))
+    monkeypatch.setenv("WM_EVAL_CONTROL_TOKEN", "resident-secret")
+    monkeypatch.setenv("WM_BENCHMARK_SAVE_LOGS", "true")
+    monkeypatch.setenv("PYTORCH_ALLOC_CONF", "expandable_segments:True")
+    children = []
+
+    def launch(args, *, env, cwd):
+        i = len(children)
+        assert args[:3] == [sys.executable, "-m", "wmllm.serving"]
+        assert "WM_EVAL_CONTROL_TOKEN" not in env and env["PYTORCH_ALLOC_CONF"] == "expandable_segments:False"
+        assert ("--STREAM_STARTUP" in args) == (i == 0)
+        assert f"--LOG_PREFIX=sglang-{i:02d}_" in args
+        assert f"--GPU={('5,2', '4,7')[i]}" in args and "--TP=2" in args
+        assert [s.split("=", 1)[1] for s in args if s.startswith("--SERVER_ARG=")] == [
+            "--context-length", "2048", "--dtype", "bfloat16"
+        ]
+        opts = dict(s.split("=", 1) for s in args if "=" in s)
+        assert opts["--LISTEN_HOST"] == "127.0.0.1" and opts["--MODEL_DIR"] == str(tmp_path)
+        Path(opts["--READY_FILE"]).write_text(f"http://127.0.0.1:{opts['--PORT']}/v1\nmodel\n")
+        children.append(Mock(poll=lambda: None))
+        return children[-1]
+
+    monkeypatch.setattr(serving.subprocess, "Popen", launch)
+    with pytest.raises(ValueError, match="TP"), serving.node_tp_pool(tmp_path, tmp_path, "0,1,2"):
+        pytest.fail("invalid group size")
+    with serving.node_tp_pool(tmp_path, tmp_path, "5, 2,4,7", max_length=2048) as pool:
+        first, second = pool.endpoints
+        assert pool.url == first != second
+        assert (pool.model, pool.api_key) == ("model", "EMPTY")
+        assert pool.client_gpus == ("5", "4", "2", "7")
+        assert pool.gpu_endpoints == {"5": first, "2": first, "4": second, "7": second}
+    for child in children:
+        child.terminate.assert_called_once()
+        child.wait.assert_called_once()
+
+
+def test_node_tp_pool_reaps_peers_on_start_failure(tmp_path, monkeypatch):
+    from wmllm.eval import serving
+
+    monkeypatch.setenv("CODE_DIR", str(ROOT))
+    monkeypatch.setenv("WM_EVAL_BACKEND_ARGS", "{}")
+    live, dead = Mock(poll=lambda: None), Mock(poll=lambda: 1, returncode=1)
+    monkeypatch.setattr(serving.subprocess, "Popen", Mock(side_effect=[live, dead]))
+    with pytest.raises(RuntimeError, match="status 1"), serving.node_tp_pool(tmp_path, None, "0,1"):
+        pytest.fail("failed startup")
+    live.terminate.assert_called_once()
+    live.wait.assert_called_once()
+    dead.wait.assert_called_once()
 
 
 @pytest.mark.parametrize("replicas", [0, 1, 2])

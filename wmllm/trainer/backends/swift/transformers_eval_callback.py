@@ -256,7 +256,7 @@ def install():
         if trainer.is_deepspeed_enabled or tuner not in {"full", "lora"}:
             raise ValueError("Training benchmarks support full SFT and LoRA without DeepSpeed.")
         plan = bench.current_plan()
-        reuse = any(t["interval"] for t in plan["periodic"]) if plan is not None else None
+        reuse = bench.should_reuse_service(plan) if plan is not None else None
         with training_inference_service(active=reuse) as service:
             trainer.add_callback(TransformersEvalCallback(trainer, pipeline.args, service))
             return original(pipeline, trainer)

@@ -1,5 +1,24 @@
 # 用 YAML 配置评测
 
+## 云侧与命令行统一启动入口（无需 cd、无需手动导出 HF）
+
+云侧设置 `work_dir=/opt/huawei/dataset/ag_data/code/wmLLM`。平台只用以下两个 `run_shell_script` 入口，按作业类型选择一行。
+
+| 作业 | `run_shell_script` | 配置参数示例 |
+|---|---|---|
+| 训练 | `scripts/train/run_sft.sh` | `TRAIN_CONFIG=configs/training/sft/spar/v5_qwen3_5_9b_fsdp2_bf16_spar_only.yaml` |
+| 独立评测 | `scripts/eval/run_eval.sh` | `EVAL_CONFIG=configs/eval/sft/spar/v5_qwen3_5_9b_fsdp2_bf16_spar_only.yaml` |
+
+命令行可从任意目录调用同一脚本。下面的评测示例只预览，正式运行时去掉 `--dry-run`。
+
+```bash
+work_dir=/opt/huawei/dataset/ag_data/code/wmLLM
+bash "$work_dir/scripts/train/run_sft.sh" --TRAIN_CONFIG=configs/training/sft/spar/v5_qwen3_5_9b_fsdp2_bf16_spar_only.yaml
+bash "$work_dir/scripts/eval/run_eval.sh" --EVAL_CONFIG=configs/eval/sft/spar/v5_qwen3_5_9b_fsdp2_bf16_spar_only.yaml --ITERS=800,2000 --dry-run
+```
+
+V5、V6 和 V7 默认依次评测 400、800、1200、1600、2000 步。可追加 `--ITER=2000` 选一步，或用 `--ITERS=800,2000`（环境变量 `ITERS=800,2000`）覆盖列表。正式评测前，节点 0 用 CPU 将选中的完整 Swift FSDP2 断点自动导出到 `checkpoint-N/hf`。其他节点等待导出完成，已有完整权重直接复用。预览只读，不导出权重。
+
 ## 选择配置
 
 原始模型放在 `base/`，供持续预训练、监督微调和强化学习共用。训练后的模型沿用 `configs/training/` 下的目录结构，把路径中的 `training` 换成 `eval`。例如快速动作微调的评测配置放在 `sft/fast_action/`，持续预训练和强化学习分别使用 `cpt/` 和 `rl/`。新配置可复制 [template.yaml](template.yaml)。
@@ -34,12 +53,13 @@ bash scripts/eval/run_eval.sh --EVAL_CONFIG=configs/eval/sft/fast_action/v9_qwen
 
 ### SPAR 权重与评测协议
 
-V4、V5、V6 的六份独立评测配置与[训练配置](../training/sft/spar/)一一同名。将路径中的 `configs/training/` 换成 `configs/eval/` 即可。六份训练 YAML 的注释也列出了对应路径。
+V4、V5、V6、V7 的八份独立评测配置与[训练配置](../training/sft/spar/)一一同名。将路径中的 `configs/training/` 换成 `configs/eval/` 即可。八份训练 YAML 的注释也列出了对应路径。
 
 训练内的 `evaluation.tasks` 和独立 YAML 的 `tasks` 使用相同规则。`protocol: nanoastra` 选择 RoboTwin 的固定任务、种子和判分。`model_protocol` 选择模型使用的系统提示、实测状态、动作格式和单位。四个 LIBERO 套件复用对应的单臂模型接口。三个问答任务沿用各自的答题格式。
 
 | SPAR 训练版本 | 五项机器人任务的 `model_protocol` | 独立评测 YAML |
 |---|---|---|
+| V7 多源校准（SPAR、FineART、HY-UMI、HoneyDataV2） | `eef_delta_cm_rad_v4` 统一 cm/rad，按事件输出单步 `action` 或 1–4 步 `actions`，可选执行反馈 `feedback`，闭合到零时吸附至预紧位置 | [9B · TP 1](sft/spar/v7_qwen3_5_9b_fsdp2_bf16_multisource.yaml) · [27B · TP 4](sft/spar/v7_qwen3_8_27b_fsdp2_bf16_multisource.yaml) |
 | V6 纯 SPAR（同阶段两步推演） | `eef_delta_cm_rad_v3` 默认单步 Fast，输出 `subtask` 和 `action` | [9B · TP 1](sft/spar/v6_qwen3_5_9b_fsdp2_bf16_spar_only.yaml) · [27B · TP 4](sft/spar/v6_qwen3_8_27b_fsdp2_bf16_spar_only.yaml) |
 | V5 纯 SPAR | `eef_delta_cm_rad_v2` 无围栏的紧凑 JSON，先写 `subtask`，再将非零增量写入 `action` | [9B](sft/spar/v5_qwen3_5_9b_fsdp2_bf16_spar_only.yaml) · [27B](sft/spar/v5_qwen3_8_27b_fsdp2_bf16_spar_only.yaml) |
 | V4 纯 SPAR | `eef_delta_cm_rad_v1` 每轮一个稀疏增量目标，厘米和弧度 | [9B](sft/spar/v4_qwen3_5_9b_fsdp2_bf16_spar_only.yaml) · [27B](sft/spar/v4_qwen3_8_27b_fsdp2_bf16_spar_only.yaml) |
@@ -48,7 +68,7 @@ V4、V5、V6 的六份独立评测配置与[训练配置](../training/sft/spar/)
 
 [V6 对照实验](../../docs/sft.html#v6-prepare)与同规模 V5 从相同原始权重启动，只训练 RoboDesk。至少三轮的控制窗口按 30% 抽样，已知阶段切换或失效时整窗保留单步。两步推演只替换入选对话的末轮。
 
-三版复用 [LIBERO 的法兰和全开校准](../../docs/assets/experiments/spar_v4_eval_alignment_rca.md)，各自使用表中对应协议。V4 原权重按原命令重启，保留 `distributed.resume: true`。仅 LIBERO 指纹变化时，失效的 LIBERO 分片自动重跑，校验通过的 RoboTwin 和问答分片直接复用，无需删目录。
+四版复用 [LIBERO 的法兰和全开校准](../../docs/assets/experiments/spar_v4_eval_alignment_rca.md)，各自使用表中对应协议。V4 原权重按原命令重启，保留 `distributed.resume: true`。仅 LIBERO 指纹变化时，失效的 LIBERO 分片自动重跑，校验通过的 RoboTwin 和问答分片直接复用，无需删目录。
 
 V6 两种模型均关闭思考。机器人默认每轮用 V6 系统提示请求一个动作。单独诊断时可在 Python 中使用 `RolloutDeltaPolicy(mode="rollout")`，两步都必须有合法的 `action` 和 `outcome`。只执行第一步，将历史中的问题与回答还原成单步格式，再用新观测决策。正式评测保持默认 Fast，避免将推演延迟混入主对照。
 
@@ -58,25 +78,9 @@ V5 在 LIBERO 和 RoboTwin 每轮都使用 `Reply with compact JSON only, contai
 
 `FastDeltaPolicy(include_subtask=False)` 使用[纯动作指令](../../docs/sft.html#v5-control-direct)，只接受 `action`，保持时回答 `{"action":{}}`。LIBERO 和 RoboTwin 沿用默认的 `include_subtask=True`。训练中的四步规划用 `actions` 数组。V5 全库监督共 667,206,958 个 token，比 V4 少 20.38%，[统计含每轮结束符](../../docs/sft.html#v5-mask)。
 
-V4、V5、V6 的 9B 和 27B 配置将训练和评测分开。每 400 步保存原生断点，最多保留最近 5 份。默认 2,000 步训练可对比第 400、800、1,200、1,600、2,000 步。导出只用单机 CPU，在仓库根目录用训练环境执行。把 `RUN_DIR` 指向包含 `wm_launch.json` 的训练版本目录。
+V4、V5、V6、V7 的 9B 和 27B 配置每 400 步保存一次原生断点，最多保留最近 5 份。独立评测时保留训练版本目录的 `wm_launch.json`，启动器用它校验动作协议和模型规模。挂载路径变化时，用 `--DOWNLOAD_DIR` 指定本地数据根目录，或用 `--MODELS_DIR` 指定基础模型目录。导出保留原始精度和续训断点，不加载优化器。清理旧断点时，其中的 HF 权重也会被移除。
 
-```bash
-step=400
-ckpt="${RUN_DIR:?请指定训练版本目录}/checkpoint-$step"
-CUDA_VISIBLE_DEVICES="" "${WM_RUNTIME}/envs/swift-fp8-py312/bin/python" -m wmllm.trainer.export_hf "$ckpt"
-export MODEL_DIR="$ckpt/hf"
-```
-
-挂载路径变化时，为导出命令追加 `--model-dir "$MODELS_DIR/Qwen/Qwen3.5-9B"`。合并模型分片保留原始精度，不加载优化器。已有完整导出可复用。保留原始断点供续训。超过留存上限时，旧断点下的 HF 导出也会随之移除。
-
-启用训后评测的配置自动使用本次最终权重。独立评测时，指定导出目录 `checkpoint-N/hf` 并保留训练版本目录的 `wm_launch.json`。启动器读取这份记录和 HF 的 `config.json` 校验动作协议及模型规模。省略 `run_key` 时，按实验名、步数和权重实际路径生成稳定标识。同一轮所有节点需使用同一挂载路径。示例只做启动预检。
-
-```bash
-bash scripts/eval/run_eval.sh \
-  --EVAL_CONFIG=configs/eval/sft/spar/v5_qwen3_5_9b_fsdp2_bf16_spar_only.yaml \
-  --MODEL_DIR="${MODEL_DIR:?请设置为目标 checkpoint 的 HF 导出目录}" \
-  --dry-run
-```
+启用训后评测的配置自动使用本次最终权重。独立评测省略 `run_key` 时，启动器按实验名、步数和权重实际路径生成稳定标识。同一轮所有节点需使用同一挂载路径。
 
 ### 一个作业依次评测多个断点
 
@@ -86,7 +90,7 @@ bash scripts/eval/run_eval.sh \
 --EVAL_CONFIG=configs/eval/sft/spar/v4_qwen3_5_9b_fsdp2_bf16_spar_only.yaml
 ```
 
-V4 9B 已填写实验根目录和三个断点。其余五份配置默认接收单个 `--MODEL_DIR`。要批量运行，将 `model` 设为对应实验根目录或 Swift 版本目录，把 `iter: auto` 换成已导出的 `iters` 列表。提交整批前请清除上一次单步评测遗留的 `MODEL_DIR`、`MODEL`、`RUN_KEY` 和外部端点变量。
+V4 9B 使用下列三个断点，V5、V6 和 V7 的六份配置均已填写实验目录和五个断点。V4 27B 保留单断点模板，可用 `--MODEL_DIR` 指定实验根目录或 Swift 版本目录并追加 `--ITERS=400,800,2000`。提交整批前请清除上一次单步评测遗留的 `MODEL_DIR`、`MODEL`、`RUN_KEY` 和外部端点变量。
 
 ```yaml
 name: null
@@ -94,12 +98,14 @@ model: ${RUNTIME_DIR}/outputs/v4_qwen3_5_9b_fsdp2_bf16_spar_only
 iters: [400, 800, 2000]
 ```
 
-启动器先检查全部断点的 HF 权重、续训关系和已有输出目录。第 400、800 步来自 `v0-20261225-173340`，第 2000 步来自接续训练的 `v1-20261226-155851`。同一步有多个候选时，请指定唯一版本。缺少 HF 导出时，先按上节说明手动导出。启动器不会修改训练断点。
+启动器先检查全部断点的 HF 权重、续训关系和已有输出目录。第 400、800 步来自 `v0-20261225-173340`，第 2000 步来自接续训练的 `v1-20261226-155851`。同一步有多个候选时，请指定唯一版本。缺少 HF 导出时，预览会列出需要导出的目录。已有导出不完整时，启动器报错并保留原文件。
 
 | 启动参数 | 评测范围 |
 |---|---|
 | 只传 `--EVAL_CONFIG` | 按 YAML 中的 `iters` 顺序执行。加 `--dry-run` 可预演。 |
 | 追加 `--ITER=800` | 只跑列表中的第 800 步。若同时指定权重，步数必须一致。 |
+| 追加 `--ITERS=iter-800,iter-2000` | 按指定顺序运行，等价于 `--ITERS=800,2000`。Python 客户端用 `--iters`。 |
+| 追加 `--MODEL_DIR=/path/to/checkpoint-600` | 只跑这个断点，并在需要时自动导出 HF 权重。 |
 | 追加 `--MODEL_DIR=/path/to/checkpoint-600/hf`，省略 `--ITER` | 只跑这份含 `config.json` 的 HF 权重，即使第 600 步不在列表中。传入实验根目录或版本目录时仍使用列表。 |
 
 各节点使用相同的共享挂载路径、输出目录和主节点地址。启动器先核对整批计划，每轮结束后回收各节点的服务并汇总退出码，任一节点失败就停止。中断后可重新提交原列表，或移除已完成的步数。保留在列表中的断点仍会启服并逐片验证缓存。
@@ -222,7 +228,7 @@ evaluation:
 | `interval` | 默认 `0` 关闭周期评测。正整数 N 表示每 N 步评测一次，包含恰好命中的最终步。单项可指定自己的周期。 |
 | `after_train` | 默认 `true`。训练成功结束后对最终权重评测一次。 |
 
-每个任务分别取训前、周期和训后的目标步并集，同一步只评测一次。命中最终步的任务统一在训练成功退出后执行。SPAR V4～V6 默认三项全关。只传 `--evaluation_interval=400`，训练 2,000 步时会评测第 400、800、1,200、1,600、2,000 步。再加 `--evaluation_after_train=true`，第 2,000 步仍只测一次。`--evaluation_enabled=false` 强制关闭全部基准评测。
+每个任务分别取训前、周期和训后的目标步并集，同一步只评测一次。命中最终步的任务统一在训练成功退出后执行。SPAR V4～V7 默认三项全关。只传 `--evaluation_interval=400`，训练 2,000 步时会评测第 400、800、1,200、1,600、2,000 步。再加 `--evaluation_after_train=true`，第 2,000 步仍只测一次。`--evaluation_enabled=false` 强制关闭全部基准评测。
 
 命令行参数为 `--evaluation_before_train`、`--evaluation_interval`、`--evaluation_after_train`。单项的 `when: after_train` 将该项限定为训后执行，与单项 `interval` 互斥。也可以用 `evaluation.after_train_options.config` 引用独立 YAML 替换训后任务，此时请移除单项的 `when: after_train`。训练期间仿真和推理共用显卡，建议将推理显存比例调到 0.60 或更低，或把耗时仿真安排到训后。评测结果从 `<训练版本目录>/benchmarks/step-<步数>/periodic` 或 `after_train` 查看。详见[训练配置说明](../../wmllm/trainer/README.md)。
 

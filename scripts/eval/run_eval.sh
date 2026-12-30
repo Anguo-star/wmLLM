@@ -30,7 +30,8 @@ bash scripts/eval/run_eval.sh --dry-run --MODEL_DIR=/checkpoint --SERVE_MODE=sin
 bash scripts/eval/run_eval.sh --startup-check
 
 Use the same --RUN_KEY or --RUN_ID and shared WM_EVAL_OUTPUT on all nodes.
-With --EVAL_CONFIG, use --NAME=experiment --ITER=400 to select one checkpoint.
+With --EVAL_CONFIG, use --ITER=400 to select one checkpoint or --ITERS=400,800,2000 to override the list.
+Rank 0 exports missing Swift FSDP2 checkpoints to HF before evaluation. --dry-run only previews.
 An iters list runs in order on all nodes with automatic run keys. Omit --RUN_KEY and --RUN_ID.
 --GPU=0,1,... --WORKERS_PER_NODE=N --BACKEND=sglang|vllm --SERVE_MODE=auto|tp_pool|single|none
 --SAVE_TRAJECTORIES=true|false --SAVE_VIDEOS=true|false --SAVE_LOGS=true|false
@@ -347,7 +348,7 @@ for s in sockets:
 
 benchmark() {
     local key value i forwarded_key=0 identity=0 signature=0
-    local download_dir= forwarded_model=0 policy= protocol=
+    local download_dir= forwarded_model=0 policy= protocol= iters=${ITERS:-}
     local -a args=() gpus=()
     while (( $# )); do
         case $1 in
@@ -359,7 +360,7 @@ benchmark() {
             --*)
                 key=${1%%=*}; key=${key#--}
                 case $key in
-                    NAME|ITER) ;;
+                    NAME|ITER|ITERS) ;;
                     work_dir|run_shell_script|MA_NUM_HOSTS|MA_NUM_GPUS|ag_data|np|OUTPUT_DIR|LOG_DIR|wm_share|ag_models_nlp|END_POINT) ;;
                     SAVE_TRAJECTORIES|SAVE_VIDEOS|SAVE_LOGS|EVAL_CONFIG|ENABLE_THINKING|CODE_DIR|DOWNLOAD_DIR|DATA_DIR|MODELS_DIR|RUNTIME_DIR|WM_RUNTIME|WM_VENV|WORKERS_PER_NODE|MODEL_DIR|MODEL|BASE_URL|BACKEND|SERVE_MODE|TP|MEM_FRACTION|GPU|RUN_KEY|RUN_ID|COLLECTION|STAGGER_SECONDS|MIN_FREE_GPU_MB|NNODES|NODE_RANK|NPROC_PER_NODE|MASTER_ADDR|MASTER_PORT) ;;
                     *) fail "Unknown option $1. Use -- before run or suite." ;;
@@ -368,6 +369,7 @@ benchmark() {
                 [[ -n $value && $value != --* ]] || fail "Missing value for $key"
                 case $key in
                     NAME|ITER) recipe_args+=("--${key,,}=$value") ;;
+                    ITERS) iters=$value ;;
                     MODEL) export MODEL="$value"; forwarded_model=1 ;;
                     SAVE_TRAJECTORIES|SAVE_VIDEOS|SAVE_LOGS)
                         [[ ${value,,} =~ ^(true|false)$ ]] || fail "Invalid $key"
@@ -380,13 +382,14 @@ benchmark() {
         esac
         shift
     done
+    if [[ -n $iters ]]; then recipe_args+=("--iters=$iters"); fi
     if [[ -n ${EVAL_CONFIG:-} ]]; then
         [[ -z ${COLLECTION:-} && ${#args[@]} == 0 ]] || fail 'EVAL_CONFIG conflicts with COLLECTION or -- run/suite'
         (( !${#server_args[@]} )) || fail 'Use serving.backend_args with EVAL_CONFIG'
         if (( forwarded_model )); then recipe_args+=(--model "$MODEL"); fi
         args=(recipe "$EVAL_CONFIG" "${recipe_args[@]}")
     elif (( ${#recipe_args[@]} )); then
-        fail 'Use --NAME and --ITER with --EVAL_CONFIG'
+        fail 'Use --NAME, --ITER and --ITERS with --EVAL_CONFIG'
     else
         forwarded_model=0
     fi
@@ -421,7 +424,15 @@ run_recipes() {
     trap 'stop_batch 130' INT
     trap 'stop_batch 143' TERM
     trap 'stop_batch 129' HUP
-    if (( !dry && !startup )); then flags+=(--synchronize); fi
+    if (( dry )); then
+        flags+=(--dry-run)
+    elif (( !startup )); then
+        "${helper[@]}" "${recipe_args[@]}" --export-missing-hf &
+        active=$!
+        wait "$active" || return "$?"
+        active=
+        flags+=(--synchronize)
+    fi
     # Keep the helper waitable so failed preflight cannot look like an empty plan.
     exec {fd}< <(exec "${helper[@]}" "${recipe_args[@]}" --plan-batch "${flags[@]}")
     active=$!
@@ -516,6 +527,13 @@ print("[benchmark] startup-check OK", sys.executable)'
     if [[ -z ${MODEL:-} ]]; then MODEL=${WM_BENCHMARK_MODELS:-local:Qwen4-35B-A3B}; MODEL=${MODEL%%,*}; fi
     export WM_BENCHMARK_MODELS="$MODEL"
     plan_servers
+    if (( ${#groups[@]} )) && [[ -z ${EVAL_CONFIG:-} && ${MODEL_DIR%/} =~ (^|/)checkpoint-[0-9]+$ &&
+                                -d $MODEL_DIR/pytorch_model_fsdp_0 ]]; then
+        local -a export_args=(--export-missing-hf)
+        if (( dry )); then export_args+=(--dry-run); fi
+        "$py" -m wmllm.eval.benchmarks.recipe "$MODEL_DIR" "${export_args[@]}"
+        export MODEL_DIR="${MODEL_DIR%/}/hf"
+    fi
     if (( ${#groups[@]} )); then serve; fi
     export WM_BENCHMARK_BASE_URL=${endpoints[0]}
     export CUDA_VISIBLE_DEVICES=${gpus[0]}

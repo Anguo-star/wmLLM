@@ -92,6 +92,8 @@ def markdown(snapshot):
         thinking += " (V5 robot control uses unified non-thinking compact JSON)"
     elif any(row["request"].get("model_protocol") == "eef_delta_cm_rad_v3" for row in snapshot["items"]):
         thinking += " (V6 robot control uses Fast single-step compact JSON)"
+    elif any(row["request"].get("model_protocol") == "eef_delta_cm_rad_v4" for row in snapshot["items"]):
+        thinking += " (V7 robot control uses adaptive 1–4 step cm/rad actions)"
     elif any(row["request"].get("protocol") == "nanoastra" for row in snapshot["items"]):
         thinking += " (nanoAstra always off)"
     lines = [
@@ -257,21 +259,29 @@ class RecipeSummary:
             )
         else:
             row["failure"] = _failure(item["failure"])
+            if self.started is not None:
+                row["duration_seconds"] = time.monotonic() - self.started
         self._log(index)
         self.index = None
         self.started = None
         self.publish()
 
     def fail(self, exc):
+        index = getattr(exc, "details", {}).get("item", self.index)
+        row = self.snapshot["items"][index] if index is not None else None
+        # A deferred item error has already been published. A cancelled child in this
+        # mode failed its item, while the rest of the recipe ran to completion.
+        if row and row["status"] == "failed":
+            self.snapshot.update(status="failed", failure=row["failure"])
+            self.publish()
+            return
         cancelled = isinstance(exc, KeyboardInterrupt) or getattr(exc, "code", None) == "CANCELLED"
         status = "cancelled" if cancelled else "failed"
         failure = _failure(
             {"error": str(exc) or status, "code": getattr(exc, "code", status.upper())}
         )
         self.snapshot.update(status=status, failure=failure)
-        index = getattr(exc, "details", {}).get("item", self.index)
-        if index is not None:
-            row = self.snapshot["items"][index]
+        if row and row["status"] in ("pending", "running"):
             row.update(status=status, failure=failure)
             if self.started is not None:
                 row["duration_seconds"] = time.monotonic() - self.started

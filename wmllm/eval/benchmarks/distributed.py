@@ -14,6 +14,8 @@ import time
 import uuid
 from concurrent.futures import FIRST_EXCEPTION, ThreadPoolExecutor, wait
 from pathlib import Path
+from urllib.error import HTTPError
+from urllib.request import ProxyHandler, build_opener
 
 from wmllm.paths import current_paths, use_paths
 
@@ -313,6 +315,35 @@ def _sleep_or_abort(seconds, wait):
             raise _Aborted
     else:
         time.sleep(seconds)
+
+
+def _wait_for_endpoint_recovery(env, *, interval=2.0, wait=None):
+    base_url = env.get("WM_BENCHMARK_BASE_URL") or os.getenv("WM_BENCHMARK_BASE_URL")
+    timeout = float(env.get("WM_BENCHMARK_ENDPOINT_RECOVERY_TIMEOUT")
+                    or os.getenv("WM_BENCHMARK_ENDPOINT_RECOVERY_TIMEOUT", "300.0"))
+    if not base_url or not base_url.startswith(("http://", "https://")) or timeout <= 0:
+        return False
+    root_url = base_url.rstrip("/")
+    probes = (root_url.removesuffix("/v1") + "/health", root_url + "/models")
+    opener = build_opener(ProxyHandler({}))
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        for probe in probes:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return False
+            try:
+                with opener.open(probe, timeout=min(5.0, remaining)) as response:
+                    if response.status < 500:
+                        return True
+            except HTTPError as error:
+                error.close()
+                if error.code < 500:
+                    return True
+            except OSError:
+                pass
+        _sleep_or_abort(min(interval, max(0.05, deadline - time.monotonic())), wait)
+    return False
 
 
 def _check_gpu(env, minimum, *, interval=1.0, wait=None):
@@ -684,15 +715,20 @@ class _Supervisor:
             try:
                 return self._execute_once(unit, env, target)
             except BenchmarkError as exc:
-                if (
-                    attempt < max_attempts
-                    and not self.abort.is_set()
-                    and exc.code == "WORKER_EXIT"
-                    and _is_signal_exit(exc.details.get("returncode"))
-                ):
+                if attempt >= max_attempts or self.abort.is_set():
+                    raise
+                if exc.code == "WORKER_EXIT" and _is_signal_exit(exc.details.get("returncode")):
                     if self.abort.wait(min(5.0, self.interval * 2 * attempt)):
                         return
                     continue
+                if exc.code == "MODEL_UNAVAILABLE":
+                    try:
+                        if _wait_for_endpoint_recovery(
+                            env, interval=min(2.0, max(0.05, self.interval)), wait=self.abort.wait
+                        ):
+                            continue
+                    except _Aborted:
+                        return
                 raise
 
     def _execute_once(self, unit, env, target):

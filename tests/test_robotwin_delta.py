@@ -658,3 +658,63 @@ def test_stall_never_retries_or_extends_budget(runner, limit, reason):
     result = runner.SparAgent(client, "paused", model_protocol=PROTOCOL).run_episode(env, "Lift")
     assert result.steps_used == result.model_calls == min(limit, 45)
     assert result.finished_reason == reason
+
+
+def test_v7_gripper_preload_and_hold(runner):
+    grip = runner.Gripper.calibrated(robot(), "left")
+    assert runner._v7_gripper_command(grip, 4.74, -4.7) == 0
+    assert runner._v7_gripper_command(grip, 4.74, -2) == pytest.approx(grip.drive(2.74))
+    assert runner._v7_gripper_command(grip, 4.74, 0) is None
+    assert grip.command(4.74, -4.7) > 0
+
+
+@pytest.mark.parametrize("thinking", [True, False])
+def test_v7_stops_at_stall_and_reobserves_each_step(runner, monkeypatch, thinking):
+    monkeypatch.setenv("WM_BENCHMARK_ENABLE_THINKING", str(thinking).lower())
+    monkeypatch.delenv("MODEL_DIR", raising=False)
+    openings = []
+
+    class Blocked(Environment):
+        def observe(self):
+            obs = super().observe()
+            obs["state"]["left"]["gripper_measured"] = (4.74 if self.steps_used else 8) / 9.53
+            return obs
+
+        def execute(self, actions):
+            openings.append(actions["left"].gripper)
+            self.steps_used += 1
+            return [{"command": "test", "ok": self.steps_used == 1, "arm": "left"}]
+
+        def wait(self):
+            self.success = True
+            return super().wait()
+
+    prefix = "<think>The target is within reach.</think>\n\n" if thinking else ""
+    client = Client([
+        prefix + '{"subtask":"Reach","actions":[{"left_arm":{"x":3}},'
+        '{"left_gripper":{"width":-4.7}},{"right_arm":{"z":9}}]}',
+        prefix + '{"subtask":"Check","action":{}}',
+    ])
+    agent = runner.SparAgent(client, "paused", model_protocol="eef_delta_cm_rad_v4")
+    result = agent.run_episode(Blocked(), "Lift")
+    assert result.success and result.steps_used == 3 and openings == [None, 0.0]
+    messages, extra = client.requests[1]
+    assert extra["max_tokens"] == 1536 and extra["chat_template_kwargs"]["enable_thinking"] is thinking
+    assert messages[-2]["content"].endswith('{"subtask":"Reach","action":{"left_arm":{"x":3}}}')
+    receipt = messages[-1]["content"][0]["text"].splitlines()[1]
+    assert json.loads(receipt.removeprefix("Feedback: ")) == {
+        "status": "stalled", "planned_steps": 3, "executed_steps": 1, "skipped_steps": 2,
+        "failed_arms": ["left"],
+    }
+
+
+@pytest.mark.parametrize("success", [False, True])
+def test_v7_respects_episode_end_within_chunk(runner, monkeypatch, success):
+    monkeypatch.delenv("WM_BENCHMARK_ENABLE_THINKING", raising=False)
+    env = Environment()
+    env.step_limit = 4 if success else 1
+    first = {"right_gripper": {"width": -3}} if success else {}
+    client = Client([json.dumps({"subtask": "Close", "actions": [first, {}]}, separators=(",", ":"))])
+    agent = runner.SparAgent(client, "paused", model_protocol="eef_delta_cm_rad_v4")
+    result = agent.run_episode(env, "Lift")
+    assert result.steps_used == 1 and result.success is success

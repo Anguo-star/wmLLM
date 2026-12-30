@@ -898,8 +898,8 @@ def build_launch(env, swift_args, recipe_data=None, output=None):
                 fail(f"[wm-eval] {exc}", 2)
         if not plan and not re.fullmatch(r"[0-9]+", env.get("EVALUATION_INTERVAL", "0")):
             fail("EVALUATION_INTERVAL must be a nonnegative integer", 2)
-        if env.get("WM_EVAL_REUSE_SERVICE", "true").lower() not in {"true", "false"}:
-            fail("evaluation.reuse_service must be true or false", 2)
+        if env.get("WM_EVAL_REUSE_SERVICE", "true").lower() not in {"true", "false", "force"}:
+            fail("WM_EVAL_REUSE_SERVICE must be true, false or force", 2)
         from wmllm.eval.serving import configure_eval_parallelism
         try:
             if plan:

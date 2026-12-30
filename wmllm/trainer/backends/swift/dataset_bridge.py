@@ -23,7 +23,7 @@ from wmllm.trainer.backends.swift.node_dispatch import NodeDispatcher, node_size
 from wmllm.trainer.backends.swift.step_timing import attach_step_timing
 from wmllm.trainer.sft import native_flags
 
-_PACKED_READERS = {"spar_v4", "spar_v5", "spar_v6"}
+_PACKED_READERS = {"spar_v4", "spar_v5", "spar_v6", "spar_v7"}
 _REGISTERED_SPECS: dict[str, DatasetSpec] = {}
 
 

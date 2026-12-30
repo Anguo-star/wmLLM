@@ -150,7 +150,7 @@ def install():
     @wraps(original_run)
     def run(pipeline):
         plan = bench.current_plan()
-        reuse = any(t["interval"] for t in plan["periodic"]) if plan is not None else None
+        reuse = bench.should_reuse_service(plan) if plan is not None else None
         with training_inference_service(active=reuse) as pipeline.eval_service:
             return original_run(pipeline)
 

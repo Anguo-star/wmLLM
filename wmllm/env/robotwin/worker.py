@@ -22,7 +22,7 @@ _WM_ROOT = os.environ.get("WM_ROOT") or str(_THIS_FILE.parents[3])
 if _WM_ROOT not in sys.path:
     sys.path.insert(0, _WM_ROOT)
 
-from wmllm.api.protocol import compose_arm_step
+from wmllm.api.protocol import EefDeltaProtocol, compose_arm_step
 from wmllm.api.types import (
     ActionBatch,
     ActionChunk,
@@ -118,7 +118,12 @@ def _interactive_step(env, targets, commands, plans) -> float:
         if "grip" in kinds:
             lo, hi = getattr(robot, side + "_gripper_scale")
             absolute = next((c.value for c in commands[side] if c.unit == "target_01"), None)
-            target = absolute if absolute is not None else (arm.carriage_mm / 1000 - lo) / (hi - lo)
+            if absolute is not None:
+                target = absolute
+            elif arm.carriage_mm == 0:
+                target = 0.0  # The calibrated lower drive limit supplies closing preload.
+            else:
+                target = (arm.carriage_mm / 1000 - lo) / (hi - lo)
             if not 0 <= target <= 1:
                 raise ValueError(f"{side} 夹爪目标超出行程")
             start = getattr(robot, "get_" + side + "_gripper_val")()
@@ -570,9 +575,12 @@ class RoboTwinWorkerBackend:
                     raise ValueError("Normalized gripper targets require interactive mode")
                 curr_left = self._last_obs.arms["left"]
                 curr_right = self._last_obs.arms["right"]
-                for step_cmds in batch.steps:
+                for index, step_cmds in enumerate(batch.steps):
                     if self._eval_success or self._task_env.take_action_cnt >= self._task_env.step_lim:
                         break
+                    if index and batch.protocol_id == EefDeltaProtocol.protocol_id:
+                        measured = self._extract_observation().arms
+                        curr_left, curr_right = measured["left"], measured["right"]
                     curr_left = compose_arm_step(curr_left, step_cmds.get("left", ()))
                     curr_right = compose_arm_step(curr_right, step_cmds.get("right", ()))
                     if self._interactive:

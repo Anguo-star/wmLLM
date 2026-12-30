@@ -13,6 +13,7 @@ from transformers import TrainerCallback
 from wmllm.dataset.spar_training import mixed_packs
 from wmllm.dataset.spar_v5 import SparV5Source, v5_packs
 from wmllm.dataset.spar_v6 import SparV6Source, v6_packs
+from wmllm.dataset.spar_v7 import SparV7Source, v7_packs
 from wmllm.protocols.robot_profile import ROOT
 
 
@@ -30,6 +31,8 @@ class PackedStream(IterableDataset):
         packs = v5_packs if isinstance(self.source, SparV5Source) else mixed_packs
         if isinstance(self.source, SparV6Source):
             packs = v6_packs
+        elif isinstance(self.source, SparV7Source):
+            packs = v7_packs
         # Swift's dataset preview expects a list of independent encoded documents.
         if not self.training:
             yield next(packs(self.source, self.shards, self.template, rank=0, world=1, worker=0,
@@ -145,6 +148,34 @@ def _v6_reader_key(stream, workers):
     return digest.hexdigest()
 
 
+def _v7_reader_key(stream, workers):
+    from wmllm.api import protocol, types
+    from wmllm.dataset import (
+        fineart_fast,
+        honey_vqa,
+        spar_v6,
+        spar_v7,
+        spar_v7_adapters,
+        split_files,
+    )
+    from wmllm.protocols import action_primitives
+    from wmllm.protocols.eef_delta import rollout, unified
+
+    # Include V5's shared prefix validation, prompt, label masking and manifest hashes.
+    digest = hashlib.sha256(_v5_reader_key(stream, workers).encode())
+    source = stream.source
+    identity = ("spar_v7", source.permille, source.roots, source.umi_specs, source.chunk_percent,
+                source.rollout_percent, source.max_actions, source.think_mode, source.decontaminate_honey)
+    digest.update(repr(identity).encode())
+    for module in (spar_v7, spar_v7_adapters, spar_v6, fineart_fast, split_files,
+                   honey_vqa, action_primitives, protocol, types, rollout, unified):
+        digest.update(Path(module.__file__).read_bytes())
+    digest.update((ROOT / "action/eef_delta_cm_rad_v4/prompt.yaml").read_bytes())
+    if source.honey is not None and source.decontaminate_honey:
+        digest.update(spar_v6.HASH_FILE.read_bytes())
+    return digest.hexdigest()
+
+
 def packed_loader(trainer, skip_batches=0):
     stream = trainer.train_dataset
     args = trainer.args
@@ -162,6 +193,8 @@ def packed_loader(trainer, skip_batches=0):
     reader_key = _v5_reader_key if isinstance(stream.source, SparV5Source) else _reader_key
     if isinstance(stream.source, SparV6Source):
         reader_key = _v6_reader_key
+    elif isinstance(stream.source, SparV7Source):
+        reader_key = _v7_reader_key
     callback.key = reader_key(stream, args.dataloader_num_workers)
     if skip_batches:
         step, remainder = divmod(skip_batches, stream.accumulation)

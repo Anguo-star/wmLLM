@@ -1,0 +1,92 @@
+# SPAR V7 · Qwen3.8-27B。默认依次评测下列五个断点，缺少 HF 权重时由节点 0 自动导出。
+# bash scripts/eval/run_eval.sh --EVAL_CONFIG=configs/eval/sft/spar/v7_qwen3_8_27b_fsdp2_bf16_multisource.yaml
+# 可选 --ITER=2000 只评一步，或 --ITERS=800,2000 覆盖步数列表。
+download_dir: /opt/huawei/dataset/ag_data
+ENV:
+  PYTORCH_CUDA_ALLOC_CONF: "expandable_segments:False"
+  WM_SGLANG_START_TIMEOUT: 1800
+
+# 结果写入 <output_dir>/<name>/<iter>/，可用 --NAME 和 --ITER 覆盖。
+name: null
+model: ${RUNTIME_DIR}/outputs/v7_qwen3_8_27b_fsdp2_bf16_multisource
+iters: [400, 800, 1200, 1600, 2000]
+model_family: qwen3_8_27b
+purpose: experiment
+output_dir: ${RUNTIME_DIR}/outputs/eval
+on_unavailable: fail
+
+recording:
+  save_trajectories: true
+  save_videos: false
+  save_logs: true
+
+serving:
+  backend: sglang
+  serve_mode: tp_pool
+  gpus: auto
+  tp: 4
+  mem_fraction: 0.60
+  enable_thinking: false  # 机器人控制与视觉问答统一关闭思考。
+  backend_args:
+    sglang:
+      dtype: bfloat16
+      context_length: 16384
+      max_running_requests: 8
+
+distributed:
+  stagger_seconds: 1
+  min_free_gpu_mb: 8192
+  resume: true
+  node_timeout: 1800
+  poll_interval: 1
+
+tasks:
+  # RoboTwin 沿用 nanoAstra 的任务、种子和判定。模型按 V7 的厘米、弧度增量接口作答。
+  - task: robotwin
+    protocol: nanoastra
+    model_protocol: eef_delta_cm_rad_v4
+    config: paused
+    all: true
+    episodes: 10
+    timeout: 86400
+  - task: libero
+    protocol: libero_spatial
+    model_protocol: eef_delta_cm_rad_v4
+    all: true
+    episodes: 50
+    seed: 42
+    budget_profile: openvla-oft
+    timeout: 86400
+  - task: libero
+    protocol: libero_object
+    model_protocol: eef_delta_cm_rad_v4
+    all: true
+    episodes: 50
+    seed: 42
+    budget_profile: openvla-oft
+    timeout: 86400
+  - task: libero
+    protocol: libero_goal
+    model_protocol: eef_delta_cm_rad_v4
+    all: true
+    episodes: 50
+    seed: 42
+    budget_profile: openvla-oft
+    timeout: 86400
+  - task: libero
+    protocol: libero_10
+    model_protocol: eef_delta_cm_rad_v4
+    all: true
+    episodes: 50
+    seed: 42
+    budget_profile: openvla-oft
+    timeout: 86400
+  - task: erqa
+    protocol: official
+    all: true
+  - task: cv-bench
+    protocol: test
+    all: true
+  - task: mmmu
+    protocol: validation
+    all: true

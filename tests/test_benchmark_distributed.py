@@ -1155,6 +1155,38 @@ def test_recipe_sample_progress_and_partial_results(cluster, monkeypatch, code, 
     assert "failure &#124; reason next line" in md and status.title() in md
 
 
+@pytest.mark.parametrize("code", ["MODEL_UNAVAILABLE", "CANCELLED"])
+def test_recipe_continues_after_item_failures_and_publishes_first_error(cluster, code):
+    from wmllm.eval.benchmarks.types import wire
+
+    service = BenchmarkService()
+    errors = [BenchmarkError("first failure", code), BenchmarkError("later", "WORKER_EXIT")]
+    calls = []
+
+    def run(request, *, on_progress, **kwargs):
+        calls.append(request)
+        on_progress(1)
+        if len(calls) <= 2:
+            raise errors[len(calls) - 1]
+        return {"status": "completed", "score": 0.75, "metric": "accuracy", "completed": 7}
+
+    service.run = run
+    items = [(wire(cluster.plan.request), "fail") for _ in range(3)]
+    with pytest.raises(BenchmarkError) as failed:
+        service.run_recipe(items, execution=cluster.options, continue_on_error=True)
+    assert len(calls) == 3 and failed.value is errors[0] and failed.value.details["item"] == 0
+    folder = recipe_summary.recipe_dir(cluster.options.run_key)
+    snapshot = results.read(folder / "summary.json")
+    assert snapshot["status"] == "failed" and snapshot["failure"] == {"code": code, "error": "first failure"}
+    first, second, last = snapshot["items"]
+    assert [r["status"] for r in snapshot["items"]] == ["failed", "failed", "completed"]
+    assert first["completed"] == 1 and second["failure"]["code"] == "WORKER_EXIT"
+    assert last["summary"]["score"] == 0.75 and last["completed"] == last["expected"] == 7
+    markdown = (folder / "summary.md").read_text()
+    assert markdown == recipe_summary.markdown(snapshot)
+    assert "first failure" in markdown and "75.00%" in markdown
+
+
 def test_summary_units_highlights_and_rank_lock(tmp_path, monkeypatch):
     from wmllm.eval.benchmarks.types import wire
 
@@ -1488,6 +1520,58 @@ def test_cloud_nfs_no_nonempty_dir_rename_and_rollbacks(cluster, tmp_path, monke
         dp._publish_tree(tmp_path / "empty_src", shard, commit_last=())
     assert (shard / "done.json").is_file()
     assert violations == []
+
+
+def test_endpoint_recovery_probes_worker_url_and_aborts(monkeypatch):
+    from urllib.error import HTTPError
+
+    calls = []
+    env = {"WM_BENCHMARK_BASE_URL": "http://worker/v1/"}
+    monkeypatch.setenv("WM_BENCHMARK_BASE_URL", "http://fallback/v1")
+    monkeypatch.setenv("WM_BENCHMARK_ENDPOINT_RECOVERY_TIMEOUT", "0")
+    assert not dp._wait_for_endpoint_recovery(env)
+    assert not nanoastra._wait_for_endpoint("http://worker/v1")
+    env["WM_BENCHMARK_ENDPOINT_RECOVERY_TIMEOUT"] = "3"
+
+    def probe(url, timeout):
+        calls.append(url)
+        raise HTTPError(url, 401 if len(calls) == 2 else 503, "test", {}, None)
+
+    monkeypatch.setattr(dp, "build_opener", lambda proxy: SimpleNamespace(open=probe))
+    assert dp._wait_for_endpoint_recovery(env)
+    assert calls == ["http://worker/health", "http://worker/v1/models"]
+    with pytest.raises(dp._Aborted):
+        dp._wait_for_endpoint_recovery(env, wait=lambda seconds: True)
+    assert len(calls) == 4
+
+
+@pytest.mark.parametrize("recovered", [True, False])
+def test_shard_retries_only_after_endpoint_recovers(cluster, monkeypatch, recovered):
+    calls = []
+    endpoint = "http://slot-0/v1"
+
+    def launch(req, data, files, monitor, overrides=None):
+        if data["unit"]["unit_id"] == "unit_000000":
+            calls.append(overrides["WM_BENCHMARK_BASE_URL"])
+            if len(calls) == 1:
+                raise BenchmarkError("outage", "MODEL_UNAVAILABLE", 503)
+        return cluster.launch(req, data, files, monitor, overrides)
+
+    def recover(env, *, interval, wait):
+        assert env["WM_BENCHMARK_BASE_URL"] == endpoint and interval == 0.05
+        assert not wait(0)
+        return recovered
+
+    monkeypatch.setattr(dp, "_wait_for_endpoint_recovery", recover)
+    monkeypatch.setattr(execution, "launch_worker", launch)
+    options = replace(cluster.options, endpoints=(endpoint,))
+    if recovered:
+        assert cluster.run(options)["status"] == "completed"
+        assert calls == [endpoint, endpoint]
+    else:
+        with pytest.raises(BenchmarkError, match="outage") as failure:
+            cluster.run(options)
+        assert failure.value.code == "MODEL_UNAVAILABLE" and calls == [endpoint]
 
 
 def test_gpu_check_retries_transient_driver_stall_and_reclamation(cluster, monkeypatch):

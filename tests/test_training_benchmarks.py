@@ -1189,6 +1189,50 @@ def test_explicit_disable_baseline_only(tmp_path):
     assert plan is None and "WM_AFTER_TRAIN_HANDOFF" not in env
 
 
+def test_periodic_simulation_pool_and_forced_reuse(tmp_path, monkeypatch):
+    pytest.importorskip("torch")
+    from wmllm.eval.benchmarks import cli
+    from wmllm.eval.resident_inference import (
+        ResidentInference,
+        training_inference_service,
+    )
+
+    env, plan = launch(tmp_path, {
+        "interval": 10, "tasks": [{"task": "erqa"}, {"task": "libero"}], "after_train": False,
+    })
+    assert not bench.should_reuse_service(plan, env)
+    assert bench.should_reuse_service(dict(plan, periodic=plan["periodic"][:1]), env)
+    monkeypatch.setenv("WM_EVAL_REUSE_SERVICE", "FORCE")
+    with training_inference_service(active=bench.should_reuse_service(plan)) as service:
+        assert isinstance(service, ResidentInference)
+    monkeypatch.setenv("WM_EVAL_REUSE_SERVICE", "true")
+    monkeypatch.setenv("CODE_DIR", str(ROOT))
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "2,3,4,5")
+    monkeypatch.setenv("LOCAL_WORLD_SIZE", "4")
+    monkeypatch.setenv("LOCAL_RANK", "0")
+    urls = ("http://127.0.0.1:1234/v1", "http://127.0.0.1:5678/v1")
+    pool = bench.PoolEndpoints(urls[0], bench.MODEL, "EMPTY", urls, ("2", "4", "3", "5"),
+                               {"2": urls[0], "3": urls[0], "4": urls[1], "5": urls[1]})
+    start = Mock(return_value=nullcontext(pool))
+    monkeypatch.setattr(bench, "node_tp_pool", start)
+    clients = []
+
+    def supervise(command, clean, timeout):
+        args = cli.parser().parse_args(command[4:])
+        clients.append((args, clean, recipe.load_recipe_data(args.path)))
+
+    monkeypatch.setattr(bench, "_supervise", supervise)
+    monkeypatch.setattr(bench, "_scores", lambda *_: {})
+    bench.evaluate(plan, plan["periodic"], step=10, model_dir=tmp_path, version_dir=tmp_path,
+                   source_checkpoint=tmp_path, group=None, training_pause=nullcontext(), max_length=512, service=None)
+    assert start.call_args.args[2] == "2,3,4,5"
+    [(args, clean, data)] = clients
+    assert args.continue_on_error and data["distributed"]["resume"] is True
+    assert args.gpus == pool.client_gpus and args.endpoints == urls and args.gpu_endpoints == pool.gpu_endpoints
+    assert clean["GPU"] == "2,4,3,5" and clean["WORKERS_PER_NODE"] == "4"
+    assert "resume" not in plan["recipe"].get("distributed", {})
+
+
 @pytest.mark.parametrize(
     ("gpu", "configured", "expected", "normalized"),
     [

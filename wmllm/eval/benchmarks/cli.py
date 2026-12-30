@@ -104,6 +104,8 @@ def parser(prog=None):
             cmd.add_argument("--model")
             cmd.add_argument("--name", default=argparse.SUPPRESS)
             cmd.add_argument("--iter", default=argparse.SUPPRESS)
+            cmd.add_argument("--iters", default=argparse.SUPPRESS)
+            cmd.add_argument("--continue-on-error", action="store_true")
             cmd.add_argument("--batch-snapshot", type=json.loads, help=argparse.SUPPRESS)
             execution_flags(cmd)
         elif op == "suite":
@@ -206,21 +208,25 @@ def dispatch(service, op, args):
     if op in ("result", "cancel", "status"):
         return getattr(service, op)(args["id"])
     if op == "recipe":
-        from .recipe import load_recipes
+        from .recipe import export_note, load_recipes
 
         dry_run = args.pop("dry_run")
+        continue_on_error = args.pop("continue_on_error", False)
         snapshot = args.get("batch_snapshot")
         if snapshot and snapshot["session"] and "batch_index" in args:
             args.setdefault("attempt_id", snapshot["session"])
-        recipes = load_recipes(**args)
+        recipes = load_recipes(dry_run=dry_run, **args)
         if not dry_run and len(recipes) > 1:
             raise BenchmarkError("多断点请用 scripts/eval/run_eval.sh 切换权重，或用 --iter 指定单步")
         reports = []
         for recipe in recipes:
+            if recipe.export_base:
+                print("@summary=" + export_note(recipe.environment["MODEL_DIR"], recipe.export_base), file=sys.stderr)
             previous = {key: os.getenv(key) for key in recipe.environment}
             try:
                 os.environ.update(recipe.environment)
-                reports.append(service.run_recipe(recipe.items, dry_run=dry_run, execution=recipe.execution))
+                kwargs = {"continue_on_error": True} if continue_on_error else {}
+                reports.append(service.run_recipe(recipe.items, dry_run=dry_run, execution=recipe.execution, **kwargs))
             finally:
                 for key, value in previous.items():
                     if value is None:

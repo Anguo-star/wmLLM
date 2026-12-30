@@ -14,7 +14,14 @@ from typing import Protocol
 
 from wmllm.dataset.fineart_fast import CAMERAS, render_fast_system, render_fast_user
 
-from .types import ActionBatch, ArmState, Observation, ParsedCommand, TaskSpec, ThinkMode
+from .types import (
+    ActionBatch,
+    ArmState,
+    Observation,
+    ParsedCommand,
+    TaskSpec,
+    ThinkMode,
+)
 
 COMMAND_ORDER: tuple[tuple[str, str | None], ...] = (
     ("rotate", "roll"),
@@ -122,9 +129,48 @@ def _is_valid_primitive_command(cmd: object) -> bool:
         return False
     try:
         val = float(Decimal(raw_num))
-    except Exception:
+    except (ArithmeticError, ValueError):
         return False
     return math.isfinite(val) and val != 0.0
+
+
+def _delta_format_score(payload: dict) -> float:
+    """Give credit for the envelope, individual steps and valid physical fields."""
+    score = 0.15
+    stage = payload.get("subtask")
+    if isinstance(stage, str) and stage.strip() and stage.isprintable() and len(stage) <= 240:
+        score += 0.15
+    kinds = payload.keys() & {"action", "actions", "rollout"}
+    if len(kinds) != 1:
+        return score
+    kind = kinds.pop()
+    steps = [payload[kind]] if kind == "action" else payload[kind]
+    if not isinstance(steps, list) or not 1 <= len(steps) <= 4:
+        return score
+    score += 0.15
+    for step in steps:
+        if kind == "rollout":
+            if not isinstance(step, dict) or not isinstance(step.get("outcome"), dict):
+                continue
+            step = step.get("action")
+        if not isinstance(step, dict):
+            continue
+        score += 0.15 / len(steps)
+        valid = total = 0
+        for part, values in step.items():
+            if not isinstance(values, dict) or not values:
+                total += 1
+                continue
+            total += len(values)
+            for key, value in values.items():
+                allowed = (
+                    part in ("arm", "left_arm", "right_arm") and key in ("x", "y", "z", "roll", "pitch", "yaw")
+                    or part in ("gripper", "left_gripper", "right_gripper") and key == "width"
+                )
+                if allowed and (type(value) is int or type(value) is float and math.isfinite(value)):
+                    valid += 1
+        score += 0.25 * (valid / total if total else 1) / len(steps)
+    return round(min(score, 0.85), 4)
 
 
 def partial_format_score(raw_text: str) -> float:
@@ -139,6 +185,8 @@ def partial_format_score(raw_text: str) -> float:
         payload = _extract_json_object(body)
     except ParseError:
         return 0.0
+    if "steps" not in payload and payload.keys() & {"subtask", "action", "actions", "rollout"}:
+        return _delta_format_score(payload)
     score = 0.15
     if "progress" in payload and (
         payload["progress"] is None or isinstance(payload["progress"], str)
@@ -194,9 +242,13 @@ def _axis_angle_quat_xyzw(axis: str, deg: float) -> tuple[float, float, float, f
 def compose_arm_step(
     arm: ArmState,
     commands: tuple[ParsedCommand, ...],
+    *,
+    gripper_width_scale: float = 2.0,
 ) -> ArmState:
-    """Apply one step of `ee_delta_mm_deg_v3` primitive commands to an ArmState."""
+    """Compose legacy world-axis turns or increments of measured Euler coordinates."""
     dx = dy = dz = droll = dpitch = dyaw = dgrip = 0.0
+    radians = [0.0, 0.0, 0.0]
+    dwidth = 0.0
     for cmd in commands:
         if cmd.kind == "move":
             if cmd.axis == "x":
@@ -206,22 +258,45 @@ def compose_arm_step(
             elif cmd.axis == "z":
                 dz += cmd.value
         elif cmd.kind == "rotate":
-            if cmd.axis == "roll":
+            if cmd.unit == "rad":
+                radians[("roll", "pitch", "yaw").index(cmd.axis)] += cmd.value
+            elif cmd.axis == "roll":
                 droll += cmd.value
             elif cmd.axis == "pitch":
                 dpitch += cmd.value
             elif cmd.axis == "yaw":
                 dyaw += cmd.value
         elif cmd.kind == "grip":
-            dgrip += cmd.value
+            if cmd.unit == "width_cm":
+                dwidth += cmd.value
+            else:
+                dgrip += cmd.value
 
     q = arm.quaternion_xyzw
+    if any(radians):
+        from scipy.spatial.transform import Rotation
+
+        euler = Rotation.from_quat(q).as_euler("xyz")
+        q = Rotation.from_euler("xyz", euler + radians).as_quat().tolist()
     for axis, deg in (("roll", droll), ("pitch", dpitch), ("yaw", dyaw)):
         if deg != 0.0:
             q = _quat_mul_xyzw(_axis_angle_quat_xyzw(axis, deg), q)
     norm = math.sqrt(sum(v * v for v in q)) or 1.0
     q_unit = (q[0] / norm, q[1] / norm, q[2] / norm, q[3] / norm)
 
+    carriage = arm.carriage_mm
+    if dwidth:
+        from wmllm.protocols.eef_delta.unified import snap_closed
+
+        if carriage is None or not math.isfinite(gripper_width_scale) or gripper_width_scale <= 0:
+            raise ValueError("Width commands require a calibrated gripper")
+        width = carriage * gripper_width_scale / 10
+        target = 0.0 if snap_closed(width, dwidth) else width + dwidth
+        carriage = max(0.0, target * 10 / gripper_width_scale)
+    if carriage is not None:
+        carriage = max(0.0, carriage + dgrip)
+    elif dgrip:
+        raise ValueError("Grip commands require a measured carriage")
     return ArmState(
         position_mm=(
             arm.position_mm[0] + dx,
@@ -229,7 +304,7 @@ def compose_arm_step(
             arm.position_mm[2] + dz,
         ),
         quaternion_xyzw=q_unit,
-        carriage_mm=max(0.0, arm.carriage_mm + dgrip),
+        carriage_mm=carriage,
         qpos=arm.qpos,
     )
 
@@ -285,15 +360,15 @@ class FineARTEeDeltaProtocol:
                     "Use the current images and robot state to choose the next executable steps.",
                     "ROBOT\nA dual-arm robot with an end effector and a symmetric gripper on each arm.",
                     f"IMAGES\nCamera views appear in this order:\n{views}",
-                    f"ACTIONS\nUse move (x/y/z in {self.position_unit}), rotate (roll/pitch/yaw in deg), "
-                    "grip (delta in mm), or wait.",
+                    (f"ACTIONS\nUse move (x/y/z in {self.position_unit}), rotate (roll/pitch/yaw in deg), "
+                     "grip (delta in mm), or wait."),
                     "RESPONSE FORMAT\nReturn one JSON object without reasoning text. "
                     + progress_rule
                     + '\n{"progress":"<current subtask>","steps":[{"left":["<command>"],"right":["<command>"]}]}',
                 )
             )
         if self.dynamic_views:
-            base = re.sub(r"IMAGES\n.*?(?=\n\n)", "IMAGES\nUse only the views listed for this turn.", base, flags=re.S)
+            base = re.sub(r"IMAGES\n.*?(?=\n\n)", "IMAGES\nUse only the views listed for this turn.", base, flags=re.DOTALL)
         if think_mode != ThinkMode.FAST:
             base = base.replace(
                 "Return one JSON object without reasoning text. ",
@@ -417,9 +492,8 @@ class FineARTEeDeltaProtocol:
         reasoning, body = split_think_and_body(raw_text)
         if think_mode == ThinkMode.FAST and reasoning:
             raise ParseError("Non-empty <think> block is not allowed in FAST mode")
-        if think_mode == ThinkMode.SLOW_FREE:
-            if not reasoning.strip():
-                raise ParseError("Expected non-empty natural reasoning inside <think>...</think> in SLOW_FREE mode")
+        if think_mode == ThinkMode.SLOW_FREE and not reasoning.strip():
+            raise ParseError("Expected non-empty natural reasoning inside <think>...</think> in SLOW_FREE mode")
         if think_mode == ThinkMode.SLOW:
             if not reasoning.strip():
                 raise ParseError("Expected non-empty causal reasoning inside <think>...</think> in SLOW mode")
@@ -430,7 +504,7 @@ class FineARTEeDeltaProtocol:
                 probes = extract_sim_probes(cleaned, strict=True)
                 if not probes:
                     raise ParseError("Malformed <sim>...</sim> probe inside <think>")
-            elif cleaned.startswith("{") or cleaned.startswith("```"):
+            elif cleaned.startswith(("{", "```")):
                 CausalTrace.from_json(cleaned)
         payload = _extract_json_object(body)
         progress = payload.get("progress")
@@ -466,4 +540,161 @@ class FineARTEeDeltaProtocol:
             reasoning=reasoning,
             protocol_id=self.protocol_id,
             position_unit=self.position_unit,
+        )
+
+
+class EefDeltaProtocol:
+    """Physical cm/rad control for single-arm and bimanual policy clients."""
+
+    protocol_id = "eef_delta_cm_rad_v4"
+    position_unit = "cm"
+
+    def __init__(
+        self, *, embodiment: str = "FineART", arms: tuple[str, ...] = ("left", "right"),
+        frame: str = "Use the fixed world frame with +z up.",
+        reference_point: str = "Position is the measured end-effector reference point.",
+        width_cm: float | None = None, cameras=None, include_subtask: bool = True,
+        action_mode: str = "adaptive", max_steps_per_turn: int = 4,
+        gripper_width_scale: float = 2.0, max_move_cm: float = 30.0,
+        max_rotate_rad: float = math.pi / 2, max_width_delta_cm: float | None = None,
+    ):
+        from wmllm.protocols.eef_delta.unified import control_request
+        from wmllm.protocols.robot_profile import ARMS, SINGLE
+
+        self.arms = tuple(arms)
+        if self.arms not in (ARMS, SINGLE):
+            raise ValueError("Expected left and right arms or a single arm")
+        name = embodiment.casefold()
+        if width_cm is None:
+            if "aloha" in name or "robotwin" in name:
+                width_cm = 9.0
+            elif "panda" in name or "libero" in name or self.arms == SINGLE:
+                width_cm = 8.0
+            else:
+                width_cm = 8.8
+        if max_width_delta_cm is None:
+            max_width_delta_cm = width_cm
+        for value in (width_cm, gripper_width_scale, max_move_cm, max_rotate_rad, max_width_delta_cm):
+            if type(value) not in (int, float) or not math.isfinite(value) or value <= 0:
+                raise ValueError("Width, scale and safety limits must be finite and positive")
+        self.embodiment, self.frame, self.reference_point = embodiment, frame, reference_point
+        self.width_cm, self.gripper_width_scale = width_cm, gripper_width_scale
+        self.max_move_cm, self.max_rotate_rad = max_move_cm, max_rotate_rad
+        self.max_width_delta_cm = max_width_delta_cm
+        self.include_subtask = include_subtask
+        self.action_mode = action_mode
+        self.max_steps_per_turn = max_steps_per_turn
+        self.instruction, self.allowed_kinds = control_request(action_mode, include_subtask, max_steps_per_turn)
+        if cameras is None:
+            cameras = dict(CAMERAS)
+            if self.arms == SINGLE:
+                cameras = {"ext1": "Exterior camera", "wrist": "Wrist camera"}
+            elif "aloha" in name or "robotwin" in name:
+                cameras = {"head_camera": "Overview", "left_camera": "Left wrist", "right_camera": "Right wrist"}
+        self.cameras = dict(cameras) if isinstance(cameras, dict) else {key: key for key in cameras}
+
+    def render_system(self, *, think_mode: ThinkMode = ThinkMode.FAST) -> str:
+        from wmllm.protocols.eef_delta.unified import render_unified_delta_system
+
+        system = render_unified_delta_system(
+            robot={
+                "embodiment": self.embodiment, "arms": self.arms, "frame": self.frame,
+                "reference_point": self.reference_point, "camera_rules": "Use the labeled views in the current turn.",
+            },
+            width=self.width_cm, cameras="\n".join(f"- {k}: {v}" for k, v in self.cameras.items()),
+            task="Follow the task in the current user message.",
+            think_mode="fast" if think_mode == ThinkMode.FAST else "cot",
+        )
+        if think_mode == ThinkMode.SLOW:
+            system += (
+                "\nInside <think> include at least one causal probe "
+                '<sim>{"skill":{"kind":"grasp","arm":"left","pos_cm":[x,y,z]},'
+                '"pred":{"outcome":"progressed","failure":null},"verdict":"commit"}</sim>. '
+                'Use the candidate skill and its predicted physical outcome, with verdict "reject" or "commit".'
+            )
+        return system
+
+    def _measurement(self, observation: Observation) -> dict:
+        from scipy.spatial.transform import Rotation
+
+        from wmllm.protocols.robot_profile import source_part_keys
+
+        state = {}
+        widths = observation.extra.get("gripper_width_cm")
+        for side in self.arms:
+            pose, jaw = source_part_keys(side)
+            arm = observation.arms[side]
+            angles = Rotation.from_quat(arm.quaternion_xyzw).as_euler("xyz").tolist()
+            state[pose] = {
+                **dict(zip(("x", "y", "z"), (round(v / 10, 1) for v in arm.position_mm), strict=True)),
+                **dict(zip(("roll", "pitch", "yaw"), (round(v, 2) for v in angles), strict=True)),
+            }
+            width = widths.get(side, widths.get(jaw)) if isinstance(widths, dict) else widths
+            if width is None:
+                if arm.carriage_mm is None:
+                    raise ValueError(f"Missing measured gripper width for {side}")
+                width = arm.carriage_mm * self.gripper_width_scale / 10
+            if not 0 <= width <= self.width_cm:
+                raise ValueError(f"Measured width outside {side} gripper range")
+            state[jaw] = {"width": round(width, 1)}
+        return state
+
+    def render_user(
+        self, task: TaskSpec, observation: Observation, *, turn: int, feedback: str | dict | None = None,
+    ) -> str:
+        from wmllm.protocols.eef_delta.unified import render_unified_user_prefix
+
+        header = f"TASK\n{task.instruction}\n\nTURN {turn}\n"
+        if isinstance(feedback, str):
+            if feedback:
+                header += f"Previous turn feedback: {feedback}\n"
+            feedback = None
+        prefix = render_unified_user_prefix(
+            self._measurement(observation), instruction=self.instruction, feedback=feedback, arms=self.arms,
+        )
+        # The caller supplies the actual image bytes in observation.frames order.
+        images = "".join(f"[{frame.camera}]<image>" for frame in observation.frames)
+        return header + prefix + images
+
+    def _commands(self, step, side):
+        from wmllm.protocols.robot_profile import source_part_keys
+
+        pose, jaw = source_part_keys(side)
+        commands = []
+        for kind, axis in COMMAND_ORDER:
+            value = step[jaw]["width"] if kind == "grip" else step[pose][axis]
+            if not value:
+                continue
+            if kind == "move":
+                limit, unit, scale = self.max_move_cm, "mm", 10.0
+            elif kind == "rotate":
+                limit, unit, scale = self.max_rotate_rad, "rad", 1.0
+            else:
+                limit, unit, scale = self.max_width_delta_cm, "width_cm", 1.0
+            if abs(value) > limit or not math.isfinite(value * scale):
+                raise ParseError(f"{side} {kind} exceeds safety limit {limit:g}")
+            commands.append(ParsedCommand(kind, axis, value * scale, unit))
+        return tuple(commands) or (ParsedCommand("wait", None, 0.0, ""),)
+
+    def parse_response(self, raw_text: str, *, think_mode: ThinkMode = ThinkMode.FAST) -> ActionBatch:
+        from wmllm.protocols.eef_delta.unified import parse_unified_delta_reply
+
+        try:
+            parsed = parse_unified_delta_reply(
+                raw_text, arms=self.arms, require_subtask=self.include_subtask,
+                think_mode="fast" if think_mode == ThinkMode.FAST else "cot",
+                allowed_kinds=self.allowed_kinds, max_actions=self.max_steps_per_turn,
+            )
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ParseError(str(exc)) from exc
+        if think_mode == ThinkMode.SLOW:
+            from .causal import extract_sim_probes
+
+            probes = extract_sim_probes(parsed.reasoning, strict=True)
+            if not probes or len(probes) != parsed.reasoning.count("<sim>"):
+                raise ParseError("SLOW requires valid <sim>...</sim> probes")
+        return ActionBatch(
+            raw_text=raw_text, progress=parsed.subtask, reasoning=parsed.reasoning,
+            steps=tuple({side: self._commands(step, side) for side in self.arms} for step in parsed.steps),
+            protocol_id=self.protocol_id, position_unit=self.position_unit,
         )

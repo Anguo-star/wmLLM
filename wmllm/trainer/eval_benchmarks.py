@@ -22,8 +22,10 @@ from wmllm.eval.benchmarks.recording import safe_name
 from wmllm.eval.benchmarks.types import require
 from wmllm.eval.serving import (
     Endpoint,
+    PoolEndpoints,
     configure_eval_parallelism,
     node_replica,
+    node_tp_pool,
     replica_count,
 )
 from wmllm.eval.vqa_benchmarks import TASKS
@@ -399,16 +401,27 @@ def check_server_flags(env):
             require(key not in managed, f"评测服务管理的参数不能重复设置：{key}")
 
 
+def _has_simulation(tasks):
+    return any(
+        registry.protocol(t["request"]["benchmark"], t["request"]["protocol"]).kind == "simulation"
+        for t in tasks
+    )
+
+
+def should_reuse_service(plan, env=None):
+    """Start fresh simulation pools so a restart always reloads this round's checkpoint."""
+    if (env or os.environ).get("WM_EVAL_REUSE_SERVICE", "").lower() != "force" and _has_simulation(plan["periodic"]):
+        return False
+    return any(t["interval"] for t in plan["periodic"])
+
+
 def _configure_service(plan, env):
     """Size the node-local service only if Swift itself has work to run."""
     env.setdefault("WM_BENCHMARK_PYTHON", sys.executable)
     backend = env.get("EVAL_BACKEND", "sglang")
     options = json.loads(env.get("WM_EVAL_BACKEND_ARGS", "{}"))
     flags = list(options.get(backend, []))
-    simulation = any(
-        registry.protocol(t["request"]["benchmark"], t["request"]["protocol"]).kind == "simulation"
-        for t in plan["periodic"]
-    )
+    simulation = _has_simulation(plan["periodic"])
     has_memory = False
     tokens = iter(flags)
     for token in tokens:
@@ -426,7 +439,7 @@ def _configure_service(plan, env):
         options[backend] = flags
         env["WM_EVAL_BACKEND_ARGS"] = json.dumps(options)
     # The global interval can be zero while individual tasks still recur.
-    effective = dict(env, EVALUATION_INTERVAL="1" if any(t["interval"] for t in plan["periodic"]) else "0")
+    effective = dict(env, EVALUATION_INTERVAL="1" if should_reuse_service(plan, env) else "0")
     configure_eval_parallelism(effective)
     env["WM_EVAL_BACKEND_ARGS"] = effective["WM_EVAL_BACKEND_ARGS"]
 
@@ -596,6 +609,7 @@ def _normalize_gpus(gpu):
 def _run_node(plan, tasks, endpoint, gpu, version, run_key, identity, deadline, *, model_dir=None):
     normalized_gpu, gpu_count = _normalize_gpus(gpu)
     data = dict(plan["recipe"], layout="legacy", tasks=[recipe.task_entry(t["request"], t["policy"]) for t in tasks])
+    data["distributed"] = {**recipe._mapping(data.get("distributed", {}), "distributed"), "resume": True}
     # Use the active checkpoint for template selection, never the parent training override.
     if model_dir and any(t.get("model_protocol", "native") != "native" for t in data["tasks"]):
         data["model"] = str(Path(model_dir).absolute())
@@ -613,15 +627,20 @@ def _run_node(plan, tasks, endpoint, gpu, version, run_key, identity, deadline, 
         WM_BENCHMARK_SUPERVISOR_GROUP="1",
         GPU=normalized_gpu,
     )
-    if "workers_per_node" not in data.get("distributed", {}):
+    if "workers_per_node" not in data["distributed"]:
         # Match run_eval.sh: scale node workers to visible GPUs unless explicitly capped in YAML.
         env["WORKERS_PER_NODE"] = str(gpu_count)
+    command = [python, "-m", "wmllm.eval", "benchmark", "recipe", "--continue-on-error"]
+    if isinstance(endpoint, PoolEndpoints):
+        env["GPU"] = ",".join(endpoint.client_gpus)
+        command.extend([
+            "--gpus", env["GPU"], "--endpoints", ",".join(endpoint.endpoints),
+            "--gpu-endpoints", json.dumps(endpoint.gpu_endpoints),
+        ])
     with TemporaryDirectory(prefix="wm-eval-") as tmp:
         path = Path(tmp) / "recipe.yaml"
         path.write_text(yaml.safe_dump(data, allow_unicode=True), encoding="utf8")
-        _supervise(
-            [python, "-m", "wmllm.eval", "benchmark", "recipe", str(path)], env, deadline - time.monotonic()
-        )
+        _supervise([*command, str(path)], env, deadline - time.monotonic())
 
 
 def _summary_path(version, key):
@@ -700,11 +719,15 @@ def evaluate(
         if node == "0":
             print(f"[wm-eval] step={step} 准备推理服务，等待各节点就绪，共 {len(tasks)} 项评测", flush=True)
         gpu, _ = _normalize_gpus(raw_gpu)
-        serve = service.active if service is not None else node_replica
+        if service is not None:
+            serve = service.active
+        else:
+            serve = node_tp_pool if _has_simulation(tasks) else node_replica
         out = version / "benchmarks" / f"step-{step}" / f"node-{node}"
         with _startup_timeout(deadline):
             replica = serve(model_dir, out, gpu, max_length=max_length, loopback=True, model_name=MODEL)
-            endpoint = Endpoint(*services.enter_context(replica))
+            active = services.enter_context(replica)
+            endpoint = active if isinstance(active, PoolEndpoints) else Endpoint(*active)
         require(endpoint.model == MODEL, "推理服务返回的模型名不匹配")
 
     def run():

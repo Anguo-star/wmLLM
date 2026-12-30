@@ -11,6 +11,9 @@ SPAR_PROTOCOLS = ("spar_steps_v1", "spar_actions_v3", "eef_delta_cm_rad_v1")
 SPAR_PROTOCOLS += ("eef_delta_cm_rad_v2",)
 # BEGIN SPAR V6
 SPAR_PROTOCOLS += ("eef_delta_cm_rad_v3",)
+# BEGIN SPAR V7
+SPAR_PROTOCOLS += ("eef_delta_cm_rad_v4",)
+# END SPAR V7
 # END SPAR V6
 # END SPAR V5
 # The 9B and 27B checkpoints use the same transformers model_type.
@@ -22,6 +25,14 @@ _FAMILIES = {
 
 
 def reply_budget(model_protocol):
+    # BEGIN SPAR V5
+    # BEGIN SPAR V6
+    # BEGIN SPAR V7
+    if model_protocol == "eef_delta_cm_rad_v4":
+        return 1536
+    # END SPAR V7
+    # END SPAR V6
+    # END SPAR V5
     return 1536 if model_protocol == "spar_actions_v3" else 512
 
 
@@ -41,6 +52,10 @@ def training_protocol(datasets):
         # BEGIN SPAR V6
         elif kind == "spar_v6":
             found.add("eef_delta_cm_rad_v3")
+        # BEGIN SPAR V7
+        elif kind == "spar_v7":
+            found.add("eef_delta_cm_rad_v4")
+        # END SPAR V7
         # END SPAR V6
         # END SPAR V5
         elif kind == "spar":
@@ -182,6 +197,20 @@ def policy_fingerprint(request):
             protocols / "eef_delta_cm_rad_v2/prompt.yaml",
             protocols / "eef_delta_cm_rad_v3/prompt.yaml",
         ])
+    # BEGIN SPAR V7
+    elif request.model_protocol == "eef_delta_cm_rad_v4":
+        files.extend([
+            root / "unified_delta_policy.py",
+            root / "fast_delta_policy.py",
+            root / "delta_policy.py",
+            root.parents[1] / "protocols/eef_delta/__init__.py",
+            root.parents[1] / "protocols/eef_delta/fast.py",
+            root.parents[1] / "protocols/eef_delta/rollout.py",
+            root.parents[1] / "protocols/eef_delta/unified.py",
+            protocols / "eef_delta_cm_rad_v2/prompt.yaml",
+            protocols / "eef_delta_cm_rad_v4/prompt.yaml",
+        ])
+    # END SPAR V7
     # END SPAR V6
     # END SPAR V5
     else:
@@ -201,6 +230,34 @@ def policy_fingerprint(request):
     )
     digest = sha256(request.model_protocol.encode())
     for file in files:
+        # BEGIN SPAR V5
+        # BEGIN SPAR V6
+        # BEGIN SPAR V7
+        # A V7-only insertion also introduces its enclosing V5 and V6 markers.
+        # Strip those together, preserving all pre-existing marker lines.
+        if request.model_protocol in ("eef_delta_cm_rad_v2", "eef_delta_cm_rad_v3") and file.name in (
+            "model_protocol.py", "libero_delta.py", "robotwin_delta.py"
+        ):
+            import re
+
+            source, additions = re.subn(
+                rb"(?ms)^ *# BEGIN SPAR V5\n *# BEGIN SPAR V6\n *# BEGIN SPAR V7\n"
+                rb".*?^ *# END SPAR V7\n *# END SPAR V6\n *# END SPAR V5\n",
+                b"", file.read_bytes(),
+            )
+            if request.model_protocol == "eef_delta_cm_rad_v3":
+                digest.update(re.sub(
+                    rb"(?ms)^ *# BEGIN SPAR V7\n.*?^ *# END SPAR V7\n", b"", source
+                ))
+                continue
+            if additions:
+                digest.update(re.sub(
+                    rb"(?ms)^ *# BEGIN SPAR V6\n.*?^ *# END SPAR V6\n", b"", source
+                ))
+                continue
+        # END SPAR V7
+        # END SPAR V6
+        # END SPAR V5
         # BEGIN SPAR V5
         # V4 hashes this module and the entire worker, including dispatch.
         # Exclude only additive V5 sections so existing evaluations can resume.

@@ -1,13 +1,15 @@
-# SPAR V6 · Qwen3.5-9B。用 --MODEL_DIR 指定本次训练导出的 HF 权重目录。
-# 同一轮评测的所有节点应使用相同的权重路径。
+# SPAR V6 · Qwen3.5-9B。默认依次评测下列五个断点，缺少 HF 权重时由节点 0 自动导出。
+# bash scripts/eval/run_eval.sh --EVAL_CONFIG=configs/eval/sft/spar/v6_qwen3_5_9b_fsdp2_bf16_spar_only.yaml
+# 可选 --ITER=2000 只评一步，或 --ITERS=800,2000 覆盖步数列表。
+download_dir: /opt/huawei/dataset/ag_data
 ENV:
   PYTORCH_CUDA_ALLOC_CONF: "expandable_segments:False"
   WM_SGLANG_START_TIMEOUT: 1800
 
 # 结果写入 <output_dir>/<name>/<iter>/，可用 --NAME 和 --ITER 覆盖。
 name: null
-iter: auto
-model: null
+model: ${RUNTIME_DIR}/outputs/v6_qwen3_5_9b_fsdp2_bf16_spar_only
+iters: [400, 800, 1200, 1600, 2000]
 model_family: qwen3_5_9b
 purpose: experiment
 output_dir: ${RUNTIME_DIR}/outputs/eval

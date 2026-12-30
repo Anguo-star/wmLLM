@@ -734,3 +734,73 @@ def test_hold_grasp_and_progress_keep_physical_step_counts(reply, progress, step
         assert control.action({"proprio": progress(i)}, "model", None, recorder) is not None
     assert control.action({"proprio": progress(steps)}, "model", None, recorder) is None
     assert control.target is None and control.decisions == 1
+
+
+@pytest.mark.parametrize("width,expected", [(-4.7, 0), (-2, 2.74)])
+def test_v7_libero_preload(monkeypatch, width, expected):
+    monkeypatch.delenv("WM_BENCHMARK_ENABLE_THINKING", raising=False)
+    controller = delta.Controller("Lift", "eef_delta_cm_rad_v4")
+    current = {"proprio": _proprio(width=4.74), "images": {"agentview": "a", "wrist": "b"}}
+    reply = json.dumps({"subtask": "Close", "action": {"gripper": {"width": width}}}, separators=(",", ":"))
+    assert controller.action(current, "model", lambda *a, **kw: reply, SimpleNamespace())[-1] == 1
+    assert controller.target.width == pytest.approx(expected)
+
+
+@pytest.mark.parametrize("stall", [False, True])
+def test_v7_libero_rebases_and_reports_completed_prefix(monkeypatch, stall):
+    monkeypatch.setenv("WM_BENCHMARK_ENABLE_THINKING", "true")
+    controller = delta.Controller("Lift", "eef_delta_cm_rad_v4")
+    recorder = SimpleNamespace()
+    current = {"proprio": _proprio(), "images": {"agentview": "a", "wrist": "b"}}
+    requests = []
+
+    def complete(model, **kwargs):
+        requests.append(kwargs)
+        return '<think>Move to the object before grasping.</think>\n\n' \
+               '{"subtask":"Approach","actions":[{"arm":{"x":3}},{"arm":{"x":1}},{}]}'
+
+    def advance(x):
+        current["proprio"] = _proprio(x)
+        return controller.action(current, "model", complete, recorder)
+
+    assert advance(0)[0] == pytest.approx(0.6)
+    assert advance(0.027)[0] == pytest.approx(0.2)
+    assert controller.target.position[0] == pytest.approx(3.7)
+    assert not controller.policy.history and controller.decisions == 1
+    if stall:
+        for _ in range(delta.STALL_STEPS - 1):
+            assert advance(0.027)[0] == pytest.approx(0.2)
+        assert advance(0.027) is None
+    else:
+        assert advance(0.037) == pytest.approx([0] * 7)
+        assert advance(0.037) is None
+    assert controller.target is None and not controller.pending and controller._v7_plan is None
+    assert len(controller.policy.history) == 1
+    advance(0.037)
+    assert requests[-1]["chat_template_kwargs"] == {"enable_thinking": True, "reasoning_effort": "medium"}
+    history, prompt = requests[-1]["messages"][-2:]
+    assert history["content"].startswith("<think>\nMove")
+    text = prompt["content"][0]["text"]
+    if stall:
+        assert history["content"].endswith('{"subtask":"Approach","action":{"arm":{"x":3}}}')
+        assert json.loads(text.splitlines()[1].removeprefix("Feedback: ")) == {
+            "status": "stalled", "planned_steps": 3, "executed_steps": 1, "skipped_steps": 2,
+        }
+    else:
+        assert len(json.loads(history["content"].splitlines()[-1])["actions"]) == 3
+        assert "Feedback:" not in text
+
+
+def test_v7_timeout_before_first_target_records_hold(monkeypatch):
+    monkeypatch.delenv("WM_BENCHMARK_ENABLE_THINKING", raising=False)
+    monkeypatch.setattr(delta, "MAX_STEPS", 1)
+    controller = delta.Controller("Lift", "eef_delta_cm_rad_v4")
+    current = {"proprio": _proprio(), "images": {"agentview": "a", "wrist": "b"}}
+    reply = '{"subtask":"Reach","actions":[{"arm":{"x":20}},{"gripper":{"width":-4}}]}'
+    recorder = SimpleNamespace()
+    assert controller.action(current, "model", lambda *a, **kw: reply, recorder)[0] == 1
+    assert controller.action(current, "model", None, recorder) is None
+    assert controller.policy.history[-1][1]["content"].endswith('{"subtask":"Reach","action":{}}')
+    assert controller.policy.next_feedback == {
+        "status": "stalled", "planned_steps": 2, "executed_steps": 0, "skipped_steps": 2,
+    }

@@ -12,7 +12,7 @@ import socket
 import subprocess
 import sys
 from collections import deque
-from contextlib import contextmanager, nullcontext
+from contextlib import ExitStack, contextmanager, nullcontext
 from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 from time import monotonic, sleep
@@ -24,6 +24,15 @@ class Endpoint(NamedTuple):
     url: str
     model: str
     api_key: str = "EMPTY"
+
+
+class PoolEndpoints(NamedTuple):
+    url: str
+    model: str
+    api_key: str
+    endpoints: tuple[str, ...]
+    client_gpus: tuple[str, ...]
+    gpu_endpoints: dict[str, str]
 
 
 def recipe_value(value):
@@ -67,7 +76,7 @@ def configure_eval_parallelism(env):
     flags = options.setdefault(backend, [])
     local = int(env.get("NPROC_PER_NODE", 1))
     nodes = int(env.get("NNODES", 1))
-    reuse = env.get("WM_EVAL_REUSE_SERVICE", "true").lower() == "true" and env.get("EVALUATION_INTERVAL") != "0"
+    reuse = env.get("WM_EVAL_REUSE_SERVICE", "true").lower() in ("true", "force") and env.get("EVALUATION_INTERVAL") != "0"
     dp, automatic = replica_count(backend, flags, local, nodes, reuse=reuse)
     if automatic:
         flags.extend(["--data-parallel-size", str(dp)])
@@ -125,7 +134,7 @@ def _server_options(backend, flags, max_length):
     return [option, str(max_length), *resolved]
 
 
-def _launch(model_dir, out_dir, gpu, *, max_length=None, backend_options=True, model_name=None):
+def _launch(model_dir, out_dir, gpu, *, max_length=None, backend_options=True, model_name=None, port=None):
     root = Path(os.environ["CODE_DIR"])
     env = os.environ.copy()
     for key in ("RANK", "WORLD_SIZE", "LOCAL_RANK", "LOCAL_WORLD_SIZE", "GROUP_RANK", "ROLE_RANK",
@@ -137,9 +146,10 @@ def _launch(model_dir, out_dir, gpu, *, max_length=None, backend_options=True, m
         if key.startswith("TORCHELASTIC_"):
             env.pop(key)
     env["WM_RUNTIME_PROFILE"] = "areal"
-    with socket.socket() as sock:
-        sock.bind(("", 0))
-        port = sock.getsockname()[1]
+    if port is None:
+        with socket.socket() as sock:
+            sock.bind(("", 0))
+            port = sock.getsockname()[1]
     if out_dir is None:
         args = [sys.executable, "-m", "wmllm.serving"]
     else:
@@ -165,9 +175,7 @@ def inference_allocator(env):
     }
 
 
-@contextmanager
-def node_replica(model_dir, out_dir, gpu, *, max_length=None, control_token=None, loopback=False, model_name=None):
-    """One node leader owns its inference service until global scoring finishes."""
+def _listen_host(loopback):
     host = "127.0.0.1"
     if not loopback and int(os.environ.get("WORLD_SIZE", "1")) > int(
         os.environ.get("LOCAL_WORLD_SIZE", "1")
@@ -175,6 +183,13 @@ def node_replica(model_dir, out_dir, gpu, *, max_length=None, control_token=None
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
             sock.connect((os.environ["MASTER_ADDR"], int(os.environ["MASTER_PORT"])))
             host = sock.getsockname()[0]
+    return host
+
+
+@contextmanager
+def node_replica(model_dir, out_dir, gpu, *, max_length=None, control_token=None, loopback=False, model_name=None):
+    """One node leader owns its inference service until global scoring finishes."""
+    host = _listen_host(loopback)
     with TemporaryDirectory() as tmp:
         ready = Path(tmp) / "endpoint"
         args, env = _launch(model_dir, None, gpu, max_length=max_length, model_name=model_name)
@@ -204,6 +219,86 @@ def node_replica(model_dir, out_dir, gpu, *, max_length=None, control_token=None
             if process.poll() is None:
                 process.terminate()
             process.wait()
+
+
+def _pool_options(backend, flags, max_length):
+    # DP was sized for a single service. Each pool member owns exactly one TP group.
+    tp_flags = {"--tp-size", "--tensor-parallel-size", "-tp", "--tp"}
+    dp_flags = {"--data-parallel-size", "--dp-size", "-dp"}
+    tp, cleaned = 1, []
+    tokens = iter(flags)
+    for token in tokens:
+        flag, eq, value = token.partition("=")
+        flag = flag.replace("_", "-")
+        if flag not in tp_flags and flag not in dp_flags:
+            cleaned.append(token)
+            continue
+        size = value if eq else next(tokens, "")
+        if not re.fullmatch("[1-9][0-9]*", size):
+            raise ValueError(f"{flag} requires a positive integer")
+        if flag in tp_flags:
+            tp = int(size)
+    return tp, _server_options(backend, cleaned, max_length)
+
+
+@contextmanager
+def node_tp_pool(model_dir, out_dir, gpu, *, max_length=None, loopback=True, model_name=None):
+    """Serve this checkpoint in independently restartable, node-local TP groups."""
+    devices = [d.strip() for d in str(gpu).split(",") if d.strip()]
+    backend = os.environ.get("EVAL_BACKEND", "sglang")
+    flags = json.loads(os.environ.get("WM_EVAL_BACKEND_ARGS", "{}")).get(backend, [])
+    tp, flags = _pool_options(backend, flags, max_length)
+    if len(devices) < tp or len(devices) % tp or len(set(devices)) != len(devices):
+        raise ValueError(f"Cannot partition GPUs {gpu} into distinct groups of TP={tp}")
+    groups = [",".join(devices[i:i + tp]) for i in range(0, len(devices), tp)]
+    client_gpus = tuple(devices[i] for offset in range(tp) for i in range(offset, len(devices), tp))
+    host = _listen_host(loopback)
+    save_logs = out_dir is not None and os.getenv("WM_BENCHMARK_SAVE_LOGS", "true").lower() != "false"
+    processes = []
+    with TemporaryDirectory() as tmp, ExitStack() as reservations:
+        sockets = [reservations.enter_context(socket.socket()) for _ in groups]
+        for sock in sockets:
+            sock.bind((host, 0))
+        ready = [Path(tmp) / f"ready-{i}" for i in range(len(groups))]
+        try:
+            for i, group in enumerate(groups):
+                args, env = _launch(model_dir, None, group, backend_options=False, model_name=model_name,
+                                    port=sockets[i].getsockname()[1])
+                env.update(inference_allocator(env))
+                args.extend([f"--BACKEND={backend}", f"--TP={tp}", f"--LISTEN_HOST={host}",
+                             f"--READY_FILE={ready[i]}", *(f"--SERVER_ARG={flag}" for flag in flags)])
+                if save_logs:
+                    args.extend([f"--LOG_DIR={Path(out_dir) / 'logs'}", f"--LOG_PREFIX={backend}-{i:02d}_"])
+                    if i == 0:
+                        args.append("--STREAM_STARTUP")
+                sockets[i].close()
+                processes.append(subprocess.Popen(args, env=env, cwd=env["CODE_DIR"]))
+            deadline = monotonic() + int(os.getenv("WM_SGLANG_START_TIMEOUT", "600")) + 120
+            while True:
+                for i, process in enumerate(processes):
+                    if process.poll() is not None:
+                        raise RuntimeError(f"Inference service {i} exited on {host} with status {process.returncode}")
+                if all(path.exists() for path in ready):
+                    break
+                if monotonic() >= deadline:
+                    raise TimeoutError(f"Inference pool startup timed out on {host}")
+                sleep(0.5)
+            endpoints = []
+            resolved_model = model_name
+            for path in ready:
+                url, model = path.read_text().splitlines()
+                resolved_model = resolved_model or model
+                if model != resolved_model:
+                    raise ValueError("Inconsistent served model names in TP pool")
+                endpoints.append(url.replace("://127.0.0.1:", f"://{host}:"))
+            gpu_endpoints = {dev: endpoints[(i // tp) % len(endpoints)] for i, dev in enumerate(devices)}
+            yield PoolEndpoints(endpoints[0], resolved_model, "EMPTY", tuple(endpoints), client_gpus, gpu_endpoints)
+        finally:
+            for process in processes:
+                if process.poll() is None:
+                    process.terminate()
+            for process in processes:
+                process.wait()
 
 
 def run_checkpoint(model_dir, out_dir, tasks, *, gpu, max_length=None, replicas=(), source_checkpoint=None):
@@ -370,7 +465,7 @@ def _sglang_tp_defaults(args):
     parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
     parser.add_argument("--tp-size", "--tensor-parallel-size", type=int, default=args.tp or 1)
     native, _ = parser.parse_known_args(args.server_arg)
-    if native.tp_size <= 1:
+    if native.tp_size < 1:
         return []
     path = Path(args.model_dir) / "config.json"
     if not path.is_file():
@@ -386,12 +481,12 @@ def _sglang_tp_defaults(args):
     if "qwen3_5" not in (config.get("model_type"), text_type):
         return []
 
-    # Dynamic multimodal batches can crash TP ranks with CUDA graphs and custom all-reduce.
+    # Qwen3.5's GDN kernel can also fault during CUDA graph replay on a single GPU.
     flags = {token.partition("=")[0].replace("_", "-") for token in args.server_arg if token.startswith("--")}
     defaults = []
     if not any("cuda-graph" in flag for flag in flags):
         defaults.append("--disable-cuda-graph")
-    if "--disable-custom-all-reduce" not in flags:
+    if native.tp_size > 1 and "--disable-custom-all-reduce" not in flags:
         defaults.append("--disable-custom-all-reduce")
     return defaults
 

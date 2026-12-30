@@ -3,6 +3,7 @@
 import json
 import os
 import subprocess
+import sys
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -61,7 +62,7 @@ def _plan(evaluation):
 
 
 @pytest.mark.parametrize(
-    "training", sorted(TRAIN.glob("v[123456]_*.yaml")), ids=lambda path: path.stem
+    "training", sorted(TRAIN.glob("v[1234567]_*.yaml")), ids=lambda path: path.stem
 )
 def test_paired_recipes(training, tmp_path):
     version, family = training.stem.split("_fsdp2")[0].split("_", 1)
@@ -72,6 +73,7 @@ def test_paired_recipes(training, tmp_path):
         "v4": DELTA,
         "v5": "eef_delta_cm_rad_v2",
         "v6": "eef_delta_cm_rad_v3",
+        "v7": "eef_delta_cm_rad_v4",
     }[version]
     standalone = EVAL / training.name
     source = recipe.load_recipe_data(training)
@@ -88,7 +90,7 @@ def test_paired_recipes(training, tmp_path):
     assert after.environment["SERVE_MODE"] == "tp_pool"
     assert after.environment["WM_BENCHMARK_ENABLE_THINKING"] == "false"
     assert after.environment["WM_SGLANG_START_TIMEOUT"] == str(source["ENV"]["WM_SGLANG_START_TIMEOUT"])
-    if version in ("v4", "v5", "v6"):
+    if version in ("v4", "v5", "v6", "v7"):
         direct = recipe.load_recipe(standalone, environ=env)
         assert direct.execution.iter == "iter-600"
         assert direct.items == after.items
@@ -150,7 +152,7 @@ def test_protocol_identity_and_invalid_combinations():
         replace(request, model_protocol=p)
         for p in ("native", *model_protocol.SPAR_PROTOCOLS)
     ]
-    assert len({availability.config_fingerprint(r) for r in versions}) == 6
+    assert len({availability.config_fingerprint(r) for r in versions}) == 7
     assert (
         len(
             {
@@ -158,9 +160,9 @@ def test_protocol_identity_and_invalid_combinations():
                 for r in versions
             }
         )
-        == 6
+        == 7
     )
-    assert len({model_protocol.policy_fingerprint(r) for r in versions[1:]}) == 5
+    assert len({model_protocol.policy_fingerprint(r) for r in versions[1:]}) == 6
     assert (
         len(
             {
@@ -168,7 +170,7 @@ def test_protocol_identity_and_invalid_combinations():
                 for r in versions[1:]
             }
         )
-        == 5
+        == 6
     )
     for params in (
         {"purpose": "official"},
@@ -619,13 +621,15 @@ def test_delta_worker_changes_isolate_native_and_vqa_digests(tmp_path, monkeypat
 @pytest.mark.parametrize("version,protocol,description", [
     ("v5", "eef_delta_cm_rad_v2", "V5 robot control uses unified non-thinking compact JSON"),
     ("v6", "eef_delta_cm_rad_v3", "V6 robot control uses Fast single-step compact JSON"),
+    ("v7", "eef_delta_cm_rad_v4", "V7 robot control uses adaptive 1–4 step cm/rad actions"),
 ])
 def test_compact_standalone_dry_run(tmp_path, family, tp, version, protocol, description):
     from wmllm.eval.benchmarks import recipe_summary
 
     data = {"train": [{"type": f"spar_{version}"}]}
     hf = _weights(tmp_path / "run", family, data, step=400)
-    path = EVAL / f"{version}_{family}_fsdp2_bf16_spar_only.yaml"
+    suffix = "multisource" if version == "v7" else "spar_only"
+    path = EVAL / f"{version}_{family}_fsdp2_bf16_{suffix}.yaml"
     env = {"PATH": os.environ["PATH"], "HOME": os.environ["HOME"], "MODEL_DIR": hf,
            "WM_DOWNLOAD_DIR": str(tmp_path), "WM_RUNTIME": str(tmp_path), "NPROC_PER_NODE": "8",
            "CUDA_VISIBLE_DEVICES": ""}
@@ -643,7 +647,7 @@ def test_compact_standalone_dry_run(tmp_path, family, tp, version, protocol, des
     assert "iter-400" in result.stdout
 
 
-@pytest.mark.parametrize("training", sorted(TRAIN.glob("v[456]_*.yaml")), ids=lambda path: path.stem)
+@pytest.mark.parametrize("training", sorted(TRAIN.glob("v[4567]_*.yaml")), ids=lambda path: path.stem)
 @pytest.mark.parametrize("args,expected", [
     ([], []),
     (["--evaluation_before_train=true"], [0]),
@@ -687,8 +691,8 @@ def test_pure_spar_evaluation_switches(training, args, expected, tmp_path, monke
 
 
 def test_spar_eval_mirrors_current_training_recipes():
-    expected = {p.name for p in TRAIN.glob("v[456]_*.yaml")}
-    assert len(expected) == 6
+    expected = {p.name for p in TRAIN.glob("v[4567]_*.yaml")}
+    assert len(expected) == 8
     assert {p.name for p in EVAL.iterdir() if not p.name.startswith(".")} == expected
     for name in expected:
         evaluation = recipe.load_recipe_data(TRAIN / name)["evaluation"]
@@ -702,14 +706,133 @@ def test_spar_eval_mirrors_current_training_recipes():
             assert data[key] == evaluation[key]
         assert data["distributed"] == dict(evaluation["distributed"], resume=True)
         assert {k: data[k] for k in ("ENV", "serving")} == evaluation["after_train_options"]
-        if name == V4_BATCH.name:
+        if name == V4_BATCH.name or name.startswith(("v5_", "v6_", "v7_")):
             assert data["download_dir"] == "/opt/huawei/dataset/ag_data"
-            assert data["model"] == "${RUNTIME_DIR}/outputs/" + V4_BATCH.stem
-            assert data["iters"] == [400, 800, 2000] and "iter" not in data
+            assert data["model"] == "${RUNTIME_DIR}/outputs/" + Path(name).stem
+            steps = [400, 800, 2000] if name == V4_BATCH.name else [400, 800, 1200, 1600, 2000]
+            assert data["iters"] == steps and "iter" not in data
         else:
             assert data["model"] is None and data["iter"] == "auto" and "iters" not in data
     with pytest.raises(BenchmarkError, match="iters"):
         _plan({"after_train_options": {"config": str(V4_BATCH)}})
+
+
+@pytest.fixture
+def fsdp_recipe(tmp_path, monkeypatch):
+    for key in ("WM_RUNTIME", "RUNTIME_DIR", "MODEL_DIR", "MODELS_DIR", "ITERS", "WM_EVAL_OUTPUT"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("WM_DOWNLOAD_DIR", str(tmp_path))
+    path = EVAL / "v5_qwen3_5_9b_fsdp2_bf16_spar_only.yaml"
+    base = tmp_path / "models/Qwen/Qwen3.5-9B"
+    base.mkdir(parents=True)
+    (base / "config.json").write_text(json.dumps({
+        "model_type": "qwen3_5", "text_config": {"hidden_size": 4096, "num_hidden_layers": 32},
+    }))
+    version = tmp_path / "wm_runtime/outputs" / path.stem / "v0-20261227-202602"
+    for step in (400, 800):
+        folder = version / f"checkpoint-{step}"
+        (folder / "pytorch_model_fsdp_0").mkdir(parents=True)
+        (folder / "pytorch_model_fsdp_0/.metadata").touch()
+        (folder / "trainer_state.json").write_text(json.dumps({"global_step": step}))
+    (version / "wm_launch.json").write_text(json.dumps({
+        "datasets": {"train": [{"type": "spar_v5"}]}, "backend": "swift",
+        "model_dir": "/other/mount/models/Qwen/Qwen3.5-9B", "save_dir": str(version.parent),
+    }))
+    return path, version, base
+
+
+def test_fsdp_iters_preview_and_validation(fsdp_recipe, monkeypatch, tmp_path):
+    path, version, base = fsdp_recipe
+    monkeypatch.setenv("ITERS", "iter-800,400")
+    with pytest.raises(BenchmarkError, match="未导出"):
+        recipe.load_recipes(path)
+    plans = recipe.load_recipes(path, dry_run=True)
+    assert [p.execution.iter for p in plans] == ["iter-800", "iter-400"]
+    assert all(p.export_base == base for p in plans)
+    assert recipe.load_recipe(path, iters="400", dry_run=True) == plans[1]
+    data = recipe.load_recipe_data(path)
+    data.pop("iters")
+    data.update(iter="auto", model=str(version))
+    assert recipe.resolve_recipe_list(data, dry_run=True) == plans
+    with pytest.raises(BenchmarkError, match="ENV 不能设置 ITERS"):
+        recipe.resolve_recipe_list(dict(data, ENV={"ITERS": "400"}), dry_run=True)
+    for value in ("400,,800", "400,iter-400", "0", "-1"):
+        with pytest.raises(BenchmarkError, match="iters"):
+            recipe.load_recipes(path, iters=value, dry_run=True)
+    cmd = ["bash", "scripts/eval/run_eval.sh", f"--EVAL_CONFIG={path}", "--dry-run"]
+    preview = subprocess.run(cmd, cwd=ROOT, text=True, capture_output=True, check=True)
+    assert preview.stdout.index("/iter-800") < preview.stdout.index("/iter-400")
+    assert preview.stdout.count("FSDP2 auto-export") == 2
+    assert not (tmp_path / "wm_runtime/outputs/eval").exists() and not list(version.glob("*/hf"))
+    monkeypatch.delenv("ITERS")
+    monkeypatch.setenv("MODEL_DIR", str(version / "checkpoint-400"))
+    assert recipe.load_recipe(path, dry_run=True) == plans[1]
+    with pytest.raises(BenchmarkError, match="未导出"):
+        recipe.load_recipe(path)
+    with pytest.raises(BenchmarkError, match="model_family"):
+        recipe.resolve_recipe_data(dict(data, model_family="qwen3_8_27b"), dry_run=True)
+    (version / "checkpoint-400/trainer_state.json").unlink()
+    with pytest.raises(BenchmarkError, match="未导出"):
+        recipe.load_recipe(path, dry_run=True)
+
+
+def test_fsdp_python_cli_and_direct_launcher_preview(fsdp_recipe, tmp_path):
+    path, version, base = fsdp_recipe
+    env = dict(os.environ, WM_BENCHMARK_PYTHON=sys.executable)
+    args = [str(path), "--iters=400,iter-800", "--dry-run"]
+    command = [sys.executable, "-m", "wmllm.eval"]
+    result = subprocess.run([*command, "benchmark", "recipe", *args, "--json"],
+                            cwd=ROOT, env=env, text=True, capture_output=True, check=True)
+    assert [row["iter"] for row in json.loads(result.stdout)] == ["iter-400", "iter-800"]
+    assert result.stderr.count("@summary=FSDP2 auto-export") == 2
+    result = subprocess.run([sys.executable, "-m", "wmllm.eval.benchmarks.recipe", *args],
+                            cwd=ROOT, env=env, text=True, capture_output=True, check=True)
+    assert result.stdout.count("@summary=FSDP2 auto-export") == 2
+    folder = version / "checkpoint-800"
+    result = subprocess.run(
+        ["bash", str(ROOT / "scripts/eval/run_eval.sh"), f"--MODEL_DIR={folder}", "--dry-run", "--", "run", "erqa", "--all"],
+        cwd=tmp_path, env=env, text=True, capture_output=True, check=True,
+    )
+    assert str(base) in result.stdout and f"--MODEL_DIR={folder}/hf" in result.stdout
+    assert not list(version.glob("*/hf")) and not (tmp_path / "wm_runtime/outputs/eval").exists()
+
+
+def test_fsdp_export_only_selected_checkpoints_on_leader(fsdp_recipe, tmp_path, monkeypatch):
+    from wmllm.trainer.checkpoints import publish_hf
+
+    path, version, base = fsdp_recipe
+    python = tmp_path / "wm_runtime/envs/swift-fp8-py312/bin/python"
+    python.parent.mkdir(parents=True)
+    python.symlink_to(sys.executable)
+    folder = version / "checkpoint-800"
+
+    def publish():
+        with publish_hf(folder / "hf") as output:
+            (output / "config.json").write_bytes((base / "config.json").read_bytes())
+            for f in ("generation_config.json", "processor_config.json", "tokenizer.json", "model.safetensors"):
+                (output / f).write_text("{}")
+
+    def export(command, *, env, check):
+        assert command == [str(python), "-m", "wmllm.trainer.export_hf", str(folder), "--model-dir", str(base)]
+        assert env["CUDA_VISIBLE_DEVICES"] == "" and check
+        publish()
+
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "0,1")
+    exporter = Mock(side_effect=export)
+    monkeypatch.setattr(recipe.subprocess, "run", exporter)
+    monkeypatch.setattr(sys, "argv", ["recipe", str(path), "--iter=800", "--export-missing-hf"])
+    assert recipe.main() == recipe.main() == 0
+    exporter.assert_called_once()
+    assert os.environ["CUDA_VISIBLE_DEVICES"] == "0,1" and not (version / "checkpoint-400/hf").exists()
+    assert recipe.load_recipe(path, iter=800).execution.checkpoint_identity == str((folder / "hf").resolve())
+    (folder / "hf").unlink()
+    monkeypatch.setenv("NNODES", "2")
+    monkeypatch.setenv("NODE_RANK", "1")
+    sleep = Mock(side_effect=lambda seconds: publish())
+    monkeypatch.setattr(recipe, "time", SimpleNamespace(monotonic=lambda: 0, sleep=sleep))
+    assert recipe.main() == 0
+    sleep.assert_called_once()
+    exporter.assert_called_once()
 
 
 def test_v4_batch_resolves_versions_and_checks_locked_step(tmp_path, monkeypatch):

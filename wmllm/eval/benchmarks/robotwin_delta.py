@@ -202,6 +202,38 @@ def _observe(env, is_delta):
     return observation["state"], {v.name: v.image for v in observation["views"]}
 
 
+# BEGIN SPAR V5
+# BEGIN SPAR V6
+# BEGIN SPAR V7
+def _v7_gripper_command(gripper, measured_cm, change_cm):
+    from wmllm.protocols.eef_delta.unified import snap_closed
+
+    if not change_cm:
+        return None
+    if snap_closed(measured_cm, change_cm):
+        return gripper.drive(0.0)
+    return gripper.command(measured_cm, change_cm)
+
+
+def _with_close_preload(build_arm):
+    """Extend the frozen arm builder with an opt-in V7 drive endpoint."""
+    def delta_arm(side, state, delta, gripper, *, approach=None, snap_close=False):
+        if not snap_close:
+            return build_arm(side, state, delta, gripper, approach=approach)
+        jaw = side + "_gripper"
+        opening = _v7_gripper_command(gripper, state[jaw]["width"], delta[jaw]["width"])
+        pose = build_arm(side, state, {**delta, jaw: {"width": 0}}, gripper, approach=approach)
+        if opening is None:
+            return pose
+        return ArmStep(side, pose.motions if pose else [], opening)
+
+    return delta_arm
+
+
+@_with_close_preload
+# END SPAR V7
+# END SPAR V6
+# END SPAR V5
 def delta_arm(side, state, delta, gripper, *, approach=None):
     pose, jaw = side + "_arm", side + "_gripper"
     change = delta[pose]
@@ -227,6 +259,44 @@ def delta_arm(side, state, delta, gripper, *, approach=None):
     return ArmStep(side, motions, opening) if motions or opening is not None else None
 
 
+# BEGIN SPAR V5
+# BEGIN SPAR V6
+# BEGIN SPAR V7
+def _execute_v7(env, policy, parsed, state, observation, gripper, record):
+    executed = []
+    feedback = None
+    for index, delta in enumerate(parsed.steps):
+        if index:
+            observation, _ = _observe(env, True)
+            state = calibrated_state(observation, gripper)
+        command = Step(*(
+            delta_arm(side, state, delta, gripper, approach=observation[side]["approach"], snap_close=True)
+            for side in ARMS
+        ))
+        results, _ = execute_steps(env, [command])
+        record["results"].extend(results)
+        failed = [item for item in results if not item["ok"]]
+        if failed:
+            feedback = {
+                "status": "stalled", "planned_steps": len(parsed.steps),
+                "executed_steps": len(executed), "skipped_steps": len(parsed.steps) - len(executed),
+            }
+            sides = [
+                side for side in ARMS
+                if any(item.get("arm") == side or side in (item.get("failed_arms") or ()) for item in failed)
+            ]
+            if sides:
+                feedback["failed_arms"] = sides
+            break
+        executed.append(delta)
+        if env.success or env.budget_exhausted:
+            break
+    policy.record_execution(parsed, executed, feedback=feedback)
+
+
+# END SPAR V7
+# END SPAR V6
+# END SPAR V5
 def primitive_arm(side, commands, gripper):
     """Fast primitives already encode fixed-axis rotations in degrees."""
     motions = []
@@ -265,6 +335,10 @@ class SparAgent:
         # BEGIN SPAR V6
         if self.model_protocol == "eef_delta_cm_rad_v3":
             is_delta = True
+        # BEGIN SPAR V7
+        if self.model_protocol == "eef_delta_cm_rad_v4":
+            is_delta = True
+        # END SPAR V7
         # END SPAR V6
         # END SPAR V5
         self.is_delta = is_delta
@@ -283,6 +357,14 @@ class SparAgent:
             from .rollout_delta_policy import RolloutDeltaPolicy
 
             return RolloutDeltaPolicy(**profile), FAST_DELTA_CHAT_KWARGS
+        # BEGIN SPAR V7
+        if self.model_protocol == "eef_delta_cm_rad_v4":
+            from .models import enable_thinking
+            from .unified_delta_policy import UnifiedDeltaPolicy
+
+            policy = UnifiedDeltaPolicy(**profile, think_mode="cot" if enable_thinking() else "fast")
+            return policy, policy.chat_kwargs
+        # END SPAR V7
         # END SPAR V6
         # END SPAR V5
         from .primitive_policy import PRIMITIVE_CHAT_KWARGS, PrimitivePolicy
@@ -345,6 +427,17 @@ class SparAgent:
             trace.append(record)
             if reply.error:
                 record["error"] = "model_error"
+            # BEGIN SPAR V5
+            # BEGIN SPAR V6
+            # BEGIN SPAR V7
+            elif self.model_protocol == "eef_delta_cm_rad_v4":
+                try:
+                    parsed = policy.parse_plan(reply.text)
+                except (ValueError, TypeError, OverflowError):
+                    record["error"] = "parse_failure"
+            # END SPAR V7
+            # END SPAR V6
+            # END SPAR V5
             else:
                 try:
                     steps = self._steps(policy.parse(reply.text), state, left, observation)
@@ -357,6 +450,18 @@ class SparAgent:
                     break
                 continue
             failures = 0
+            # BEGIN SPAR V5
+            # BEGIN SPAR V6
+            # BEGIN SPAR V7
+            if self.model_protocol == "eef_delta_cm_rad_v4":
+                _execute_v7(env, policy, parsed, state, observation, left, record)
+                if env.success or env.budget_exhausted:
+                    reason = "success" if env.success else "step_limit"
+                    break
+                continue
+            # END SPAR V7
+            # END SPAR V6
+            # END SPAR V5
             record["results"], _ = execute_steps(env, steps)
             if self.model_protocol == "spar_actions_v3" and any(
                 not item["ok"] for item in record["results"]

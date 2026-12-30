@@ -15,7 +15,7 @@ from wmllm.eval.serving import Endpoint, node_replica
 @contextmanager
 def training_inference_service(active=None):
     """One service per node leader, owned by the enclosing training run."""
-    reuse = os.environ.get("WM_EVAL_REUSE_SERVICE", "true").lower() == "true"
+    reuse = os.environ.get("WM_EVAL_REUSE_SERVICE", "true").lower() in ("true", "force")
     if active is None:
         active = os.environ.get("EVALUATION_INTERVAL") != "0"
     if not reuse or not active:
