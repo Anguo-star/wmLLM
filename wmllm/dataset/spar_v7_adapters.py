@@ -1,13 +1,15 @@
 """Physical calibration of prepared FineART and UMI visual control turns."""
 
 import math
+import os
 import re
 from dataclasses import dataclass
+from functools import lru_cache
 from itertools import pairwise
 from pathlib import Path
 
 from .fineart_fast import CAMERAS, resolve_fineart_local_path
-from .spar import compact
+from .spar import _POOL, compact
 
 _ARMS = ("left", "right")
 _XYZ = ("x", "y", "z")
@@ -145,6 +147,36 @@ def _read_turn(user, answer, *, history=False):
     return user["content"], label, obj["steps"], reasoning
 
 
+@lru_cache(maxsize=256)
+def _pack_path(rel_bin, base):
+    base = Path(base)
+    return str(resolve_fineart_local_path(rel_bin, base) if Path(rel_bin).is_absolute() else (base / rel_bin).resolve())
+
+
+def resolve_media_ref(ref, base):
+    """Resolve a JPEG filename or read one byte range from an immutable JPEG pack."""
+    if isinstance(ref, str) and ".bin@" in ref:
+        rel_bin, span = ref.rsplit("@", 1)
+        offset_str, length_str = span.split(":", 1)
+        if (not rel_bin.endswith(".bin") or Path(rel_bin).name == ".bin"
+                or not all(s.isascii() and s.isdigit() for s in (offset_str, length_str))):
+            raise ValueError(f"Invalid JPEG span: {ref}")
+        offset, length = int(offset_str), int(length_str)
+        # Even a representable offset can make pread fail with EINVAL if the end overflows off_t.
+        if offset < 0 or not 0 < length <= 32 * 1024 * 1024 or offset + length > 2**63 - 1:
+            raise ValueError(f"Invalid JPEG span: {ref}")
+        with _POOL.open(_pack_path(rel_bin, str(base))) as stream:
+            try:
+                data = os.pread(stream.fileno(), length, offset)
+            except OverflowError as exc:
+                raise ValueError(f"Invalid JPEG offset: {ref}") from exc
+        if len(data) != length or not data.startswith(b"\xff\xd8"):
+            raise ValueError(f"Truncated or invalid JPEG: {ref}")
+        return {"bytes": data, "path": None}
+    base = Path(base)
+    return str(resolve_fineart_local_path(ref, base) if Path(ref).is_absolute() else (base / ref).resolve())
+
+
 def _dialogue(row, shard_path, task, turns, max_actions, think_mode,
               *, embodiment, frame, reference_point, cameras, width_cm):
     from wmllm.protocols.eef_delta.unified import (
@@ -180,8 +212,7 @@ def _dialogue(row, shard_path, task, turns, max_actions, think_mode,
     images = row["images"]
     if shard_path is not None:
         base = Path(shard_path).parent
-        images = [str(resolve_fineart_local_path(p, base) if Path(p).is_absolute() else (base / p).resolve())
-                  for p in images]
+        images = [resolve_media_ref(p, base) for p in images]
     return {"messages": messages, "images": images}
 
 
@@ -276,7 +307,7 @@ def _fineart_format(messages):
 
 def _declared_cameras(system):
     views = re.search(r"^IMAGES \((?:attached every turn|when present), in this order\):[ \t]*\n"
-                      r"((?:-[^\n]+(?:\n|$))+)", system, re.M)
+                      r"((?:-[^\n]+(?:\n|$))+)", system, re.MULTILINE)
     if not views:
         raise ValueError("Missing nanoAstra camera declarations")
     cameras = {}
@@ -289,7 +320,8 @@ def _declared_cameras(system):
 
 
 def _fineart_event_spec(system):
-    frame = re.search(r"^COORDINATE FRAME:(.*?)(?=\n[ \t]*\n|\nWORKSPACE:|\nIMAGES \(|\Z)", system, re.M | re.S)
+    frame = re.search(r"^COORDINATE FRAME:(.*?)(?=\n[ \t]*\n|\nWORKSPACE:|\nIMAGES \(|\Z)",
+                      system, re.MULTILINE | re.DOTALL)
     if not frame:
         raise ValueError("Missing FineART coordinate frame")
     cameras = _declared_cameras(system)

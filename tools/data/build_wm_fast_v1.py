@@ -728,22 +728,19 @@ def system_prompt(umi):
     )
 
 
-def write_image(dest, name, data, umi):
-    if not valid_image(data, umi):
-        raise ValueError(f"Invalid image at {name}")
-    file = dest / "images" / name
-    file.parent.mkdir(parents=True, exist_ok=True)
-    atomic(file, data)
+def _check_jpeg(data, umi, location):
+    if not isinstance(data, bytes) or not 0 < len(data) <= 32 * 1024 * 1024 or not valid_image(data, umi):
+        raise ValueError(f"Invalid image at {location}")
 
 
-def extract_video(raw, dest, meta, frames):
+def extract_video_bytes(raw, meta, frames):
     from io import BytesIO
 
     import av
     from build_fineart_event_manifest import frames_at
 
     for i, camera in enumerate(VIEWS):
-        wanted = sorted(k for k, (_, hits) in frames.items() if hits[i] is None)
+        wanted = sorted(k for k, (_, hits) in frames.items() if not hits[i])
         if not wanted:
             continue
         with av.open(str(raw / meta["videos"][camera][0])) as video:
@@ -760,7 +757,7 @@ def extract_video(raw, dest, meta, frames):
                     raise ValueError(f"Video timestamp mismatch at {name}: {issue}")
                 data = BytesIO()
                 frame.to_image().save(data, format="JPEG", quality=92)
-                write_image(dest, name, data.getvalue(), False)
+                yield i, k, data.getvalue()
 
 
 @lru_cache(maxsize=2)
@@ -770,11 +767,11 @@ def open_table(raw, name, version):
     return lance.dataset(lance_path(raw, name), version=version)
 
 
-def extract_lance(raw, dest, table, version, wanted):
+def extract_lance_bytes(raw, table, version, wanted):
     ds = open_table(raw, table, version)
     columns = ["observation_images_cam_" + v for v in VIEWS]
-    for i in range(0, len(wanted), 256):
-        batch = wanted[i : i + 256]
+    for i in range(0, len(wanted), 512):
+        batch = wanted[i : i + 512]
         rows = ds.take([r[0] for r in batch], columns=columns + ["episode_index", "frame_index"])
         for (k, meta, frame, hits), row in zip(batch, rows.to_pylist(), strict=True):
             if row["episode_index"] != meta["episode"] or row["frame_index"] != frame:
@@ -782,9 +779,11 @@ def extract_lance(raw, dest, table, version, wanted):
             images = [row[col] for col in columns]
             if len(set(images)) != 3:
                 raise ValueError(f"Repeated camera at {table}/{k}")
-            for name, hit, image in zip(filenames(meta, k), hits, images, strict=True):
+            for image in images:
+                _check_jpeg(image, True, f"{table}/{k}")
+            for camera, (hit, image) in enumerate(zip(hits, images, strict=True)):
                 if not hit:
-                    write_image(dest, name, image, True)
+                    yield (k, camera), image
 
 
 def progress(path, checksum, files, action, *args):
@@ -798,55 +797,254 @@ def progress(path, checksum, files, action, *args):
     atomic(path, (checksum + "\n").encode())
 
 
+def _episodes(path, skip):
+    with gzip.open(path, "rt") as stream:
+        for j, line in enumerate(stream):
+            if j not in skip:
+                episode = json.loads(line)
+                frames = {int(k): v for k, v in episode["frames"].items()}
+                yield episode["meta"], frames, episode["windows"]
+
+
+def _legacy_markers(journal, names, checksum):
+    expected = checksum.encode()
+
+    def matches(name):
+        return (journal / name).read_bytes().strip() == expected
+
+    if len(names) < 2:
+        return set(filter(matches, names))
+    with ThreadPoolExecutor(min(16, len(names))) as pool:
+        return {name for name, ok in zip(names, pool.map(matches, names), strict=True) if ok}
+
+
+def _pack_metadata(dest, journal, part):
+    """Validate the committed identity and byte count without reading the pack."""
+    info = json.loads((journal / "pack.done").read_bytes())
+    name = f"packs/{journal.name}.bin"
+    path = dest / name
+    if (
+        not isinstance(info, dict)
+        or info.get("part_sha256") != part["sha256"]
+        or info.get("skip") != sorted(part["skip"])
+        or info.get("path") != name
+        or any(type(info.get(k)) is not int or info[k] <= 0 for k in ("bytes", "images"))
+        or any(not isinstance(info.get(k), str) or not re.fullmatch("[0-9a-f]{64}", info[k])
+               for k in ("sha256", "index_sha256"))
+        or not path.is_file()
+        or path.stat().st_size != info["bytes"]
+    ):
+        raise ValueError(f"Invalid pack metadata at {journal}")
+    return info
+
+
+def _clear_pack(journal):
+    (journal / "pack.done").unlink(missing_ok=True)
+    (journal / "pack_index.json").unlink(missing_ok=True)
+
+
+def _resume_counts(path, skip, markers, journal, committed):
+    """Upgrade legacy FineART journals using episode markers, never individual JPEG stats."""
+    index = path.with_suffix(".index")
+    records = None
+    if index.is_file():
+        records = [
+            (r["episode"], r["validation"], len(r["tasks"]), r["history"])
+            for j, r in enumerate(json.loads(index.read_bytes())) if j not in skip
+        ]
+    if not committed and (records is None or len(records) != len(markers)):
+        records = [
+            (meta["episode"], meta["validation"], len(windows), sum(frame_keys(w)[0] is not None for w in windows))
+            for meta, _, windows in _episodes(path, skip)
+        ]
+    expected = {s: Counter() for s in SPLITS}
+    if records is not None:
+        for ep, validation, samples, history in records:
+            if not committed and f"ep{ep:05d}.done" not in markers:
+                return None
+            split = "test" if validation else "train"
+            expected[split].update(samples=samples, with_history=history)
+
+    counts = {s: Counter() for s in SPLITS}
+    uses_pack = False
+    for split, totals in counts.items():
+        samples = views = history = 0
+        with (journal / f"{split}.jsonl").open(encoding="utf-8") as file:
+            for line in file:
+                row = json.loads(line)
+                images, messages = row["images"], row["messages"]
+                if not line.endswith("\n") or len(messages) not in (3, 5) or len(images) != 3 * (len(messages) // 2):
+                    return None
+                uses_pack = uses_pack or any(isinstance(x, str) and ".bin@" in x for x in images)
+                samples += 1
+                views += len(images)
+                history += len(messages) == 5
+        if samples:
+            totals.update(samples=samples, images=views, with_history=history)
+        if records is not None and any(totals[k] != expected[split][k] for k in ("samples", "with_history")):
+            return None
+    return counts, uses_pack
+
+
+def _pack_plan(path, skip, markers):
+    """Keep the extraction plan only. Replay windows in scan order after committing the pack."""
+    videos, missing, legacy, required = [], [], set(), set()
+    for meta, frames, _ in _episodes(path, skip):
+        if "table" in meta:
+            missing.extend((k, meta, frame, hits) for k, (frame, hits) in frames.items() if not all(hits))
+            continue
+        ep = meta["episode"]
+        if f"ep{ep:05d}.done" in markers:
+            legacy.add(ep)
+            continue
+        keys = [(ep, k, i) for k, (_, hits) in frames.items() for i, hit in enumerate(hits) if not hit]
+        if keys:
+            required.update(keys)
+            videos.append((meta, frames))
+
+    # Legacy chunk numbers refer to the original sorted list, before removing completed rows.
+    missing.sort(key=lambda r: r[0])
+    wanted = []
+    for start in range(0, len(missing), 1024):
+        chunk = missing[start : start + 1024]
+        if f"rows-{start}.done" in markers:
+            legacy.update(r[0] for r in chunk)
+        else:
+            wanted.extend(chunk)
+            required.update((k, i) for k, _, _, hits in chunk for i, hit in enumerate(hits) if not hit)
+    return videos, wanted, legacy, required
+
+
+def _pack_images(raw, versions, videos, wanted):
+    for meta, frames in videos:
+        for camera, k, data in extract_video_bytes(raw, meta, frames):
+            key = (meta["episode"], k, camera)
+            _check_jpeg(data, False, key)
+            yield key, data
+    if wanted:
+        table = wanted[0][1]["table"]
+        if any(meta["table"] != table for _, meta, _, _ in wanted):
+            raise ValueError("Mixed Lance tables in one part")
+        yield from extract_lance_bytes(raw, table, versions[table], wanted)
+
+
+def _load_pack(dest, journal, part, required):
+    info = _pack_metadata(dest, journal, part)
+    data = (journal / "pack_index.json").read_bytes()
+    if hashlib.sha256(data).hexdigest() != info["index_sha256"] or info["images"] != len(required):
+        return None
+    index = {}
+    offset = 0
+    # The JSON object is written in append order. Check for gaps, overlaps and foreign paths.
+    for name, ref in json.loads(data).items():
+        key = tuple(map(int, name.split(":")))
+        length = int(ref.rsplit(":", 1)[-1])
+        if (key not in required or key in index or not 0 < length <= 32 * 1024 * 1024
+                or ref != f"../{info['path']}@{offset}:{length}"):
+            return None
+        index[key] = ref
+        offset += length
+    if offset == info["bytes"] and index.keys() == required:
+        return index
+    return None
+
+
+def _materialize_pack(dest, journal, part, required, images):
+    if not required:
+        _clear_pack(journal)
+        return {}
+    try:
+        index = _load_pack(dest, journal, part, required)
+    except (FileNotFoundError, ValueError, TypeError, AttributeError):
+        index = None
+    if index is not None:
+        return index
+
+    (journal / "pack.done").unlink(missing_ok=True)
+    name = f"packs/{journal.name}.bin"
+    final = dest / name
+    final.parent.mkdir(exist_ok=True)
+    pending = final.with_suffix(".bin.pending")
+    index, offset, hasher = {}, 0, hashlib.sha256()
+    with pending.open("wb") as out:
+        for key, data in images:
+            if key not in required or key in index:
+                raise ValueError(f"Unexpected image {key} in {name}")
+            out.write(data)
+            hasher.update(data)
+            index[key] = f"../{name}@{offset}:{len(data)}"
+            offset += len(data)
+        if index.keys() != required:
+            raise ValueError(f"Missing images in {name}")
+        out.flush()
+        os.fsync(out.fileno())
+    pending.replace(final)
+    payload = compact({":".join(map(str, k)): v for k, v in index.items()}).encode()
+    atomic(journal / "pack_index.json", payload)
+    atomic(journal / "pack.done", {
+        "part_sha256": part["sha256"], "skip": sorted(part["skip"]), "path": name,
+        "bytes": offset, "images": len(index), "sha256": hasher.hexdigest(),
+        "index_sha256": hashlib.sha256(payload).hexdigest(),
+    })
+    return index
+
+
 def materialize_part(part, *, dest, raw, versions):
     audit = dest / "audit"
     path = audit / part["file"]
-    if digest(path) != part["sha256"]:
+    checksum = part["sha256"]
+    if digest(path) != checksum:
         raise ValueError(f"Scan changed at {path}")
-    journal = audit / "progress" / path.name.split(".")[0]
+    stem = path.name.split(".")[0]
+    journal = audit / "progress" / stem
     journal.mkdir(parents=True, exist_ok=True)
-    system = json.loads((audit / "system.json").read_bytes())
     skip = set(part["skip"])
+    existing = set(os.listdir(journal))
+    done = journal / "part.done"
+    committed = "part.done" in existing and done.is_file() and done.read_bytes().strip() == checksum.encode()
+    fineart = stem.startswith("file-")
+    names = [n for n in existing if n.startswith("ep" if fineart else "rows-") and n.endswith(".done")]
+    markers = set() if committed else _legacy_markers(journal, names, checksum)
+    if (committed or fineart) and all((journal / f"{s}.jsonl").is_file() for s in SPLITS):
+        try:
+            resumed = _resume_counts(path, skip, markers, journal, committed)
+            if resumed is not None:
+                counts, uses_pack = resumed
+                if uses_pack:
+                    _pack_metadata(dest, journal, part)
+                elif "pack.done" in existing or "pack_index.json" in existing:
+                    _clear_pack(journal)
+                if not committed:
+                    atomic(done, (checksum + "\n").encode())
+                return journal, counts
+        except (FileNotFoundError, ValueError, KeyError, TypeError):
+            # Incomplete split, obsolete metadata or corrupt sidecar. Replay the verified scan.
+            pass
+
+    done.unlink(missing_ok=True)
+    if committed:
+        markers = _legacy_markers(journal, names, checksum)
+    videos, wanted, legacy, required = _pack_plan(path, skip, markers)
+    index = _materialize_pack(dest, journal, part, required, _pack_images(raw, versions, videos, wanted))
+    system = json.loads((audit / "system.json").read_bytes())
     counts = {k: Counter() for k in SPLITS}
-    missing = []
-    with (
-        gzip.open(path, "rt") as stream,
-        (journal / "train.pending").open("w") as train,
-        (journal / "test.pending").open("w") as test,
-    ):
-        for j, line in enumerate(stream):
-            if j in skip:
-                continue
-            episode = json.loads(line)
-            meta = episode["meta"]
+    with (journal / "train.pending").open("w") as train, (journal / "test.pending").open("w") as test:
+        for meta, frames, windows in _episodes(path, skip):
             umi = "table" in meta
-            frames = {int(k): v for k, v in episode["frames"].items()}
-            if umi:
-                missing.extend((k, meta, frame, hits) for k, (frame, hits) in frames.items() if not all(hits))
-            else:
-                files = (
-                    dest / "images" / name
-                    for k, (_, hits) in frames.items()
-                    for name, hit in zip(filenames(meta, k), hits, strict=True)
-                    if not hit
-                )
-                progress(
-                    journal / f"ep{meta['episode']:05d}.done",
-                    part["sha256"],
-                    files,
-                    extract_video,
-                    raw,
-                    dest,
-                    meta,
-                    frames,
-                )
+            ep = meta["episode"]
             split = "test" if meta["validation"] else "train"
-            for row in episode["windows"]:
+            for row in windows:
                 images = []
                 for k in frame_keys(row):
-                    if k is not None:
-                        for name, hit in zip(filenames(meta, k), frames[k][1], strict=True):
-                            images.append(hit or "../images/" + name)
+                    if k is None:
+                        continue
+                    for i, (name, hit) in enumerate(zip(filenames(meta, k), frames[k][1], strict=True)):
+                        if hit:
+                            images.append(hit)
+                        elif (k if umi else ep) in legacy:
+                            images.append("../images/" + name)
+                        else:
+                            images.append(index[(k, i) if umi else (ep, k, i)])
                 messages = [system, *row["messages"]]
                 if len(images) != 3 * (len(messages) // 2) or len(images) != sum(
                     m["content"].count("<image>") for m in messages
@@ -856,30 +1054,12 @@ def materialize_part(part, *, dest, raw, versions):
                     compact({"messages": messages, "images": images}), file=test if meta["validation"] else train
                 )
                 counts[split].update(samples=1, images=len(images), with_history=int(len(messages) == 5))
-    if missing:
-        table = missing[0][1]["table"]
-        missing.sort(key=lambda r: r[0])
-        for start in range(0, len(missing), 1024):
-            chunk = missing[start : start + 1024]
-            files = (
-                dest / "images" / name
-                for k, meta, _, hits in chunk
-                for name, hit in zip(filenames(meta, k), hits, strict=True)
-                if not hit
-            )
-            progress(
-                journal / f"rows-{start}.done",
-                part["sha256"],
-                files,
-                extract_lance,
-                raw,
-                dest,
-                table,
-                versions[table],
-                chunk,
-            )
+        for out in (train, test):
+            out.flush()
+            os.fsync(out.fileno())
     for split in SPLITS:
         (journal / f"{split}.pending").replace(journal / f"{split}.jsonl")
+    atomic(done, (checksum + "\n").encode())
     return journal, counts
 
 
@@ -900,11 +1080,20 @@ def materialize(source, data, dest, workers):
         }
     process = partial(materialize_part, dest=dest, raw=raw, versions=versions)
     parts = manifest["parts"]
+    if len({Path(p["file"]).name.split(".")[0] for p in parts}) != len(parts):
+        raise ValueError("Duplicate part stem in scan manifest")
     with ProcessPoolExecutor(
         min(workers, len(parts)), mp_context=get_context("forkserver"), initializer=setup, initargs=(data,)
     ) as pool:
         results = list(pool.map(process, parts))
     counts, checksums, publish = {}, {}, []
+    packs = Counter(files=0, bytes=0, images=0)
+    for part, (journal, _) in zip(parts, results, strict=True):
+        if (journal / "pack.done").is_file():
+            info = _pack_metadata(dest, journal, part)
+            packs.update(files=1, bytes=info["bytes"], images=info["images"])
+            checksums[info["path"]] = info["sha256"]
+    counts["packs"] = dict(packs)
     for split, name in SPLITS.items():
         totals = sum((c[split] for _, c in results), Counter())
         if totals["samples"] != summary[name].get("windows", 0) or totals["with_history"] != summary[name].get(

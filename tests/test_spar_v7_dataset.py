@@ -1,5 +1,7 @@
 """Calibrated V7 control labels, causal horizons and independent packed cursors."""
 
+import gzip
+import hashlib
 import json
 import math
 import os
@@ -11,6 +13,7 @@ from copy import deepcopy
 from io import BytesIO
 from itertools import islice
 from pathlib import Path
+from time import perf_counter
 from types import SimpleNamespace
 
 import pytest
@@ -22,6 +25,7 @@ from test_spar_v6 import binary_doc, png, window
 
 from wmllm.dataset import DatasetSpec, SparV7Source, parse_datasets_config
 from wmllm.dataset import spar_v7 as v7
+from wmllm.dataset import spar_v7_adapters as adapters
 from wmllm.dataset import spar_v7_sim as sim
 from wmllm.protocols.eef_delta.unified import control_request, parse_unified_delta_reply
 from wmllm.protocols.robot_profile import ARMS, SINGLE
@@ -45,9 +49,11 @@ def _recipe(family):
 def _runtime_recipe(family, tmp_path):
     path = _recipe(family)
     root = DATA / "processed/llm_wm"
-    # Each V1 manifest is published atomically after its JPEGs are ready.
-    if all((root / "wm_fast_v1" / name / "train/train.jsonl").is_file()
-           for name in ("fineart_history", "hy_umi_history")):
+    # Allow cloud regression runs during materialization without probing either active V1 tree.
+    if os.getenv("WM_FAST_TEST_LEGACY") != "1" and all(
+        (root / "wm_fast_v1" / name / "train/train.jsonl").is_file()
+        for name in ("fineart_history", "hy_umi_history")
+    ):
         return path
     recipe = yaml.safe_load(path.read_text())
     opts = recipe["datasets"]["train"][0]["options"]
@@ -406,6 +412,91 @@ def _event(version=11, views=_UMI_VIEWS, frame=_FRAMES[0], steps=4):
 def _convert(row, name="fineart", **kwargs):
     adapter = v7.fineart_to_v7_dialogue if name == "fineart" else v7.hy_umi_to_v7_dialogue
     return adapter(row, random.Random(0), **{name + "_format": "nanoastra_events", "chunk_percent": 0, **kwargs})
+
+
+def test_media_ref_pread_and_legacy_paths(tmp_path):
+    base = tmp_path / "wm_fast_v1@tmp/fineart_history/train"
+    base.mkdir(parents=True)
+    pack = base.parent / "packs/cam@1.bin"
+    pack.parent.mkdir()
+    pack.write_bytes(b"\xff\xd8ab\xff\xd8cde")
+    key = str(pack.resolve())
+    try:
+        assert adapters.resolve_media_ref("../packs/cam@1.bin@4:5", str(base)) == {
+            "bytes": b"\xff\xd8cde", "path": None}
+        stream = adapters._POOL.files[key]
+        assert adapters.resolve_media_ref(key + "@0:4", base) == {"bytes": b"\xff\xd8ab", "path": None}
+        assert adapters._POOL.files[key] is stream and stream.tell() == 0
+        assert pack not in adapters._POOL.files
+        for span in ("", "0", ":4", "0:", "0:1:2", "-1:2", "0:-1", "+1:2", " 0:1", "0:2 ",
+                     "0:1_0", "０:4", "0:４", "0:0", "0:33554433", f"{2**80}:4",
+                     f"{2**63 - 1}:4", "2:2", "4:6", "100:1", "bad@0:1"):
+            with pytest.raises(ValueError):
+                adapters.resolve_media_ref(key + "@" + span, base)
+        with pytest.raises(ValueError):
+            adapters.resolve_media_ref("../packs/.bin@0:2", base)
+        row = _event(8)
+        row["images"] = ["../../../cache/a.jpg", "../images/b.jpg", "../packs/cam@1.bin@4:5"]
+        assert _convert(row)["images"] is row["images"]
+        expected = [str(tmp_path / "cache/a.jpg"), str(base.parent / "images/b.jpg"),
+                    {"bytes": b"\xff\xd8cde", "path": None}]
+        for name in ("fineart", "hy_umi"):
+            assert _convert(row, name, shard_path=base / "train.jsonl")["images"] == expected
+    finally:
+        adapters._POOL.close([key])
+
+
+def _jpeg(index):
+    gradient = Image.linear_gradient("L").resize((424, 240))
+    image = Image.merge("RGB", (gradient, Image.new("L", gradient.size, 30 * index), gradient.transpose(
+        Image.Transpose.FLIP_TOP_BOTTOM)))
+    buf = BytesIO()
+    image.save(buf, format="JPEG", quality=92)
+    return buf.getvalue()
+
+
+def test_fast_real_swift_packed_jpeg_equivalence(tmp_path):
+    pytest.importorskip("swift")
+    import torch
+
+    from tools.data.check_spar_template import load_train_template
+
+    model = MODELS / "Qwen/Qwen3.5-9B"
+    if not (model / "config.json").is_file():
+        pytest.skip("Requires the Qwen3.5-9B processor")
+    template = load_train_template(model, max_length=16384, padding_free=True)
+    shard = tmp_path / "wm_fast_v1/source/train/train.jsonl"
+    pack = shard.parent.parent / "packs/file-000.bin"
+    pack.parent.mkdir(parents=True)
+    paths, refs = [], []
+    with pack.open("wb") as out:
+        for i in range(6):
+            data = _jpeg(i)
+            path = ("../../../cache/" if i % 2 else "../images/") + f"{i}.jpg"
+            file = (shard.parent / path).resolve()
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_bytes(data)
+            paths.append(path)
+            refs.append(f"../packs/file-000.bin@{out.tell()}:{len(data)}")
+            out.write(data)
+    try:
+        for name in ("fineart", "hy_umi"):
+            expected = None
+            for media in (paths, refs, paths[:2] + refs[2:], refs[:2] + paths[2:]):
+                row = _convert(dict(_event(), images=media), name, shard_path=shard)
+                encoded = v7.spar_v5.encoded_v5_dialogue(template, row)
+                _assert_event_mask(template, encoded, row["messages"])
+                assert len(encoded["image_grid_thw"]) == 6
+                if expected is None:
+                    expected = encoded
+                    continue
+                for key in ("input_ids", "labels"):
+                    assert encoded[key] == expected[key]
+                for key in ("image_grid_thw", "pixel_values"):
+                    assert encoded[key].dtype == expected[key].dtype
+                    assert torch.equal(encoded[key], expected[key])
+    finally:
+        adapters._POOL.close([str(pack.resolve())])
 
 
 @pytest.mark.parametrize("views", _FINEART_VIEWS)
@@ -1546,6 +1637,355 @@ def test_fast_builder_journal_and_checksum(tmp_path):
     with pytest.raises(ValueError, match="integrity"):
         build.materialize("fineart", tmp_path, tmp_path, 1)
     assert not (tmp_path / "train").exists()
+
+
+def _scan_episode(ep, *, umi=False, validation=False, history=True):
+    meta = {"episode": ep, "validation": validation}
+    if umi:
+        meta["table"] = "table_006"
+    frames = {7: [12 if umi else 7 / 30, [None] * 3]}
+    if history:
+        frames[0] = [0, [None] * 3]
+    keys = ("history_row", "row") if umi else ("raw_history_frame", "raw_frame")
+    window = {keys[0]: 0 if history else None, keys[1]: 7, "messages": _event(11 if history else 8)["messages"][1:]}
+    return {"meta": meta, "frames": frames, "windows": [window]}
+
+
+def _frozen_part(dest, episodes, *, skip=()):
+    from tools.data import build_wm_fast_v1 as build
+
+    umi = "table" in episodes[0]["meta"]
+    stem = "table_006-000000" if umi else "file-000"
+    audit = dest / "audit"
+    path = audit / "parts" / f"{stem}.jsonl.gz"
+    path.parent.mkdir(parents=True)
+    journal = audit / "progress" / stem
+    journal.mkdir(parents=True)
+    records = []
+    totals = {"train": Counter(), "validation": Counter()}
+    with gzip.open(path, "wt") as out:
+        for j, episode in enumerate(episodes):
+            print(build.compact(episode), file=out)
+            meta, windows = episode["meta"], episode["windows"]
+            history = sum(len(w["messages"]) == 4 for w in windows)
+            records.append(dict(meta, tasks=["task"] * len(windows), history=history))
+            if j not in skip:
+                totals["validation" if meta["validation"] else "train"].update(windows=len(windows), with_history=history)
+    build.atomic(path.with_suffix(".index"), records)
+    part = {"file": str(path.relative_to(audit)), "sha256": build.digest(path), "skip": list(skip)}
+    build.atomic(audit / "system.json", _event()["messages"][0])
+    build.atomic(audit / "scan_summary.json", totals)
+    _write_strata(dest, [0] * totals["train"]["windows"])
+    files = ["system.json", "scan_summary.json", "strata.json", "strata_uint8.bin"]
+    if umi:
+        build.atomic(audit / "tables.json", [{"table": "table_006", "version": 11, "complete": True}])
+        files.append("tables.json")
+    build.atomic(audit / "scan_manifest.json", {
+        "source": "hy_umi" if umi else "fineart", "parts": [part], "hashes": {f: build.digest(audit / f) for f in files},
+    })
+    return part, journal
+
+
+def _guard_legacy_jpegs(monkeypatch):
+    original = Path.stat
+
+    def stat(path, *args, **kwargs):
+        if path.suffix == ".jpg":
+            pytest.fail(f"Unexpected JPEG stat: {path}")
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", stat)
+
+
+def test_fast_fineart_pack_publication_and_recovery(tmp_path, monkeypatch):
+    from tools.data import build_wm_fast_v1 as build
+
+    dest = tmp_path / "wm_fast_v1/fineart_history"
+    legacy, fresh = _scan_episode(7, history=False), _scan_episode(8)
+    hit = "../../../cache/img.jpg"
+    legacy["frames"][7][1][0] = fresh["frames"][0][1][0] = hit
+    fresh["windows"].append(_scan_episode(8, history=False)["windows"][0])
+    part, journal = _frozen_part(dest, [legacy, _scan_episode(9), fresh], skip=[1])
+    (journal / "ep00007.done").write_text(part["sha256"] + "\n")
+    (journal / "ep00008.done").write_text("stale")
+    (journal / "train.pending").write_text("interrupted")
+    (journal / "test.pending").touch()
+    images = [_jpeg(i) for i in range(6)]
+    calls = []
+
+    def extract(raw, meta, frames):
+        assert meta["episode"] == 8 and set(frames) == {0, 7}
+        calls.append(8)
+        for i in range(3):
+            for k in (0, 7):
+                if not frames[k][1][i]:
+                    yield i, k, images[3 * int(k == 7) + i]
+
+    digest = build.digest
+
+    def checked_digest(path):
+        assert path.suffix != ".bin" or path.name == "strata_uint8.bin"
+        return digest(path)
+
+    # Run the actual publisher without bootstrapping the cloud geometry worker in a forkserver.
+    monkeypatch.setattr(build, "ProcessPoolExecutor", lambda n, **kw: build.ThreadPoolExecutor(n))
+    monkeypatch.setattr(build, "extract_video_bytes", extract)
+    monkeypatch.setattr(build, "digest", checked_digest)
+    _guard_legacy_jpegs(monkeypatch)
+    build.materialize("fineart", tmp_path, dest, 1)
+    assert calls == [8] and (journal / "ep00008.done").read_text() == "stale"
+    assert (journal / "part.done").read_text().strip() == part["sha256"]
+    pack = dest / "packs/file-000.bin"
+    data = pack.read_bytes()
+    assert data == b"".join(images[i] for i in (3, 1, 4, 2, 5))
+    info = json.loads((journal / "pack.done").read_bytes())
+    index = (journal / "pack_index.json").read_bytes()
+    assert info["sha256"] == hashlib.sha256(data).hexdigest()
+    assert info["index_sha256"] == hashlib.sha256(index).hexdigest()
+    assert info["skip"] == [1] and info["part_sha256"] == part["sha256"]
+    refs = json.loads(index)
+    assert refs["8:7:0"] == f"../packs/file-000.bin@0:{len(images[3])}"
+    assert len(refs) == info["images"] == 5
+    audit = dest / "audit"
+    counts = json.loads((audit / "counts.json").read_bytes())
+    assert counts == {"train": {"samples": 3, "images": 12, "with_history": 1}, "test": {},
+                      "packs": {"files": 1, "bytes": len(data), "images": 5}}
+    sums = (audit / "SHA256SUMS").read_text()
+    assert f"{info['sha256']}  packs/file-000.bin\n" in sums
+    for line in sums.splitlines():
+        expected, path = line.split("  ", 1)
+        assert digest(dest / path) == expected
+    published = (dest / "train/train.jsonl").read_bytes()
+    old, current, repeat = map(json.loads, published.splitlines())
+    assert old["images"] == [hit, *["../images/" + n for n in build.filenames({"episode": 7}, 7)[1:]]]
+    assert current["images"] == [hit, refs["8:0:1"], refs["8:0:2"], *repeat["images"]]
+    assert repeat["images"] == [refs[f"8:7:{i}"] for i in range(3)]
+    assert (dest / "test/validation.jsonl").read_bytes() == b""
+
+    # Prove fast resume never needs the gzip payload or any pack reads.
+    original_open = Path.open
+
+    def guarded_open(path, *args, **kwargs):
+        assert path != pack
+        return original_open(path, *args, **kwargs)
+
+    with monkeypatch.context() as guard:
+        guard.setattr(Path, "open", guarded_open)
+        guard.setattr(build, "_episodes", lambda *_: pytest.fail("Replayed committed scan"))
+        build.materialize("fineart", tmp_path, dest, 1)
+        assert (audit / "SHA256SUMS").read_text() == sums
+        assert json.loads((audit / "counts.json").read_bytes()) == counts
+    (journal / "part.done").unlink()
+    (journal / "test.jsonl").unlink()
+    (journal / "train.jsonl").write_text("old generation")
+    build.materialize("fineart", tmp_path, dest, 1)
+    assert calls == [8] and (dest / "train/train.jsonl").read_bytes() == published
+    assert (audit / "SHA256SUMS").read_text() == sums
+    assert not list(dest.rglob("*.pending"))
+
+    # Only the builder must avoid JPEG stats. The reader resolves legacy filenames as usual.
+    monkeypatch.undo()
+    source = v7.WmFastV1Source(".", **(NO_SPAR | {
+        "fineart_root": dest, "fineart_percent": 100, "use_strata_index": True, "stratified_after_cycles": 2,
+    }))
+    try:
+        records = list(source.iter_records())
+        assert len(records) == 3 and source.strata["fineart"][0] == bytes(3)
+        row, = [r for r in records if len(r["messages"]) == 5]
+        assert row["messages"][2]["loss"] is False
+        assert row["images"] == [str(tmp_path / "cache/img.jpg"),
+                                 *[{"bytes": b, "path": None} for b in images[1:]]]
+    finally:
+        adapters._POOL.close([str(pack.resolve())])
+
+
+@pytest.mark.parametrize("sidecar", ["present", "absent", "short"])
+def test_fast_legacy_part_upgrade(tmp_path, monkeypatch, sidecar):
+    from tools.data import build_wm_fast_v1 as build
+
+    episodes = [_scan_episode(2), _scan_episode(4), _scan_episode(12, validation=True, history=False)]
+    part, journal = _frozen_part(tmp_path, episodes, skip=[1])
+    index = (tmp_path / "audit" / part["file"]).with_suffix(".index")
+    if sidecar == "absent":
+        index.unlink()
+    elif sidecar == "short":
+        build.atomic(index, json.loads(index.read_bytes())[:1])
+    for ep in (2, 12):
+        (journal / f"ep{ep:05d}.done").write_text(part["sha256"] + "\n")
+    for split, version in (("train", 11), ("test", 8)):
+        (journal / f"{split}.jsonl").write_text(json.dumps(_event(version)) + "\n")
+    _guard_legacy_jpegs(monkeypatch)
+    monkeypatch.setattr(build, "_pack_plan", lambda *_: pytest.fail("Unnecessary replay"))
+    monkeypatch.setattr(build, "extract_video_bytes", lambda *_: pytest.fail("Decoded legacy MP4"))
+    if sidecar == "present":
+        monkeypatch.setattr(build, "_episodes", lambda *_: pytest.fail("Unnecessary gzip scan"))
+    start = perf_counter()
+    result = build.materialize_part(part, dest=tmp_path, raw=None, versions={})
+    elapsed = perf_counter() - start
+    assert elapsed < 0.1
+    assert result == (journal, {"train": Counter(samples=1, images=6, with_history=1),
+                                "test": Counter(samples=1, images=3, with_history=0)})
+    assert (journal / "part.done").read_text().strip() == part["sha256"]
+    if sidecar != "short":
+        monkeypatch.setattr(build, "_legacy_markers", lambda *_: pytest.fail("Rechecked legacy markers"))
+        assert build.materialize_part(part, dest=tmp_path, raw=None, versions={}) == result
+    assert not (tmp_path / "packs").exists()
+
+
+@pytest.mark.parametrize("mode", ["cached", "legacy", "skipped"])
+def test_fast_no_pack_needed(tmp_path, monkeypatch, mode):
+    from tools.data import build_wm_fast_v1 as build
+
+    episode = _scan_episode(12, history=False)
+    if mode == "cached":
+        episode["frames"][7][1] = _event(8)["images"]
+    part, journal = _frozen_part(tmp_path, [episode], skip=[0] if mode == "skipped" else [])
+    if mode == "legacy":
+        (journal / "ep00012.done").write_text(part["sha256"])
+    monkeypatch.setattr(build, "extract_video_bytes", lambda *_: pytest.fail("Unwanted decode"))
+    for _ in range(2):
+        for name in ("pack.done", "pack_index.json"):
+            (journal / name).write_text("stale")
+        _, counts = build.materialize_part(part, dest=tmp_path, raw=None, versions={})
+        assert counts["train"]["samples"] == int(mode != "skipped")
+        assert not (tmp_path / "packs").exists()
+        assert not list(journal.glob("pack*"))
+        assert (journal / "part.done").is_file()
+
+
+@pytest.mark.parametrize("damage", ["size", "skip", "index", "keys", "journal", "short", "marker"])
+def test_fast_corrupt_pack_recovery(tmp_path, monkeypatch, damage):
+    from tools.data import build_wm_fast_v1 as build
+
+    part, journal = _frozen_part(tmp_path, [_scan_episode(3, history=False)])
+    jpeg = _jpeg(0)
+    calls = []
+
+    def extract(*args):
+        calls.append(1)
+        return [(i, 7, jpeg) for i in range(3)]
+
+    monkeypatch.setattr(build, "extract_video_bytes", extract)
+    args = {"dest": tmp_path, "raw": None, "versions": {}}
+    result = build.materialize_part(part, **args)
+    pack = tmp_path / "packs/file-000.bin"
+    done = journal / "pack.done"
+    index = journal / "pack_index.json"
+    train = journal / "train.jsonl"
+    original = [p.read_bytes() for p in (pack, done, index, train)]
+    if damage == "size":
+        pack.write_bytes(jpeg)
+    elif damage == "skip":
+        build.atomic(done, dict(json.loads(done.read_bytes()), skip=[2]))
+    elif damage in ("index", "keys"):
+        (journal / "part.done").unlink()
+        index.write_bytes(index.read_bytes().replace(b"3:7:1", b"3:9:1"))
+        if damage == "keys":
+            build.atomic(done, dict(json.loads(done.read_bytes()), index_sha256=build.digest(index)))
+    elif damage == "marker":
+        done.write_text("malformed")
+    else:
+        train.write_bytes(b"{" if damage == "journal" else b"")
+    assert build.materialize_part(part, **args) == result
+    assert len(calls) == (1 if damage in ("journal", "short") else 2)
+    assert [p.read_bytes() for p in (pack, done, index, train)] == original
+
+
+def _mock_lance(monkeypatch, images, *, bad_column=None):
+    from tools.data import build_wm_fast_v1 as build
+
+    batches = []
+
+    def take(ids, *, columns):
+        batches.append(ids)
+        assert columns == [*["observation_images_cam_" + v for v in build.VIEWS], "episode_index", "frame_index"]
+        rows = []
+        for k in ids:
+            row = dict(zip(columns, [*images, 19, k + 5], strict=True))
+            if bad_column:
+                row[bad_column] += 1
+            rows.append(row)
+        return SimpleNamespace(to_pylist=lambda: rows)
+
+    def open_table(raw, name, version):
+        assert (name, version) == ("table_006", 11)
+        return SimpleNamespace(take=take)
+
+    monkeypatch.setattr(build, "open_table", open_table)
+    return batches
+
+
+def test_fast_lance_batches_and_legacy_chunks(tmp_path, monkeypatch):
+    from tools.data import build_wm_fast_v1 as build
+
+    episode = _scan_episode(19, umi=True, history=False)
+    keys = [3 * i + 5 for i in range(1024 + 513)]
+    hit = "../../../cache/left.jpg"
+    # Reverse scan order and add a fully cached row before the legacy boundary.
+    episode["frames"] = {k: [k + 5, [None, hit, None]] for k in reversed(keys)}
+    episode["frames"][6] = [11, [hit] * 3]
+    episode["windows"] = [dict(episode["windows"][0], row=k) for k in (keys[-1], keys[0], keys[1023], keys[1024], 6)]
+    part, journal = _frozen_part(tmp_path, [episode])
+    (journal / "rows-0.done").write_text(part["sha256"])
+    (journal / "rows-1024.done").write_text("stale")
+    _guard_legacy_jpegs(monkeypatch)
+    images = [_jpeg(i) for i in range(3)]
+    batches = _mock_lance(monkeypatch, images)
+    opts = {"dest": tmp_path, "raw": None, "versions": {"table_006": 11}}
+    result = build.materialize_part(part, **opts)
+    assert result[1]["train"] == Counter(samples=5, images=15, with_history=0)
+    assert batches == [keys[1024:1536], keys[1536:]]
+    assert (journal / "rows-1024.done").read_text() == "stale"
+    first, old, boundary, new, cached = map(json.loads, (journal / "train.jsonl").read_bytes().splitlines())
+    for row, k in ((old, keys[0]), (boundary, keys[1023])):
+        names = build.filenames(episode["meta"], k)
+        assert row["images"] == ["../images/" + names[0], hit, "../images/" + names[2]]
+    index = json.loads((journal / "pack_index.json").read_bytes())
+    assert set(index) == {f"{k}:{i}" for k in keys[1024:] for i in (0, 2)}
+    assert cached["images"] == [hit] * 3
+    for row, k in ((new, keys[1024]), (first, keys[-1])):
+        assert row["images"] == [index[f"{k}:0"], hit, index[f"{k}:2"]]
+    pack = tmp_path / "packs/table_006-000000.bin"
+    assert pack.read_bytes() == (images[0] + images[2]) * 513
+    assert json.loads((journal / "pack.done").read_bytes())["sha256"] == build.digest(pack)
+    (journal / "part.done").unlink()
+    assert build.materialize_part(part, **opts) == result
+    assert build.materialize_part(part, **opts) == result
+    assert len(batches) == 2
+
+
+@pytest.mark.parametrize("failure", ["episode_index", "frame_index", "duplicate", "corrupt", "shape", "contrast"])
+def test_fast_lance_rejects_invalid_rows(tmp_path, monkeypatch, failure):
+    from tools.data import build_wm_fast_v1 as build
+
+    row = _scan_episode(19, umi=True, history=False)
+    row["frames"][7][1][1] = "../../../cache/left.jpg"
+    part, journal = _frozen_part(tmp_path, [row])
+    images = [_jpeg(i) for i in range(3)]
+    if failure == "duplicate":
+        images[1] = images[0]
+    elif failure == "corrupt":
+        images[1] = images[1][:-2]
+    elif failure in ("shape", "contrast"):
+        buf = BytesIO()
+        image = Image.linear_gradient("L") if failure == "shape" else Image.new("RGB", (424, 240))
+        image.save(buf, "JPEG")
+        images[1] = buf.getvalue()
+    _mock_lance(monkeypatch, images, bad_column=failure if failure.endswith("_index") else None)
+    with pytest.raises(ValueError, match="Lance row mismatch|Repeated camera|Invalid image"):
+        build.materialize_part(part, dest=tmp_path, raw=None, versions={"table_006": 11})
+    assert not (tmp_path / "packs/table_006-000000.bin").exists()
+    assert not list(journal.glob("*.done")) and not list(journal.glob("*.jsonl"))
+
+
+def test_fast_builder_duplicate_stems(tmp_path):
+    from tools.data import build_wm_fast_v1 as build
+
+    part, _ = _frozen_part(tmp_path, [_scan_episode(7)])
+    manifest = tmp_path / "audit/scan_manifest.json"
+    build.atomic(manifest, dict(json.loads(manifest.read_bytes()), parts=[part, part]))
+    with pytest.raises(ValueError, match="Duplicate part stem"):
+        build.materialize("fineart", tmp_path, tmp_path, 2)
 
 
 def test_fast_redirect_is_proportional():
