@@ -143,7 +143,9 @@ continuous pressure preventing cabinet slip, release before withdrawal, balanced
 above a rim before crossing. Never claim unobserved success or recite a need for another observation.
 """
 TRANSPORT = (
-    '\nReturn exactly {"think": string, "action_json": string}. Omit thinking tags. '
+    '\nReturn exactly {"think": string, "action_json": string}. '
+    'Write 1 to 3 paragraphs (at least 120 characters) of grounded English physical reasoning '
+    'inside "think". Omit only the <think> and </think> XML tags. Never leave "think" empty. '
     "Use the requested single-line compact control JSON as the second string."
 )
 RETHINK_TRANSPORT = (
@@ -358,6 +360,11 @@ def build_rethink_request(
 def correction_request(request, rejection, retry):
     from dataclasses import replace
 
+    if rejection == "Empty think field":
+        rejection = (
+            'The "think" JSON string was empty; write 1 to 3 paragraphs (at least 120 characters) '
+            'of grounded English physical reasoning inside "think" (without <think> tags)'
+        )
     correction = (
         f"\nCorrection {retry} from this identical observation. {rejection}. Follow the response schema."
     )

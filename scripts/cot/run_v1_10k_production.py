@@ -19,12 +19,34 @@ from wmllm.dataset.cot.core.codec import file_sha256
 from wmllm.dataset.cot.problem_bank import DEFAULT_OUT, MANIFEST, MODEL
 from wmllm.paths import ROOT
 
+QUOTA_POLL_SECONDS = 300
+QUOTA_RETRIES = 3
+QUOTA_MARGIN = 3
+
+
+def weekly_used(sample):
+    if not isinstance(sample, dict) or sample.get("window_minutes") != 10080:
+        return None
+    used = sample.get("used_percent")
+    return used if type(used) in (int, float) and 0 <= used <= 100 else None
+
 
 def quota():
-    with closing(
-        generate.create_invoker(MODEL, mode="single_call", effort="medium")
-    ) as client:
-        return generate._read_quota(client)
+    for attempt in range(QUOTA_RETRIES + 1):
+        if attempt:
+            time.sleep(2)
+        sample = None
+        try:
+            with closing(
+                generate.create_invoker(MODEL, mode="single_call", effort="medium")
+            ) as client:
+                sample = generate._read_quota(client)
+        except (OSError, RuntimeError, subprocess.SubprocessError):
+            # A teardown timeout must not discard a valid limit reading.
+            pass
+        if weekly_used(sample) is not None:
+            return sample
+    return None
 
 
 def completed(dest, shard):
@@ -94,7 +116,7 @@ def collect(root, shard, state, threshold):
             command.extend(["--resume-from", str(attempt)])
             break
     proc = subprocess.Popen(command, cwd=ROOT, start_new_session=True)
-    check_at = time.monotonic() + 30
+    check_at = time.monotonic() + QUOTA_POLL_SECONDS
     try:
         while proc.poll() is None:
             try:
@@ -106,7 +128,7 @@ def collect(root, shard, state, threshold):
                 if time.monotonic() >= check_at:
                     if not within_budget(state, threshold):
                         return
-                    check_at = time.monotonic() + 30
+                    check_at = time.monotonic() + QUOTA_POLL_SECONDS
                 save(root, state)
         if proc.returncode:
             raise subprocess.CalledProcessError(proc.returncode, command)
@@ -121,15 +143,29 @@ def collect(root, shard, state, threshold):
 
 
 def within_budget(state, threshold):
-    sample = quota()
-    if not sample or sample.get("window_minutes") != 10080:
+    used = weekly_used(quota())
+    if used is None:
+        last = state.get("used_percent")
+        if last is not None and last < threshold - QUOTA_MARGIN:
+            state["quota_warning"] = "weekly_quota_unavailable"
+            return True
         state["stop_reason"] = "weekly_quota_unavailable"
         return False
-    state["used_percent"] = sample["used_percent"]
-    if sample["used_percent"] >= threshold:
+    state.pop("quota_warning", None)
+    state["used_percent"] = used
+    if used >= threshold:
         state["stop_reason"] = "quota_limit"
         return False
     return True
+
+
+def record_completed(state, name, result):
+    state["completed_shards"][name] = result
+    after = result["quota"].get("after") or {}
+    # Older summaries stored only the percentage. Never cache a different window.
+    used = weekly_used({"window_minutes": 10080, **after})
+    if used is not None:
+        state["used_percent"] = used
 
 
 def run(root, max_shards=None, stop_at_used_percent=85):
@@ -169,9 +205,7 @@ def run(root, max_shards=None, stop_at_used_percent=85):
                 raise ValueError(f"Run settings mismatch: {shard['id']}")
         result = completed(dest, shard)
         if result:
-            done[shard["id"]] = result
-            after = result["quota"].get("after") or {}
-            state["used_percent"] = after.get("used_percent", state["used_percent"])
+            record_completed(state, shard["id"], result)
     save(root, state)
     started = 0
     for shard in manifest["shards"]:
@@ -192,16 +226,12 @@ def run(root, max_shards=None, stop_at_used_percent=85):
             result = completed(root / "runs" / name, shard)
             if not result:
                 raise RuntimeError(f"Incomplete shard: {name}")
-            done[name] = result
+            record_completed(state, name, result)
             started += 1
-            after = result["quota"].get("after") or {}
             state.pop("progress", None)
-            if after.get("used_percent", 0) >= stop_at_used_percent:
-                state.update(
-                    used_percent=after["used_percent"], stop_reason="quota_limit"
-                )
+            if state["used_percent"] >= stop_at_used_percent:
+                state["stop_reason"] = "quota_limit"
                 break
-            state["used_percent"] = after.get("used_percent", state["used_percent"])
         except BaseException:
             state.update(stop_reason="interrupted", failed_shard=name)
             raise

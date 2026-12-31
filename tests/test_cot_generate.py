@@ -196,6 +196,32 @@ def test_private_fields_and_numeric_seeds_are_distinct_from_ordinary_english():
             parse_teacher_reply(THINK.replace("left", private) + BODY)
 
 
+def test_sim_camera_axes_and_pose_origins_in_both_prompts():
+    from wmllm.dataset.cot.problem_bank import ALOHA
+    from wmllm.dataset.cot.sim_adapters import get_sim_adapter
+
+    panda = get_sim_adapter("libero")
+    piper = get_sim_adapter("inspatio_mujoco")
+    aloha = get_sim_adapter("robotwin", **ALOHA)
+    assert "+x points down the image, +y points right and +z projects up" in panda.cameras["agentview"]
+    assert "world +x points up the image, +y left and +z toward the lens" in panda.cameras["eye_in_hand"]
+    assert "grip site between the fingers" in panda.reference_point
+    assert "90 cm in the kitchen" in panda.frame
+    assert "+y up and slightly right" in piper.cameras["front"]
+    assert "pinch site between the fingers" in piper.reference_point
+    assert "+y up and away, +z up and toward" in aloha.cameras["head_camera"]
+    assert "12 cm ahead" in aloha.reference_point
+    for side, axis in (("left", "0.043"), ("right", "0.050")):
+        assert axis in piper.cameras[f"{side}_wrist"]
+        assert "0.389 local +x" in aloha.cameras[f"{side}_camera"]
+    for adapter in (panda, piper, aloha):
+        assert "right-handed world frame" in adapter.frame
+        for think_mode in (ThinkMode.FAST, ThinkMode.SLOW_FREE):
+            system = adapter.protocol("actions", 16).render_system(think_mode=think_mode)
+            for text in (adapter.frame, adapter.reference_point, *adapter.cameras.values()):
+                assert text and text in system
+
+
 def test_trossen_frame_and_camera_directions_in_both_prompts():
     protocol = protocol_for("rollout", 16)
     assert list(protocol.cameras) == [name for name, _ in CAMERAS]
@@ -458,6 +484,30 @@ def test_two_field_transport_reconstructs_training_text(think):
     expected = f"<think>\n{REASON.strip()}\n</think>\n\n{body}"
     assert attempts == [{"raw_text": expected, "repair": False}]
     assert reply == parse_teacher_reply(expected, request_mode="action")
+
+
+def test_empty_think_repair_stays_out_of_training_messages():
+    request, slow, fast = build_request("Release", _observation(), [], mode="action", limit=16, effort="medium")
+    assert request.schema["properties"]["think"] == {"type": "string"}
+    developer = request.messages[1]
+    assert developer["role"] == "developer"
+    assert 'Never leave "think" empty' in developer["content"]
+    assert "1 to 3 paragraphs (at least 120 characters)" in developer["content"]
+    seen, attempts = [], []
+
+    def answer(req):
+        seen.append(req)
+        data = {"think": "" if len(seen) == 1 else REASON, "action_json": BODY}
+        return InvokeResult(text=compact(data), data=data)
+
+    decide(request, answer, attempts, mode="action", limit=16)
+    assert attempts[0]["rejection"] == "Empty think field" and attempts[1]["repair"]
+    assert seen[1].messages[:2] == request.messages[:2] and seen[1].frames == request.frames
+    assert (
+        'The "think" JSON string was empty; write 1 to 3 paragraphs (at least 120 characters) '
+        'of grounded English physical reasoning inside "think" (without <think> tags).'
+    ) in seen[1].messages[-1]["content"]
+    assert "120 characters" not in repr((slow, fast))
 
 
 @pytest.mark.parametrize(

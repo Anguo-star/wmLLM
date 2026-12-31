@@ -130,6 +130,8 @@ class SimEnvAdapter:
     gripper_width_scale: float | None
     cameras: Mapping[str, str]
     supported_starts: frozenset[str] = frozenset({"autonomous"})
+    frame: str = ""
+    reference_point: str = ""
 
     @property
     def python_executable(self):
@@ -183,6 +185,8 @@ class SimEnvAdapter:
         return EefDeltaProtocol(
             embodiment=self.embodiment,
             arms=self.arms,
+            frame=self.frame,
+            reference_point=self.reference_point,
             width_cm=self.width_cm,
             gripper_width_scale=self.gripper_width_scale,
             cameras=dict(self.cameras),
@@ -305,6 +309,36 @@ class SimEnvAdapter:
 
 
 _DUAL = ("left", "right")
+
+
+def _robotwin_cameras(embodiment=""):
+    # SAPIEN camera links use forward/left/up. Express their URDF mounts in
+    # Robot._trans_endpose axes after global_trans_matrix and delta_matrix.
+    name = embodiment.lower().replace(" ", "-")
+    if name in ("aloha", "aloha-agilex"):
+        up = "0.389 local +x plus 0.921 local +z"
+    elif name == "arx-x5":
+        up = "0.342 local +x plus 0.940 local +z"
+    elif name == "piper":
+        up = "0.443 local +x plus 0.896 local +z"
+    elif name in ("franka", "franka-panda", "ur5", "ur5-wsg"):
+        up = "local +z"
+    else:
+        up = "mount-dependent"
+    cameras = {
+        "head_camera": (
+            "Fixed overview looking forward and down. Near image center +x points right, "
+            "+y up and away, +z up and toward the camera. Image-up is 0.8 world +y plus 0.6 world +z."
+        )
+    }
+    for side in _DUAL:
+        cameras[f"{side}_camera"] = (
+            f"Moving {side} wrist camera. At home near image center, world +x projects right, "
+            f"+y and +z project up. As the wrist rotates, image-right is local -y and image-up is {up}."
+        )
+    return MappingProxyType(cameras)
+
+
 SIM_ENV_ADAPTERS = MappingProxyType(
     {
         DEFAULT_ENV: SimEnvAdapter(
@@ -326,7 +360,30 @@ SIM_ENV_ADAPTERS = MappingProxyType(
             ("arm",),
             8.0,
             2.0,
-            MappingProxyType({"agentview": "Fixed exterior camera", "eye_in_hand": "Moving wrist camera"}),
+            MappingProxyType(
+                {
+                    "agentview": (
+                        "Fixed camera facing the robot, with its base at the top. On the tabletop "
+                        "+x points down the image, +y points right and +z projects up. "
+                        "For a target to the right at the same depth, increase y."
+                    ),
+                    "eye_in_hand": (
+                        "Moving wrist camera looking along hand +z. When pointing straight down at "
+                        "yaw 0, world +x points up the image, +y left and +z toward the lens. "
+                        "Image-right follows hand +y and image-up follows hand +x as the wrist rotates."
+                    ),
+                }
+            ),
+            frame=(
+                "Fixed right-handed world frame with +x forward away from the robot base, "
+                "+y to the robot's left and +z up. Tabletop z is about 90 cm in the kitchen, "
+                "43.7 cm in the living room and 88.5 cm in the study."
+            ),
+            reference_point=(
+                "Position is the Panda grip site between the fingers near the grasp center, "
+                "9.7 cm along hand +z from the hand origin. Angles describe the hand body. "
+                "A downward grasp has roll near +/-3.14 rad and pitch near 0."
+            ),
         ),
         "inspatio_mujoco": SimEnvAdapter(
             "inspatio_mujoco",
@@ -338,10 +395,31 @@ SIM_ENV_ADAPTERS = MappingProxyType(
             1.0,
             MappingProxyType(
                 {
-                    "front": "Fixed front camera",
-                    "left_wrist": "Left wrist camera",
-                    "right_wrist": "Right wrist camera",
+                    "front": (
+                        "Fixed camera looking forward and down. Near image center +x projects right "
+                        "and slightly down, +y up and slightly right into depth, +z nearly straight up "
+                        "toward the camera."
+                    ),
+                    **{
+                        f"{side}_wrist": (
+                            f"Moving {side} wrist camera. At startup near image center, world +x "
+                            "projects right and slightly up, +y up-right and +z up and slightly left. "
+                            f"As the wrist rotates, image-right and image-up in local pinch axes are {axes}."
+                        )
+                        for side, axes in (
+                            ("left", "(0.043,-0.999,0.001) and (-0.933,-0.039,0.358)"),
+                            ("right", "(0.050,-0.999,-0.012) and (-0.926,-0.051,0.373)"),
+                        )
+                    },
                 }
+            ),
+            frame=(
+                "Both arms share a fixed right-handed world frame with +x roughly from the left "
+                "base to the right base, +y forward across the table and +z up. Tabletop z is near 0 cm."
+            ),
+            reference_point=(
+                "Each pose is measured at the pinch site between the fingers, "
+                "13.8 cm along local +z from the gripper base."
             ),
         ),
         "robotwin": SimEnvAdapter(
@@ -352,12 +430,14 @@ SIM_ENV_ADAPTERS = MappingProxyType(
             _DUAL,
             None,
             None,
-            MappingProxyType(
-                {
-                    "head_camera": "Fixed overview",
-                    "left_camera": "Left wrist camera",
-                    "right_camera": "Right wrist camera",
-                }
+            _robotwin_cameras(),
+            frame=(
+                "Both arms share a fixed right-handed world frame with +x to the robot's right, "
+                "+y forward across the table and +z up. Tabletop z is typically 74 cm."
+            ),
+            reference_point=(
+                "Each pose is the RoboTwin end-effector pose. The gripper center is 12 cm "
+                "ahead of the reported position along that arm's local +x."
             ),
         ),
     }
@@ -381,7 +461,7 @@ def get_sim_adapter(env_id=DEFAULT_ENV, **calibration):
         )
     ):
         raise ValueError("Invalid RoboTwin embodiment calibration")
-    return replace(adapter, **calibration)
+    return replace(adapter, cameras=_robotwin_cameras(calibration["embodiment"]), **calibration)
 
 
 def adapter_for(record):

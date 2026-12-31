@@ -4,6 +4,7 @@ import json
 import subprocess
 from collections import Counter, defaultdict
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -261,6 +262,42 @@ def test_quota_stops_before_launch(production, monkeypatch, sample, reason):
     assert runner.run(production[0])["stop_reason"] == reason
 
 
+@pytest.mark.parametrize("success", [False, True])
+def test_quota_retries_fresh_clients(monkeypatch, success):
+    weekly = {"window_minutes": 10080, "used_percent": 31}
+    readings = iter([None, {"window_minutes": 300, "used_percent": 1}, weekly if success else None])
+    calls, sleeps = [], []
+
+    def create(*args, **kwargs):
+        calls.append("open")
+        if len(calls) == 1:
+            raise TimeoutError
+        return SimpleNamespace(close=lambda: calls.append("close"))
+
+    monkeypatch.setattr(runner.generate, "create_invoker", create)
+    monkeypatch.setattr(runner.generate, "_read_quota", lambda client: next(readings))
+    monkeypatch.setattr(runner, "time", SimpleNamespace(sleep=sleeps.append))
+    assert runner.quota() == (weekly if success else None)
+    assert calls == ["open"] + ["open", "close"] * 3
+    assert sleeps == [2, 2, 2]
+
+
+def test_quota_fallback_at_shard_boundary(production, monkeypatch):
+    root, shards = production
+    write_summary(root / "runs" / shards[0]["id"], 400, used=81.9)
+    monkeypatch.setattr(runner, "quota", lambda: None)
+
+    def finish(root, shard, state, limit):
+        assert shard == shards[1] and state["used_percent"] == 81.9
+        assert state["quota_warning"] == "weekly_quota_unavailable"
+        write_summary(root / "runs" / shard["id"], shard["count"], used=82)
+
+    monkeypatch.setattr(runner, "collect", finish)
+    state = runner.run(root)
+    assert state["used_percent"] == 82 and state["episodes"] == 800
+    assert state["stop_reason"] == "weekly_quota_unavailable"
+
+
 def test_stop_after_shard(production, monkeypatch):
     def finish(root, shard, state, limit):
         write_summary(root / "runs" / shard["id"], shard["count"], used=limit)
@@ -280,20 +317,33 @@ def test_stale_run_is_not_skipped(production):
         runner.run(root)
 
 
-def test_running_quota_pause(production, monkeypatch):
+@pytest.mark.parametrize(
+    "readings, ticks, reason, last",
+    [
+        ([84, 85], [0, 299, 300], "quota_limit", 85),
+        ([82, None], [0, 299, 300], "weekly_quota_unavailable", 82),
+        ([31, None, 85], [0, 299, 300, 304, 603, 604], "quota_limit", 85),
+    ],
+)
+def test_running_quota_pause(production, monkeypatch, readings, ticks, reason, last):
     root, _ = production
     stopped = []
-    times = iter([0, 31])
+    times = iter(ticks)
     monkeypatch.setattr(
         runner, "time", type("Clock", (), {"monotonic": lambda: next(times)})
     )
     monkeypatch.setattr(runner.os, "killpg", lambda pid, sig: stopped.append(pid))
-    readings = iter([84, 85])
-    monkeypatch.setattr(
-        runner,
-        "quota",
-        lambda: {"window_minutes": 10080, "used_percent": next(readings)},
-    )
+    samples = iter(readings)
+
+    def sample():
+        used = next(samples)
+        if used == 85 and readings[0] == 31:
+            status = json.loads((root / "production_status.json").read_bytes())
+            assert status["quota_warning"] == "weekly_quota_unavailable"
+            assert status["used_percent"] == 31 and status["stop_reason"] is None
+        return {"window_minutes": 10080, "used_percent": used} if used is not None else None
+
+    monkeypatch.setattr(runner, "quota", sample)
 
     class Collecting:
         pid = 123
@@ -315,7 +365,8 @@ def test_running_quota_pause(production, monkeypatch):
     monkeypatch.setattr(subprocess, "Popen", Collecting)
     state = runner.run(root)
     assert stopped == [123] and state["current_shard"] is None
-    assert state["stop_reason"] == "quota_limit" and state["used_percent"] == 85
+    assert list(times) == [] and "quota_warning" not in state
+    assert state["stop_reason"] == reason and state["used_percent"] == last
     assert (
         state["progress"]["completed_episodes"] == 5 and not state["completed_shards"]
     )
