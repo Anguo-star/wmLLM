@@ -63,6 +63,8 @@ python -m tools.data.native_pipeline --recipe configs/data/cot/recipes/capture.y
 
 [Real2Sim 实操](examples/real2sim/README.md)介绍如何用[场景配置](configs/real2sim/)和观测生成初态。仅回放关节轨迹无法验证接触和抓放，使用辅助搬运的示例不能用于真机策略排名。
 
+**Nero 双臂倒米**　「题库与数据 → Real2Sim」与 CLI 共用后端。[倒米物理仿真](examples/real2sim/README.md#nero-倒米物理仿真)使用 `python -m wmllm.real2sim pour`，支持实录指令、关节策略、夹爪目标及逆解与伺服四种对照。[多示教建模与冻结验证](examples/real2sim/README.md#nero-多示教建模与冻结验证)使用 `python -m wmllm.real2sim nero`，可下载模型、RUA 代码和误差报告。[逐条示教回放](examples/real2sim/README.md#nero-双臂倒米与-rua-示教策略)使用 `python -m wmllm.real2sim rua`。
+
 </details>
 
 ## 训练与评测

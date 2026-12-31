@@ -17,7 +17,7 @@ from wmllm.real2sim import dataset_dir
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def _parquet_rows(path, info, meta, columns, frame, count):
+def _parquet_rows(path, info, meta, columns, frame, count, *, list_indices=False):
     import pyarrow.parquet as pq
 
     template = info.get("data_path") or "data/chunk-{chunk_index:03d}/file-{file_index:03d}.parquet"
@@ -33,6 +33,15 @@ def _parquet_rows(path, info, meta, columns, frame, count):
         ("frame_index", ">=", frame),
         ("frame_index", "<", frame + count),
     ]
+    if list_indices:
+        # Nero v3 stores the three scalars as fixed_size_list[1]. Filter
+        # in Arrow, before materializing a potentially very large shard.
+        import pyarrow.compute as pc
+        import pyarrow.dataset as ds
+
+        ep = pc.list_element(ds.field("episode_index"), 0)
+        idx = pc.list_element(ds.field("frame_index"), 0)
+        filters = (ep == episode) & (idx >= frame) & (idx < frame + count)
     rows = []
     first = 0
     while len(rows) < count:
@@ -40,7 +49,13 @@ def _parquet_rows(path, info, meta, columns, frame, count):
         if shard.is_absolute() or ".." in shard.parts or shard.suffix != ".parquet":
             raise ValueError("Expected a relative Parquet data_path")
         shard = path / shard
-        rows.extend(pq.read_table(shard, columns=columns, filters=filters).to_pylist())
+        table = pq.read_table(shard, columns=columns, filters=filters)
+        if list_indices:
+            for key in ("episode_index", "frame_index", "timestamp"):
+                if getattr(table[key].type, "list_size", None) != 1:
+                    raise ValueError(f"Expected a singleton list for {key}")
+                table = table.set_column(columns.index(key), key, pc.list_element(table[key], 0))
+        rows.extend(table.to_pylist())
         if len(rows) >= count:
             break
         # Follow only a contiguous episode at the end of a shard. Never scan other partitions.
@@ -48,9 +63,14 @@ def _parquet_rows(path, info, meta, columns, frame, count):
             if not parquet.num_row_groups:
                 break
             tail = parquet.read_row_group(parquet.num_row_groups - 1, ["episode_index", "frame_index"])
-            if not tail.num_rows or tail["episode_index"][-1].as_py() != episode:
+            if not tail.num_rows:
                 break
+            tail_episode = tail["episode_index"][-1].as_py()
             last = tail["frame_index"][-1].as_py()
+            if list_indices:
+                (tail_episode,), (last,) = tail_episode, last
+            if tail_episode != episode:
+                break
         if type(last) is not int or last < first or len(rows) != max(0, last + 1 - frame):
             break
         first = last + 1
@@ -60,7 +80,7 @@ def _parquet_rows(path, info, meta, columns, frame, count):
     return sorted(rows, key=lambda row: row["frame_index"])
 
 
-def read_window(path, source, episode, frame, count, *, info=None):
+def read_window(path, source, episode, frame, count, *, info=None, expected_length=None):
     import pyarrow.parquet as pq
 
     if any(type(i) is not int for i in (episode, frame, count)) or episode < 0 or frame < 0 or count < 1:
@@ -76,6 +96,8 @@ def read_window(path, source, episode, frame, count, *, info=None):
     begin, end = meta["dataset_from_index"], meta["dataset_to_index"]
     if type(begin) is not int or type(end) is not int or not 0 <= begin < end:
         raise ValueError("Invalid episode boundaries")
+    if expected_length is not None and end - begin != expected_length:
+        raise ValueError("Subtask frame count differs from Parquet episode length")
     start = begin + frame
     if start + count > end:
         raise ValueError("Requested window crosses the episode boundary")
@@ -90,7 +112,9 @@ def read_window(path, source, episode, frame, count, *, info=None):
         table = lance.dataset(str(lance_path)).take(list(range(start, start + count)), columns=columns)
         rows = table.to_pylist()
     else:
-        rows = _parquet_rows(path, info or {}, meta, columns, frame, count)
+        rows = _parquet_rows(
+            path, info or {}, meta, columns, frame, count, list_indices=source.get("list_indices", False)
+        )
     if len(rows) != count or any(
         type(r["episode_index"]) is not int
         or r["episode_index"] != episode
@@ -187,18 +211,53 @@ def decode(row, source, robot):
     return arms
 
 
-def sample(source_id, profiles, path, episode, frame, count, out, *, trace=False):
+def _replay(env, task, states, space):
+    yield env.reset(task)
+    for state in states[1:]:
+        yield env.step(ActionChunk.from_arm_targets([state], space=space)).observation
+
+
+def _stats(values):
+    ordered = sorted(values)
+    return ordered[math.ceil(len(ordered) * 0.95) - 1], ordered[-1]
+
+
+def sample(source_id, profiles, path, episode, frame, count, out, *, trace=False, demonstration=None):
+    if out.exists():
+        raise FileExistsError(out)
     source = profiles["sources"][source_id]
     profile = source["robot"]
     robot = profiles["robots"][profile]
     info = json.loads((path / "meta/info.json").read_text(encoding="utf-8"))
+    if profile == "nero_dual":
+        from tools.sim.nero_rua import validate_layout
+
+        validate_layout(info, source, robot)
     model = make_model(profile, robot, info["fps"])
-    rows = read_window(path, source, episode, frame, count, info=info)
+    rows = read_window(
+        path,
+        source,
+        episode,
+        frame,
+        count,
+        info=info,
+        expected_length=demonstration["frames"] if demonstration else None,
+    )
+    if profile == "nero_dual" and any(
+        abs(row["timestamp"] - row["frame_index"] / info["fps"]) > 1e-4 for row in rows
+    ):
+        raise ValueError("Nero timestamps disagree with the 20 Hz frame grid")
     states = [decode(row, source, robot) for row in rows]
     reference = source.get("reference")
-    reference_arm = source.get("reference_arm", source["order"][0])
-    if "reference_arm" in source and (not reference or reference_arm not in states[0]):
-        raise ValueError("reference_arm requires a reference column and a configured arm name")
+    ref_arms = source.get("reference_arms", [source.get("reference_arm", source["order"][0])])
+    if (reference or "reference_arm" in source or "reference_arms" in source) and (
+        not reference
+        or not isinstance(ref_arms, list)
+        or not ref_arms
+        or len(set(ref_arms)) != len(ref_arms)
+        or not set(ref_arms) <= states[0].keys()
+    ):
+        raise ValueError("reference_arm requires a reference column and configured arm names")
     initial = {
         # DROID directory names encode the outcome. Never expose them in the task ID.
         "id": source_id + "_" + digest([path.name, episode, frame, states[0]])[:20],
@@ -208,19 +267,43 @@ def sample(source_id, profiles, path, episode, frame, count, out, *, trace=False
         "source": source_id,
     }
     task = bind(model, initial)
-    env = create_env(task.env_name)
     space = ActionSpace.JOINT_POS if "urdf" in robot else ActionSpace.EE_POSE
-    errors = []
-    angles = []
-    track = []
+    check = {
+        "source": source_id,
+        "profile_id": profile,
+        "episode": episode,
+        "frame": frame,
+        "frames": count,
+        "action_space": space.value,
+        "contact_dynamics": False,
+    }
+    if robot.get("frame"):
+        check["coordinate_frame"] = robot["frame"]
+    errors, angles, track = [], [], []
+    env = create_env(task.env_name)
     try:
-        first = env.reset(task)
-        for i, row in enumerate(rows):
-            current = (
-                first
-                if i == 0
-                else env.step(ActionChunk.from_arm_targets([states[i]], space=space)).observation
-            )
+        if demonstration:
+            from wmllm.agent.rua.demonstration import fit, rollout
+
+            policy = fit(task, states, demonstration)
+            calls = []
+            check["rua"] = dict(demonstration, keyframes=len(policy["keyframes"]))
+            check["rua"].update(max_joint_rad=0.0, max_width_mm=0.0)
+            observations = rollout(env, task, policy, calls, check["rua"])
+        else:
+            observations = _replay(env, task, states, space)
+        for i, (row, current) in enumerate(zip(rows, observations, strict=True)):
+            if i == 0:
+                check["initial"] = {k: v.to_dict() for k, v in current.arms.items()}
+                check["gripper"] = current.extra
+            if demonstration:
+                report = check["rua"]
+                for side, actual in current.arms.items():
+                    expected = states[i][side]
+                    delta = [abs(a - b) for a, b in zip(actual.qpos, expected["joints_rad"], strict=True)]
+                    width = abs(current.extra["gripper"][side] - expected["gripper"])
+                    report["max_joint_rad"] = max(report["max_joint_rad"], *delta)
+                    report["max_width_mm"] = max(report["max_width_mm"], width * 1000)
             if trace:
                 track.append(
                     {
@@ -231,28 +314,18 @@ def sample(source_id, profiles, path, episode, frame, count, out, *, trace=False
                     }
                 )
             if reference:
-                ref = _values(row, reference, 6)
-                mm, deg = _tip_error(current.arms[reference_arm], ref)
-                errors.append(mm)
-                angles.append(deg)
+                ref = _values(row, reference, 6 * len(ref_arms))
+                for j, arm in enumerate(ref_arms):
+                    mm, deg = _tip_error(current.arms[arm], ref[6 * j : 6 * j + 6])
+                    errors.append(mm)
+                    angles.append(deg)
     finally:
         env.close()
-    check = {
-        "source": source_id,
-        "profile_id": profile,
-        "episode": episode,
-        "frame": frame,
-        "gripper": first.extra,
-        "frames": count,
-        "action_space": space.value,
-        "initial": {k: v.to_dict() for k, v in first.arms.items()},
-        "contact_dynamics": False,
-    }
     if errors:
-        check["recorded_tip_arm"] = reference_arm
+        check["recorded_tip_arm"] = " / ".join(ref_arms)
         check["recorded_tip_field"] = reference
-        check["recorded_tip_max_mm"] = max(errors)
-        check["recorded_tip_max_deg"] = max(angles)
+        check["recorded_tip_p95_mm"], check["recorded_tip_max_mm"] = _stats(errors)
+        check["recorded_tip_p95_deg"], check["recorded_tip_max_deg"] = _stats(angles)
     out.mkdir(parents=True, exist_ok=False)
     write_scene(model, out / "scene.yaml")
     for name, data in [
@@ -272,12 +345,20 @@ def sample(source_id, profiles, path, episode, frame, count, out, *, trace=False
                 )
     if trace:
         (out / "trace.json").write_text(json.dumps(track, allow_nan=False), encoding="utf-8")
+    if demonstration:
+        (out / "rua_policy.json").write_text(json.dumps(policy, allow_nan=False), encoding="utf-8")
+        with (out / "rua_calls.jsonl").open("w", encoding="utf-8") as stream:
+            for call in calls:
+                print(json.dumps(call, allow_nan=False), file=stream)
     print(json.dumps(check, allow_nan=False))
+    return check
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--source", required=True, help="fineart, droid, bridge, hy or a configured source")
+    parser.add_argument(
+        "--source", required=True, help="nero, fineart, droid, bridge, hy or a configured source"
+    )
     parser.add_argument("--profiles", type=Path, default=os.environ.get("WM_REAL2SIM_PROFILES") or PROFILES)
     parser.add_argument("--trace", action="store_true", help="Save replay states with recorded timestamps")
     location = parser.add_mutually_exclusive_group()
@@ -298,8 +379,10 @@ def main():
         if not isinstance(source, dict):
             parser.error("Expected a source mapping")
         subset = args.subset if args.subset is not None else source.get("subset")
-        if args.root is None and subset is not None and (
-            "subset" not in source or not subset or Path(subset).name != subset or subset == ".."
+        if (
+            args.root is None
+            and subset is not None
+            and ("subset" not in source or not subset or Path(subset).name != subset or subset == "..")
         ):
             parser.error("Expected a single subdirectory for a partitioned dataset")
         path = args.root or dataset_dir(source) / (subset or "")

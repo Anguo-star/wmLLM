@@ -16,7 +16,6 @@ from typing import Any
 from wmllm.api.types import ActionBatch, ActionChunk, EnvBackend, Observation, StepOutcome, TaskSpec
 
 from .registry import register_env_backend
-from .rpc import msgpack_numpy
 from .rpc.client import (
     deserialize_action,
     deserialize_observation,
@@ -69,6 +68,8 @@ class WebsocketEnvServer:
         return self._ws.uri
 
     def _handle_conn(self, conn: WsConnection) -> None:
+        from .rpc import msgpack_numpy
+
         packer = msgpack_numpy.Packer()
         conn.send(packer.pack(self.metadata))
         backend = self._shared_backend if self._shared_backend is not None else self._factory()
@@ -171,7 +172,10 @@ class RemoteWebsocketEnvBackend:
         self.api_key = api_key
         self.connect_timeout_s = connect_timeout_s
         self.recv_timeout_s = recv_timeout_s
+        from .rpc import msgpack_numpy
+
         self._packer = msgpack_numpy.Packer()
+        self._unpack = msgpack_numpy.unpackb
         self._conn: WsConnection | None = None
         self._io_lock = threading.Lock()
         self.server_metadata: dict[str, Any] = {}
@@ -188,7 +192,7 @@ class RemoteWebsocketEnvBackend:
             )
             first = conn.recv()
             if isinstance(first, bytes):
-                meta = msgpack_numpy.unpackb(first)
+                meta = self._unpack(first)
                 if isinstance(meta, Mapping):
                     self.server_metadata = dict(meta)
             self._conn = conn
@@ -201,7 +205,7 @@ class RemoteWebsocketEnvBackend:
             raw = conn.recv()
         if isinstance(raw, str):
             raise RuntimeError(f"Remote env server fatal error:\n{raw}")
-        reply = msgpack_numpy.unpackb(raw)
+        reply = self._unpack(raw)
         if not isinstance(reply, Mapping) or not reply.get("ok", False):
             err = reply.get("error", "Unknown error") if isinstance(reply, Mapping) else str(reply)
             raise RuntimeError(f"Remote env error in {method!r}: {err}")

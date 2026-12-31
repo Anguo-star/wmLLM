@@ -45,6 +45,8 @@ def _asset_sha(path: Path, *_identity) -> str:
 
 
 def _urdf(path):
+    if path == "builtin/nero_dual.urdf":
+        return PROFILES.parent / "robots/nero_dual.urdf"
     base = Path(os.getenv("WM_AG_DATA", Path(__file__).resolve().parents[4]))
     assets = (Path(os.getenv("WM_RUNTIME", base / "wm_runtime")) / "assets").resolve()
     file = (assets / path).resolve()

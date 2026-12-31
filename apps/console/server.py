@@ -22,7 +22,7 @@ from . import benchmark_api
 
 PAGE = Path(__file__).with_name("index.html")
 PICKER = ("scene_picker.css", "scene_picker.js", "benchmark_picker.css", "benchmark_picker.js",
-          "episode_timeline.css", "episode_timeline.js")
+          "episode_timeline.css", "episode_timeline.js", "nero_pour.js")
 MAX_ROUNDS = 999
 TIMING_FIELDS = ("execution", "overlap", "delay_ms")
 
@@ -65,6 +65,7 @@ def revision():
         PAGE.parent,
         package / "workflow/native",
         package / "dataset/cot",
+        package / "agent/rua",
         package / "api",
         package / "env/inspatio",
         package / "env/robotwin",
@@ -78,6 +79,21 @@ def revision():
         "configs/data/cot/tasks/default.yaml",
         "wmllm/agent/backends/accounts.py",
         "wmllm/env/kinematics.py",
+        "wmllm/env/nero_twin.py",
+        "configs/real2sim/nero_lab.json",
+        "configs/real2sim/nero_camera.json",
+        "configs/real2sim/nero_pour.json",
+        "tools/sim/nero_pour.py",
+        "tools/sim/nero_table.py",
+        "tools/sim/nero_physics.py",
+        "wmllm/env/nero_pour.py",
+        "wmllm/env/nero_ik.py",
+        "tools/sim/nero_lab.py",
+        "tools/sim/nero_eval.py",
+        "tools/sim/nero_records.py",
+        "configs/real2sim/profiles.json",
+        "configs/real2sim/robots/nero_dual.urdf",
+        "tools/sim/nero_rua.py",
         "tools/sim/audit_real2sim.py",
         "tools/sim/sample_real2sim.py",
     ):
@@ -709,14 +725,18 @@ def create_server(
         def log_message(self, *args):
             pass
 
-        def reply(self, value, status=200):
+        def reply(self, value, status=200, *, nero_zip=False):
             html = isinstance(value, bytes)
             data = value if html else json.dumps(value, ensure_ascii=False).encode()
             self.send_response(status)
-            self.send_header(
-                "Content-Type",
-                ("text/html" if html else "application/json") + "; charset=utf-8",
-            )
+            if nero_zip:
+                self.send_header("Content-Type", "application/zip")
+                self.send_header("Content-Disposition", 'attachment; filename="nero.zip"')
+            else:
+                self.send_header(
+                    "Content-Type",
+                    ("text/html" if html else "application/json") + "; charset=utf-8",
+                )
             self.send_header("Content-Length", str(len(data)))
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Frame-Options", "DENY")
@@ -834,6 +854,13 @@ def create_server(
 
                     try:
                         if "result" in params:
+                            if "pour_case" in params:
+                                return self.reply(recordings.pour_frames(production.root, params["result"][0], params["pour_case"][0]))
+                            if params.get("download") == ["nero"]:
+                                return self.reply(
+                                    recordings.nero_archive(production.root, params["result"][0]),
+                                    nero_zip=True,
+                                )
                             return self.reply(
                                 recordings.result(production.root, params["result"][0])
                             )
@@ -1068,7 +1095,7 @@ def create_server(
                                 )
                             if data["real2sim"] != "run":
                                 raise ValueError("未知 Real2Sim 操作")
-                            production.start(recordings.plan(data), replay=True)
+                            production.start(recordings.plan(data, production.root), replay=True)
                             return self.reply(production.read())
                         except (KeyError, OSError, RuntimeError) as exc:
                             raise ValueError(f"请检查 Real2Sim 数据。{exc}") from exc

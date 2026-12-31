@@ -1,0 +1,4 @@
+# Measured flange in each arm's own base. No inter-base transform or contacts.
+program: robot_kinematics_v1
+robot: nero_dual
+fps: 20

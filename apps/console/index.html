@@ -344,12 +344,19 @@ button#connect{color:var(--a)}
 #rsCoords small{display:block}
 #rsCoords span{display:inline-block;margin-right:10px}
 #rsKind{font-size:12px}
+#rsPolicy label{flex:1 1 230px}
+#rsPolicy #rsUsage{font-variant-numeric:tabular-nums;color:var(--a)}
+#rsPolicy .row{align-items:flex-end}
+#rsPolicy button{margin-bottom:2px}
 #rsAudit table{border-collapse:collapse;width:100%;font-size:13px;font-variant-numeric:tabular-nums}
 #rsAudit td,#rsAudit th{border-bottom:1px solid var(--line);padding:6px 3px;text-align:right}
 #rsAudit th{color:var(--dim);font-weight:500}
 #rsAudit :is(th,td):first-child{text-align:left}
 #rsAudit .bad{color:var(--gold)}
 #rsAudit h3{font-size:14px;margin-top:12px}
+#rsAudit .rsScroll{overflow-x:auto}
+#rsAudit .rsScroll td,#rsAudit .rsScroll th{white-space:nowrap;padding:7px}
+#rsAudit a{color:var(--a);display:inline-block;margin-top:12px}
 #rsResult summary{overflow-wrap:anywhere}
 @media(max-width:520px){.factoryTabs{gap:0;justify-content:space-between}.factoryTabs button{font-size:12px;padding:6px 3px}#rsCoords{width:100%}#rsPlayer .row{gap:7px}}
 #factory .lineup{display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:center;margin:14px 0}
@@ -685,8 +692,14 @@ button#connect{color:var(--a)}
 </div>
 <div id="realPane" hidden>
 <div class="lineup">
-<label>使用方式<select id="rsMode"><option value="sample">回放真机轨迹</option><option value="observe">用观测初始化场景</option><option value="audit">核验回放误差</option><option value="history">打开已保存结果</option></select></label>
+<label>使用方式<select id="rsMode"><option value="sample">回放真机轨迹</option><option value="pour">Nero · 倒米物理仿真</option><option value="nero">Nero · 构建与验证 RUA 代码</option><option value="rua">从示教生成 RUA 策略</option><option value="observe">用观测初始化场景</option><option value="audit">核验回放误差</option><option value="history">打开已保存结果</option></select></label>
 <label id="rsPicker"><span id="rsCaption">数据集</span><select id="rsSelect"></select></label>
+</div>
+<div id="rsLab" class="rsNumbers" hidden>
+<label id="rsFrozen">冻结版本<select id="rsBuild"></select></label>
+<label id="rsPourCase">真机初态<select id="rsPourEpisode"></select></label>
+<label id="rsPourCtrl">控制方式<select id="rsPourMode"><option value="ik">RUA · 逆解与伺服响应</option><option value="cartesian">RUA · 夹爪目标</option><option value="recorded">实录指令</option><option value="learned">关节 RUA</option><option value="compare">四种方式对照</option></select></label>
+<label>执行模式<select id="rsLabMode"><option value="rua-sim">rua-sim · 副本试算</option><option value="rua-clean">rua-clean · 逐步执行</option></select></label>
 </div>
 <div id="rsFields">
 <div class="rsNumbers">
@@ -696,10 +709,25 @@ button#connect{color:var(--a)}
 <label>帧数<input id="rsCount" type="number" min="1" max="1000" value="8" required></label>
 </div>
 </div>
+<div id="rsDemo" hidden>
+<div class="lineup">
+<label>示教轨迹 · 人工评分<select id="rsDemoEpisode"></select></label>
+<label>执行模式<select id="rsExecution"></select></label>
+</div>
+<label>生成范围<select id="rsStage"></select></label>
+</div>
 <p id="rsInfo"></p>
 <div class="row footer"><small id="rsStatus" role="status"></small><button id="rsStart">生成并回放</button></div>
 <div id="rsResult" class="sheet" hidden>
 <div class="title"><b id="rsTitle"></b><small id="rsKind"></small></div>
+<div id="rsPolicy" hidden>
+<p id="rsUsage"></p>
+<p id="rsSource"></p>
+<div class="row">
+<label>跳转到子任务<select id="rsJump"></select></label>
+<button id="rsDownload" class="compact">下载策略 JSON</button>
+</div>
+</div>
 <div id="rsPlayer">
 <div class="row">
 <label>查看末端<select id="rsArm"></select></label>
@@ -825,6 +853,7 @@ button#connect{color:var(--a)}
 <p>动作被拒、执行报错或仿真判分失败的记录才会列出。复现不一致时停止。原批次不变，纠偏记录另存。任务是否成功要单独核验。</p>
 <h3>怎样把真机数据放进仿真？</h3>
 <p>「题库与数据」→「Real2Sim」。选「回放真机轨迹」，按数据集和分区读取指定帧，查看各末端的位移。它只校核运动，不判断抓放。</p>
+<p>选「从示教生成 RUA 策略」，可选 Nero 倒米分区、轨迹和子任务。rua-sim 先用独立副本试算，rua-clean 直接逐步回放。两者都只在运动学环境执行。评分与备注来自真机示教。</p>
 <p>已有场景和观测时选「用观测初始化场景」。能交互的任务可在操作台打开，画面来自仿真。选「打开已保存结果」可再看之前的记录。</p>
 <p>「核验回放误差」需要带真机参考轨迹的配置。分别看手臂末端、角度和夹爪误差。可以回放不代表抓放与真机一致。</p>
 <h3>怎样看事后 CoT？</h3>
@@ -2059,20 +2088,81 @@ function savePage(record,name){
   const link=el('a');link.href=url;link.download=name;link.click();
   setTimeout(()=>URL.revokeObjectURL(url),30000);
 }
+/*__NERO_POUR_JS__*/
 function setupReal2Sim(){
   const mode=$('rsMode'),select=$('rsSelect'),part=$('rsPart'),start=$('rsStart'),status=$('rsStatus');
   const arm=$('rsArm'),time=$('rsTime'),play=$('rsPlay'),open=$('rsOpen');
+  const episode=$('rsDemoEpisode'),stage=$('rsStage'),execution=$('rsExecution'),jump=$('rsJump');
   const inputs=[mode,select,part,$('rsEpisode'),$('rsFrame'),$('rsCount')];
-  let info,record,key,runner,timer,version=0;
+  let info,record,key,runner,timer,disposePour,version=0;
   const options=(node,items)=>node.replaceChildren(...items.map(([id,title])=>new Option(title,id)));
   function note(text,error=false){status.dataset.error=error;status.textContent=text}
   function stop(){clearTimeout(runner);runner=null;play.textContent='播放'}
-  function clear(){stop();$('rsResult').hidden=true;note('')}
+  function clear(){disposePour?.();stop();$('rsResult').hidden=true;note('')}
+  const stageOptions=stages=>stages.map(s=>[s.index,s.index+' · '+s.label+'　帧 '+s.start_frame+'–'+s.end_frame]);
+  const sourceText=e=>e.episode_id+' · '+e.colors.join(' → ')+' · 示教 '+e.score+' 分'+(e.note?' · 失误杯序 '+e.note:'');
+  function demoInfo(){
+    clear();
+    if(episode.value==='all'){
+      $('rsInfo').textContent='按整条示教分别生成策略，包含低分记录。批量回放可能需要几分钟，完成后可在已保存结果中逐条查看。';
+      return;
+    }
+    const e=info.rua.subsets[select.value]?.episodes?.[episode.value];
+    if(!e)return;
+    const stages=stage.value===''?e.stages:[e.stages[+stage.value]];
+    const frames=stages.at(-1).end_frame-stages[0].start_frame+1;
+    $('rsInfo').textContent=sourceText(e)+' · '+frames+' 帧。按子任务拟合双臂关节和夹爪开口。仅在仿真中回放，不判断倒米成败。';
+  }
+  function demoStages(){
+    const e=info.rua.subsets[select.value]?.episodes?.[episode.value];
+    stage.parentElement.hidden=episode.value==='all';
+    start.textContent=episode.value==='all'?'批量生成并验证':'生成并验证策略';
+    options(stage,e?[['','全部 '+e.stages.length+' 个子任务'],...stageOptions(e.stages)]:[]);
+    demoInfo();
+  }
+  episode.onchange=demoStages;stage.onchange=execution.onchange=demoInfo;
   function change(){
     clear();
     const sample=mode.value==='sample',history=mode.value==='history';
     const src=sample?info.sources[select.value]:null;
     $('rsFields').hidden=!sample;
+    const pour=mode.value==='pour';
+    $('rsLab').hidden=!pour&&mode.value!=='nero';
+    $('rsPourCase').hidden=$('rsPourCtrl').hidden=!pour;
+    $('rsLabMode').parentElement.hidden=pour;
+    $('rsDemo').hidden=mode.value!=='rua';
+    if(mode.value==='nero'||pour){
+      const build=select.value==='build',fresh=select.value==='fresh';
+      $('rsFrozen').hidden=build;
+      const last=$('rsBuild').value;
+      options($('rsBuild'),Object.entries(info.nero.builds).map(([id,label])=>[id,label+' · '+id]));
+      if(last in info.nero.builds)$('rsBuild').value=last;
+      start.disabled=!build&&(!$('rsBuild').value||(fresh&&!info.nero.fresh));
+      if(pour){
+        const items=info.nero.folds[$('rsBuild').value]?.[select.value]||[];
+        options($('rsPourEpisode'),[...items.map(k=>[k,k]),['all','全部记录']]);
+        start.textContent='运行倒米仿真';
+        $('rsInfo').textContent='用头部相机首帧重建杯位。MuJoCo 模拟夹持、释放和颗粒流动。整组对照可能需要几分钟。';
+        if(start.disabled)note(!$('rsBuild').value?'请先构建 Nero 模型。':'未找到 DATA_DIR/nero_validation。');
+        return;
+      }
+      start.textContent=build?'构建并评估':fresh?'验证新增记录':'运行冻结测试';
+      $('rsInfo').textContent=build?'按原始示教分组，拟合指令响应并生成单杯、三杯策略代码。开发集用于选参，测试与预留数据独立保存。':
+        fresh?'从 DATA_DIR/nero_validation 读取新采集的真机记录，拒绝已知示教来源。':'使用已冻结的模型与策略对照测试集。预留集保持封存。';
+      if(start.disabled)note(!$('rsBuild').value?'请先完成一次构建。':'未找到 DATA_DIR/nero_validation。');
+      return;
+    }
+    if(mode.value==='rua'){
+      const data=info.rua.subsets[select.value],entries=Object.entries(data?.episodes||{});
+      options(episode,entries.map(([id,e])=>[id,'EP '+id+' · '+e.score+' 分 · '+e.colors.join(' → ')]));
+      if(entries.length&&data.batch)episode.add(new Option('批量 · 全部 '+entries.length+' 条示教','all'),1);
+      options(execution,info.rua.modes.map(k=>[k,k+(k==='rua-sim'?' · 副本试算后执行':' · 逐步执行')]));
+      start.disabled=!entries.length;
+      $('rsInfo').textContent='';
+      demoStages();
+      if(start.disabled)note(data?.error||'未找到 Nero 示教，请检查 DATA_DIR/collected_data 下的分区。',true);
+      return;
+    }
     $('rsPartition').hidden=!src?.subsets[0];
     if(src)options(part,src.subsets.map(k=>[k,k]));
     start.disabled=sample?!src?.subsets.length:!select.value;
@@ -2084,9 +2174,25 @@ function setupReal2Sim(){
   }
   function fill(){
     const sample=mode.value==='sample',history=mode.value==='history';
-    $('rsCaption').textContent=sample?'数据集':history?'已保存结果':mode.value==='audit'?'参考轨迹配置':'场景与观测';
-    const items=sample?Object.entries(info.sources).map(([k,s])=>[k,s.name+(!s.subsets.length?' · 未就绪':'')]):
-      history?Object.entries(info.history).sort(([a],[b])=>b.localeCompare(a)).map(([k,v])=>[k,v+'　·　'+k.split('-').slice(0,2).join(' ')]):(mode.value==='audit'?info.audits:info.scenes).map(k=>[k,k]);
+    if(mode.value==='pour'){
+      $('rsCaption').textContent='初态来源';
+      options(select,[['dev','开发集'],['test','冻结测试集'],['fresh','新增真机记录']]);
+      change();return;
+    }
+    if(mode.value==='nero'){
+      $('rsCaption').textContent='Nero 双臂 · 验证阶段';
+      options(select,[['build','构建 Real2Sim 与 RUA 代码'],['test','冻结版本 · 测试集'],['fresh','冻结版本 · 新增真机记录']]);
+      change();return;
+    }
+    const rua=mode.value==='rua';
+    $('rsCaption').textContent=rua?'Nero 双臂 · 数据分区':sample?'数据集':history?'已保存结果':mode.value==='audit'?'参考轨迹配置':'场景与观测';
+    const items=rua?Object.entries(info.rua.subsets).map(([k,s])=>[k,(({pour_rice:'倒米 · 三杯',pour_rice_simplified:'倒米 · 单杯'})[k]||k)+' · '+(s.error?'待检查':Object.keys(s.episodes).length+' 条')]):
+      sample?Object.entries(info.sources).map(([k,s])=>[k,s.name+(!s.subsets.length?' · 未就绪':'')]):
+      history?Object.entries(info.history).sort(([a],[b])=>{
+        const batch=Number(a.includes('/'))-Number(b.includes('/'));
+        return batch||(a.includes('/')?a.localeCompare(b):b.localeCompare(a));
+      }).map(([k,v])=>[k,v+'　·　'+(k.includes('/')?k.split('/')[0]:k.split('-').slice(0,2).join(' '))]):
+      (mode.value==='audit'?info.audits:info.scenes).map(k=>[k,k]);
     const old=select.value;
     options(select,items);
     if(items.some(([k])=>k===old))select.value=old;
@@ -2095,15 +2201,19 @@ function setupReal2Sim(){
   }
   function draw(){
     const {track,check}=record,i=+time.value,side=arm.value,f=track[i],p=f.arms[side];
+    if(check.rua)jump.value=check.rua.stages.find(s=>s.end_frame>=f.frame).index;
     $('rsTick').textContent='帧 '+f.frame+' · '+(f.time-track[0].time).toFixed(2)+' s';
     const colors=['#65d7ff','#60e1bd','#ffc579'], box=$('rsCoords');
     box.replaceChildren();
     p.position_mm.forEach((v,j)=>{
       const tag=el('span','XYZ'[j]+' '+v.toFixed(2));tag.style.color=colors[j];box.append(tag);
     });
-    const g=p.carriage_mm!=null?'滑块 '+p.carriage_mm+' mm':f.gripper?.[side]!=null?'夹爪原值 '+f.gripper[side].toFixed(4):'';
+    const g=check.gripper?.gripper_unit==='width_m'?'夹爪开口 '+(f.gripper[side]*1000).toFixed(2)+' mm':
+      p.carriage_mm!=null?'滑块 '+p.carriage_mm+' mm':f.gripper?.[side]!=null?'夹爪原值 '+f.gripper[side].toFixed(4):'';
     box.append(el('small','坐标 / mm　'+g));
-    const canvas=$('rsPlot'),ctx=canvas.getContext('2d'),w=canvas.width,h=canvas.height;
+    const canvas=$('rsPlot'),ctx=canvas.getContext('2d'),h=canvas.height;
+    const w=Math.max(420,Math.round(($('realPane').clientWidth-34)*h/112));
+    if(canvas.width!==w)canvas.width=w;
     const points=track.map(r=>r.arms[side].position_mm.map((x,j)=>x-track[0].arms[side].position_mm[j]));
     const peak=Math.max(.01,...points.flat().map(Math.abs)),duration=track.at(-1).time-track[0].time;
     const x=k=>duration?90+(w-108)*(track[k].time-track[0].time)/duration:w/2;
@@ -2129,14 +2239,66 @@ function setupReal2Sim(){
     play.textContent='暂停';next();
   };
   time.oninput=()=>{stop();draw()};arm.onchange=draw;
+  window.addEventListener('resize',()=>{if(record?.track&&$('rsPlot').clientWidth)draw()});
+  jump.onchange=()=>{
+    stop();
+    time.value=record.check.rua.stages.find(s=>s.index===+jump.value).start_frame-record.check.frame;
+    draw();
+  };
+  $('rsDownload').onclick=()=>{
+    const a=el('a');
+    a.href=URL.createObjectURL(new Blob([JSON.stringify(record.rua_policy)],{type:'application/json'}));
+    a.download='rua_policy.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+  };
+  function showNero(r,id){
+    const m=r.nero,c=m.counts,box=$('rsAudit');
+    $('rsKind').textContent='双臂误差 P95';
+    $('rsPath').textContent=r.path+'\n'+r.version+'\npolicy.py · bundle.json · split.json · experience.json · report.json';
+    if(r.fold==='dev')info.nero.builds[id]=r.label;
+    box.replaceChildren(el('p','训练 '+c.train+' · 开发 '+c.dev+' · 测试 '+c.test+' · 预留 '+c.reserve+'　｜　策略示教 单杯 '+m.skills['1']+' / 三杯 '+m.skills['3']),
+      el('p','本次对照 '+m.episodes.length+' 条实录 · '+m.transitions+' 次状态转移 · RUA 执行 '+m.steps+' 步'));
+    const wrap=el('div',null,'rsScroll'),table=el('table'),head=table.insertRow();
+    for(const t of ['对照方法','法兰 mm','姿态 °','关节 rad','开口 mm'])head.append(el('th',t));
+    for(const [key,title] of [['fk','实测关节 FK'],['direct','指令直通'],['twin','响应仿真'],['policy','策略 · 分段对齐'],['clock','策略 · 原始时钟']]){
+      const row=table.insertRow();
+      row.insertCell().textContent=title;
+      for(const k of ['flange_mm','angle_deg','joint_rad','width_mm']){
+        const td=row.insertCell(),limit=m.limits[key]?.[k];
+        td.textContent=key==='fk'&&['joint_rad','width_mm'].includes(k)?'—':m.p95[key][k].toFixed(k==='joint_rad'?4:2);
+        if(limit!=null){
+          td.textContent+=' / '+limit;
+          if(!m.checks[key][k])td.className='bad';
+        }
+      }
+    }
+    wrap.append(table);box.append(wrap);
+    const passed=k=>Object.values(m.checks[k]).every(Boolean)?'达标':'未达标';
+    box.append(el('p','数值 / 误差上限。响应仿真'+passed('twin')+'，策略模仿'+passed('policy')+'。未验证接触、倒米成败或真机执行。'));
+    if(m.hardware)box.append(el('p','新增实录中，标注此策略版本 '+m.hardware.attributed+' 条，人工判定 '+m.hardware.judged+' 条，其中成功 '+m.hardware.successes+' 条。'));
+    const details=el('details');
+    details.append(el('summary','分段误差与复核样例 · '+m.stages.length+' 段'));
+    for(const s of m.stages)details.append(el('p',s.stage+' · 各条 P95 中位数 '+s.median_mm.toFixed(1)+' mm · 最大 '+s.worst_mm.toFixed(1)+' mm（'+s.episode+'）'));
+    const download=el('a','下载代码、模型、经验与验证报告 (.zip)');
+    download.href='/production?real2sim=1&result='+encodeURIComponent(id)+'&download=nero';
+    download.download='nero.zip';box.append(details,download);
+  }
   async function show(id,v){
     const r=await request('/production?real2sim=1&result='+encodeURIComponent(id));
     if(v!==version)return;
     record=r;key=id;info.history[id]=r.label;
-    const sample=r.mode==='sample',audit=r.mode==='audit';
+    const rua=r.mode==='rua',sample=r.mode==='sample'||rua,audit=['audit','nero','pour'].includes(r.mode);
+    $('rsPolicy').hidden=!rua;
     $('rsPlayer').hidden=!sample;$('rsBound').hidden=sample||audit;$('rsAudit').hidden=!audit;
     $('rsTitle').textContent=r.label;$('rsKind').textContent=sample?'运动学回放':'场景已初始化';
-    if(audit){
+    if(r.mode==='pour'){
+      $('rsKind').textContent='MuJoCo · 物理仿真';
+      $('rsPath').textContent=r.path+'\n'+r.version;
+      disposePour=pourReplay($('rsAudit'),r.pour,id,note);
+    }else if(r.mode==='nero'){
+      showNero(r,id);
+      if(r.fold==='dev'&&!info.nero.folds[id])info=await request('/production?real2sim=1');
+    }
+    else if(audit){
       const panel=$('rsAudit');
       panel.replaceChildren();
       $('rsKind').textContent='误差 P95';
@@ -2159,10 +2321,25 @@ function setupReal2Sim(){
     }else $('rsPath').textContent=r.backend+' · 模型 '+r.version+'\n'+r.path+'\n'+(sample?'scene.yaml · observation.json · check.json · trace.json · ':'')+'model.json · task.jsonl';
     if(sample){
       const c=r.check;
-      options(arm,Object.keys(c.initial).map(k=>[k,k]));
+      if(rua){
+        const d=c.rua,u=d.usage;
+        $('rsKind').textContent='示教策略 · 运动学';
+        $('rsUsage').textContent=c.frames+' 帧 → '+d.keyframes+' 个关键帧 · 试算 '+u.simulated_steps+' 步 · 执行 '+u.steps+' 步 · 调用 '+u.calls+' 次';
+        $('rsSource').textContent=sourceText(d)+'。相对示教，关节最大偏差 '+d.max_joint_rad.toFixed(5)+' rad，开口最大偏差 '+d.max_width_mm.toFixed(3)+' mm。';
+        options(jump,stageOptions(d.stages));
+        jump.parentElement.hidden=d.stages.length===1;
+        $('rsPath').textContent+='\nrua_policy.json · rua_calls.jsonl · reference.jsonl';
+      }
+      options(arm,Object.keys(c.initial).map(k=>[k,({left:'左臂',right:'右臂'})[k]||k]));
+      if(rua&&c.rua.stages.length===1&&c.rua.stages[0].arm==='右臂')arm.value='right';
       time.value=0;time.max=r.track.length-1;time.disabled=play.disabled=r.track.length<2;
       $('rsMetric').textContent='曲线为相对首帧的位移（mm）。'+(c.recorded_tip_max_mm==null?'没有独立的末端对照读数。':
         (c.recorded_tip_arm||'')+' 与记录末端的最大差值为 '+c.recorded_tip_max_mm.toPrecision(3)+' mm、'+c.recorded_tip_max_deg.toPrecision(3)+'°。')+' 不评估接触或任务成败。';
+      if(c.coordinate_frame==='per_arm_base'&&c.recorded_tip_p95_mm!=null){
+        $('rsMetric').textContent='曲线显示相对首帧的位移。每臂使用各自的基座坐标。双臂法兰与实录的偏差 P95 为 '+
+          c.recorded_tip_p95_mm.toFixed(2)+' mm、'+c.recorded_tip_p95_deg.toFixed(2)+'°，最大值为 '+
+          c.recorded_tip_max_mm.toFixed(2)+' mm、'+c.recorded_tip_max_deg.toFixed(2)+'°。不评估接触或倒米成败。';
+      }
       draw();
     }else if(!audit){
       $('rsTask').textContent=r.instruction;
@@ -2179,16 +2356,22 @@ function setupReal2Sim(){
       config=data.config;populate();useScene(data.scene,config.scenes[data.scene]);
     }catch(e){note(e.message,true)}
   };
-  function lock(busy){for(const node of [...inputs,start])node.disabled=busy}
+  function lock(busy){for(const node of [...inputs,episode,stage,execution,$('rsBuild'),$('rsLabMode'),$('rsPourMode'),$('rsPourEpisode'),start])node.disabled=busy}
   async function follow(job,v){
     if(v!==version)return;
     if(job.status==='running'){
-      note(job.real2sim?(mode.value==='audit'?'正在回放参考动作与对照分支…':'正在读取记录并重置仿真…'):'请等待当前批次完成。');
+      note(job.real2sim?(mode.value==='pour'?'正在计算杯体接触与米粒运动…':mode.value==='nero'?'正在处理双臂遥测与 RUA 代码，请稍候…':mode.value==='rua'?'正在拟合关键帧并用 RUA 回放…':mode.value==='audit'?'正在回放参考动作与对照分支…':'正在读取记录并重置仿真…'):'请等待当前批次完成。');
       timer=setTimeout(async()=>{try{await follow(await request('/production'),v)}catch(e){fail(e,v)}},850);
       return;
     }
     if(job.real2sim&&job.status==='failed')throw Error(job.reason);
-    if(job.replay){
+    if(job.rua_batch){
+      const catalog=await request('/production?real2sim=1');
+      if(v!==version)return;
+      info=catalog;mode.value='history';lock(false);fill();
+      select.value=Object.keys(info.history).find(k=>k.startsWith(job.rua_batch+'/'))||'';
+      note('已生成 '+job.episodes+' 条策略，请选择记录查看。');
+    }else if(job.replay){
       await show(job.replay,v);
       if(v===version)lock(false);
     }else{lock(false);change()}
@@ -2206,15 +2389,20 @@ function setupReal2Sim(){
     clear();lock(true);
     try{
       if(mode.value==='history'){await show(select.value,v);if(v===version)lock(false);return}
-      const args=mode.value==='sample'?{dataset:select.value,subset:part.value,episode:+$('rsEpisode').value,frame:+$('rsFrame').value,count:+$('rsCount').value}:{scene:select.value};
+      const args=mode.value==='pour'?{fold:select.value,build:$('rsBuild').value,controller:$('rsPourMode').value,episode:$('rsPourEpisode').value}:
+        mode.value==='nero'?{stage:select.value,build:$('rsBuild').value,execution_mode:$('rsLabMode').value}:
+        mode.value==='rua'?{dataset:'nero',subset:select.value,episode:episode.value==='all'?'all':+episode.value,subtask:stage.value===''?null:+stage.value,execution_mode:execution.value}:
+        mode.value==='sample'?{dataset:select.value,subset:part.value,episode:+$('rsEpisode').value,frame:+$('rsFrame').value,count:+$('rsCount').value}:{scene:select.value};
       await follow(await request('/production',{real2sim:'run',mode:mode.value,...args}),v);
     }catch(e){fail(e,v)}
   };
   mode.onchange=fill;select.onchange=change;
+  $('rsBuild').onchange=change;
+  $('rsLabMode').onchange=$('rsPourEpisode').onchange=$('rsPourMode').onchange=clear;
   for(const node of inputs.slice(2))node.oninput=clear;
   return async visible=>{
     const v=++version;
-    stop();clearTimeout(timer);
+    disposePour?.();stop();clearTimeout(timer);
     if(!visible)return;
     clear();lock(true);note('正在读取配置…');
     try{

@@ -1,0 +1,17 @@
+{
+  "schema": "nero_pour_v1",
+  "cup_radius_m": 0.034,
+  "cup_height_m": 0.085,
+  "cup_mass_kg": 0.012,
+  "wall_m": 0.002,
+  "grain_radius_m": 0.006,
+  "grain_mass_kg": 0.0007,
+  "layers": 4,
+  "friction": 0.36,
+  "grip_friction": 1.3,
+  "pinch_gap_m": 0.062,
+  "gravity": 9.81,
+  "dt": 0.002,
+  "targets": {"minimum_total_fraction": 0.6, "minimum_each_fraction": 0.1, "max_spill_fraction": 0.1, "coaster_tolerance_m": 0.042, "max_tilt_deg": 20},
+  "controller": {"tilt_deg": [118, 90, 94, 118], "dwell_s": [0.55, 0.25, 0.25, 0.55]}
+}

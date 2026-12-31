@@ -1,6 +1,7 @@
 """Subprocess JSON-RPC and WebSocket binary RPC bridges for isolated backends."""
 
-from . import msgpack_numpy
+from importlib import import_module
+
 from .client import (
     RpcProtocolError,
     RpcTimeoutError,
@@ -34,3 +35,10 @@ __all__ = [
     "serialize_step_outcome",
     "ws_connect",
 ]
+
+
+def __getattr__(name):
+    # The JSON-only MuJoCo environment has no WebSocket codec dependencies.
+    if name == "msgpack_numpy":
+        return import_module(".msgpack_numpy", __name__)
+    raise AttributeError(name)

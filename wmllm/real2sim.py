@@ -105,6 +105,9 @@ def main(argv: list[str] | None = None) -> int:
         "command",
         choices=(
             "sample",
+            "rua",
+            "nero",
+            "pour",
             "tasks",
             "prepare",
             "build",
@@ -142,15 +145,31 @@ def main(argv: list[str] | None = None) -> int:
             for task in rows:
                 print(json.dumps(task.to_dict(), ensure_ascii=False), file=stream)
         return 0
-    if args.command == "sample":
+    if args.command in ("nero", "pour"):
+        module = "tools.sim.nero_pour" if args.command == "pour" else "tools.sim.nero_lab"
+        py = Path(os.environ.get("NERO_PYTHON", inspatio_runtime() / "envs/swift-py311/bin/python"))
+        if not py.is_file():
+            parser.error("Set NERO_PYTHON to Python with NumPy, SciPy, PyAV and OpenCV for pour")
+        return subprocess.run(
+            [str(py), "-m", module, *args.options],
+            env={
+                **os.environ,
+                "PYTHONPATH": str(_WM_ROOT),
+                "CUDA_VISIBLE_DEVICES": "",
+                **dict(_SINGLE_THREAD_DEFAULTS),
+            },
+            check=False,
+        ).returncode
+    if args.command in ("sample", "rua"):
         runtime = inspatio_runtime()
         reader = Path(os.environ.get("REAL2SIM_DATA_PYTHON", _WM_ROOT / ".venv-real2sim/bin/python"))
         if not reader.is_file() and "REAL2SIM_DATA_PYTHON" not in os.environ:
             reader = runtime / "envs/swift-py311/bin/python"
         if not reader.is_file():
             parser.error("Set REAL2SIM_DATA_PYTHON to Python with PyArrow and optional pylance")
+        module = "tools.sim.nero_rua" if args.command == "rua" else "tools.sim.sample_real2sim"
         return subprocess.run(
-            [str(reader), "-m", "tools.sim.sample_real2sim", *args.options],
+            [str(reader), "-m", module, *args.options],
             env={**os.environ, "PYTHONPATH": str(_WM_ROOT), "CUDA_VISIBLE_DEVICES": ""},
             check=False,
         ).returncode

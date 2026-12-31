@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "groups": {
+    "train": [12,13,17,18,20,22,23,25,26,27,31,33,36,37,38,41,43,45,46,48,49,55,58,59,61,63,64,66,67,69,71,72,73,74,75,76,77,79,80,81,82,83,84,85,87,88,89,91,93,95,97,98,100,101,104,108,109,111,112,113,115,118,119,120,122,124,132],
+    "dev": [42,51,56,68,54,35,96,99,131,117,103,94],
+    "test": [62,39,52,30,28,29,110,123,125,105,114,86],
+    "reserve": [65,70,34,53,47,107,130,106,133,128]
+  },
+  "simplified_head_exports": {
+    "replay_both_pick111": 34,
+    "replay_both_pick112": 35,
+    "replay_both_pick113": 36,
+    "replay_both_pick114": 37,
+    "replay_both_pick115": 38,
+    "replay_both_pick117": 39,
+    "replay_both_pick118_1": 40,
+    "replay_both_pick119": 41,
+    "replay_both_pick120": 42,
+    "replay_both_pick122": 43,
+    "replay_both_pick123": 44,
+    "replay_both_pick124": 45,
+    "replay_both_pick125": 46,
+    "replay_both_pick128": 47,
+    "replay_both_pick130": 48,
+    "replay_both_pick131": 49,
+    "replay_both_pick132": 50,
+    "replay_both_pick133": 51
+  },
+  "hz": 20,
+  "minimum_skill_score": 4,
+  "command_history": 6,
+  "knots": 33,
+  "neighbors": 5,
+  "color_weights": [0.0, 1.0, 4.0],
+  "feedback_gain": 0.35,
+  "p95_limits": {
+    "twin": {"flange_mm": 10, "angle_deg": 2, "joint_rad": 0.025, "width_mm": 5},
+    "policy": {"flange_mm": 30, "angle_deg": 10, "joint_rad": 0.15, "width_mm": 10}
+  }
+}

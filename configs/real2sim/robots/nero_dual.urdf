@@ -1,0 +1,87 @@
+<?xml version="1.0"?>
+<!-- FK fit to recorded joint/encoder flange pairs. Each arm reports in its
+     OWN base. The common origin is a convention, not a measured mounting.
+     No masses, collision geometry, joint limits, gripper or TCP calibration. -->
+<robot name="nero_dual_flange_fit_v1">
+  <link name="base"/>
+  <link name="left_1"/>
+  <joint name="left_joint_1" type="continuous">
+    <parent link="base"/><child link="left_1"/>
+    <origin xyz="0 0 0"/><axis xyz="0 0 1"/>
+  </joint>
+  <link name="left_2"/>
+  <joint name="left_joint_2" type="continuous">
+    <parent link="left_1"/><child link="left_2"/>
+    <origin xyz="0 0 0.138"/><axis xyz="0 -1 0"/>
+  </joint>
+  <link name="left_3"/>
+  <joint name="left_joint_3" type="continuous">
+    <parent link="left_2"/><child link="left_3"/>
+    <origin xyz="0 0 0"/><axis xyz="0 0 1"/>
+  </joint>
+  <link name="left_4"/>
+  <joint name="left_joint_4" type="continuous">
+    <parent link="left_3"/><child link="left_4"/>
+    <origin xyz="0 0 0.310"/><axis xyz="0 -1 0"/>
+  </joint>
+  <link name="left_5"/>
+  <joint name="left_joint_5" type="continuous">
+    <parent link="left_4"/><child link="left_5"/>
+    <origin xyz="0 0 0"/><axis xyz="0 0 1"/>
+  </joint>
+  <link name="left_6"/>
+  <joint name="left_joint_6" type="continuous">
+    <parent link="left_5"/><child link="left_6"/>
+    <origin xyz="0 0 0.270"/><axis xyz="-1 0 0"/>
+  </joint>
+  <link name="left_7"/>
+  <joint name="left_joint_7" type="continuous">
+    <parent link="left_6"/><child link="left_7"/>
+    <origin xyz="0 -0.0235 0"/><axis xyz="0 -1 0"/>
+  </joint>
+  <link name="left_flange"/>
+  <joint name="left_tip" type="fixed">
+    <parent link="left_7"/><child link="left_flange"/>
+    <origin rpy="1.5707963267948966 -1.5707963267948966 0"/>
+  </joint>
+  <link name="right_1"/>
+  <joint name="right_joint_1" type="continuous">
+    <parent link="base"/><child link="right_1"/>
+    <origin xyz="0 0 0"/><axis xyz="0 0 1"/>
+  </joint>
+  <link name="right_2"/>
+  <joint name="right_joint_2" type="continuous">
+    <parent link="right_1"/><child link="right_2"/>
+    <origin xyz="0 0 0.138"/><axis xyz="0 -1 0"/>
+  </joint>
+  <link name="right_3"/>
+  <joint name="right_joint_3" type="continuous">
+    <parent link="right_2"/><child link="right_3"/>
+    <origin xyz="0 0 0"/><axis xyz="0 0 1"/>
+  </joint>
+  <link name="right_4"/>
+  <joint name="right_joint_4" type="continuous">
+    <parent link="right_3"/><child link="right_4"/>
+    <origin xyz="0 0 0.310"/><axis xyz="0 -1 0"/>
+  </joint>
+  <link name="right_5"/>
+  <joint name="right_joint_5" type="continuous">
+    <parent link="right_4"/><child link="right_5"/>
+    <origin xyz="0 0 0"/><axis xyz="0 0 1"/>
+  </joint>
+  <link name="right_6"/>
+  <joint name="right_joint_6" type="continuous">
+    <parent link="right_5"/><child link="right_6"/>
+    <origin xyz="0 0 0.270"/><axis xyz="-1 0 0"/>
+  </joint>
+  <link name="right_7"/>
+  <joint name="right_joint_7" type="continuous">
+    <parent link="right_6"/><child link="right_7"/>
+    <origin xyz="0 -0.0235 0"/><axis xyz="0 -1 0"/>
+  </joint>
+  <link name="right_flange"/>
+  <joint name="right_tip" type="fixed">
+    <parent link="right_7"/><child link="right_flange"/>
+    <origin rpy="1.5707963267948966 -1.5707963267948966 0"/>
+  </joint>
+</robot>
