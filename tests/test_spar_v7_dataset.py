@@ -9,10 +9,12 @@ import random
 import re
 import subprocess
 from collections import Counter
+from concurrent.futures import as_completed
 from copy import deepcopy
 from io import BytesIO
 from itertools import islice
 from pathlib import Path
+from threading import Event
 from time import perf_counter
 from types import SimpleNamespace
 
@@ -446,13 +448,21 @@ def test_media_ref_pread_and_legacy_paths(tmp_path):
         adapters._POOL.close([key])
 
 
+def _jpeg_bytes(image):
+    buf = BytesIO()
+    image.save(buf, format="JPEG", quality=92)
+    return buf.getvalue()
+
+
 def _jpeg(index):
     gradient = Image.linear_gradient("L").resize((424, 240))
     image = Image.merge("RGB", (gradient, Image.new("L", gradient.size, 30 * index), gradient.transpose(
         Image.Transpose.FLIP_TOP_BOTTOM)))
-    buf = BytesIO()
-    image.save(buf, format="JPEG", quality=92)
-    return buf.getvalue()
+    return _jpeg_bytes(image)
+
+
+def _dark_jpeg():
+    return _jpeg_bytes(Image.new("RGB", (640, 360), (1, 1, 1)))
 
 
 def test_fast_real_swift_packed_jpeg_equivalence(tmp_path):
@@ -469,9 +479,10 @@ def test_fast_real_swift_packed_jpeg_equivalence(tmp_path):
     pack = shard.parent.parent / "packs/file-000.bin"
     pack.parent.mkdir(parents=True)
     paths, refs = [], []
+    repeated = _jpeg(1)
+    images = [_dark_jpeg(), repeated, repeated, _jpeg(3), _jpeg(4), _jpeg(5)]
     with pack.open("wb") as out:
-        for i in range(6):
-            data = _jpeg(i)
+        for i, data in enumerate(images):
             path = ("../../../cache/" if i % 2 else "../images/") + f"{i}.jpg"
             file = (shard.parent / path).resolve()
             file.parent.mkdir(parents=True, exist_ok=True)
@@ -1711,6 +1722,7 @@ def test_fast_fineart_pack_publication_and_recovery(tmp_path, monkeypatch):
     (journal / "train.pending").write_text("interrupted")
     (journal / "test.pending").touch()
     images = [_jpeg(i) for i in range(6)]
+    images[3] = _dark_jpeg()
     calls = []
 
     def extract(raw, meta, frames):
@@ -1797,6 +1809,28 @@ def test_fast_fineart_pack_publication_and_recovery(tmp_path, monkeypatch):
                                  *[{"bytes": b, "path": None} for b in images[1:]]]
     finally:
         adapters._POOL.close([str(pack.resolve())])
+
+
+@pytest.mark.parametrize("committed", [True, False])
+def test_fast_materialize_clears_pending_on_resume(tmp_path, monkeypatch, committed):
+    from tools.data import build_wm_fast_v1 as build
+
+    part, journal = _frozen_part(tmp_path, [_scan_episode(3, history=False)])
+    monkeypatch.setattr(build, "extract_video_bytes", lambda *_: [(i, 7, _jpeg(i)) for i in range(3)])
+    args = {"dest": tmp_path, "raw": None, "versions": {}}
+    result = build.materialize_part(part, **args)
+    pack = tmp_path / "packs/file-000.bin"
+    train = journal / "train.jsonl"
+    original = pack.read_bytes(), train.read_bytes()
+    if not committed:
+        (journal / "part.done").unlink()
+        train.unlink()
+    for path in (pack.with_suffix(".bin.pending"), journal / "train.pending", journal / "test.pending"):
+        path.write_bytes(b"interrupted")
+    monkeypatch.setattr(build, "extract_video_bytes", lambda *_: pytest.fail("Rebuilt a valid pack"))
+    assert build.materialize_part(part, **args) == result
+    assert (pack.read_bytes(), train.read_bytes()) == original
+    assert not list(tmp_path.rglob("*.pending"))
 
 
 @pytest.mark.parametrize("sidecar", ["present", "absent", "short"])
@@ -1954,7 +1988,9 @@ def test_fast_lance_batches_and_legacy_chunks(tmp_path, monkeypatch):
     assert len(batches) == 2
 
 
-@pytest.mark.parametrize("failure", ["episode_index", "frame_index", "duplicate", "corrupt", "shape", "contrast"])
+@pytest.mark.parametrize("failure", [
+    "episode_index", "frame_index", "corrupt", "missing_soi", "missing_eoi", "empty", "oversized", "non_bytes",
+])
 def test_fast_lance_rejects_invalid_rows(tmp_path, monkeypatch, failure):
     from tools.data import build_wm_fast_v1 as build
 
@@ -1962,20 +1998,62 @@ def test_fast_lance_rejects_invalid_rows(tmp_path, monkeypatch, failure):
     row["frames"][7][1][1] = "../../../cache/left.jpg"
     part, journal = _frozen_part(tmp_path, [row])
     images = [_jpeg(i) for i in range(3)]
-    if failure == "duplicate":
-        images[1] = images[0]
-    elif failure == "corrupt":
-        images[1] = images[1][:-2]
-    elif failure in ("shape", "contrast"):
-        buf = BytesIO()
-        image = Image.linear_gradient("L") if failure == "shape" else Image.new("RGB", (424, 240))
-        image.save(buf, "JPEG")
-        images[1] = buf.getvalue()
-    _mock_lance(monkeypatch, images, bad_column=failure if failure.endswith("_index") else None)
-    with pytest.raises(ValueError, match="Lance row mismatch|Repeated camera|Invalid image"):
+    bad_column = failure if failure.endswith("_index") else None
+    if failure == "corrupt":
+        images[2] = b"\xff\xd8corrupt\xff\xd9"
+    elif failure == "missing_soi":
+        images[2] = images[2][2:]
+    elif failure == "missing_eoi":
+        images[2] = images[2][:-2]
+    elif failure == "empty":
+        images[2] = b""
+    elif failure == "oversized":
+        images[2] = images[2].ljust(32 * 1024 * 1024 - 1, b"\0") + b"\xff\xd9"
+    elif failure == "non_bytes":
+        images[2] = bytearray(images[2])
+    _mock_lance(monkeypatch, images, bad_column=bad_column)
+    error = "Lance row mismatch at table_006/7" if bad_column else "Invalid image at table_006/7/right_wrist"
+    with pytest.raises(ValueError, match=error):
         build.materialize_part(part, dest=tmp_path, raw=None, versions={"table_006": 11})
     assert not (tmp_path / "packs/table_006-000000.bin").exists()
     assert not list(journal.glob("*.done")) and not list(journal.glob("*.jsonl"))
+
+
+@pytest.mark.parametrize("case", ["dark", "black", "white", "duplicate", "resized", "grayscale", "cached_corrupt"])
+def test_fast_lance_preserves_camera_bytes(tmp_path, monkeypatch, case):
+    from tools.data import build_wm_fast_v1 as build
+
+    row = _scan_episode(19, umi=True, history=False)
+    images = [_jpeg(i) for i in range(3)]
+    if case == "dark":
+        images[1] = _dark_jpeg()
+    elif case in ("black", "white"):
+        images[1] = _jpeg_bytes(Image.new("RGB", (424, 240), case))
+    elif case == "duplicate":
+        images[1] = images[0]
+    elif case == "resized":
+        images[1] = _jpeg_bytes(Image.linear_gradient("L").resize((640, 360)).convert("RGB"))
+    elif case == "grayscale":
+        images[1] = _jpeg_bytes(Image.linear_gradient("L"))
+    elif case == "cached_corrupt":
+        row["frames"][7][1][1] = "../../../cache/left.jpg"
+        images[1] = b"corrupt"
+    part, journal = _frozen_part(tmp_path, [row])
+    _mock_lance(monkeypatch, images)
+    build.materialize_part(part, dest=tmp_path, raw=None, versions={"table_006": 11})
+
+    pack = tmp_path / "packs/table_006-000000.bin"
+    expected = {}
+    refs = row["frames"][7][1].copy()
+    data = b""
+    for camera, image in enumerate(images):
+        if not refs[camera]:
+            refs[camera] = f"../packs/{pack.name}@{len(data)}:{len(image)}"
+            expected[f"7:{camera}"] = refs[camera]
+            data += image
+    assert pack.read_bytes() == data
+    assert json.loads((journal / "pack_index.json").read_bytes()) == expected
+    assert json.loads((journal / "train.jsonl").read_bytes())["images"] == refs
 
 
 def test_fast_builder_duplicate_stems(tmp_path):
@@ -1986,6 +2064,91 @@ def test_fast_builder_duplicate_stems(tmp_path):
     build.atomic(manifest, dict(json.loads(manifest.read_bytes()), parts=[part, part]))
     with pytest.raises(ValueError, match="Duplicate part stem"):
         build.materialize("fineart", tmp_path, tmp_path, 2)
+
+
+def _frozen_fineart_parts(dest, stems):
+    from tools.data import build_wm_fast_v1 as build
+
+    audit = dest / "audit"
+    (audit / "parts").mkdir(parents=True)
+    parts = []
+    for i, stem in enumerate(stems):
+        path = audit / f"parts/{stem}.jsonl.gz"
+        with gzip.open(path, "wt") as out:
+            print(build.compact(_scan_episode(2 * i, history=False)), file=out)
+            print(build.compact(_scan_episode(2 * i + 1, validation=True, history=False)), file=out)
+        parts.append({"file": str(path.relative_to(audit)), "sha256": build.digest(path), "skip": []})
+    build.atomic(audit / "system.json", _event()["messages"][0])
+    build.atomic(audit / "scan_summary.json", {name: {"windows": len(parts)} for name in build.SPLITS.values()})
+    build.atomic(audit / "scan_manifest.json", {"source": "fineart", "parts": parts, "hashes": {}})
+
+
+def test_fast_materialize_publishes_in_manifest_order(tmp_path, monkeypatch, capsys):
+    from tools.data import build_wm_fast_v1 as build
+
+    stems = [f"file-{i:03d}" for i in (4, 1, 8, 6, 2, 3, 7, 0, 5, 10, 9)]
+    _frozen_fineart_parts(tmp_path, stems)
+    gates = [Event() for _ in stems]
+    jpeg = _jpeg(0)
+
+    def extract(raw, meta, frames):
+        assert gates[meta["episode"] // 2].wait(10)
+        return [(i, 7, jpeg) for i in range(3)]
+
+    def reverse_completion(futures):
+        completed = as_completed(futures, timeout=10)
+        for gate in reversed(gates):
+            gate.set()
+            yield next(completed)
+
+    monkeypatch.setattr(build, "ProcessPoolExecutor", lambda n, **kw: build.ThreadPoolExecutor(n))
+    monkeypatch.setattr(build, "extract_video_bytes", extract)
+    monkeypatch.setattr(build, "as_completed", reverse_completion)
+    build.materialize("fineart", tmp_path, tmp_path, len(stems))
+    assert capsys.readouterr().out.splitlines()[:2] == ["fineart 10/11 parts", "fineart 11/11 parts"]
+    packs = [f"packs/{stem}.bin" for stem in stems]
+    for split, name in build.SPLITS.items():
+        lines = (tmp_path / split / f"{name}.jsonl").read_bytes().splitlines()
+        assert [json.loads(line)["images"][0].split("@")[0] for line in lines] == ["../" + p for p in packs]
+    sums = (tmp_path / "audit/SHA256SUMS").read_text().splitlines()
+    assert [line.split("  ")[1] for line in sums if "  packs/" in line] == packs
+
+
+def test_fast_materialize_fails_before_blocked_part(tmp_path, monkeypatch):
+    from tools.data import build_wm_fast_v1 as build
+
+    _frozen_fineart_parts(tmp_path, ["file-000", "file-001", "file-002", "file-003"])
+    started, release = Event(), Event()
+    futures = []
+
+    def process(part, **kwargs):
+        if part["file"] == "parts/file-001.jsonl.gz":
+            assert started.wait(10)
+            raise ValueError("second part failed")
+        if part["file"] == "parts/file-000.jsonl.gz":
+            started.set()
+        # The worker that reports the error may start the third part before shutdown.
+        assert release.wait(10)
+
+    with build.ThreadPoolExecutor(2) as pool:
+        submit = pool.submit
+
+        def track_submit(*args):
+            future = submit(*args)
+            futures.append(future)
+            return future
+
+        monkeypatch.setattr(pool, "submit", track_submit)
+        monkeypatch.setattr(build, "ProcessPoolExecutor", lambda n, **kw: pool)
+        monkeypatch.setattr(build, "materialize_part", process)
+        try:
+            with pytest.raises(ValueError, match="second part failed"):
+                build.materialize("fineart", tmp_path, tmp_path, 2)
+            assert futures[0].running() and futures[3].cancelled()
+        finally:
+            release.set()
+    assert not (tmp_path / "train").exists()
+    assert not (tmp_path / "audit/SHA256SUMS").exists()
 
 
 def test_fast_redirect_is_proportional():

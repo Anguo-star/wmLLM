@@ -17,7 +17,7 @@ import os
 import re
 import sys
 from collections import Counter, defaultdict
-from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor, as_completed
 from functools import lru_cache, partial
 from pathlib import Path
 
@@ -729,8 +729,25 @@ def system_prompt(umi):
 
 
 def _check_jpeg(data, umi, location):
-    if not isinstance(data, bytes) or not 0 < len(data) <= 32 * 1024 * 1024 or not valid_image(data, umi):
+    """Materialize any decodable JPEG, including dark or occluded camera frames."""
+    from PIL import Image
+
+    if (
+        not isinstance(data, bytes)
+        or not 0 < len(data) <= 32 * 1024 * 1024
+        or not data.startswith(b"\xff\xd8")
+        or not data.endswith(b"\xff\xd9")
+    ):
         raise ValueError(f"Invalid image at {location}")
+    try:
+        with Image.open(io.BytesIO(data), formats=("JPEG",)) as image:
+            image.load()
+            if image.width <= 0 or image.height <= 0:
+                raise ValueError("Invalid JPEG dimensions")
+            if image.mode != "RGB":
+                image.convert("RGB").load()
+    except (OSError, ValueError, SyntaxError, Image.DecompressionBombError) as exc:
+        raise ValueError(f"Invalid image at {location}") from exc
 
 
 def extract_video_bytes(raw, meta, frames):
@@ -776,13 +793,10 @@ def extract_lance_bytes(raw, table, version, wanted):
         for (k, meta, frame, hits), row in zip(batch, rows.to_pylist(), strict=True):
             if row["episode_index"] != meta["episode"] or row["frame_index"] != frame:
                 raise ValueError(f"Lance row mismatch at {table}/{k}")
-            images = [row[col] for col in columns]
-            if len(set(images)) != 3:
-                raise ValueError(f"Repeated camera at {table}/{k}")
-            for image in images:
-                _check_jpeg(image, True, f"{table}/{k}")
-            for camera, (hit, image) in enumerate(zip(hits, images, strict=True)):
+            for camera, (hit, column) in enumerate(zip(hits, columns, strict=True)):
                 if not hit:
+                    image = row[column]
+                    _check_jpeg(image, True, f"{table}/{k}/{VIEWS[camera]}")
                     yield (k, camera), image
 
 
@@ -841,6 +855,12 @@ def _pack_metadata(dest, journal, part):
 def _clear_pack(journal):
     (journal / "pack.done").unlink(missing_ok=True)
     (journal / "pack_index.json").unlink(missing_ok=True)
+
+
+def _clear_pending(dest, journal):
+    (dest / f"packs/{journal.name}.bin.pending").unlink(missing_ok=True)
+    for split in SPLITS:
+        (journal / f"{split}.pending").unlink(missing_ok=True)
 
 
 def _resume_counts(path, skip, markers, journal, committed):
@@ -1016,6 +1036,7 @@ def materialize_part(part, *, dest, raw, versions):
                     _clear_pack(journal)
                 if not committed:
                     atomic(done, (checksum + "\n").encode())
+                _clear_pending(dest, journal)
                 return journal, counts
         except (FileNotFoundError, ValueError, KeyError, TypeError):
             # Incomplete split, obsolete metadata or corrupt sidecar. Replay the verified scan.
@@ -1060,6 +1081,7 @@ def materialize_part(part, *, dest, raw, versions):
     for split in SPLITS:
         (journal / f"{split}.pending").replace(journal / f"{split}.jsonl")
     atomic(done, (checksum + "\n").encode())
+    _clear_pending(dest, journal)
     return journal, counts
 
 
@@ -1082,10 +1104,21 @@ def materialize(source, data, dest, workers):
     parts = manifest["parts"]
     if len({Path(p["file"]).name.split(".")[0] for p in parts}) != len(parts):
         raise ValueError("Duplicate part stem in scan manifest")
-    with ProcessPoolExecutor(
+    results = [None] * len(parts)
+    pool = ProcessPoolExecutor(
         min(workers, len(parts)), mp_context=get_context("forkserver"), initializer=setup, initargs=(data,)
-    ) as pool:
-        results = list(pool.map(process, parts))
+    )
+    try:
+        futures = {pool.submit(process, part): i for i, part in enumerate(parts)}
+        for done, future in enumerate(as_completed(futures), 1):
+            results[futures[future]] = future.result()
+            if done % 10 == 0 or done == len(parts):
+                print(f"{source} {done}/{len(parts)} parts", flush=True)
+    except BaseException:
+        pool.shutdown(wait=False, cancel_futures=True)
+        raise
+    else:
+        pool.shutdown(wait=True)
     counts, checksums, publish = {}, {}, []
     packs = Counter(files=0, bytes=0, images=0)
     for part, (journal, _) in zip(parts, results, strict=True):
