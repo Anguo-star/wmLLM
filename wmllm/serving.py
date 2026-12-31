@@ -544,19 +544,45 @@ def _interpreter(args, env):
     return python, bundle
 
 
-def _stage(env, bundle):
+def _stage(env, bundle, relocate_dir=None):
     stage = ["wm_stage_local", bundle] if bundle else ["wm_stage_areal_local"]
     script = """
         set -e
         {
+            unset PYTHONHOME
+            relocate_dir=$1
+            shift
             source "$WM_ROOT/scripts/env/wm_env.sh"
             "$@"
+            # With no local bundle, the shared venv may still reference its original mount.
+            if [[ -n $relocate_dir && ! -x "$WM_VENV/bin/python" && -L "$WM_VENV/bin/python" ]]; then
+                shared=$(realpath -- "$WM_VENV")
+                target=$(readlink -- "$shared/bin/python")
+                base="$WM_RUNTIME/python/${target##*/python/}"
+                packages=("$shared"/lib/python*/site-packages)
+                if [[ $target != /*/python/*/bin/python* || ! -f $base || ! -x $base ||
+                      $(realpath -- "$base") != "$(realpath -- "$WM_RUNTIME/python")/"* ||
+                      ${#packages[@]} != 1 || ! -d ${packages[0]} ]]; then
+                    echo "Cannot relocate $WM_VENV/bin/python under $WM_RUNTIME/python"
+                    exit 1
+                fi
+                dest="$relocate_dir/env"
+                "$base" -m venv --without-pip "$dest"
+                site="$dest/${packages[0]#"$shared"/}"
+                rmdir -- "$site"
+                ln -s -- "${packages[0]}" "$site"
+                for name in compat cuda-link; do
+                    if [[ -d "$shared/lib/$name" ]]; then ln -s -- "$shared/lib/$name" "$dest/lib/$name"; fi
+                done
+                if [[ -f "$shared/.wm-ready" ]]; then cp -- "$shared/.wm-ready" "$dest/"; fi
+                export WM_VENV="$dest" VIRTUAL_ENV="$dest" PATH="$dest/bin:$PATH"
+            fi
             test -x "$WM_VENV/bin/python" || { echo "Missing $WM_VENV/bin/python"; exit 1; }
             wm_set_cuda_library_path
         } >&2
         env -0
     """
-    raw = subprocess.check_output(["bash", "-c", script, "wm-stage", *stage], env=env)
+    raw = subprocess.check_output(["bash", "-c", script, "wm-stage", relocate_dir or "", *stage], env=env)
     return dict(entry.split("=", 1) for entry in os.fsdecode(raw).split("\0") if entry)
 
 
@@ -784,8 +810,9 @@ def main(argv):
             raise SystemExit(f"Missing router config: {args.router_config}")
     elif not Path(args.model_dir).is_dir():
         raise SystemExit(f"MODEL_DIR does not exist: {args.model_dir}")
-    env = _stage(env, bundle)
-    return _supervise(args, [env["WM_VENV"] + "/bin/python", *backend], env)
+    with TemporaryDirectory(prefix="wm-serve-venv-") as relocate_dir:
+        env = _stage(env, bundle, relocate_dir)
+        return _supervise(args, [env["WM_VENV"] + "/bin/python", *backend], env)
 
 
 if __name__ == "__main__":

@@ -144,12 +144,44 @@ select_python() {
     py=python3
 }
 
+sanitize_python_env() {
+    unset PYTHONHOME
+    if [[ ${SETUPTOOLS_USE_DISTUTILS:-} == stdlib ]]; then unset SETUPTOOLS_USE_DISTUTILS; fi
+    export PYTHONNOUSERSITE=1
+    local active_venv=${WM_VENV:-} resolved_py key path filtered
+    local -a paths
+    if [[ -z $active_venv ]]; then
+        resolved_py=$(command -v "$py" 2>/dev/null || printf '%s' "$py")
+        case $resolved_py in
+            /usr/bin/python*|/usr/local/bin/python*) ;;
+            */bin/python*) active_venv=${resolved_py%/bin/python*} ;;
+        esac
+    fi
+    active_venv=${active_venv%/}
+    # A foreign torch/lib can override the selected Python's native extensions.
+    for key in LD_LIBRARY_PATH PYTHONPATH; do
+        filtered=
+        if [[ $key == PYTHONPATH ]]; then filtered=$WM_ROOT; fi
+        IFS=: read -r -a paths <<< "${!key:-}"
+        for path in "${paths[@]}"; do
+            [[ -n $path && :$filtered: != *":$path:"* ]] || continue
+            case $path in
+                */site-packages|*/site-packages/*|*/dist-packages|*/dist-packages/*)
+                    [[ -n $active_venv && ( $path == "$active_venv" || $path == "$active_venv/"* ) ]] || continue ;;
+            esac
+            filtered+=${filtered:+:}$path
+        done
+        if [[ -n $filtered ]]; then export "$key=$filtered"; else unset "$key"; fi
+    done
+}
+
 prepare_runtime() {
     cd -- "${work_dir:-$PWD}"
     export CODE_DIR="${CODE_DIR:-${WM_ROOT:-${entry_file%/scripts/eval/*}}}"
     CODE_DIR=$(realpath -- "$CODE_DIR")
-    export WM_ROOT="$CODE_DIR" PYTHONPATH="$CODE_DIR${PYTHONPATH:+:$PYTHONPATH}"
+    export WM_ROOT="$CODE_DIR"
     select_python
+    sanitize_python_env
     command -v "$py" >/dev/null || fail "Missing Python: $py"
     export WM_BENCHMARK_PYTHON="$(command -v "$py")"
     cd -- "$CODE_DIR"
@@ -588,8 +620,8 @@ standalone() {
         export WM_RUNTIME="$WM_ROOT/.wm_runtime"
     fi
     local py CODE_DIR="${CODE_DIR:-$WM_ROOT}"
-    export PYTHONPATH="$WM_ROOT${PYTHONPATH:+:$PYTHONPATH}"
     select_python
+    sanitize_python_env
     local suite=fineart-offline manifest="" out_dir="" base_url="" model_name="" policy=openai
     local concurrency=8 think_mode=fast position_unit=cm ready_file="" py_bin="$py"
     local -a launcher=("$py" -m wmllm.serving) extra_args=() score_env=()

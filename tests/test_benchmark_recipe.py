@@ -358,6 +358,15 @@ def test_invalid_settings(config, settings):
         load_recipe(config(**settings))
 
 
+@pytest.mark.parametrize("key", [
+    "LD_LIBRARY_PATH", "PYTHONHOME", "PYTHONNOUSERSITE", "VIRTUAL_ENV",
+    "SETUPTOOLS_USE_DISTUTILS", "WM_EXPORT_HF_PYTHON", "WM_EVAL_SERVER_PYTHON",
+])
+def test_recipe_cannot_override_launcher_python_environment(config, key):
+    with pytest.raises(BenchmarkError, match=f"ENV 不能设置 {key}"):
+        load_recipe(config(ENV={key: "/foreign"}))
+
+
 def test_duplicate_keys_and_no_implicit_download(config):
     path = config()
     with path.open("a") as file:

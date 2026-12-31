@@ -204,6 +204,73 @@ def port():
         return sock.getsockname()[1]
 
 
+@pytest.mark.parametrize("mode", ["off", "low-disk"])
+def test_serve_relocates_shared_venv_across_restart(tmp_path, fake_server, port, monkeypatch, mode):
+    from wmllm import serving
+
+    shared = tmp_path / "envs/areal-py312"
+    python = shared / "bin/python"
+    python.unlink()
+    py = f"python{sys.version_info.major}.{sys.version_info.minor}"
+    relative = f"python/c{py}/bin/{py}"
+    python.symlink_to(f"/old/python/mount/wm_runtime/{relative}")
+    base = tmp_path / relative
+    base.parent.mkdir(parents=True)
+    base.write_text('#!/bin/sh\nexec "$TEST_PYTHON" "$@"\n')
+    base.chmod(0o755)
+    packages = shared / "lib" / py / "site-packages"
+    (packages / "nvidia/cu13/lib").mkdir(parents=True)
+    for name in ("compat", "cuda-link"):
+        (shared / "lib" / name).mkdir()
+    (shared / ".wm-ready").write_text("shared")
+    if mode == "low-disk":
+        monkeypatch.setenv("WM_LOCAL_ENV_CACHE", "auto")
+        monkeypatch.setenv("WM_LOCAL_ENV_ROOT", str(tmp_path / "cache"))
+        (tmp_path / "overlays").mkdir()
+        (tmp_path / "overlays/areal-py312.tar").write_text("unused")
+        df = tmp_path / "bin/df"
+        df.write_text("#!/bin/sh\nprintf 'header\\nlocal 0 0 1000\\n'\n")
+        df.chmod(0o755)
+
+    # Exit after each successful health probe so the supervisor must reuse the venv.
+    (packages / "serve_probe.py").write_text(r"""
+import os, sys, time
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+
+venv = Path(sys.prefix)
+assert os.environ["WM_VENV"] == os.environ["VIRTUAL_ENV"] == str(venv)
+assert "PYTHONHOME" not in os.environ
+assert str(venv / "bin") in os.environ["PATH"].split(":")
+assert (venv / ".wm-ready").read_text() == "shared"
+assert (venv / "lib/compat").is_symlink() and (venv / "lib/cuda-link").is_symlink()
+assert os.environ["LD_LIBRARY_PATH"].split(":")[0] == str(venv / "lib/compat")
+assert str(venv / "lib/cuda-link") in os.environ["LIBRARY_PATH"].split(":")
+with (Path(os.environ["TMPDIR"]) / "starts").open("a") as stream:
+    print(venv, file=stream)
+
+class Health(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.end_headers()
+
+with HTTPServer(("127.0.0.1", int(sys.argv[1])), Health) as server:
+    server.handle_request()
+time.sleep(0.2)
+sys.exit(7)
+""")
+    monkeypatch.setenv("TEST_PYTHON", sys.executable)
+    monkeypatch.setenv("PYTHONHOME", "/bad/python")
+    monkeypatch.setenv("WM_SERVE_MAX_RESTARTS", "1")
+    monkeypatch.setattr(serving, "_backend_args", lambda args: ["-m", "serve_probe", args.port])
+    assert serving.main([f"--MODEL_DIR={tmp_path}", f"--PORT={port}", "--GPU=0",
+                         f"--LOG_DIR={tmp_path}"]) == 7
+    first, second = (tmp_path / "starts").read_text().splitlines()
+    assert first == second and Path(first).parent.name.startswith("wm-serve-venv-")
+    assert not Path(first).parent.exists()
+    assert python.is_symlink() and not python.exists() and packages.is_dir()
+
+
 @pytest.mark.parametrize("standalone", [False, True])
 def test_stop_during_probe_does_not_publish_or_score(tmp_path, fake_server, port, standalone):
     ready = tmp_path / "endpoint"

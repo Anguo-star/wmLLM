@@ -9,8 +9,10 @@ import re
 import subprocess
 import sys
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass, fields
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import yaml
 
@@ -62,6 +64,8 @@ MANAGED = {
     "MASTER_ADDR", "MASTER_PORT", "MA_NUM_HOSTS", "MA_NUM_GPUS", "VC_TASK_INDEX",
     "VC_WORKER_HOSTS", "WM_PLATFORM_LAUNCH", "WORLD_SIZE", "RANK", "LOCAL_RANK",
     "PATH", "PYTHONPATH", "BASH_ENV", "IFS", "SHELLOPTS", "BASHOPTS",
+    "LD_LIBRARY_PATH", "PYTHONHOME", "PYTHONNOUSERSITE", "VIRTUAL_ENV",
+    "SETUPTOOLS_USE_DISTUTILS", "WM_EXPORT_HF_PYTHON", "WM_EVAL_SERVER_PYTHON",
     "work_dir", "run_shell_script", "ag_data", "np", "LOG_DIR", "wm_share", "ag_models_nlp",
     "END_POINT", "SERVER_ARG", "WM_EVAL_CONTROL_TOKEN", "OPENAI_BASE_URL",
     "OPENAI_API_KEY", "WM_BENCHMARK_CHECKPOINT_IDENTITY", "WM_BENCHMARK_SUPERVISOR_GROUP",
@@ -874,12 +878,87 @@ def _check_snapshot(recipe, snapshot):
         raise BenchmarkError("评测配置或权重在预检后发生变化", "PLAN_CHANGED", 409)
 
 
-def _export_python(runtime):
-    for name in ("swift-fp8-py312", "swift-py311"):
-        python = Path(runtime) / "envs" / name / "bin/python"
+def _export_env(venv_root=None):
+    env = os.environ.copy()
+    env.update(CUDA_VISIBLE_DEVICES="", PYTHONNOUSERSITE="1", PYTHONPATH=str(ROOT))
+    for key in ("PYTHONHOME", "VIRTUAL_ENV", "WM_VENV", "WM_SWIFT_OVERLAY"):
+        env.pop(key, None)
+    if env.get("SETUPTOOLS_USE_DISTUTILS") == "stdlib":
+        del env["SETUPTOOLS_USE_DISTUTILS"]
+    libraries = []
+    for entry in env.pop("LD_LIBRARY_PATH", "").split(os.pathsep):
+        if not entry or entry in libraries:
+            continue
+        path = Path(entry)
+        if {"site-packages", "dist-packages"}.intersection(path.parts) and (
+            venv_root is None or not path.is_relative_to(venv_root)
+        ):
+            continue
+        libraries.append(entry)
+    if libraries:
+        env["LD_LIBRARY_PATH"] = os.pathsep.join(libraries)
+    return env
+
+
+def _relocation_source(runtime, venv):
+    """Map a stale absolute interpreter link onto the current runtime mount."""
+    target = os.readlink(venv / "bin/python")
+    if "/python/" not in target:
+        return None
+    root = runtime / "python"
+    base = root / target.rsplit("/python/", 1)[1]
+    if not (base.is_file() and os.access(base, os.X_OK) and base.resolve().is_relative_to(root.resolve())):
+        return None
+    packages = [p for p in venv.glob("lib/python*/site-packages") if p.is_dir()]
+    if len(packages) != 1:
+        return None
+    version = packages[0].parent.name
+    if not re.fullmatch(r"python\d+\.\d+", version) or base.name not in ("python", "python3", version):
+        return None
+    return base, packages[0]
+
+
+@contextmanager
+def _export_interpreter(runtime):
+    if override := os.getenv("WM_EXPORT_HF_PYTHON"):
+        yield override, None
+        return
+    runtime = Path(runtime)
+    for name in ("swift-fp8-py312", "swift-py311", "vllm-py312", "areal-py312"):
+        venv = runtime / "envs" / name
+        python = venv / "bin/python"
         if python.is_file() and os.access(python, os.X_OK):
-            return str(python)
-    return os.getenv("WM_EXPORT_HF_PYTHON") or os.getenv("WM_BENCHMARK_PYTHON") or sys.executable
+            yield str(python), venv
+            return
+        if not python.is_symlink() or python.exists():
+            continue
+        source = _relocation_source(runtime, venv)
+        if source is None:
+            continue
+        base, packages = source
+        with TemporaryDirectory(prefix="wm-export-venv-") as directory:
+            relocated = Path(directory)
+            subprocess.run(
+                [str(base), "-m", "venv", "--without-pip", directory],
+                env=_export_env(), stdin=subprocess.DEVNULL, check=True,
+            )
+            site = relocated / "lib" / packages.parent.name / "site-packages"
+            site.rmdir()
+            site.symlink_to(packages.absolute())
+            for library in ("compat", "cuda-link"):
+                path = venv / "lib" / library
+                if path.is_dir():
+                    (relocated / "lib" / library).symlink_to(path.absolute())
+            yield str(relocated / "bin/python"), relocated
+            return
+
+    fallback = os.getenv("WM_BENCHMARK_PYTHON") or sys.executable
+    if "/envs/vqa-eval-py312/" in os.path.abspath(fallback):
+        raise BenchmarkError(
+            "HF export requires a Swift/vLLM/AReaL runtime or WM_EXPORT_HF_PYTHON. "
+            "vqa-eval-py312 lacks support for these Qwen models."
+        )
+    yield fallback, None
 
 
 def _export_missing_hf(target, base, runtime, options, dry_run):
@@ -889,11 +968,11 @@ def _export_missing_hf(target, base, runtime, options, dry_run):
         return
     if options.node_rank == 0:
         print(f"[benchmark] {export_note(target, base)}", flush=True)
-        python = _export_python(runtime)
-        subprocess.run(
-            [python, "-m", "wmllm.trainer.export_hf", str(target.parent), "--model-dir", str(base)],
-            env=dict(os.environ, CUDA_VISIBLE_DEVICES=""), check=True,
-        )
+        with _export_interpreter(runtime) as (python, venv):
+            subprocess.run(
+                [python, "-m", "wmllm.trainer.export_hf", str(target.parent), "--model-dir", str(base)],
+                env=_export_env(venv), stdin=subprocess.DEVNULL, check=True,
+            )
         require(_hf_complete(target), f"HF 导出不完整：{target}")
     else:
         print(f"[benchmark] Waiting for rank 0 to export {target}", flush=True)
@@ -912,7 +991,7 @@ def _prepare_exports(path, overrides, dry_run):
         target, base = _resolve_iter_checkpoint(folder, int(match[1]), paths=paths, dry_run=True)
         if base:
             options = ExecutionOptions(
-                node_rank=int(os.getenv("NODE_RANK", "0")),
+                node_rank=int(os.getenv("NODE_RANK") or os.getenv("VC_TASK_INDEX") or "0"),
                 node_timeout=float(os.getenv("NODE_TIMEOUT", "600")),
                 poll_interval=float(os.getenv("POLL_INTERVAL", "1")),
             )
