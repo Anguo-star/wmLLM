@@ -53,9 +53,6 @@ from wmllm.api.physical_facts import (
     resolve_outcome,
 )
 from wmllm.dataset.cot.forks import summarize_continuations, write_fork_segments
-from wmllm.env import create_env
-from wmllm.env.bimanual_code import ALL_SCENARIO_NAMES, SCENARIO_NAMES
-from wmllm.env.offline_fineart import discover_fineart_robot_prompt
 
 PREDICT_SYSTEM_PROMPT = (
     "Protocol: world_state_v1 (Action-Conditioned Causal Outcome Prediction)\n"
@@ -249,7 +246,7 @@ def synthesize_dataset(
     out_dir: Path,
     *,
     episodes_per_scenario: int = 4,
-    scenarios: tuple[str, ...] = SCENARIO_NAMES,
+    scenarios: tuple[str, ...] | None = None,
     seed_offset: int = 100,
     include_perturbation: bool = True,
     cot_style: str = "sim",
@@ -267,6 +264,12 @@ def synthesize_dataset(
     blind_gate_policy: Path | None = None,
     formal_release: bool = False,
 ) -> dict[str, Any]:
+    from wmllm.env import create_env
+    from wmllm.env.bimanual_code import SCENARIO_NAMES
+    from wmllm.env.offline_fineart import discover_fineart_robot_prompt
+
+    if scenarios is None:
+        scenarios = SCENARIO_NAMES
     if label_profile not in LABEL_PROFILES:
         raise ValueError(f"Unknown label_profile {label_profile!r}")
     physical = label_profile == FACTS_VERSION
@@ -922,6 +925,8 @@ def synthesize_dataset(
 
 
 def main(argv: list[str] | None = None) -> int:
+    from wmllm.env.bimanual_code import ALL_SCENARIO_NAMES, SCENARIO_NAMES
+
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--out-dir", type=Path, required=True, help="Output directory for SFT/RLVR JSONL & sparse frames")
     ap.add_argument("--episodes-per-scenario", type=int, default=4)

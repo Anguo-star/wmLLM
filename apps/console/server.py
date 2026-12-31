@@ -61,10 +61,15 @@ def revision():
     extra = inspatio_runtime() / "assets/inspatio/extra/public.sha256"
     if extra.is_file():
         files.append(extra)
+    files.extend(
+        sorted(
+            path for path in (package / "dataset/cot").rglob("*.py")
+            if "__pycache__" not in path.parts
+        )
+    )
     for path in (
         PAGE.parent,
         package / "workflow/native",
-        package / "dataset/cot",
         package / "agent/rua",
         package / "api",
         package / "env/inspatio",

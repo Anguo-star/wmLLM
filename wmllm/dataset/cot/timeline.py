@@ -15,8 +15,6 @@ import re
 from collections import Counter
 from pathlib import Path
 
-from wmllm.eval.blind_shortcut import FUTURE
-
 ROLES = {"nominal": "A", "failure": "F", "continue": "B", "recovery": "R", "recovered_continue": "C"}
 LEVELS = ("unverified", "observed", "physical")
 RAW = ("online", "trajectory", "world_state_records")
@@ -78,6 +76,8 @@ def _clean(value):
 
 def _public(value):
     """Drop embedded annotations, including those on nested skills or arm readings."""
+    from wmllm.eval.blind_shortcut import FUTURE
+
     if isinstance(value, dict):
         return {
             k: _public(v)

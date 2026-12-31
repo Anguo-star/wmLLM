@@ -1,0 +1,281 @@
+{
+  "version": "cot_motion_v1",
+  "profiles_path": "configs/real2sim/profiles.json",
+  "workers": {
+    "default": 128,
+    "min_production": 100,
+    "max_production": 160
+  },
+  "timing": {
+    "stationary_min_s": 1.0,
+    "rolling_window_s": 0.4,
+    "micro_pause_merge_s": 0.5,
+    "grasp_verify_lift_merge_s": 0.35,
+    "confirm_settle_max_s": 0.3,
+    "max_deferred_confirm_s": 5.0,
+    "allow_idle_passive_settle": false,
+    "default_hold_sample_ratio": 0.05,
+    "long_episode_threshold_s": 60.0,
+    "window_min_s": 20.0,
+    "window_target_s": 30.0,
+    "window_max_s": 45.0,
+    "window_soft_right_buffer_s": 4.5,
+    "lookback_high_risk_s": [0.2, 0.5, 1.0, 2.0],
+    "lookback_balanced_s": [0.2, 1.0]
+  },
+  "planning": {
+    "include_inventory": true,
+    "validate_window_coverage": true,
+    "check_opening_frame": true,
+    "overview_interval_s": 1.0,
+    "max_single_plan_duration_s": 180.0,
+    "max_overview_frames": 144,
+    "measurement_interval_s": 0.4,
+    "max_unsplit_span_s": 18.0,
+    "grid_cols": 3,
+    "grid_rows": 3,
+    "tile_cell_width": 320,
+    "tile_cell_height": 180
+  },
+  "evidence_sampling": {
+    "profile": "balanced",
+    "min_middle_frames": 2,
+    "max_middle_frames": 6,
+    "middle_stride_s": 1.07,
+    "middle_offset_s": 0.8,
+    "grip_weight": 1.35
+  },
+  "media_hygiene": {
+    "near_black_rgb_max": 10,
+    "min_jpeg_bytes": 128,
+    "perceptual_thumb_size": 16,
+    "perceptual_mad_threshold": 1.5
+  },
+  "sources": {
+    "fineart": {
+      "dataset": "lerobot/FineART",
+      "format": "parquet",
+      "profile_source": "fineart",
+      "robot": "fineart_trossen_v1",
+      "arms": ["left", "right"],
+      "bimanual": true,
+      "has_mobile_base": false,
+      "calibrated_aperture": true,
+      "aperture_unit": "carriage_mm",
+      "fixed_cameras": [
+        "observation.images.cam_high",
+        "observation.images.cam_low"
+      ],
+      "wrist_cameras": [
+        "observation.images.cam_left_wrist",
+        "observation.images.cam_right_wrist"
+      ],
+      "thresholds": {
+        "arm_start_speed": 0.08,
+        "arm_stop_speed": 0.04,
+        "gripper_event_delta": 2.0,
+        "stationary_arm_excursion": 5.0,
+        "stationary_grip_excursion": 0.35,
+        "stationary_rot_excursion": 0.15,
+        "reversal_cos_threshold": -0.35
+      }
+    },
+    "hy_umi": {
+      "dataset": "tencent/Hy-Embodied-0.5-VLA-Data",
+      "format": "lance_partitioned",
+      "tables": [
+        "table_000",
+        "table_001",
+        "table_002",
+        "table_003",
+        "table_004",
+        "table_005",
+        "table_006",
+        "table_007",
+        "table_008",
+        "table_009",
+        "table_010",
+        "table_011",
+        "table_012",
+        "table_013",
+        "table_014",
+        "table_015"
+      ],
+      "profile_source": "hy",
+      "robot": "hy_umi",
+      "arms": ["left", "right"],
+      "bimanual": true,
+      "has_mobile_base": false,
+      "calibrated_aperture": false,
+      "aperture_unit": "normalized_opening_0_1",
+      "fixed_cameras": [
+        "observation.images.cam_high"
+      ],
+      "wrist_cameras": [
+        "observation.images.cam_left_wrist",
+        "observation.images.cam_right_wrist"
+      ],
+      "thresholds": {
+        "arm_start_speed": 0.025,
+        "arm_stop_speed": 0.012,
+        "rot_start_speed": 0.12,
+        "rot_stop_speed": 0.06,
+        "gripper_event_delta": 0.06,
+        "stationary_arm_excursion": 0.005,
+        "stationary_grip_excursion": 0.02,
+        "stationary_rot_excursion": 0.12,
+        "reversal_cos_threshold": -0.35
+      }
+    },
+    "bridge": {
+      "dataset": "nvidia/BridgeData2_LeRobot_v3",
+      "format": "parquet",
+      "profile_source": "bridge",
+      "robot": "widowx_bridge",
+      "arms": ["arm"],
+      "bimanual": false,
+      "has_mobile_base": false,
+      "calibrated_aperture": false,
+      "aperture_unit": "bridge_raw",
+      "fixed_cameras": [
+        "observation.images.image_0",
+        "observation.images.image_1",
+        "observation.images.image_2",
+        "observation.images.image_3"
+      ],
+      "wrist_cameras": [],
+      "thresholds": {
+        "arm_start_speed": 0.02,
+        "arm_stop_speed": 0.01,
+        "rot_start_speed": 0.10,
+        "rot_stop_speed": 0.05,
+        "gripper_event_delta": 0.12,
+        "stationary_arm_excursion": 0.005,
+        "stationary_grip_excursion": 0.02,
+        "stationary_rot_excursion": 0.12,
+        "reversal_cos_threshold": -0.35
+      }
+    },
+    "droid_success": {
+      "dataset": "nvidia/Cosmos3-DROID/success",
+      "format": "parquet",
+      "profile_source": "droid",
+      "robot": "franka_panda_droid",
+      "arms": ["arm"],
+      "bimanual": false,
+      "has_mobile_base": false,
+      "calibrated_aperture": false,
+      "aperture_unit": "normalized_opening_0_1",
+      "fixed_cameras": [
+        "observation.image.exterior_image_1_left",
+        "observation.image.exterior_image_2_left"
+      ],
+      "wrist_cameras": [
+        "observation.image.wrist_image_left"
+      ],
+      "thresholds": {
+        "arm_start_speed": 0.02,
+        "arm_stop_speed": 0.01,
+        "rot_start_speed": 0.10,
+        "rot_stop_speed": 0.05,
+        "gripper_event_delta": 0.08,
+        "stationary_arm_excursion": 0.005,
+        "stationary_grip_excursion": 0.02,
+        "stationary_rot_excursion": 0.12,
+        "reversal_cos_threshold": -0.35
+      }
+    },
+    "droid_failure": {
+      "dataset": "nvidia/Cosmos3-DROID/failure",
+      "format": "parquet",
+      "profile_source": "droid",
+      "robot": "franka_panda_droid",
+      "arms": ["arm"],
+      "bimanual": false,
+      "has_mobile_base": false,
+      "calibrated_aperture": false,
+      "aperture_unit": "normalized_opening_0_1",
+      "unlabeled_quarantine_tag": "unlabeled_failure",
+      "fixed_cameras": [
+        "observation.image.exterior_image_1_left",
+        "observation.image.exterior_image_2_left"
+      ],
+      "wrist_cameras": [
+        "observation.image.wrist_image_left"
+      ],
+      "thresholds": {
+        "arm_start_speed": 0.02,
+        "arm_stop_speed": 0.01,
+        "rot_start_speed": 0.10,
+        "rot_stop_speed": 0.05,
+        "gripper_event_delta": 0.08,
+        "stationary_arm_excursion": 0.005,
+        "stationary_grip_excursion": 0.02,
+        "stationary_rot_excursion": 0.12,
+        "reversal_cos_threshold": -0.35
+      }
+    },
+    "robocasa_atomic": {
+      "dataset": "OpenMOSS-Team/robocasa365-lerobot-v3.0/pretrain-atomic",
+      "format": "parquet",
+      "robot": "panda_omron_robocasa",
+      "arms": ["arm"],
+      "bimanual": false,
+      "has_mobile_base": true,
+      "calibrated_aperture": false,
+      "aperture_unit": "finger_opening_m",
+      "fixed_cameras": [
+        "observation.images.robot0_agentview_left",
+        "observation.images.robot0_agentview_right"
+      ],
+      "wrist_cameras": [
+        "observation.images.robot0_eye_in_hand"
+      ],
+      "thresholds": {
+        "arm_start_speed": 0.02,
+        "arm_stop_speed": 0.01,
+        "rot_start_speed": 0.10,
+        "rot_stop_speed": 0.05,
+        "base_start_speed": 0.03,
+        "base_stop_speed": 0.015,
+        "gripper_event_delta": 0.006,
+        "stationary_arm_excursion": 0.005,
+        "stationary_grip_excursion": 0.0015,
+        "stationary_rot_excursion": 0.12,
+        "stationary_base_excursion": 0.008,
+        "reversal_cos_threshold": -0.35
+      }
+    },
+    "robocasa_composite": {
+      "dataset": "OpenMOSS-Team/robocasa365-lerobot-v3.0/pretrain-composite",
+      "format": "parquet",
+      "robot": "panda_omron_robocasa",
+      "arms": ["arm"],
+      "bimanual": false,
+      "has_mobile_base": true,
+      "calibrated_aperture": false,
+      "aperture_unit": "finger_opening_m",
+      "fixed_cameras": [
+        "observation.images.robot0_agentview_left",
+        "observation.images.robot0_agentview_right"
+      ],
+      "wrist_cameras": [
+        "observation.images.robot0_eye_in_hand"
+      ],
+      "thresholds": {
+        "arm_start_speed": 0.02,
+        "arm_stop_speed": 0.01,
+        "rot_start_speed": 0.10,
+        "rot_stop_speed": 0.05,
+        "base_start_speed": 0.03,
+        "base_stop_speed": 0.015,
+        "gripper_event_delta": 0.006,
+        "stationary_arm_excursion": 0.005,
+        "stationary_grip_excursion": 0.0015,
+        "stationary_rot_excursion": 0.12,
+        "stationary_base_excursion": 0.008,
+        "reversal_cos_threshold": -0.35
+      }
+    }
+  }
+}

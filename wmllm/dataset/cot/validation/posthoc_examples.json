@@ -1,0 +1,532 @@
+[
+  {
+    "label": "RoboDojo · 闭爪接触",
+    "source": "W010 · episode 001357 · 原始控制步 7（m 换算为 cm，保留 rad）",
+    "robot": "robodojo",
+    "record": {
+      "task": "Insert the three tubes into the rack one by one.",
+      "start_step": 7,
+      "prior_memory": [
+        {
+          "memory_status": "confirmed",
+          "text": "The left gripper is open and aligned around left_inner_tube near the tabletop. No tube is held or inserted. The right gripper remains open and stationary.",
+          "visible_step": 7
+        }
+      ],
+      "state_before": {
+        "summary": "Three orange-capped tubes lie on the tabletop around an empty blue-and-white rack. The open left gripper is aligned around left_inner_tube near the tabletop. The right gripper is open and clear of the tubes. Neither gripper holds a tube.",
+        "grippers": {
+          "left": {
+            "opening_state": "open",
+            "holding": null,
+            "contact_state": "no_contact"
+          },
+          "right": {
+            "opening_state": "open",
+            "holding": null,
+            "contact_state": "no_contact"
+          }
+        },
+        "objects": [
+          {
+            "id": "left_inner_tube",
+            "state": "Lying on its side to the left of the rack, between the open left gripper jaws.",
+            "held_by": null,
+            "supported_by": "tabletop",
+            "contact_note": "Visible clearance between the tube and the left gripper fingertips."
+          },
+          {
+            "id": "left_outer_tube",
+            "state": "Lying on its side farther left of the rack, partially occluded by the left arm.",
+            "held_by": null,
+            "supported_by": "tabletop",
+            "contact_note": "Gripper contact is uncertain due to occlusion."
+          },
+          {
+            "id": "right_tube",
+            "state": "Lying on its side to the right of the rack.",
+            "held_by": null,
+            "supported_by": "tabletop",
+            "contact_note": "Clear of the right gripper."
+          },
+          {
+            "id": "tube_rack",
+            "state": "Upright and empty, with a blue perforated top and white base.",
+            "held_by": null,
+            "supported_by": "tabletop",
+            "contact_note": "No tubes are inserted."
+          }
+        ],
+        "relations": [
+          "left_inner_tube is between the open left gripper jaws.",
+          "left_outer_tube is farther left than left_inner_tube.",
+          "tube_rack is between the two left tubes and right_tube.",
+          "The right gripper is separated from right_tube."
+        ]
+      },
+      "action": {
+        "name": "Close left gripper around left_inner_tube",
+        "phase": "physical_interaction",
+        "description": "At step 7, close the left gripper around the body of left_inner_tube while maintaining the arm pose. Keep the right arm stationary and its gripper open."
+      },
+      "result": {
+        "summary": "The left jaws closed into contact with opposite sides of left_inner_tube. The tube remains at tabletop level, and stable holding is unverified.",
+        "outcome": "succeeded",
+        "state_changes": [
+          "The left gripper narrowed from open to contact with left_inner_tube.",
+          "left_inner_tube remains at tabletop level without demonstrated clearance.",
+          "The right gripper remains open and stationary.",
+          "No visible displacement of tube_rack or right_tube occurred."
+        ],
+        "transition_reasoning": "At step 8, the reduced left jaw opening and visible contact on both sides of left_inner_tube confirm the immediate closure subgoal. No lift occurred to establish stable holding or clearance from the tabletop. Contact with the partially occluded left_outer_tube remains uncertain.",
+        "memory_update": {
+          "memory_status": "confirmed",
+          "text": "At step 8, the left jaws contact opposite sides of left_inner_tube at tabletop level. Stable holding and lift clearance remain unverified. The right gripper remains open and stationary, and tube_rack remains empty."
+        }
+      }
+    },
+    "state": {
+      "left_arm": {
+        "x": 33.9,
+        "y": 30.8,
+        "z": 1.0,
+        "roll": -0.07,
+        "pitch": -0.12,
+        "yaw": 1.32
+      },
+      "left_gripper": {
+        "width": 8.8
+      },
+      "right_arm": {
+        "x": 25.3,
+        "y": -30.0,
+        "z": 15.7,
+        "roll": -1.57,
+        "pitch": 0.0,
+        "yaw": 1.57
+      },
+      "right_gripper": {
+        "width": 8.8
+      }
+    },
+    "history": [
+      {
+        "actions": [
+          {
+            "left_arm": {
+              "x": 6.7,
+              "y": -0.3,
+              "z": -5.9,
+              "roll": 1.26,
+              "pitch": -0.14,
+              "yaw": -0.18
+            }
+          },
+          {
+            "left_arm": {
+              "x": 1.0,
+              "y": -0.1,
+              "z": -2.8,
+              "roll": 0.26,
+              "pitch": 0.01,
+              "yaw": -0.07
+            }
+          },
+          {
+            "left_arm": {
+              "x": 0.4,
+              "y": 0.2,
+              "z": -2.0,
+              "roll": 0.02,
+              "yaw": -0.01
+            }
+          },
+          {
+            "left_arm": {
+              "x": 0.4,
+              "y": 0.3,
+              "z": -2.8,
+              "roll": -0.01
+            }
+          },
+          {
+            "left_arm": {
+              "y": 0.1,
+              "z": -2.0,
+              "pitch": 0.01
+            }
+          },
+          {
+            "left_arm": {
+              "x": 0.2,
+              "y": 0.6,
+              "z": 2.2
+            }
+          },
+          {
+            "left_arm": {
+              "y": 0.1,
+              "z": -2.1
+            }
+          }
+        ]
+      }
+    ],
+    "action_json": "{\"subtask\":\"Close around the inner left tube\",\"action\":{\"left_gripper\":{\"width\":-8.8}}}",
+    "forward": {
+      "motion": "With the left fingers {left_width} cm apart at z = {left_z} cm, I can bring them together around the tube without shifting the wrist. The right hand can stay open at {right_width} cm, clear of the rack.",
+      "mechanism": "The 8.8 cm closing command is the full travel available. The tube could stop the pads sooner, and the neighboring tube is partly hidden, so incidental contact there is hard to judge.",
+      "criterion": "Opposing contact would be enough for this close. The tabletop could still be carrying all the weight until the tube follows a lift.",
+      "object_names": {
+        "left_inner_tube": "the inner tube on the left",
+        "tube_rack": "the rack",
+        "right_tube": "the tube on the right"
+      },
+      "relations": [
+        2
+      ]
+    }
+  },
+  {
+    "label": "RoboDojo · 试抬验真",
+    "source": "W010 · episode 001357 · 原始控制步 8–13（m 换算为 cm，保留 rad）",
+    "robot": "robodojo",
+    "record": {
+      "task": "Insert the three tubes into the rack one by one.",
+      "start_step": 8,
+      "prior_memory": [
+        {
+          "memory_status": "confirmed",
+          "text": "At step 8, the left jaws contact opposite sides of left_inner_tube at tabletop level. Stable holding and lift clearance remain unverified. The right gripper remains open and stationary, and tube_rack remains empty.",
+          "visible_step": 8
+        }
+      ],
+      "state_before": {
+        "summary": "The left gripper contacts opposite sides of left_inner_tube at tabletop level, with stable holding and lift clearance unverified. The right gripper is open and empty. All three tubes are outside the empty rack.",
+        "grippers": {
+          "left": {
+            "opening_state": "partially_open",
+            "holding": null,
+            "contact_state": "part_contact"
+          },
+          "right": {
+            "opening_state": "open",
+            "holding": null,
+            "contact_state": "no_contact"
+          }
+        },
+        "objects": [
+          {
+            "id": "left_inner_tube",
+            "state": "Lying near the tabletop between the left jaws, with its orange cap visible.",
+            "held_by": null,
+            "supported_by": "tabletop",
+            "contact_note": "Left jaws contact opposite sides of the tube body; stable grasp and tabletop clearance are unverified."
+          },
+          {
+            "id": "left_outer_tube",
+            "state": "Lying on the tabletop farther left, partially occluded by the left gripper.",
+            "held_by": null,
+            "supported_by": "tabletop",
+            "contact_note": "No confirmed gripper contact."
+          },
+          {
+            "id": "right_tube",
+            "state": "Lying diagonally on the tabletop to the right of the rack.",
+            "held_by": null,
+            "supported_by": "tabletop",
+            "contact_note": "Clear of the right gripper."
+          },
+          {
+            "id": "tube_rack",
+            "state": "Upright and empty, with a blue perforated top and white base.",
+            "held_by": null,
+            "supported_by": "tabletop",
+            "contact_note": "No tubes inserted."
+          }
+        ],
+        "relations": [
+          "left_inner_tube is between the left gripper jaws.",
+          "left_outer_tube is farther left than left_inner_tube.",
+          "tube_rack is between the two left tubes and right_tube.",
+          "The right gripper is separated from right_tube."
+        ]
+      },
+      "action": {
+        "name": "Lift and retract left_inner_tube",
+        "phase": "physical_interaction",
+        "description": "At step 8, raise the left gripper while maintaining its jaw opening. Pause at step 9, then retract and lower slightly at step 10. Continue retracting and raising the left gripper through steps 11–13 with minor orientation adjustments. Keep the right gripper open and stationary throughout."
+      },
+      "result": {
+        "summary": "The left gripper securely lifts left_inner_tube clear of the tabletop and retracts with the tube retained. The other two tubes remain on the tabletop, and tube_rack remains empty.",
+        "outcome": "succeeded",
+        "state_changes": [
+          "left_inner_tube changes from tabletop-supported contact to stable holding by the left gripper.",
+          "left_inner_tube rises clear of the tabletop and moves toward the front-left of the workspace.",
+          "The left jaws remain partially open around the tube body.",
+          "The right gripper remains open, empty, and stationary."
+        ],
+        "transition_reasoning": "Across steps 8–14, left_inner_tube maintains its position relative to both jaws while moving with the left gripper relative to the tabletop and left_outer_tube. The measured increase in gripper height and sustained tube retention through the intermediate lowering and subsequent lift establish stable holding and final tabletop clearance. No insertion occurs.",
+        "memory_update": {
+          "memory_status": "confirmed",
+          "text": "At step 14, the left gripper securely holds left_inner_tube above the tabletop, left of tube_rack. left_outer_tube and right_tube remain on the tabletop. tube_rack is empty, and the right gripper remains open and stationary."
+        }
+      }
+    },
+    "state": {
+      "left_arm": {
+        "x": 33.9,
+        "y": 30.9,
+        "z": 0.9,
+        "roll": -0.07,
+        "pitch": -0.12,
+        "yaw": 1.32
+      },
+      "left_gripper": {
+        "width": 2.7
+      },
+      "right_arm": {
+        "x": 25.3,
+        "y": -30.0,
+        "z": 15.7,
+        "roll": -1.57,
+        "pitch": 0.0,
+        "yaw": 1.57
+      },
+      "right_gripper": {
+        "width": 8.8
+      }
+    },
+    "history": [
+      {
+        "actions": [
+          {
+            "left_arm": {
+              "x": 6.7,
+              "y": -0.3,
+              "z": -5.9,
+              "roll": 1.26,
+              "pitch": -0.14,
+              "yaw": -0.18
+            }
+          },
+          {
+            "left_arm": {
+              "x": 1.0,
+              "y": -0.1,
+              "z": -2.8,
+              "roll": 0.26,
+              "pitch": 0.01,
+              "yaw": -0.07
+            }
+          },
+          {
+            "left_arm": {
+              "x": 0.4,
+              "y": 0.2,
+              "z": -2.0,
+              "roll": 0.02,
+              "yaw": -0.01
+            }
+          },
+          {
+            "left_arm": {
+              "x": 0.4,
+              "y": 0.3,
+              "z": -2.8,
+              "roll": -0.01
+            }
+          },
+          {
+            "left_arm": {
+              "y": 0.1,
+              "z": -2.0,
+              "pitch": 0.01
+            }
+          },
+          {
+            "left_arm": {
+              "x": 0.2,
+              "y": 0.6,
+              "z": 2.2
+            }
+          },
+          {
+            "left_arm": {
+              "y": 0.1,
+              "z": -2.1
+            }
+          }
+        ]
+      },
+      {
+        "actions": [
+          {
+            "left_gripper": {
+              "width": -8.8
+            }
+          }
+        ]
+      }
+    ],
+    "action_json": "{\"subtask\":\"Test the grip and draw the tube back\",\"actions\":[{\"left_arm\":{\"y\":-0.1,\"z\":4.0}},{},{\"left_arm\":{\"x\":-1.6,\"z\":-1.9,\"roll\":-0.01,\"pitch\":-0.01}},{\"left_arm\":{\"x\":-1.2,\"z\":1.5,\"roll\":0.01}},{\"left_arm\":{\"x\":-1.8,\"z\":2.0,\"roll\":0.01,\"pitch\":0.01,\"yaw\":-0.01}},{\"left_arm\":{\"x\":-4.5,\"z\":4.4,\"roll\":-0.01,\"pitch\":-0.01}}]}",
+    "forward": {
+      "motion": "The grip is still unproven at a measured opening of {left_width} cm and a height of only {left_z} cm. Keeping that gap, I would raise the hand 4.0 cm and pause, then ease it back with a short dip before climbing again. The small wrist adjustments accompany about 9.1 cm of travel back from the rack, while the empty right hand stays clear at {right_width} cm.",
+      "mechanism": "The rack is still empty, and the pads could slip along the curved body as the tube leaves its support.",
+      "criterion": "If the tube stays fixed between the fingers as a gap opens below the tube and the partly hidden neighbor stays down, that would be evidence of a load-bearing grip.",
+      "object_names": {
+        "left_inner_tube": "the inner tube",
+        "tube_rack": "the rack",
+        "right_tube": "the tube on the right",
+        "left_outer_tube": "the partly obscured outer tube"
+      },
+      "relations": [
+        1
+      ]
+    }
+  },
+  {
+    "label": "FineART · 双臂分拣积木",
+    "source": "W093 · episode 27412 · 封存首段帧区间为 [77, 183)。本例独立取 74–85 帧控制切片，场景描述按切片起点改写，不代表封存首段原文。按原始关节观测和指令做正运动学，逐帧取目标相对实测的增量。",
+    "robot": "fineart",
+    "record": {
+      "task": "Sort blocks",
+      "start_frame": 74,
+      "prior_memory": [],
+      "state_before": {
+        "summary": "Both grippers are empty above opposite sides of the work surface. Red, green and blue building blocks are grouped in several piles, with three clear containers around the workspace.",
+        "grippers": {
+          "left": {
+            "opening_state": "closed",
+            "holding": null,
+            "contact_state": "no_contact",
+            "carriage_mm": 0.3607,
+            "aperture_grade": "nearly_closed"
+          },
+          "right": {
+            "opening_state": "partially_open",
+            "holding": null,
+            "contact_state": "no_contact",
+            "carriage_mm": 3.9676,
+            "aperture_grade": "slightly_open"
+          }
+        },
+        "objects": [
+          {
+            "id": "left_blue_block",
+            "state": "Blue studded block near the top of the middle-left pile.",
+            "held_by": null,
+            "supported_by": "left_mixed_blocks",
+            "contact_note": "Adjacent to other blue, red and green blocks."
+          },
+          {
+            "id": "left_mixed_blocks",
+            "state": "Cluster of red, green and blue blocks along the middle-left edge.",
+            "held_by": null,
+            "supported_by": "work_surface",
+            "contact_note": "Several blocks overlap or rest against one another."
+          },
+          {
+            "id": "lower_left_blocks",
+            "state": "Mixed-color blocks grouped near the front-left corner.",
+            "held_by": null,
+            "supported_by": "work_surface",
+            "contact_note": null
+          },
+          {
+            "id": "center_blocks",
+            "state": "Red blocks grouped behind green and blue blocks near the center.",
+            "held_by": null,
+            "supported_by": "work_surface",
+            "contact_note": "A blue block rests on green blocks."
+          },
+          {
+            "id": "right_blocks",
+            "state": "Small group of red and green blocks near the right edge.",
+            "held_by": null,
+            "supported_by": "work_surface",
+            "contact_note": null
+          },
+          {
+            "id": "rear_left_bin",
+            "state": "Clear empty container at the rear left.",
+            "held_by": null,
+            "supported_by": "work_surface",
+            "contact_note": null
+          },
+          {
+            "id": "rear_right_bin",
+            "state": "Clear empty container at the rear right.",
+            "held_by": null,
+            "supported_by": "work_surface",
+            "contact_note": null
+          },
+          {
+            "id": "front_bin",
+            "state": "Clear empty container near the front center.",
+            "held_by": null,
+            "supported_by": "work_surface",
+            "contact_note": null
+          }
+        ],
+        "relations": [
+          "The left gripper is above the left mixed pile.",
+          "The right gripper is above the right-side blocks.",
+          "The center blocks lie between the two grippers and behind the front bin."
+        ]
+      },
+      "action": {
+        "name": "Open and lower the left gripper around the blue block",
+        "phase": "physical_interaction",
+        "description": "Raise and reorient the left arm, open its jaws, then descend toward the middle-left pile and align the fingertips around the exposed blue block. Narrow the opening slightly during the final descent. The right arm rises slightly and settles above the right-side blocks without changing its aperture."
+      },
+      "result": {
+        "summary": "The left gripper reaches the blue block with its jaws partly open and positioned on either side of the target area. The block remains supported by the pile, with no confirmed grasp or lift. The right gripper remains empty.",
+        "outcome": "succeeded",
+        "state_changes": [
+          "The left carriage opens from 0.3607 mm to a maximum of 30.0815 mm, then narrows to 26.2382 mm (partly_open).",
+          "The left fingertips descend into the middle-left pile around the blue block; exact fingertip contact is uncertain.",
+          "The right carriage remains at 3.9676 mm (slightly_open), with the arm ending 32.49 mm higher.",
+          "No block is visibly lifted clear of its support or transferred to a container."
+        ],
+        "transition_reasoning": "The left arm's initial rise provides clearance for reorientation. Its subsequent opening and descent position the blue block between the fingertips. The small final aperture reduction does not establish a stable grasp, and the block remains within the original pile. The immediate approach and alignment sub-goal is achieved without a confirmed pickup.",
+        "memory_update": {
+          "memory_status": "confirmed",
+          "text": "Left gripper is partly open at 26.2382 mm and aligned around the exposed blue block in the middle-left pile. Fingertip contact is uncertain; no stable grasp or clearance is established. Right gripper remains empty and slightly open."
+        }
+      }
+    },
+    "state": {
+      "left_arm": {
+        "x": 4.1,
+        "y": 66.5,
+        "z": 16.7,
+        "roll": -0.78,
+        "pitch": 0.0,
+        "yaw": -1.4
+      },
+      "right_arm": {
+        "x": 5.8,
+        "y": 23.6,
+        "z": 14.6,
+        "roll": -0.65,
+        "pitch": 0.17,
+        "yaw": 1.35
+      },
+      "left_gripper": {
+        "width": 0.1
+      },
+      "right_gripper": {
+        "width": 0.8
+      }
+    },
+    "history": [],
+    "action_json": "{\"subtask\":\"Raise both hands clear of the blocks\",\"actions\":[{\"left_arm\":{\"x\":0.05,\"y\":0.01,\"z\":0.04},\"right_arm\":{\"z\":0.02}},{\"left_arm\":{\"x\":0.04,\"z\":-0.02},\"right_arm\":{\"x\":0.01,\"z\":0.01,\"roll\":-0.01}},{\"left_arm\":{\"x\":0.07,\"y\":0.01,\"z\":0.01,\"roll\":0.01},\"right_arm\":{\"x\":0.1,\"y\":-0.01,\"z\":0.11,\"roll\":-0.02,\"yaw\":-0.01}},{\"left_arm\":{\"x\":0.13,\"y\":0.03,\"z\":0.05,\"roll\":0.03,\"yaw\":0.01},\"right_arm\":{\"x\":0.25,\"y\":-0.01,\"z\":0.27,\"roll\":-0.05,\"pitch\":-0.01,\"yaw\":-0.01}},{\"left_arm\":{\"x\":0.15,\"y\":0.03,\"z\":0.02,\"roll\":0.03,\"yaw\":0.01},\"right_arm\":{\"x\":0.33,\"y\":-0.03,\"z\":0.42,\"roll\":-0.06,\"pitch\":-0.02,\"yaw\":-0.02}},{\"left_arm\":{\"x\":0.14,\"y\":0.03,\"z\":0.04,\"roll\":0.03,\"yaw\":0.01},\"right_arm\":{\"x\":0.31,\"y\":-0.04,\"z\":0.35,\"roll\":-0.07,\"pitch\":-0.01,\"yaw\":-0.02}},{\"left_arm\":{\"x\":0.15,\"y\":0.03,\"z\":0.03,\"roll\":0.04,\"yaw\":0.01},\"right_arm\":{\"x\":0.24,\"y\":-0.04,\"z\":0.19,\"roll\":-0.07,\"pitch\":-0.01,\"yaw\":-0.01}},{\"left_arm\":{\"x\":0.1,\"y\":0.02,\"z\":0.04,\"roll\":0.03,\"yaw\":0.01},\"right_arm\":{\"x\":0.25,\"y\":-0.06,\"z\":0.12,\"roll\":-0.06,\"yaw\":-0.01}},{\"left_arm\":{\"x\":0.1,\"y\":0.02,\"z\":0.07,\"roll\":0.04,\"yaw\":0.01},\"right_arm\":{\"x\":0.2,\"y\":-0.05,\"z\":0.09,\"roll\":-0.05,\"yaw\":-0.01}},{\"left_arm\":{\"x\":0.17,\"y\":0.04,\"z\":0.13,\"roll\":0.04,\"pitch\":-0.01,\"yaw\":0.01},\"right_arm\":{\"x\":0.2,\"y\":-0.06,\"z\":0.02,\"roll\":-0.03,\"yaw\":-0.01}},{\"left_arm\":{\"x\":0.26,\"y\":0.06,\"z\":0.14,\"roll\":0.04,\"pitch\":-0.01,\"yaw\":0.01},\"right_arm\":{\"x\":0.09,\"y\":-0.03,\"z\":-0.03,\"roll\":-0.02,\"yaw\":-0.01}},{\"left_arm\":{\"x\":0.18,\"y\":0.05,\"z\":0.26,\"roll\":0.03,\"pitch\":-0.01,\"yaw\":0.01},\"right_arm\":{\"x\":0.03,\"y\":-0.01,\"z\":-0.03,\"roll\":-0.01}}]}",
+    "forward": {
+      "focus": "left_mixed_blocks",
+      "motion": "A blue block lies high in the mixed pile on the left. The fingers are nearly shut, just {left_width} cm apart on the left and {right_width} cm on the right. To make room to turn above the loose pieces, I would start both hands forward and up, rolling the left wrist about 0.32 rad and the right about −0.45 rad.",
+      "mechanism": "Rotating too low could sweep a neighboring block aside.",
+      "criterion": "The roughly 0.8 cm rise on the left and 1.5 cm on the right should increase clearance while leaving the stacks supported on the work surface."
+    }
+  }
+]

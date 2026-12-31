@@ -3106,9 +3106,8 @@ class HeadlessTrossenEngine:
         if waypoint_ticks is not None and (waypoint_ticks < 1 or len(batch.steps) != 1):
             raise ValueError("Recorded timing requires one waypoint with a positive tick count")
         settle_ticks = 95 if waypoint_ticks is None else 0
-        if not self._commanded_arms:
-            self._commanded_arms = self.arm_states()
-        arms = dict(self._commanded_arms)
+        arms = dict(self._commanded_arms or self.arm_states())
+        measured_origin = batch.protocol_id == "eef_delta_cm_rad_v4"
         executed = 0
         # Controller mode is immutable per episode/reset unless caller explicitly overrides `track_orientation`
         # (NEVER scan future steps in `batch.steps` to choose controller!).
@@ -3117,7 +3116,6 @@ class HeadlessTrossenEngine:
             if track_orientation is None
             else bool(track_orientation)
         )
-        self._set_servo_profile(high_precision=True)
         cab_name = next((n for n, s in self.object_specs.items() if s.shape == "drawer_cabinet"), None)
         drawer_bid = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_BODY, "obj_drawer_handle")
         cab_bid = (
@@ -3170,17 +3168,20 @@ class HeadlessTrossenEngine:
             carr_m: dict[str, float] = {}
             next_targets_m: dict[str, np.ndarray] = {}
 
+            origins = self.arm_states() if measured_origin else arms
+            next_arms = {}
+            if measured_origin:
+                prev_cmd_m = {side: np.asarray(arm.position_mm) / 1000.0 for side, arm in origins.items()}
             for side in ("left", "right"):
                 cmds = step_cmds.get(side, ())
                 if not use_6dof_ik and any(c.kind == "rotate" for c in cmds):
                     return executed, f"{side} rotate command rejected under xyz_nullspace controller_mode"
-                raw_dgrip = sum(c.value for c in cmds if c.kind == "grip")
-                raw_next_carr = arms[side].carriage_mm + raw_dgrip
-                if raw_next_carr < -1e-6 or raw_next_carr > 44.0 + 1e-6:
-                    return executed, f"{side} carriage {raw_next_carr:.5f} mm out of [0, 44] mm bounds"
-                next_arm = compose_arm_step(arms[side], cmds)
-                if not (0.0 <= next_arm.carriage_mm <= 44.0):
-                    return executed, f"{side} carriage {next_arm.carriage_mm:.2f} mm out of [0, 44] mm bounds"
+                try:
+                    next_arm = compose_arm_step(
+                        origins[side], cmds, commanded_carriage_mm=arms[side].carriage_mm, max_carriage_mm=44.0,
+                    )
+                except ValueError as exc:
+                    return executed, f"{side} {exc}"
                 target_m = np.array(next_arm.position_mm, dtype=np.float64) / 1000.0
                 base_y_m = 0.915 if side == "left" else 0.0
                 radial_xy_cm = math.hypot(float(target_m[0]), float(target_m[1]) - base_y_m) * 100.0
@@ -3209,8 +3210,12 @@ class HeadlessTrossenEngine:
                 targets_q[side] = q_sol
                 carr_m[side] = next_arm.carriage_mm / 1000.0
                 next_targets_m[side] = target_m
-                arms[side] = next_arm
-                self._commanded_arms[side] = next_arm
+                next_arms[side] = next_arm
+
+            # No live controller changes until both IK solutions are accepted.
+            arms = next_arms
+            self._commanded_arms = dict(arms)
+            self._set_servo_profile(high_precision=True)
 
             # 1) Check if an arm holding `drawer_handle` is actively pulling the drawer in this step!
             pulling_side: str | None = None
@@ -3352,6 +3357,7 @@ class HeadlessTrossenEngine:
                                     for s_a in ("left", "right"):
                                         for d_i in self._arm_dof_idx[s_a]:
                                             self.data.qfrc_applied[d_i] = self.data.qfrc_bias[d_i]
+                                    self._sync_held_objects()
                                     mujoco.mj_step(self.model, self.data)
                                 self.data.qfrc_applied[:] = 0.0
                             else:
@@ -3366,6 +3372,7 @@ class HeadlessTrossenEngine:
                                     for s_a in ("left", "right"):
                                         for d_i in self._arm_dof_idx[s_a]:
                                             self.data.qfrc_applied[d_i] = self.data.qfrc_bias[d_i]
+                                    self._sync_held_objects()
                                     mujoco.mj_step(self.model, self.data)
                                 self.data.qfrc_applied[:] = 0.0
                         else:
@@ -3375,6 +3382,7 @@ class HeadlessTrossenEngine:
                                 for s_a in ("left", "right"):
                                     for d_i in self._arm_dof_idx[s_a]:
                                         self.data.qfrc_applied[d_i] = self.data.qfrc_bias[d_i]
+                                self._sync_held_objects()
                                 mujoco.mj_step(self.model, self.data)
                             self.data.qfrc_applied[:] = 0.0
 

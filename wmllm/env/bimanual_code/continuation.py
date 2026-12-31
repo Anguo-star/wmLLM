@@ -59,7 +59,7 @@ def _execute(engine, plan, source):
     return None
 
 
-def _intervene(engine, inst, case):
+def _intervene(engine, inst, case, *, before_retreat=False):
     grasp, place = inst.nominal_skills
     if case == "grasp_offset":
         branch = next(b for b in inst.counterfactual_branches if b.branch_id == "cf_visual_pose_misaligned")
@@ -75,12 +75,246 @@ def _intervene(engine, inst, case):
     release = next(i for i, step in enumerate(steps) if any(x.startswith("grip ") for x in step["left"]))
     if case == "retained_grasp":
         steps[release]["left"] = [x for x in steps[release]["left"] if not x.startswith("grip ")]
+        if before_retreat:
+            # Sample the missed release at insertion depth, before the reference retreats.
+            payload["steps"] = steps[:release + 1]
         return _execute_delta(engine, payload)
 
     # Release at hover, then sample immediately, before gravity can seat the cube.
     opening = [x for x in steps[release]["left"] if x.startswith("grip ")]
     error = _execute_delta(engine, dict(payload, steps=steps[:release]))
     return error or _execute_delta(engine, {"steps": [{"left": opening, "right": ["wait"]}]}, ticks=1)
+
+
+def capture_failure(engine, inst, adapter, case, *, before_retreat=False):
+    """Shared physical intervention, before either continuation can change F."""
+    stage, _ = _SORT_CASES[case]
+    error = _intervene(engine, inst, case, before_retreat=before_retreat)
+    failed = engine.canonical_snapshot()
+    facts = engine.physical_facts(dict(adapter.bin_targets))
+    facts = replace(facts, stage_goal_met=adapter.stage_goal_fn(stage, facts))
+    if not error and not facts.stage_goal_met and stage == "place_left":
+        error = placement_failure(facts.objects["blue_cube"])
+    f_hash = trossen_snapshot_hash(failed)
+    if engine.state_hash() != f_hash:
+        raise StateRestoreMismatch("F changed during capture")
+    return failed, f_hash, facts, error
+
+
+def _grip_index(steps, side, sign):
+    for index, step in enumerate(steps):
+        if any(cmd.startswith(f"grip {sign}") for cmd in step[side]):
+            return index
+    raise ValueError(f"No {side} grip event for {sign}")
+
+
+def _replace_grip(step, side, replacement=None):
+    step[side] = [cmd for cmd in step[side] if not cmd.startswith("grip ")]
+    if replacement:
+        step[side].append(replacement)
+    if not step[side]:
+        step[side] = ["wait"]
+
+
+def _objects(engine):
+    return {obj.name: obj for obj in engine.build_world_state().objects}
+
+
+def repair_goal(engine, inst, adapter):
+    """Local repair predicate. Never infer a successful continuation from it."""
+    family = inst.scenario_name
+    if family == "dual_bin_sort":
+        return adapter.stage_goal_fn("place_left", engine.physical_facts(dict(adapter.bin_targets)))
+    objects = _objects(engine)
+    if family == "simultaneous_lift":
+        return objects["balance_beam"].held_by == "both" and engine.object_tilt_deg("balance_beam") < 12
+    if family == "hold_and_pull":
+        return objects["drawer_box"].stabilized_by == "left" and objects["drawer_handle"].held_by == "right"
+    if family == "obstacle_deconfliction":
+        return objects["green_cube"].held_by == "left" and _clear_tray(engine)
+    if family == "handover_reorient":
+        return objects["blue_rod"].held_by == "none"
+    raise ValueError("Unknown recovery goal")
+
+
+def _clear_tray(engine):
+    return ("red_obstacle", "blocking", "yellow_tray") not in engine.build_world_state().relations
+
+
+def _failure_prefix(engine, inst, case):
+    """Change a single grasp/brace event, keeping a legal suffix for both branches."""
+    steps = _compile(engine, inst.nominal_skills)["steps"]
+    side = "left" if case == "underclosed_green_grasp" else "right"
+    socket = case == "retained_socket_grasp"
+    index = _grip_index(steps, side, "+" if socket else "-")
+    event = steps[index]
+    if case == "unbraced_handle_grasp":
+        event["left"] = ["wait"]
+    elif socket:
+        _replace_grip(event, side)
+        # Account for the vertical grasp offset while the rod is still supported.
+        event[side] = ["move z -9.10" if cmd.startswith("move z ") else cmd for cmd in event[side]]
+    else:
+        # 7.2 -> 4.6 cm aperture. The uncorrected branch lifts empty.
+        _replace_grip(event, "left", "grip -13.00")
+        if case == "underclosed_grasp":
+            _replace_grip(event, "right", "grip -13.00")
+        else:
+            # The same opening must be reachable from both 4.6 and 2.0 cm.
+            _replace_grip(steps[_grip_index(steps, side, "+")], side, "grip +20.00")
+    error = _execute_delta(engine, {"steps": steps[: index + 1]})
+    if error:
+        raise ValueError(f"Failure prefix rejected: {error}")
+    objects = _objects(engine)
+    if socket:
+        rod, target = objects["blue_rod"], objects["target_socket"]
+        from .scenarios import evaluate_scenario_goal
+
+        valid = (
+            rod.held_by == "right"
+            and rod.grasp_part != "insert_tip"
+            and evaluate_scenario_goal(engine, inst)[2]["tip_oriented"]
+            and all(abs(a - b) < 3 for a, b in zip(rod.pos_cm[:2], target.pos_cm[:2]))
+            and rod.pos_cm[2] <= target.pos_cm[2] + 1.2
+        )
+    elif case == "underclosed_green_grasp":
+        valid = _clear_tray(engine) and objects["green_cube"].held_by == "none"
+    elif case == "underclosed_grasp":
+        valid = objects["balance_beam"].held_by == "none" and engine.object_tilt_deg("balance_beam") < 12
+    else:
+        valid = (
+            objects["drawer_handle"].held_by == "right"
+            and objects["drawer_box"].stabilized_by == "none"
+            and engine.drawer_open_cm() < 1
+        )
+    if not valid:
+        raise ValueError(f"Failed to reproduce {case}")
+    return {"steps": steps[index + 1 :]}
+
+
+def _negative_effect(case, facts):
+    """Check why B failed, independently of the overall task verdict."""
+    if case == "underclosed_grasp":
+        return facts["held_by"] == "none" and facts["beam_z_cm"] < 3
+    if case == "unbraced_handle_grasp":
+        return facts["cabinet_slip_cm"] >= 3 and facts["drawer_open_cm"] < 7
+    if case == "underclosed_green_grasp":
+        return facts["obstacle_cleared"] and not facts["cube_inside"]
+    if case == "retained_socket_grasp":
+        return facts["rod_zone"] == "in_air" and not facts["in_socket"]
+    return facts["orange_in_bin"] and not facts["blue_in_bin"]
+
+
+def prepare_recovery(engine, inst, adapter, case):
+    """Verify nominal A, perturb to F, run the negative control B and restore F exactly."""
+    from wmllm.dataset.cot.validation.generate import INTERVENTIONS
+
+    if case not in INTERVENTIONS.get(inst.scenario_name, ()):
+        raise ValueError("Unsupported failure recovery")
+    initial = engine.canonical_snapshot()
+    nominal = execute_suffix(engine, inst, adapter, _compile(engine, inst.nominal_skills))
+    restore_verified(engine, initial, nominal["start_state_hash"])
+    if not nominal["task_success"]:
+        raise ValueError("Nominal physical control failed")
+    if inst.scenario_name == "dual_bin_sort":
+        failed, f_hash, facts, error = capture_failure(engine, inst, adapter, case, before_retreat=True)
+        if error != case.upper() or facts.stage_goal_met:
+            raise ValueError(f"Requested intervention did not reproduce {case}: {error}")
+        suffix = _compile(engine, adapter.continuation_plan_fn(inst, "place_left"))
+    else:
+        suffix = _failure_prefix(engine, inst, case)
+        failed = engine.canonical_snapshot()
+        f_hash = trossen_snapshot_hash(failed)
+    baseline = execute_suffix(engine, inst, adapter, suffix)
+    restore_verified(engine, failed, f_hash)
+    if (
+        baseline["start_state_hash"] != f_hash
+        or baseline["error_code"] is not None
+        or baseline["task_success"]
+        or baseline["end_state_hash"] == f_hash
+        or not _negative_effect(case, baseline["facts"])
+    ):
+        raise ValueError("Invalid physical negative control")
+    return suffix, {
+        "f_hash": f_hash,
+        "canonical_snapshot": json.loads(json.dumps(failed, default=lambda x: x.tolist())),
+        "failure_code": case.upper(),
+        "A": nominal,
+        "B": baseline,
+        "R": {"start_state_hash": f_hash},
+    }
+
+
+def execute_suffix(engine, inst, adapter, suffix):
+    from .scenarios import evaluate_scenario_goal
+
+    if not suffix["steps"]:
+        raise ValueError("Expected a nonempty physical continuation")
+    start = engine.state_hash()
+    error = _execute_delta(engine, suffix)
+    evaluate = adapter.eval_fn if adapter else evaluate_scenario_goal
+    success, _, facts = evaluate(engine, inst)
+    return {
+        "remaining_plan_id": plan_id(suffix["steps"]),
+        "start_state_hash": start,
+        "end_state_hash": engine.state_hash(),
+        "error_code": error,
+        "task_success": bool(not error and success),
+        "facts": facts,
+    }
+
+
+def advance_checkpoint(engine, inst, checkpoint):
+    """Stop at a physical skill boundary or just before a particular contact."""
+    from wmllm.dataset.cot.validation.generate import CHECKPOINTS
+
+    family = inst.scenario_name
+    if checkpoint not in CHECKPOINTS.get(family, ()):
+        raise ValueError("Unsupported checkpoint")
+    skills = inst.nominal_skills
+    if checkpoint in ("first_skill", "second_skill"):
+        steps = _compile(engine, skills[: 1 if checkpoint == "first_skill" else 2])["steps"]
+    else:
+        steps = _compile(engine, skills)["steps"]
+        side = "right" if family in ("hold_and_pull", "handover_reorient") else "left"
+        if checkpoint == "before_place":
+            steps = steps[: _grip_index(steps, side, "+")]
+        else:
+            index = _grip_index(steps, side, "-")
+            if checkpoint == "before_grasp":
+                steps = steps[:index]
+            else:
+                steps = steps[: index + 1]
+                if checkpoint == "braced_pre_pull":
+                    _replace_grip(steps[-1], "right")
+                else:
+                    # Lower both open hands together, stopping about 5 cm above the beam.
+                    steps[-1] = {arm: ["move z -5.00"] for arm in ("left", "right")}
+    error = _execute_delta(engine, {"steps": steps})
+    if error:
+        raise ValueError(f"Checkpoint failed: {error}")
+    objects = _objects(engine)
+    if checkpoint == "close_pre_grasp":
+        valid = objects["balance_beam"].held_by == "none" and engine.object_tilt_deg("balance_beam") < 12
+    elif checkpoint == "braced_pre_pull":
+        valid = objects["drawer_box"].stabilized_by == "left" and engine.drawer_open_cm() < 1
+    elif checkpoint == "before_grasp":
+        valid = all(obj.held_by == "none" for obj in objects.values())
+    elif family == "dual_bin_sort":
+        valid = objects["blue_cube"].held_by == "left" and objects["orange_cube"].held_by == "right"
+    elif family == "obstacle_deconfliction":
+        valid = _clear_tray(engine) and (
+            checkpoint == "first_skill" or objects["green_cube"].held_by == "left"
+        )
+    else:
+        rod = objects["blue_rod"]
+        valid = (
+            rod.held_by == ("left" if checkpoint == "first_skill" else "right")
+            and rod.grasp_part != "insert_tip"
+        )
+    if not valid:
+        raise ValueError(f"Physical state does not match {checkpoint}")
+    return len(steps)
 
 
 def _compare(engine, inst, adapter, initial, case, budget, *, capture_evidence=False):
@@ -143,15 +377,8 @@ def _compare(engine, inst, adapter, initial, case, budget, *, capture_evidence=F
     record("A", "nominal", s0, error=_execute(engine, nominal, source))
 
     restore_verified(engine, initial, s0)
-    error = _intervene(engine, inst, case)
-    failed = engine.canonical_snapshot()
-    facts = stage_facts()
-    if not error and not facts.stage_goal_met and stage == "place_left":
-        error = placement_failure(facts.objects["blue_cube"])
-    failure = record("F", "failure", s0, error=error, stage_facts=facts, intervention={"kind": case})
-    f_hash = trossen_snapshot_hash(failed)
-    if failure.end_state_hash != f_hash:
-        raise StateRestoreMismatch("F changed during capture")
+    failed, f_hash, facts, error = capture_failure(engine, inst, adapter, case)
+    record("F", "failure", s0, error=error, stage_facts=facts, intervention={"kind": case})
 
     # Compile once. Even a failed or zero-budget repair gets the identical suffix.
     skills = adapter.continuation_plan_fn(inst, stage)

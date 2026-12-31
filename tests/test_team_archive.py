@@ -1,8 +1,10 @@
 """Offline checks for the team workbook and its linked version snapshots."""
 
+import base64
 import json
 import os
 import re
+from html import unescape
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
@@ -180,7 +182,7 @@ def test_indexes_only(workbook):
             and "data:image/" not in source
         )
         assert not list(sheet.iter(S + "drawing"))
-        numbers = row_numbers(cells, "E", 3) if prefix == "run" else row_numbers(cells)
+        numbers = row_numbers(cells, ("B", "C", "E")[pos])
         for view in (source, index):
             ids = re.findall(rf'<tr\b[^>]*\bid="{prefix}-(\d+)"', view)
             assert sorted(map(int, ids)) == numbers
@@ -213,18 +215,82 @@ def test_indexes_only(workbook):
 def test_cot_demo_only(workbook):
     _, sources, source_links = workbook[0]
     _, cot, links = workbook[1]
-    assert cot["A2"] == "数据源" and cot["G2"] == "正式产出"
-    i = next(str(i) for i in row_numbers(cot) if "EP34542" in cot[f"B{i}"])
-    assert cot["I" + i] == "仅演示" and not cot.get("G" + i)
-    assert cot["J" + i] == "ljx" and cot["F" + i] == "90 个动作"
-    assert cot["A" + i] == "FineART"
-    n = next(str(n) for n in row_numbers(sources) if sources[f"B{n}"] == "FineART")
-    assert links["A" + i] == f"#'数据源'!B{n}"
-    assert source_links["K" + n] == f"#'CoT 数据构建'!B{i}"
-    assert links["B" + i].endswith(DEMO)
-    assert links["E" + i].endswith(DEMO + "#example")
+    assert cot["B2"] == "数据源" and cot["H2"] == "正式产出"
+    assert cot["C5"] == "EP34542 · 示例" and cot["D5"] == "插入 USB"
+    assert cot["K5"] == "仅演示" and not cot.get("H5")
+    assert cot["L5"] == "ljx" and cot["G5"] == "90 个动作"
+    assert cot["B5"] == sources["B5"] == "FineART"
+    assert links["B5"] == "#'数据源'!B5"
+    assert source_links["K5"] == "#'CoT 数据构建'!C5"
+    assert links["C5"].endswith(DEMO)
+    assert links["F5"].endswith(DEMO + "#example")
     assert all(not x.endswith(DEMO) for x in workbook[2][2].values())
     assert not any("Fast Action" in v or "SPAR V" in v for v in cot.values())
+
+
+def test_cot_pilot_rows(workbook):
+    sheet, cot, links = workbook[1]
+    assert [cot[c + "2"] for c in "ABCDEFGHIJKLM"] == (
+        "构造类型 数据源 构建批次 任务 输出协议与内容 样例图解 演示规模 正式产出 "
+        "单集额度与耗时 重点能力 进度 负责人 下一步"
+    ).split()
+    merges = {m.get("ref") for m in sheet.iter(S + "mergeCell")}
+    assert {"A1:B1", "C1:H1", "I1:K1", "L1:M1", "A3:A4", "A5:A7"} <= merges
+    assert cot["A3"] == "轨迹生成" and cot["A5"] == "事后打标"
+    pane = sheet.find(".//" + S + "pane")
+    assert pane.get("state") == "frozen" and pane.get("topLeftCell") == "C3"
+    assert links["I1"] == "#'数据源'!A1" and links["L1"] == "#'SFT实验记录'!A2"
+    for row, src, page, batch, example, scale in [
+        (3, 13, "generate", "", "example", "30 合格 · 58 轮"),
+        (4, 14, "generate", "#dual-bin", "recovery-example", "8 合格 · 15 轮"),
+        (6, 5, "posthoc", "", "example", "20 完成 · 2,310 个动作"),
+        (7, 3, "posthoc", "#short-sources", "robodojo-example", "140 完成集"),
+    ]:
+        path = f"../assets/data/cot_{page}_pilot.html"
+        assert cot[f"B{row}"] == workbook[0][1][f"B{src}"]
+        assert links[f"B{row}"] == f"#'数据源'!B{src}"
+        assert links[f"C{row}"] == path + batch
+        assert links[f"F{row}"] == path + "#" + example
+        assert links[f"I{row}"] == path + "#cost"
+        assert scale in cot[f"G{row}"] and not cot.get(f"H{row}")
+        assert cot[f"K{row}"] == "试产待核验"
+        assert cot.get(f"L{row}", "") == ("ljx" if row >= 6 else "")
+
+
+@pytest.mark.parametrize("kind", ["generate", "posthoc"])
+def test_cot_pilot_snapshots(kind):
+    path = ASSETS / "data" / f"cot_{kind}_pilot.html"
+    assert path.stat().st_size < 350 * 1024
+    page = path.read_text(encoding="utf-8")
+    snapshot = Snapshot(path)
+    assert snapshot.stages == 3 and snapshot.fallback and snapshot.title
+    assert all(href.startswith("#") and f'id="{href[1:]}"' in page for href in snapshot.links)
+    assert not re.search(r"<(?:script|link)\b|@import|url\(", page, re.I)
+    images = re.findall(r'<img src="data:image/jpeg;base64,([^"]+)"', page)
+    assert len(set(images)) == snapshot.samples == (8 if kind == "generate" else 7)
+    for data in images:
+        jpeg = base64.b64decode(data, validate=True)
+        assert jpeg.startswith(b"\xff\xd8") and jpeg.endswith(b"\xff\xd9")
+    assert "eef_delta_cm_rad_v4" in page and page.count("<pre>&lt;think&gt;") == 2
+    controls = re.findall(r'<pre class="control">(.*?)</pre>', page, re.S)
+    assert len(controls) == 2
+    for raw in controls:
+        assert {"action", "actions", "rollout"} & json.loads(unescape(raw)).keys()
+    if kind == "generate":
+        for term in ("hold_and_pull_s62162", "dual_bin_sort_s62107", "未松爪",
+                     "1,019,406", "26,826", "303,219", "promax", "24% → 24%"):
+            assert term in page
+    else:
+        from wmllm.dataset.cot.sft_assembly import posthoc_examples
+
+        for term in ("W093", "W010", "state_before", "transition_reasoning",
+                     "29,901,381", "63,514,629", "98,624,331", "128,525,712"):
+            assert term in page
+        examples = {name: sft for name, _, _, sft in posthoc_examples()}
+        content = unescape(re.sub(r'</pre>\s*<pre class="control">', "\n\n", page))
+        for name in ("FineART · 双臂分拣积木", "RoboDojo · 试抬验真"):
+            for message in examples[name]["messages"]:
+                assert message["content"] in content
 
 
 def test_source_assets():
@@ -332,7 +398,7 @@ def test_add_record_and_reject_duplicate(kind):
         if runs
         else "ABCDEFGHIJKLMN"
         if sources
-        else "ABCDEFGHIJK"
+        else "ABCDEFGHIJKLM"
     )
     sheet = {col + "2": (col, "", "") for col in columns}
     row = 3
@@ -367,10 +433,10 @@ def test_add_record_and_reject_duplicate(kind):
         values.update(
             {
                 "E": "机器人原始轨迹",
-                "F": "100 条轨迹",
-                "H": "搬运放置",
-                "J": "甲",
-                "K": "复查 A<B",
+                "G": "100 条轨迹",
+                "J": "搬运放置",
+                "L": "甲",
+                "M": "复查 A<B",
             }
         )
     for i in range(2):
@@ -388,27 +454,45 @@ def test_add_record_and_reject_duplicate(kind):
 
 
 def test_append_to_existing_group():
-    cells = {col + "2": (col, "", "") for col in "ABCDEFGHIJK"}
+    cells = {col + "2": (col, "", "") for col in "ABCDEFGHIJKLM"}
     for row, source, version in [
         (3, "FineART", "V1"),
         (4, "SPAR", "V1"),
         (5, "FineART", "V2"),
     ]:
-        cells[f"A{row}"] = (source, "", "")
-        cells[f"B{row}"] = (version, "", "")
+        cells[f"A{row}"] = ("事后打标", "", "")
+        cells[f"B{row}"] = (source, "", "")
+        cells[f"C{row}"] = (version, "", "")
         cells[f"E{row}"] = (source + " 原始包", "", "")
     view, count = render(DOCS, (cells, {}), False, True)
     assert count == 3
     assert view.count(">FineART<") == 1
+    assert 'class="col0" rowspan="3"' in view and 'class="col1" rowspan="2"' in view
     assert view.index('id="build-5"') < view.index('id="build-4"')
     assert view.index("V2") < view.index("SPAR")
 
 
+def test_cot_requires_batch_and_scopes_source_by_type():
+    cells = {col + "2": (col, "", "") for col in "ABCDEFGHIJKLM"}
+    for row, kind in enumerate(("轨迹生成", "事后打标"), 3):
+        cells[f"A{row}"] = (kind, "", "")
+        cells[f"B{row}"] = ("同源", "", "")
+        cells[f"C{row}"] = ("试产", "", "")
+    view, count = render(DOCS, (cells, {}), False, True)
+    assert count == 2 and view.count(">同源<") == 2
+    del cells["C4"]
+    with pytest.raises(ValueError, match="缺少必填"):
+        render(DOCS, (cells, {}), False, True)
+    sources = {"B3": ("同源", "", ""), "K3": ("试产", "", "#build-4")}
+    with pytest.raises(ValueError, match="目标行不存在"):
+        link_sources([(sources, {}), (cells, {}), ({}, {})])
+
+
 def test_cot_source_lookup():
     sources = {"B3": ("甲", "", ""), "B4": ("乙", "", "")}
-    batches = {"A3": ("乙", "", ""), "A4": ("甲", "", "")}
+    batches = {"B3": ("乙", "", ""), "B4": ("甲", "", "")}
     link_sources([(sources, {}), (batches, {}), ({}, {})])
-    assert batches["A3"][2] == "#src-4" and batches["A4"][2] == "#src-3"
+    assert batches["B3"][2] == "#src-4" and batches["B4"][2] == "#src-3"
 
 
 @pytest.mark.parametrize(
@@ -424,7 +508,7 @@ def test_reject_unresolved_source(name, target, error):
     if error == "重复":
         origins["B4"] = origins["B3"]
     with pytest.raises(ValueError, match=error):
-        link_sources([(origins, {}), ({"A3": (name, "", target)}, {}), ({}, {})])
+        link_sources([(origins, {}), ({"B3": (name, "", target)}, {}), ({}, {})])
 
 
 def test_source_previews_catch_missing_formula_value():

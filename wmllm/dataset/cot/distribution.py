@@ -4,8 +4,6 @@ import json
 from collections import Counter, defaultdict
 from pathlib import Path
 
-import yaml
-
 DEFAULT = (
     Path(__file__).resolve().parents[3]
     / "configs/data/cot/distributions/pilot.yaml"
@@ -46,6 +44,8 @@ def measured(path):
 
 def coverage(root, config=DEFAULT):
     """Count distinct observed layouts, never questions, repeated runs or scripts with fixed outcomes."""
+    import yaml
+
     plan = yaml.safe_load(Path(config).read_text(encoding="utf-8"))
     seed, goals = plan["start_seed"], plan["tasks"]
     if (

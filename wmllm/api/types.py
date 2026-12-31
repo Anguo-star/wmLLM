@@ -26,6 +26,8 @@ class ActionSpace(str, Enum):
     EE_DELTA = "ee_delta"
     EE_POSE = "ee_pose"
     JOINT_POS = "joint_pos"
+    MOBILE_JOINT = "mobile_joint"
+    DISCRETE = "discrete"
 
 
 class AgentMode(str, Enum):

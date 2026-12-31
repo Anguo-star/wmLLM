@@ -1,0 +1,45 @@
+{
+  "version": "1.3",
+  "actions_per_unit": 4,
+  "tiered_repair": true,
+  "compact_self_check": false,
+  "physical_review": {"non_high_sample_rate": 0.03},
+  "full_unit_review": true,
+  "blind_review": {"sample_rate": 0.10, "seed": 20261223, "include_all_changes": false},
+  "terminal_state": "awaiting_verdict",
+  "planning": {"overview_interval_s": 1, "max_overview_frames": 0},
+  "evidence_sampling": {
+    "profile": "balanced",
+    "protect_bimanual": false,
+    "action": {"min_middle": 2, "max_middle": 6, "stride_frames": 32, "offset_frames": 24, "grip_weight": 1.35},
+    "history_s": {"low": [0.2,1.0], "medium": [0.2,1.0], "high": [0.2,0.5,1.0,2.0]},
+    "draft_offsets_frames": {"low": [], "medium": [3,12], "high": [1,3,12,45]},
+    "interaction": {"interval_s": 0.8, "delta_s": 0.2}
+  },
+  "motion": {
+    "stationary_mm": 4, "stationary_grip": 0.35,
+    "turn_mm": 6, "turn_grip": 0.8, "error_mm": 8, "error_grip": 1.5,
+    "trend_mm": 4, "trend_grip": 0.4, "simultaneous_mm": 3, "simultaneous_grip": 0.35,
+    "actor_mm": 12, "actor_grip": 0.6, "drift_mm": 35,
+    "idle_mm": 5, "idle_grip": 0.3, "turn_yaw_rad": 0.04, "error_yaw_rad": 0.05,
+    "turn_joint_rad": 0.025, "error_joint_rad": 0.03
+  },
+  "interaction": {
+    "history_s": 0.8, "recent_s": 0.2, "cooldown_s": 0.8, "step_s": 0.2,
+    "jaw_event": 4, "closing_low": 4, "jaw_recent": 1, "approach_mm": 15,
+    "rise_mm": 10, "near_bottom_mm": 8, "low_z_mm": 25, "slow_span_mm": 18,
+    "slow_recent_mm": 10, "motion_mm": 20, "proximity_mm": 145, "priority_mm": 100,
+    "convergence_mm": 5, "proximity_motion_mm": 8, "proximity_grip": 2, "stop_mm": 6,
+    "opposed_mm": 230, "opposed_grip": 4, "priority_drop_mm": 4, "priority_rise_mm": 8,
+    "priority_open": 3, "slow_ratio": 0.45
+  },
+  "vision": {
+    "workspace": [38,36,602,338], "dark_mask_below": 64, "mask_kernel": 9,
+    "change_level": 34, "min_change_px": 65, "structure_min_px": 320,
+    "structure_area_px": 6500, "structure_span_px": 58,
+    "detail_x": [160,80,240,0,320], "detail_y": [60,120,0],
+    "fixed_size": [320,240], "wrist_box": [96,80,544,360],
+    "ncc": {"radius": 24, "texture": 6, "peak": 0.72, "margin": 0.03,
+            "round_trip_px": 1, "reference_px": 1, "displacement_px": 2}
+  }
+}

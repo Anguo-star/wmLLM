@@ -4,8 +4,6 @@ import json
 from collections import Counter
 from pathlib import Path
 
-import yaml
-
 from .distribution import DEFAULT
 
 FIELDS = ("robot", "task", "object", "stage", "outcome", "views", "capability")
@@ -114,6 +112,8 @@ def _index(paths, plan):
 
 def build(out, *, trajectory, config=DEFAULT):
     """Require a complete cohort. Use only the first partition for paired data."""
+    import yaml
+
     from wmllm.workflow.native import bank, episode
 
     plan = yaml.safe_load(Path(config).read_text(encoding="utf-8"))

@@ -7,13 +7,17 @@ from dataclasses import replace
 
 from wmllm.api.protocol import FineARTEeDeltaProtocol
 from wmllm.dataset.fineart_fast import CAMERAS
-from wmllm.env import create_env
-from wmllm.env.bimanual_code import ALL_SCENARIO_NAMES
 
 from .review import layout
 from .trajectory import write_trajectory
 
 MAX_COUNT = 20
+
+
+def create_env(*args, **kwargs):
+    from wmllm.env import create_env as factory
+
+    return factory(*args, **kwargs)
 
 
 def validate_range(count, start_seed):
@@ -103,6 +107,7 @@ def _record(env, task, question, source_layout_id, episodes):
 
 def automatic(question, count, out, bank_config=None, start_seed=None) -> dict:
     """Run consecutive seeded layouts without screening or retrying failed trials."""
+    from wmllm.env.bimanual_code import ALL_SCENARIO_NAMES
     from wmllm.workflow.native import bank, episode
 
     tasks = episode.scenes(None)

@@ -1,0 +1,33 @@
+# Replay the ten FineART benchmark episodes. Always choose a fresh --out.
+# include_historical is intentional here. Do not reuse it for new data collection.
+steps:
+  - id: motion
+    op: motion
+    sources: [fineart]
+    episodes: [133, 134, 135, 136, 137, 138, 139, 140, 141, 142]
+    include_historical: true
+    workers: 10
+    media_sample_per_source: 10
+  - id: plan
+    op: plan
+    episodes_jsonl: '@motion/fineart/episodes.jsonl'
+    source: fineart
+    episodes: [133, 134, 135, 136, 137, 138, 139, 140, 141, 142]
+    model: 'gpt 6.3 astra medium'
+    invocation_mode: single_call
+    allow_transport_reconnects: true
+    workers: 10
+  - id: cot
+    op: synthesize
+    packets: '@plan/fineart/frames.jsonl'
+    source: fineart
+    model: 'gpt 6.3 astra medium'
+    strategy: 2A
+    gate_mode: audit_only
+    frame_packing: separate
+    invocation_mode: single_call
+    allow_transport_reconnects: true
+    workers: 10
+    complete_plan: true
+    request_timeout_s: 540
+    server_max_calls: 6

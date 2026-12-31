@@ -1,11 +1,10 @@
-#!/usr/bin/env python3
 """Annotate FineART real-robot before/action/after evidence into `world_state_v1` records.
 
 Line 2 (Real-Data State & Primitive Labeling):
 - Consumes evidence JSONL produced by `export_fineart_annotation_evidence.py` (each row containing
   `sample_id`, `episode_index`, `task`, `subtask`, and `steps[{step_index, action, before, after}]`).
 - Supports two annotators:
-  1. `openai`     : Queries a strong multimodal VLM (`--base-url`, `--model`) on `(before 4 views,
+  1. `vlm` (alias `openai`): Queries a strong multimodal VLM (`--base-url`, `--model`) on `(before 4 views,
                     executed action, after 4 views)` to label `before_state`, `after_state`,
                     `primitive_summary`, and `transition` (including pseudo-decision-point audit),
                     while NEVER modifying the ground-truth numerical `action` commands!
@@ -18,13 +17,13 @@ from __future__ import annotations
 
 import argparse
 import base64
-from concurrent.futures import ThreadPoolExecutor, as_completed
 import json
 import math
 import os
 import sys
 import urllib.request
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any
 
@@ -79,9 +78,33 @@ def _arm_pos_cm(robot_state: dict[str, Any] | None, side: str) -> tuple[float, f
 
 
 def _arm_grip_mm(robot_state: dict[str, Any] | None, side: str) -> float:
-    if not isinstance(robot_state, dict) or side not in robot_state:
-        return 36.0
-    return float(robot_state[side].get("carriage_mm", 36.0))
+    arm = robot_state.get(side) if isinstance(robot_state, dict) else None
+    value = arm.get("carriage_mm") if isinstance(arm, dict) else None
+    if type(value) not in (int, float) or not math.isfinite(value):
+        raise ValueError(f"Missing or invalid measured carriage_mm for {side}")
+    return float(value)
+
+
+def _blind_before_state(task: str, subtask: str | None) -> dict[str, Any]:
+    # Proprioception gives the two wrist poses (exported in arms_before).
+    # Neither identifies the target's position or which arm will act.
+    label = str(subtask or task).lower()
+    targets = ("block", "cup", "bowl", "rod", "drawer", "tool", "plate", "holder", "lid", "box")
+    target = next((name for name in targets if name in label), "target_object")
+    return {
+        "subtask": subtask,
+        "objects": [{
+            "name": target,
+            "zone": None,
+            "pos_cm": None,
+            "major_axis": None,
+            "held_by": "none",
+            "grasp_part": None,
+            "stabilized_by": "none",
+        }],
+        "relations": [],
+        "held_by": {"left": None, "right": None},
+    }
 
 
 def _kinematic_annotate_step(
@@ -94,8 +117,11 @@ def _kinematic_annotate_step(
     """Deterministic proprioceptive + command kinematic state & boundary audit."""
     task = str(row.get("task") or "manipulation task")
     subtask = row.get("subtask")
-    action = step.get("action") or {"left": ["wait"], "right": ["wait"]}
     before_rs = (step.get("before") or {}).get("robot_state")
+    before_state = _blind_before_state(task, subtask)
+    target_short = before_state["objects"][0]["name"]
+
+    action = step.get("action") or {"left": ["wait"], "right": ["wait"]}
     after_rs = (step.get("after") or {}).get("robot_state")
 
     active_arms: list[str] = []
@@ -133,31 +159,14 @@ def _kinematic_annotate_step(
     meaningful = bool(active_arms) and (max_disp_cm >= min_move_cm or max_grip_delta >= min_grip_delta_mm)
     outcome = "progressed" if meaningful else "no_visible_change"
 
-    target_label = str(subtask or task).strip()
-    target_short = "target_object"
-    for tok in ("block", "cup", "bowl", "rod", "drawer", "tool", "plate", "holder", "lid", "box"):
-        if tok in target_label.lower():
-            target_short = tok
-            break
-
     prim_arm = active_arms[0] if len(active_arms) == 1 else ("both" if len(active_arms) == 2 else "none")
-    p_bef_active = _arm_pos_cm(before_rs, active_arms[0]) if active_arms else None
-    p_aft_active = _arm_pos_cm(after_rs, active_arms[0]) if active_arms else p_bef_active
+    p_aft_active = _arm_pos_cm(after_rs, active_arms[0]) if active_arms else None
 
     held_after = "none"
     for side, ev in grip_events.items():
         if ev == "closing":
             held_after = side if held_after == "none" else "both"
 
-    before_obj = {
-        "name": target_short,
-        "zone": None if p_bef_active is None else workspace_zone_from_pos_cm(p_bef_active),
-        "pos_cm": None if p_bef_active is None else list(p_bef_active),
-        "major_axis": None,
-        "held_by": "none",
-        "grasp_part": None,
-        "stabilized_by": "none",
-    }
     after_obj = {
         "name": target_short,
         "zone": None if p_aft_active is None else workspace_zone_from_pos_cm(p_aft_active),
@@ -184,12 +193,7 @@ def _kinematic_annotate_step(
         prim_summary = f"{active_arms[0]}_arm transport/align toward {target_short} (disp={max_disp_cm:.1f} cm)"
 
     return {
-        "before_state": {
-            "subtask": subtask,
-            "objects": [before_obj],
-            "relations": [],
-            "held_by": {"left": None, "right": None},
-        },
+        "before_state": before_state,
         "after_state": {
             "subtask": subtask,
             "objects": [after_obj],
@@ -308,6 +312,9 @@ def annotate_evidence_files(
     concurrency: int = 8,
     limit: int | None = None,
 ) -> dict[str, Any]:
+    if annotator not in {"kinematics", "vlm", "openai"}:
+        raise ValueError(f"Unknown annotator: {annotator!r}")
+    blind = annotator == "kinematics"
     out_dir = out_dir.resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
     out_jsonl = out_dir / "world_state_records.jsonl"
@@ -343,9 +350,9 @@ def annotate_evidence_files(
         bef_imgs = [_resolve_image_path(x, dataset_root, ev_dir) for x in ((st.get("before") or {}).get("images") or [])]
         aft_imgs = [_resolve_image_path(x, dataset_root, ev_dir) for x in ((st.get("after") or {}).get("images") or [])]
 
-        if annotator == "openai":
+        if not blind:
             if not base_url:
-                raise ValueError("--base-url is required when --annotator=openai")
+                raise ValueError("--base-url is required for VLM annotation")
             ann = _vlm_annotate_step(row, st, bef_imgs, aft_imgs, base_url=base_url, model=model, api_key=api_key)
             label_src = "vlm_pseudo"
         else:
@@ -355,7 +362,7 @@ def annotate_evidence_files(
         ep_idx = row.get("episode_index")
         scene_id = str(row.get("scene_id") or (f"fineart_ep{int(ep_idx):05d}" if ep_idx is not None else row["sample_id"]))
         act_dict = st.get("action") or {"left": ["wait"], "right": ["wait"]}
-        act_steps = act_dict["steps"] if "steps" in act_dict else [act_dict]
+        act_steps = act_dict.get("steps", [act_dict])
         return {
             "schema_version": "world_state_v1",
             "sample_id": sid,
@@ -367,6 +374,11 @@ def annotate_evidence_files(
             "branch_type": "nominal",
             "perturbation": None,
             "label_source": label_src,
+            "provenance": {
+                "pre_state_mode": "blind_pre_state" if blind else "posthoc_2A",
+                "forward_safe_pre_state": blind,
+                "annotator": "kinematics" if blind else "vlm",
+            },
             "task": str(row.get("task") or ""),
             "subtask": row.get("subtask"),
             "primitive_summary": ann.get("primitive_summary"),
@@ -384,7 +396,7 @@ def annotate_evidence_files(
         }
 
     new_records: list[dict[str, Any]] = []
-    if annotator == "openai" and concurrency > 1:
+    if not blind and concurrency > 1:
         with ThreadPoolExecutor(max_workers=concurrency) as pool:
             futs = [pool.submit(_run_one, j) for j in jobs]
             for fut in as_completed(futs):
@@ -421,7 +433,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--inputs", "--evidence", dest="inputs", nargs="+", type=Path, required=True, help="Evidence JSONL file(s) or directories")
     ap.add_argument("--out-dir", type=Path, required=True)
     ap.add_argument("--dataset-root", type=Path, default=None)
-    ap.add_argument("--annotator", choices=("kinematics", "openai"), default="kinematics")
+    ap.add_argument("--annotator", choices=("kinematics", "vlm", "openai"), default="kinematics")
     ap.add_argument("--base-url", default=os.environ.get("WM_ANNOTATOR_BASE_URL"))
     ap.add_argument("--model", default=os.environ.get("WM_ANNOTATOR_MODEL", "gpt-4o"))
     ap.add_argument("--api-key", default=os.environ.get("WM_ANNOTATOR_API_KEY", "EMPTY"))

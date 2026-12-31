@@ -287,11 +287,10 @@ def _check_carriage_bounds(batch: ActionBatch, initial_arms: dict[str, ArmState]
             if side not in arms:
                 continue
             cmds = step_cmds.get(side, ())
-            dgrip = sum(c.value for c in cmds if c.kind == "grip")
-            raw_next_carr = arms[side].carriage_mm + dgrip
-            if raw_next_carr < -1e-6 or raw_next_carr > 44.0 + 1e-6:
+            try:
+                arms[side] = compose_arm_step(arms[side], cmds, max_carriage_mm=44.0)
+            except ValueError:
                 return False
-            arms[side] = compose_arm_step(arms[side], cmds)
     return True
 
 

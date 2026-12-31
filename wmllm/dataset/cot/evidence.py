@@ -43,7 +43,10 @@ def retrospective(value):
 
 def source_annotation(row):
     """A retrospective written with access to later frames, never a blind label."""
-    present = bool(retrospective(row.get("transition_reasoning")))
+    raw_retro = row.get("transition_reasoning")
+    if not raw_retro and isinstance(row.get("result"), dict):
+        raw_retro = row["result"].get("transition_reasoning")
+    present = bool(retrospective(raw_retro))
     outcome = row["result"].get("outcome")
     return {"has_retrospective": present, "outcome": outcome if isinstance(outcome, str) else None}
 

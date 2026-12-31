@@ -32,6 +32,8 @@
 
 ## 构造 CoT 数据
 
+真机轨迹可先用 GPT 对整集做语义切分，再按动作生成 CoT。见[全局切分与断点恢复](docs/cot-global-planning.md)和[FineART 十集验证配方](configs/data/cot/recipes/fineart_global10.yaml)。
+
 第一次使用，打开「题库与数据 → 数据分布」，找到双箱分拣，点「补采」。把起点数改为 1，点「开始采集」。[看图走一遍](docs/cot.html#steps)。
 
 已有数据或其他目标可直接打开「采集与筛选」。

@@ -239,16 +239,83 @@ def _axis_angle_quat_xyzw(axis: str, deg: float) -> tuple[float, float, float, f
     return (0.0, 0.0, s, c)
 
 
+def euler_xyz_to_quat_xyzw(angles):
+    """Extrinsic fixed-axis xyz, in radians. Apply X first (qz * qy * qx)."""
+    roll, pitch, yaw = (v * 0.5 for v in angles)
+    sr, sp, sy = map(math.sin, (roll, pitch, yaw))
+    cr, cp, cy = map(math.cos, (roll, pitch, yaw))
+    return (cy * cp * sr - sy * sp * cr, cy * sp * cr + sy * cp * sr,
+            sy * cp * cr - cy * sp * sr, cy * cp * cr + sy * sp * sr)
+
+
+def quat_xyzw_to_euler_xyz(quaternion):
+    """Half-sum/difference formulation, with SciPy's zero-yaw pole convention."""
+    norm = math.sqrt(sum(v * v for v in quaternion))
+    if not norm or not math.isfinite(norm):
+        raise ValueError("Expected a finite nonzero quaternion")
+    x, y, z, w = (v / norm for v in quaternion)
+    a, b, c, d = w - y, x + z, w + y, z - x
+    theta = 2 * math.atan2(math.hypot(c, d), math.hypot(a, b))
+    plus, minus = math.atan2(b, a), math.atan2(d, c)
+    if theta <= 1e-7:
+        roll, yaw = 2 * plus, 0.0
+    elif math.pi - theta <= 1e-7:
+        roll, yaw = -2 * minus, 0.0
+    else:
+        roll, yaw = plus - minus, plus + minus
+    return math.remainder(roll, math.tau), theta - math.pi / 2, math.remainder(yaw, math.tau)
+
+
+def resolve_gripper_carriage_mm(
+    measured_carriage_mm, commanded_carriage_mm, commands, *,
+    gripper_width_scale=2.0, max_carriage_mm=44.0,
+):
+    """Resolve a relative width from contact, retaining drive preload on omission.
+
+    An explicit None limit is for unbounded legacy composition and guard inspection.
+    """
+    grips = [cmd for cmd in commands if cmd.kind == "grip" and cmd.value]
+    target = commanded_carriage_mm if commanded_carriage_mm is not None else measured_carriage_mm
+    if grips:
+        units = {cmd.unit for cmd in grips}
+        if units == {"target_01"} and max_carriage_mm is None:
+            # Interactive RoboTwin resolves absolute targets using its native
+            # gripper calibration after composing the wrist pose.
+            return target
+        if measured_carriage_mm is None:
+            raise ValueError("Grip commands require a measured carriage")
+        delta = sum(cmd.value for cmd in grips)
+        if units == {"width_cm"}:
+            from wmllm.protocols.eef_delta.unified import snap_closed
+
+            if not math.isfinite(gripper_width_scale) or gripper_width_scale <= 0:
+                raise ValueError("Width commands require a calibrated gripper")
+            width = measured_carriage_mm * gripper_width_scale / 10
+            target = 0.0 if snap_closed(width, delta) else measured_carriage_mm + delta * 10 / gripper_width_scale
+        elif units == {"mm"}:
+            target = measured_carriage_mm + delta
+        else:
+            raise ValueError("Invalid or mixed gripper units")
+    if target is None:
+        return None
+    if not math.isfinite(target):
+        raise ValueError("Non-finite carriage target")
+    if max_carriage_mm is not None and not 0 <= target <= max_carriage_mm:
+        raise ValueError(f"carriage {target:.5f} mm out of [0, {max_carriage_mm:g}] mm bounds")
+    return target
+
+
 def compose_arm_step(
     arm: ArmState,
     commands: tuple[ParsedCommand, ...],
     *,
     gripper_width_scale: float = 2.0,
+    commanded_carriage_mm: float | None = None,
+    max_carriage_mm: float | None = None,
 ) -> ArmState:
     """Compose legacy world-axis turns or increments of measured Euler coordinates."""
-    dx = dy = dz = droll = dpitch = dyaw = dgrip = 0.0
+    dx = dy = dz = droll = dpitch = dyaw = 0.0
     radians = [0.0, 0.0, 0.0]
-    dwidth = 0.0
     for cmd in commands:
         if cmd.kind == "move":
             if cmd.axis == "x":
@@ -266,37 +333,23 @@ def compose_arm_step(
                 dpitch += cmd.value
             elif cmd.axis == "yaw":
                 dyaw += cmd.value
-        elif cmd.kind == "grip":
-            if cmd.unit == "width_cm":
-                dwidth += cmd.value
-            else:
-                dgrip += cmd.value
 
     q = arm.quaternion_xyzw
     if any(radians):
-        from scipy.spatial.transform import Rotation
-
-        euler = Rotation.from_quat(q).as_euler("xyz")
-        q = Rotation.from_euler("xyz", euler + radians).as_quat().tolist()
+        euler = quat_xyzw_to_euler_xyz(q)
+        q = euler_xyz_to_quat_xyzw(a + b for a, b in zip(euler, radians))
     for axis, deg in (("roll", droll), ("pitch", dpitch), ("yaw", dyaw)):
         if deg != 0.0:
             q = _quat_mul_xyzw(_axis_angle_quat_xyzw(axis, deg), q)
     norm = math.sqrt(sum(v * v for v in q)) or 1.0
     q_unit = (q[0] / norm, q[1] / norm, q[2] / norm, q[3] / norm)
 
-    carriage = arm.carriage_mm
-    if dwidth:
-        from wmllm.protocols.eef_delta.unified import snap_closed
-
-        if carriage is None or not math.isfinite(gripper_width_scale) or gripper_width_scale <= 0:
-            raise ValueError("Width commands require a calibrated gripper")
-        width = carriage * gripper_width_scale / 10
-        target = 0.0 if snap_closed(width, dwidth) else width + dwidth
-        carriage = max(0.0, target * 10 / gripper_width_scale)
-    if carriage is not None:
-        carriage = max(0.0, carriage + dgrip)
-    elif dgrip:
-        raise ValueError("Grip commands require a measured carriage")
+    carriage = resolve_gripper_carriage_mm(
+        arm.carriage_mm, commanded_carriage_mm, commands,
+        gripper_width_scale=gripper_width_scale, max_carriage_mm=max_carriage_mm,
+    )
+    if carriage is not None and max_carriage_mm is None:
+        carriage = max(0.0, carriage)
     return ArmState(
         position_mm=(
             arm.position_mm[0] + dx,
@@ -543,6 +596,24 @@ class FineARTEeDeltaProtocol:
         )
 
 
+def validate_execution_feedback(feedback, *, arms=("left", "right")):
+    """Keep v4 receipt validation, extending only the count range."""
+    from wmllm.protocols.eef_delta.unified import validate_feedback
+
+    planned = feedback.get("planned_steps") if isinstance(feedback, dict) else None
+    if type(planned) is not int or planned <= 4:
+        return validate_feedback(feedback, arms=arms)
+    executed, skipped = feedback.get("executed_steps"), feedback.get("skipped_steps")
+    if (planned > 24 or type(executed) is not int or type(skipped) is not int
+            or min(executed, skipped) < 0 or executed + skipped != planned):
+        raise ValueError("Inconsistent execution counts")
+    # A one-step receipt with the same skip flag exercises all remaining v4 checks.
+    receipt = validate_feedback(dict(feedback, planned_steps=1, executed_steps=int(not skipped),
+                                     skipped_steps=int(bool(skipped))), arms=arms)
+    receipt.update(planned_steps=planned, executed_steps=executed, skipped_steps=skipped)
+    return receipt
+
+
 class EefDeltaProtocol:
     """Physical cm/rad control for single-arm and bimanual policy clients."""
 
@@ -584,7 +655,10 @@ class EefDeltaProtocol:
         self.include_subtask = include_subtask
         self.action_mode = action_mode
         self.max_steps_per_turn = max_steps_per_turn
-        self.instruction, self.allowed_kinds = control_request(action_mode, include_subtask, max_steps_per_turn)
+        if type(max_steps_per_turn) is not int or not 1 <= max_steps_per_turn <= 24:
+            raise ValueError("Expected a step limit between 1 and 24")
+        instruction, self.allowed_kinds = control_request(action_mode, include_subtask, min(4, max_steps_per_turn))
+        self.instruction = instruction.replace("1 to 4", f"1 to {max_steps_per_turn}")
         if cameras is None:
             cameras = dict(CAMERAS)
             if self.arms == SINGLE:
@@ -605,6 +679,7 @@ class EefDeltaProtocol:
             task="Follow the task in the current user message.",
             think_mode="fast" if think_mode == ThinkMode.FAST else "cot",
         )
+        system = system.replace("1 to 4", f"1 to {self.max_steps_per_turn}")
         if think_mode == ThinkMode.SLOW:
             system += (
                 "\nInside <think> include at least one causal probe "
@@ -615,8 +690,6 @@ class EefDeltaProtocol:
         return system
 
     def _measurement(self, observation: Observation) -> dict:
-        from scipy.spatial.transform import Rotation
-
         from wmllm.protocols.robot_profile import source_part_keys
 
         state = {}
@@ -624,7 +697,7 @@ class EefDeltaProtocol:
         for side in self.arms:
             pose, jaw = source_part_keys(side)
             arm = observation.arms[side]
-            angles = Rotation.from_quat(arm.quaternion_xyzw).as_euler("xyz").tolist()
+            angles = quat_xyzw_to_euler_xyz(arm.quaternion_xyzw)
             state[pose] = {
                 **dict(zip(("x", "y", "z"), (round(v / 10, 1) for v in arm.position_mm), strict=True)),
                 **dict(zip(("roll", "pitch", "yaw"), (round(v, 2) for v in angles), strict=True)),
@@ -650,8 +723,12 @@ class EefDeltaProtocol:
                 header += f"Previous turn feedback: {feedback}\n"
             feedback = None
         prefix = render_unified_user_prefix(
-            self._measurement(observation), instruction=self.instruction, feedback=feedback, arms=self.arms,
+            self._measurement(observation), instruction=self.instruction,
+            feedback=feedback if self.max_steps_per_turn <= 4 else None, arms=self.arms,
         )
+        if self.max_steps_per_turn > 4 and feedback:
+            receipt = validate_execution_feedback(feedback, arms=self.arms)
+            prefix = prefix.replace("\n\n", "\nFeedback: " + json.dumps(receipt, separators=(",", ":")) + "\n\n", 1)
         # The caller supplies the actual image bytes in observation.frames order.
         images = "".join(f"[{frame.camera}]<image>" for frame in observation.frames)
         return header + prefix + images
@@ -676,17 +753,46 @@ class EefDeltaProtocol:
             commands.append(ParsedCommand(kind, axis, value * scale, unit))
         return tuple(commands) or (ParsedCommand("wait", None, 0.0, ""),)
 
-    def parse_response(self, raw_text: str, *, think_mode: ThinkMode = ThinkMode.FAST) -> ActionBatch:
-        from wmllm.protocols.eef_delta.unified import parse_unified_delta_reply
+    def parse_plan(self, raw_text: str, *, think_mode: ThinkMode = ThinkMode.FAST):
+        """Delegate every action and outcome to the frozen v4 wire validator."""
+        from wmllm.protocols.action_primitives import strict_json
+        from wmllm.protocols.eef_delta.unified import (
+            UnifiedControlReply,
+            _split_reply,
+            parse_unified_delta_reply,
+        )
 
+        mode = "fast" if think_mode == ThinkMode.FAST else "cot"
+        options = {"arms": self.arms, "require_subtask": self.include_subtask, "allowed_kinds": self.allowed_kinds}
         try:
-            parsed = parse_unified_delta_reply(
-                raw_text, arms=self.arms, require_subtask=self.include_subtask,
-                think_mode="fast" if think_mode == ThinkMode.FAST else "cot",
-                allowed_kinds=self.allowed_kinds, max_actions=self.max_steps_per_turn,
-            )
+            if self.max_steps_per_turn <= 4:
+                return parse_unified_delta_reply(raw_text, **options, think_mode=mode,
+                                                 max_actions=self.max_steps_per_turn)
+            reasoning, body = _split_reply(raw_text, mode)
+            obj = strict_json(body)
+            if not isinstance(obj, dict) or not obj or re.search(r'\s', re.sub(r'"(?:[^"\\]|\\.)*"', "", body)):
+                raise ValueError("Expected compact control JSON")
+            kind = next(reversed(obj))
+            items = obj[kind]
+            if kind not in ("actions", "rollout") or not isinstance(items, list) or len(items) <= 4:
+                return parse_unified_delta_reply(raw_text, **options, think_mode=mode)
+            if len(items) > self.max_steps_per_turn:
+                raise ValueError("Invalid plan length")
+            steps, outcomes, canonical = [], [], []
+            for start in range(0, len(items), 4):
+                chunk = {**obj, kind: items[start:start + 4]}
+                part = parse_unified_delta_reply(json.dumps(chunk, separators=(",", ":")), **options)
+                steps.extend(part.steps)
+                outcomes.extend(part.outcomes or ())
+                canonical.extend(json.loads(part.canonical_json)[kind])
+            obj[kind] = canonical
+            return UnifiedControlReply(part.subtask, tuple(steps), reasoning, kind, tuple(outcomes) or None,
+                                       json.dumps(obj, ensure_ascii=False, separators=(",", ":")))
         except (TypeError, ValueError, OverflowError) as exc:
             raise ParseError(str(exc)) from exc
+
+    def parse_response(self, raw_text: str, *, think_mode: ThinkMode = ThinkMode.FAST) -> ActionBatch:
+        parsed = self.parse_plan(raw_text, think_mode=think_mode)
         if think_mode == ThinkMode.SLOW:
             from .causal import extract_sim_probes
 

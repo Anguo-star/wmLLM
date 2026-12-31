@@ -368,7 +368,9 @@ class Production:
             raise ValueError("请选择当前工作区的批次")
         run = json.loads(manifest.read_bytes())
         if run.get("status", "completed") != "completed" or not any(
-            s.get("status") == "completed" for s in run["steps"]
+            s.get("status") == "completed"
+            and (s.get("op") != "episode" or s.get("published") is True)
+            for s in run["steps"]
         ):
             raise ValueError("请选择已完成的批次")
         return folder
@@ -529,6 +531,13 @@ class Production:
                 from wmllm.dataset.cot.pipeline import run
 
                 result = run(plan, path, allow_models=True)
+                episodes = [s for s in result["steps"] if s["op"] == "episode"]
+                if episodes:
+                    result["reason"] = "　".join(
+                        f"{s['id']} · {s['episode_status']} · "
+                        + ("已导出训练数据" if s["published"] else "未导出训练数据")
+                        for s in episodes
+                    )
                 op = plan["steps"][0]["op"]
                 if op in ("execute", "automatic", "compare"):
                     result["actions" if op == "execute" else op] = json.loads(

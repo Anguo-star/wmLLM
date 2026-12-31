@@ -5,8 +5,6 @@ from collections import Counter, defaultdict
 from hashlib import sha256
 from pathlib import Path
 
-import yaml
-
 from .distribution import DEFAULT
 from .pilot import FIELDS
 
@@ -217,6 +215,8 @@ def freeze(out, *, batches, version, config=DEFAULT, previous=None, experiments=
     folders = [Path(f).resolve() for f in batches]
     if len(set(folders)) != len(folders) or not folders or not version.strip():
         raise ValueError("请指定不重复的完整批次和版本")
+    import yaml
+
     plan = yaml.safe_load(Path(config).read_bytes())
     pairs, targets = _targets(folders, plan)
     previous = json.loads(Path(previous).read_bytes()) if previous else {}

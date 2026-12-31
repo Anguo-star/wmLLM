@@ -13,8 +13,6 @@ from collections import Counter, defaultdict
 from hashlib import sha256
 from pathlib import Path
 
-import yaml
-
 from .distribution import DEFAULT as PILOT
 from .records import public
 
@@ -211,6 +209,8 @@ def build(out, *, data_dir=None, config=DEFAULT, manifest=None):
     out = Path(out)
     if out.exists():
         raise FileExistsError(out)
+    import yaml
+
     plan = yaml.safe_load(Path(config).read_text(encoding="utf-8"))
     seed, families = plan["seed"], plan["families"]
     if type(seed) is not int or not isinstance(families, dict) or not families:

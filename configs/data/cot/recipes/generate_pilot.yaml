@@ -1,0 +1,29 @@
+{
+  "steps": [
+    {
+      "id": "pilot",
+      "op": "generate",
+      "stage": "collect",
+      "model": "codex:gpt-6.3-astra",
+      "effort": "medium",
+      "workers": 6,
+      "slots": 6,
+      "initial_slots": 3,
+      "max_steps_per_turn": 16,
+      "max_turns": 5,
+      "max_calls": 40,
+      "max_total_tokens": 260000,
+      "jobs": [
+        {"scenario":"dual_bin_sort","seed":61004,"start":"autonomous","request_mode":"actions"},
+        {"scenario":"simultaneous_lift","seed":61005,"start":"autonomous","request_mode":"rollout"},
+        {"scenario":"hold_and_pull","seed":61005,"start":"autonomous","request_mode":"actions"},
+        {"scenario":"obstacle_deconfliction","seed":61005,"start":"autonomous","request_mode":"actions"},
+        {"scenario":"dual_bin_sort","seed":61005,"start":"checkpoint_takeover","checkpoint":"first_skill","request_mode":"rollout"},
+        {"scenario":"simultaneous_lift","seed":61006,"start":"checkpoint_takeover","checkpoint":"before_grasp","request_mode":"actions"},
+        {"scenario":"dual_bin_sort","seed":61006,"start":"failure_recovery","intervention":"retained_grasp","request_mode":"action","next_mode":"adaptive"},
+        {"scenario":"dual_bin_sort","seed":61007,"start":"failure_recovery","intervention":"retained_grasp","request_mode":"rollout"},
+        {"scenario":"hold_and_pull","seed":61006,"start":"feedback_self_correction","request_mode":"adaptive"}
+      ]
+    }
+  ]
+}

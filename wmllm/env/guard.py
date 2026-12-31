@@ -11,7 +11,7 @@ from __future__ import annotations
 import math
 from typing import Any, Literal
 
-from wmllm.api.protocol import compose_arm_step
+from wmllm.api.protocol import compose_arm_step, resolve_gripper_carriage_mm
 from wmllm.api.types import (
     ActionBatch,
     ActionChunk,
@@ -87,13 +87,16 @@ class EnvGuard:
                     new_step[arm_name] = cmds
                     continue
 
-                # Check gripper carriage bounds before compose_arm_step floors at 0
-                raw_dgrip = sum(c.value for c in cmds if c.kind == "grip")
-                raw_next_grip = arm_state.carriage_mm + raw_dgrip
-                if self.carriage_bounds_mm is not None:
+                try:
+                    raw_next_grip = resolve_gripper_carriage_mm(
+                        arm_state.carriage_mm, None, cmds, max_carriage_mm=None,
+                    )
+                except ValueError as exc:
+                    return batch, f"Step {step_idx} arm {arm_name!r} {exc}"
+                if self.carriage_bounds_mm is not None and raw_next_grip is not None:
                     g_min, g_max = self.carriage_bounds_mm
                     if raw_next_grip < g_min - 1e-6 or raw_next_grip > g_max + 1e-6:
-                        if not self.clamp_gripper:
+                        if not self.clamp_gripper or any(c.unit == "width_cm" for c in cmds):
                             return batch, (
                                 f"Step {step_idx} arm {arm_name!r} target gripper carriage "
                                 f"{raw_next_grip:.2f} mm is outside [{g_min:.1f}, {g_max:.1f}] mm."

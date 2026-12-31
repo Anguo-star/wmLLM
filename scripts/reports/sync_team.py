@@ -17,7 +17,7 @@ RID = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
 TABS = ("数据源", "CoT 数据构建", "SFT实验记录")
 PREFIXES = ("src", "build", "run")
 SOURCES = "ABCDEFGHIJKLMN"
-DATA = "ABCDEFGHIJK"
+DATA = "ABCDEFGHIJKLM"
 METRICS = "JKLMNOPQ"
 RUN = "ABCDEFGHI" + METRICS + "RS"
 
@@ -86,10 +86,9 @@ def link_sources(sheets):
     sources, builds, _ = [sheet[0] for sheet in sheets]
     names = {}
     targets = set()
-    for prefix, (cells, _) in zip(PREFIXES, sheets):
-        column, start = ("E", 3) if prefix == "run" else ("B", 3)
+    for prefix, column, (cells, _) in zip(PREFIXES, "BCE", sheets):
         for ref in cells:
-            if ref.startswith(column) and int(ref[1:]) >= start:
+            if ref.startswith(column) and int(ref[1:]) >= 3:
                 targets.add(f"#{prefix}-{ref[1:]}")
     for ref, (value, _, _) in sources.items():
         if ref[0] == "B" and int(ref[1:]) >= 3:
@@ -98,7 +97,7 @@ def link_sources(sheets):
                 raise ValueError(f"数据源名称重复 {name}")
             names[name] = "#src-" + ref[1:]
     for ref, (value, fmt, url) in builds.items():
-        if not ref.startswith("A") or int(ref[1:]) < 3:
+        if not ref.startswith("B") or int(ref[1:]) < 3:
             continue
         name = str(value).strip()
         if name not in names:
@@ -175,6 +174,7 @@ def render(docs, sheet, runs, notebook, sources=False):
     for col in columns:
         table.append(f"<th>{html.escape(cells[col + '2'][0])}</th>")
     table.append("</tr></thead><tbody>")
+    required = "ABE" if runs else "AB" if sources else "ABC"
     current = {}
     seen = set()
     groups = {}
@@ -195,9 +195,10 @@ def render(docs, sheet, runs, notebook, sources=False):
         if runs and not any(current[c][0] != "" for c in columns[1:]):
             # Reserved type, e.g. SLOW COT, with no experiment yet.
             continue
-        key = tuple(current[c][0] for c in ("ABE" if runs else "AB"))
+        key = tuple(current[c][0] for c in required)
         if "" in key:
-            raise ValueError(f"{TABS[tab]}第 {row} 行缺少必填的类型、任务、模型或名称")
+            missing = "、".join(cells[c + "2"][0] for c in required if not current[c][0])
+            raise ValueError(f"{TABS[tab]}第 {row} 行缺少必填的{missing}")
         if sources:
             size, progress = current["F"][0], current["G"][0]
             if size != "" and (not isinstance(size, (int, float)) or size < 0):
@@ -238,9 +239,11 @@ def render(docs, sheet, runs, notebook, sources=False):
             raise ValueError(f"{TABS[tab]}第 {row} 行重复登记 {key}")
         seen.add(key)
         current["id"] = f"{PREFIXES[tab]}-{row}"
-        groups.setdefault(key[0], []).append(current.copy())
+        # Keep appended batches beside their source, within the same construction type.
+        subgroup = key[1] if not runs and not sources else None
+        groups.setdefault(key[0], {}).setdefault(subgroup, []).append(current.copy())
 
-    rows = [entry for entries in groups.values() for entry in entries]
+    rows = [entry for group in groups.values() for items in group.values() for entry in items]
     if sources:
         sizes = [entry["F"][0] for entry in rows if entry["F"][0] != ""]
         if sizes:
@@ -250,7 +253,7 @@ def render(docs, sheet, runs, notebook, sources=False):
                 f"<caption>{heading} · 全表本地占用 {sum(sizes) / 1000:,.2f} TB · 已统计 {len(sizes)} 个来源 · 下载进度按文件字节数计算</caption>",
             )
     merged = {}
-    for col in "ABCD" if runs else "A":
+    for col in "ABCD" if runs else "A" if sources else "AB":
 
         def identity(item, field=col):
             scope = "A" if field == "A" else "AB"
@@ -315,7 +318,8 @@ def export(docs=DOCS, check=False):
             "　·　[按能力和负责人筛选](../assets/index.html#sources)"
         ),
         (
-            "## CoT 数据构建\n\n[数据源 ↑](#sources)　·　[SFT实验记录 ↑](#runs)　·　[CoT 仅演示](../assets/data/fineart_cot_demo.html)"
+            "## CoT 数据构建\n\n[数据源 ↑](#sources)　·　[SFT实验记录 ↑](#runs)　·　[轨迹生成](../assets/data/cot_generate_pilot.html)"
+            "　·　[事后打标](../assets/data/cot_posthoc_pilot.html)　·　[早期演示](../assets/data/fineart_cot_demo.html)"
             "　·　演示不计入正式产出。"
         ),
         (
