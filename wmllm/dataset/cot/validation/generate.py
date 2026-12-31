@@ -8,43 +8,96 @@ from decimal import ROUND_HALF_UP, Decimal
 
 from wmllm.agent.backends import InvokeRequest
 from wmllm.api.types import CameraFrame, ThinkMode
-from wmllm.dataset.fineart_fast import CAMERAS
 
 from ..core.codec import sha256_hex
-from ..sft_assembly import (
-    assemble_posthoc_sft_example as assemble_posthoc_sft_example,
-    posthoc_examples as posthoc_examples,
-)
+from ..sft_assembly import assemble_posthoc_sft_example, posthoc_examples
+from ..sim_adapters import DEFAULT_ENV, adapter_for, check_layouts, get_sim_adapter
 from .forward import (
     CATEGORIES,
-    CHECKPOINTS as CHECKPOINTS,
+    CHECKPOINTS,
     GRASP_GUIDANCE,
-    HOLDOUT as HOLDOUT,
-    INTERVENTIONS as INTERVENTIONS,
+    HOLDOUT,
+    INTERVENTIONS,
     LEGACY,
     LEGACY_DISTILL,
-    LEGACY_SLOW as LEGACY_SLOW,
+    LEGACY_SLOW,
     LEGACY_V1,
     REASONING_VERSION,
     RECOVERIES,
-    SLOW as SLOW,
-    SLOW_END as _SLOW_END,
+    SLOW,
+    SLOW_END,
     STARTS,
     VERSION,
     compact,
     contains_private,
-    contains_template_jargon as contains_template_jargon,
-    empty_receipt_claim as empty_receipt_claim,
+    contains_template_jargon,
+    empty_receipt_claim,
     feedback_for_next_turn,
     messages,
     parse_teacher_reply,
     protocol_for,
     public_measurement,
     public_user,
-    template_violations as template_violations,
+    template_violations,
     validate_feedback,
-    validate_forward_think as validate_forward_think,
+    validate_forward_think,
 )
+
+# Stable import surface for workers, offline readers and historical generation clients.
+__all__ = [
+    "CATEGORIES",
+    "CHECKPOINTS",
+    "GRASP_GUIDANCE",
+    "HOLDOUT",
+    "INTERVENTIONS",
+    "LEGACY",
+    "LEGACY_DISTILL",
+    "LEGACY_SCHEMA",
+    "LEGACY_SLOW",
+    "LEGACY_TRANSPORT",
+    "LEGACY_V1",
+    "REASONING_VERSION",
+    "RECOVERIES",
+    "REPLY_SCHEMA",
+    "RETHINK_SCHEMA",
+    "RETHINK_TRANSPORT",
+    "SLOW",
+    "STARTS",
+    "TEACHER_GUIDANCE",
+    "THINK_FIELDS",
+    "TRANSPORT",
+    "VERSION",
+    "assemble_posthoc_sft_example",
+    "build_rethink_request",
+    "check_layouts",
+    "classify_trajectory",
+    "compact",
+    "contains_private",
+    "contains_template_jargon",
+    "correction_request",
+    "empty_receipt_claim",
+    "executed_prefix",
+    "feedback_for_next_turn",
+    "frame_hashes",
+    "manifest_version",
+    "measured_outcome",
+    "messages",
+    "natural_reply",
+    "paired_success",
+    "parse_teacher_reply",
+    "posthoc_examples",
+    "prediction_metrics",
+    "protocol_for",
+    "public_measurement",
+    "public_request",
+    "public_user",
+    "request_identity",
+    "rethink_inputs",
+    "revision_identity",
+    "template_violations",
+    "validate_feedback",
+    "validate_forward_think",
+]
 
 
 def manifest_version(manifest):
@@ -56,7 +109,15 @@ def manifest_version(manifest):
 
 
 def request_identity(settings, layout, episode_id, version):
-    return version, settings["model"], settings["effort"], settings.get("endpoint"), layout, episode_id
+    identity = version, settings["model"], settings["effort"], settings.get("endpoint"), layout, episode_id
+    return identity + _profile_identity(settings)
+
+
+def _profile_identity(record):
+    profile = adapter_for(record)
+    if profile.env_id == DEFAULT_ENV:
+        return ()
+    return profile.env_id, profile.fingerprint(record)
 
 
 THINK_FIELDS = (
@@ -123,10 +184,10 @@ LEGACY_TRANSPORT = (
 )
 
 
-def executed_prefix(turns):
+def executed_prefix(turns, *, profile=None):
     """Never echo a rejected target, an unexecuted suffix, reasoning or a prediction."""
     history = []
-    protocol = protocol_for("actions", 24, False)
+    protocol = (profile or get_sim_adapter()).protocol("actions", 24, False)
     for row in turns:
         actions = [r["action"] for r in row["execution"]["step_records"] if r["advanced"] is True]
         if actions:
@@ -136,27 +197,71 @@ def executed_prefix(turns):
     return history
 
 
-def _wire_messages(user, limit, include_subtask, developer):
-    system = protocol_for("actions", limit, include_subtask).render_system(think_mode=ThinkMode.SLOW_FREE)
+def _wire_messages(user, limit, include_subtask, developer, profile):
+    system = profile.protocol("actions", limit, include_subtask).render_system(think_mode=ThinkMode.SLOW_FREE)
+    guidance = TEACHER_GUIDANCE
+    if profile.env_id == DEFAULT_ENV:
+        guidance += GRASP_GUIDANCE
+    elif len(profile.arms) == 1:
+        guidance = guidance.replace(
+            "both hands'\nmeasured poses and apertures", "the measured wrist pose and aperture"
+        )
     return [
-        {"role": "system", "content": system + TEACHER_GUIDANCE + GRASP_GUIDANCE},
+        {"role": "system", "content": system + guidance},
         {"role": "developer", "content": developer},
         {"role": "user", "content": user},
     ]
 
 
+def _camera_frames(frames, profile):
+    if frames.keys() != profile.cameras.keys():
+        raise ValueError("Missing camera evidence or unexpected camera")
+    for name in profile.cameras:
+        data = frames[name]
+        if not isinstance(data, str) or not data:
+            raise ValueError("Missing camera evidence")
+        mime = "image/png" if data.startswith("iVBORw0KGgo") else "image/jpeg"
+        yield CameraFrame(name, image_base64=data, mime_type=mime)
+
+
 def public_request(
-    instruction, observation, history, feedback, *, mode, limit, effort, include_subtask=True, version=VERSION
+    instruction,
+    observation,
+    history,
+    feedback,
+    *,
+    mode,
+    limit,
+    effort,
+    include_subtask=True,
+    version=VERSION,
+    profile=None,
 ):
     """Single source for generation and independent, byte-exact audit reconstruction."""
+    profile = profile or get_sim_adapter()
     args = (instruction, observation["state"], history, feedback)
-    prompt = messages(*args, mode, limit, include_subtask=include_subtask, version=version)
-    fast = messages(*args, "rollout", limit, slow=False, include_subtask=include_subtask, version=version)
-    frames = tuple(CameraFrame(name, image_base64=observation["frames"][name]) for name, _ in CAMERAS)
-    if not all(isinstance(f.image_base64, str) and f.image_base64 for f in frames):
-        raise ValueError("Missing camera evidence")
+    prompt = messages(
+        *args,
+        mode,
+        limit,
+        include_subtask=include_subtask,
+        version=version,
+        profile=profile,
+    )
+    fast = messages(
+        *args,
+        "rollout",
+        limit,
+        slow=False,
+        include_subtask=include_subtask,
+        version=version,
+        profile=profile,
+    )
+    frames = tuple(_camera_frames(observation["frames"], profile))
     if version == VERSION:
-        wire = _wire_messages(prompt[1]["content"], limit, include_subtask, _SLOW_END.strip() + TRANSPORT)
+        wire = _wire_messages(
+            prompt[1]["content"], limit, include_subtask, SLOW_END.strip() + TRANSPORT, profile
+        )
     else:
         wire = [dict(prompt[0], content=prompt[0]["content"] + LEGACY_TRANSPORT), prompt[1].copy()]
     request = InvokeRequest(
@@ -177,11 +282,12 @@ def revision_identity(settings, row):
         settings.get("endpoint"),
         row["episode_id"],
         row["turn"],
-    )
+    ) + _profile_identity(row)
 
 
-def frame_hashes(frames):
-    return [sha256_hex(base64.b64decode(frames[name], validate=True)) for name, _ in CAMERAS]
+def frame_hashes(frames, *, profile=None):
+    profile = profile or get_sim_adapter()
+    return [sha256_hex(base64.b64decode(frames[name], validate=True)) for name in profile.cameras]
 
 
 def rethink_inputs(rows):
@@ -192,14 +298,16 @@ def rethink_inputs(rows):
             prior = []
         if row["supervision"]["loss"] is True:
             observation = row["observation"]
+            profile = adapter_for(row)
             yield (
                 row,
                 {
                     "instruction": row["instruction"],
-                    "state": public_measurement(observation["state"]),
-                    "frames": {name: observation["frames"][name] for name, _ in CAMERAS},
-                    "history": executed_prefix(prior),
-                    "feedback": feedback_for_next_turn(row["feedback_in"]),
+                    "state": public_measurement(observation["state"], profile=profile),
+                    "profile": profile,
+                    "frames": {name: observation["frames"][name] for name in profile.cameras},
+                    "history": executed_prefix(prior, profile=profile),
+                    "feedback": feedback_for_next_turn(row["feedback_in"], profile=profile),
                     "fixed_action_json": row["teacher_reply"]["raw_text"].partition("</think>\n\n")[2],
                     "mode": row["request_mode"],
                     "limit": row["max_steps_per_turn"],
@@ -221,22 +329,24 @@ def build_rethink_request(
     limit,
     effort,
     include_subtask=True,
+    profile=None,
 ):
     """Never accept a ledger row or a source answer as a request argument."""
     from wmllm.agent.backends.invoke import validate_request_messages_and_frames
 
-    protocol = protocol_for(mode, limit, include_subtask)
+    profile = profile or get_sim_adapter()
+    protocol = profile.protocol(mode, limit, include_subtask)
     protocol.parse_response(fixed_action_json)
     if contains_private(fixed_action_json):
         raise ValueError("Private control")
     for prefix in history:
-        protocol_for("actions", 24, False).parse_response(compact(prefix))
-    user = public_user(instruction, state, history, feedback)
+        profile.protocol("actions", 24, False).parse_response(compact(prefix))
+    user = public_user(instruction, state, history, feedback, profile=profile)
     user += "\n\nFixed control (explain only)\n" + fixed_action_json + "\n"
-    user += "".join(f"[{name}]<image>" for name, _ in CAMERAS)
+    user += "".join(f"[{name}]<image>" for name in profile.cameras)
     request = InvokeRequest(
-        messages=_wire_messages(user, limit, include_subtask, RETHINK_TRANSPORT.strip()),
-        frames=tuple(CameraFrame(name, image_base64=frames[name]) for name, _ in CAMERAS),
+        messages=_wire_messages(user, limit, include_subtask, RETHINK_TRANSPORT.strip(), profile),
+        frames=tuple(_camera_frames(frames, profile)),
         schema=RETHINK_SCHEMA,
         schema_name="rethink_control",
         effort=effort,
@@ -260,7 +370,9 @@ def correction_request(request, rejection, retry):
     )
 
 
-def natural_reply(data, *, mode, limit, include_subtask, has_history, has_feedback, fixed_action_json=None):
+def natural_reply(
+    data, *, mode, limit, include_subtask, has_history, has_feedback, fixed_action_json=None, profile=None
+):
     fields = {"think"} if fixed_action_json is not None else {"think", "action_json"}
     if (
         not isinstance(data, dict)
@@ -279,36 +391,15 @@ def natural_reply(data, *, mode, limit, include_subtask, has_history, has_feedba
         include_subtask=include_subtask,
         has_history=has_history,
         has_feedback=has_feedback,
+        profile=profile,
     )
-
-
-def check_layouts(jobs, hashes):
-    """Compare physical reset layouts, including different seeds with identical geometry."""
-    protected = {}
-    for family, lookup in hashes.items():
-        for seed in HOLDOUT:
-            protected.setdefault(lookup[str(seed)], (family, seed))
-    seen, layouts = {}, []
-    for job in jobs:
-        family, seed = job["scenario"], job["seed"]
-        key = hashes[family][str(seed)]
-        if not re.fullmatch("[a-f0-9]{64}", key):
-            raise ValueError("Invalid layout hash")
-        if key in protected:
-            other_family, other_seed = protected[key]
-            raise ValueError(f"{family} s{seed} holdout layout overlaps {other_family} s{other_seed}")
-        prior = seen.setdefault((family, key), seed)
-        if prior != seed:
-            raise ValueError(f"Duplicate layout for {family} s{seed} and s{prior}")
-        layouts.append(key)
-    return layouts
 
 
 def measured_outcome(before, after):
     """Difference of unrounded adjacent measurements, including contact residuals."""
     result = {}
     for part, fields in before.items():
-        for axis in ("width",) if part.endswith("_gripper") else ("x", "y", "z"):
+        for axis in ("width",) if part == "gripper" or part.endswith("_gripper") else ("x", "y", "z"):
             delta = Decimal(str(after[part][axis])) - Decimal(str(fields[axis]))
             value = delta.quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
             if value:
@@ -316,7 +407,7 @@ def measured_outcome(before, after):
     return result
 
 
-def prediction_metrics(predicted, measured):
+def prediction_metrics(predicted, measured, *, profile=None):
     if predicted is None:
         return None
     if not predicted or len(predicted) != len(measured):
@@ -332,7 +423,8 @@ def prediction_metrics(predicted, measured):
                     "executed_steps": 1,
                     "skipped_steps": 0,
                     "measured_outcome": point,
-                }
+                },
+                profile=profile,
             )
         for part in pred.keys() | actual.keys():
             a, b = pred.get(part, {}), actual.get(part, {})
@@ -409,6 +501,7 @@ def paired_success(pair):
 def classify_trajectory(turns):
     """Set loss masks only after the terminal verdict. Failed prefixes remain context."""
     first, last = turns[0], turns[-1]
+    profile = adapter_for(first)
     start = first["start"]
     success = last["execution"].get("task_success") is True
     reasons = []
@@ -422,11 +515,11 @@ def classify_trajectory(turns):
     expected_feedback = {}
     for index, row in enumerate(turns):
         run, teacher = row["execution"], row.get("teacher_reply")
-        receipt = validate_feedback(run.get("feedback"))
-        incoming = validate_feedback(row.get("feedback_in"))
+        receipt = validate_feedback(run.get("feedback"), profile=profile)
+        incoming = validate_feedback(row.get("feedback_in"), profile=profile)
         if incoming != expected_feedback:
             reasons.append("feedback_mismatch")
-        expected_feedback = feedback_for_next_turn(receipt)
+        expected_feedback = feedback_for_next_turn(receipt, profile=profile)
         complete = bool(receipt and receipt["status"] == "ok" and teacher and not row.get("injected_fault"))
         if complete and incoming and incoming["status"] != "ok" and index:
             corrected = True
@@ -441,7 +534,9 @@ def classify_trajectory(turns):
             reasons.append("missing_measurements")
         elif teacher and teacher["predicted_outcomes"] is not None and run.get("measured_outcomes"):
             actual = run["measured_outcomes"]
-            metrics = prediction_metrics(teacher["predicted_outcomes"][: len(actual)], actual)
+            metrics = prediction_metrics(
+                teacher["predicted_outcomes"][: len(actual)], actual, profile=profile
+            )
             if not metrics["tolerant_match"]:
                 reasons.append("prediction_deviation")
         row["prediction_metrics"] = metrics

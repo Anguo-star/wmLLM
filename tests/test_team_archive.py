@@ -6,6 +6,7 @@ import os
 import re
 from html import unescape
 from html.parser import HTMLParser
+from io import BytesIO
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 from xml.etree import ElementTree as ET
@@ -13,7 +14,21 @@ from zipfile import ZipFile
 
 import pytest
 
-from scripts.reports.sync_team import export, link_sources, render
+from scripts.reports.sync_team import (
+    POST,
+    SFT,
+    SIM,
+    SOURCE,
+    anchor,
+    coordinate,
+    export,
+    link_sources,
+    merge_map,
+    read_sheet,
+    render,
+    render_header,
+    sim_comments,
+)
 
 DOCS = Path(__file__).resolve().parents[1] / "docs"
 TEAM = DOCS / "team"
@@ -21,7 +36,7 @@ ASSETS = DOCS / "assets"
 DEMO = "fineart_cot_demo.html"
 S = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 RID = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
-SHEETS = ["数据源", "CoT 数据构建", "SFT实验记录"]
+SHEETS = ["数据源", "事后CoT打标", "仿真CoT轨迹生成", "SFT实验记录"]
 
 
 @pytest.fixture(scope="module")
@@ -35,8 +50,11 @@ def workbook():
             strings = ET.fromstring(source.read("xl/sharedStrings.xml"))
             text = ["".join(t.itertext()) for t in strings]
         result = []
-        for idx in range(1, len(SHEETS) + 1):
-            sheet = ET.fromstring(source.read(f"xl/worksheets/sheet{idx}.xml"))
+        rels = ET.fromstring(source.read("xl/_rels/workbook.xml.rels"))
+        sheets = {r.get("Id"): Path(r.get("Target")).name for r in rels}
+        for tab in book.iter(S + "sheet"):
+            filename = sheets[tab.get(RID)]
+            sheet = ET.fromstring(source.read(f"xl/worksheets/{filename}"))
             cells = {}
             for c in sheet.iter(S + "c"):
                 val = c.findtext(S + "v")
@@ -45,7 +63,7 @@ def workbook():
                 elif val is not None:
                     cells[c.get("r")] = text[int(val)] if c.get("t") == "s" else val
             rels = ET.fromstring(
-                source.read(f"xl/worksheets/_rels/sheet{idx}.xml.rels")
+                source.read(f"xl/worksheets/_rels/{filename}.rels")
             )
             urls = {r.get("Id"): r.get("Target").replace("\\", "/") for r in rels}
             targets = {}
@@ -104,7 +122,7 @@ class Snapshot(HTMLParser):
 def test_archive_destinations(workbook):
     targets = {}
     index = (ASSETS / "index.html").read_text(encoding="utf-8")
-    for folder, (_, _, links) in zip(("data", "data", "experiments"), workbook):
+    for folder, (_, _, links) in zip(("data", "data", "data", "experiments"), workbook, strict=True):
         relative = {
             unquote(urlsplit(u).path)
             for u in links.values()
@@ -163,23 +181,24 @@ def test_archive_destinations(workbook):
 def row_numbers(cells, column="B", start=3):
     """Ignore blank rows that an editor may add while applying formatting."""
     return sorted(
-        int(ref[1:])
+        row
         for ref, value in cells.items()
-        if ref.startswith(column)
-        and ref[1:].isdigit()
-        and int(ref[1:]) >= start
-        and value
+        for col, row in [coordinate(ref)]
+        if col == column and row >= start and value
     )
 
 
 def test_indexes_only(workbook):
     notebook = json.loads((TEAM / "preview.ipynb").read_text(encoding="utf-8"))
     assert notebook["nbformat"] == 4 and len(notebook["cells"]) == len(SHEETS)
+    assert [cell["id"] for cell in notebook["cells"]] == [
+        "runs-index", "sources-index", "data-index", "sim-index"
+    ]
     contents = ["".join(cell["source"]) for cell in notebook["cells"]]
     contents = contents[1:] + contents[:1]
     notebook["cells"] = notebook["cells"][1:] + notebook["cells"][:1]
     index = (ASSETS / "index.html").read_text(encoding="utf-8")
-    for pos, prefix in enumerate(("src", "build", "run")):
+    for pos, prefix in enumerate(("src", "post", "sim", "run")):
         sheet, cells, _ = workbook[pos]
         cell = notebook["cells"][pos]
         assert cell["cell_type"] == "markdown" and not cell.get("attachments")
@@ -191,7 +210,7 @@ def test_indexes_only(workbook):
             and "data:image/" not in source
         )
         assert not list(sheet.iter(S + "drawing"))
-        numbers = row_numbers(cells, ("B", "C", "E")[pos])
+        numbers = row_numbers(cells, "BCBE"[pos], 5 if prefix == "sim" else 3)
         for view in (source, index):
             ids = re.findall(rf'<tr\b[^>]*\bid="{prefix}-(\d+)"', view)
             assert sorted(map(int, ids)) == numbers
@@ -205,6 +224,8 @@ def test_indexes_only(workbook):
                 "下一步",
             )
         )
+        if prefix == "sim":
+            fields = ("数据版本", "物理引擎", "代表样例", "状态排期")
         assert all(key in source for key in fields)
         for href in re.findall(r'href="([^"]+)"', source):
             target = urlsplit(href)
@@ -225,15 +246,15 @@ def test_cot_demo_only(workbook):
     _, sources, source_links = workbook[0]
     _, cot, links = workbook[1]
     assert cot["B2"] == "数据源" and cot["H2"] == "正式产出"
-    assert cot["C5"] == "EP34542 · 示例" and cot["D5"] == "插入 USB"
-    assert cot["K5"] == "仅演示" and not cot.get("H5")
-    assert cot["L5"] == "ljx" and cot["G5"] == "90 个动作"
-    assert cot["B5"] == sources["B5"] == "FineART"
-    assert links["B5"] == "#'数据源'!B5"
-    assert source_links["K5"] == "#'CoT 数据构建'!C5"
-    assert links["C5"].endswith(DEMO)
-    assert links["F5"].endswith(DEMO + "#example")
-    assert all(not x.endswith(DEMO) for x in workbook[2][2].values())
+    assert cot["C3"] == "EP34542 · 示例" and cot["D3"] == "插入 USB"
+    assert cot["K3"] == "仅演示" and not cot.get("H3")
+    assert cot["L3"] == "ljx" and cot["G3"] == "90 个动作"
+    assert cot["B3"] == sources["B5"] == "FineART"
+    assert links["B3"] == "#'数据源'!B5"
+    assert source_links["K5"] == "#'事后CoT打标'!C3"
+    assert links["C3"].endswith(DEMO)
+    assert links["F3"].endswith(DEMO + "#example")
+    assert all(not x.endswith(DEMO) for x in workbook[3][2].values())
     assert not any("Fast Action" in v or "SPAR V" in v for v in cot.values())
 
 
@@ -244,16 +265,18 @@ def test_cot_pilot_rows(workbook):
         "单集额度与耗时", "重点能力", "进度", "负责人", "下一步",
     ]
     merges = {m.get("ref") for m in sheet.iter(S + "mergeCell")}
-    assert {"A1:B1", "C1:H1", "I1:K1", "L1:M1", "A3:A4", "A5:A7"} <= merges
-    assert cot["A3"] == "轨迹生成" and cot["A5"] == "事后打标"
+    assert merges == {"A1:B1", "C1:H1", "J1:K1", "L1:M1", "A3:A5"}
+    assert cot["A3"] == "事后打标" and row_numbers(cot, "C") == [3, 4, 5]
+    assert links["J1"] == "#'仿真CoT轨迹生成'!A1"
+    assert not any(v.get("sqref").startswith("A3") for v in sheet.iter(S + "dataValidation"))
+    assert cot["C4"] == "Pilot-200 · 长视频试标" and cot["C5"] == "Pilot-200 · 多源短集试标"
+    assert "sft_assembly" in cot["E4"] and "sft_assembly" in cot["E5"]
     pane = sheet.find(".//" + S + "pane")
     assert pane.get("state") == "frozen" and pane.get("topLeftCell") == "C3"
     assert links["I1"] == "#'数据源'!A1" and links["L1"] == "#'SFT实验记录'!A2"
     for row, src, page, batch, example, scale in [
-        (3, 13, "generate", "", "example", "30 合格 · 58 轮"),
-        (4, 14, "generate", "#dual-bin", "recovery-example", "8 合格 · 15 轮"),
-        (6, 5, "posthoc", "", "example", "20 完成 · 2,310 个动作"),
-        (7, 3, "posthoc", "#short-sources", "robodojo-example", "140 完成集"),
+        (4, 5, "posthoc", "", "example", "20 完成 · 2,310 个动作"),
+        (5, 3, "posthoc", "#short-sources", "robodojo-example", "140 完成集"),
     ]:
         path = f"../assets/data/cot_{page}_pilot.html"
         assert cot[f"B{row}"] == workbook[0][1][f"B{src}"]
@@ -263,7 +286,434 @@ def test_cot_pilot_rows(workbook):
         assert links[f"I{row}"] == path + "#cost"
         assert scale in cot[f"G{row}"] and not cot.get(f"H{row}")
         assert cot[f"K{row}"] == "试产待核验"
-        assert cot.get(f"L{row}", "") == ("ljx" if row >= 6 else "")
+        assert cot.get(f"L{row}", "") == "ljx"
+
+
+def test_workbook_preservation(workbook):
+    sources, cells, links = workbook[0]
+    assert row_numbers(cells) == list(range(3, 17))
+    assert sources.find(f".//{S}c[@r='F1']/{S}f").text == "SUM(F3:F1048576)/1000"
+    assert cells["F1"] == "24.134283608064006"
+    assert [links[c] for c in ("J1", "L1", "M1")] == [
+        "#'事后CoT打标'!A1",
+        "#'仿真CoT轨迹生成'!A1",
+        "#'SFT实验记录'!A2",
+    ]
+    for (sheet, _, _), extent, freeze in zip(
+        workbook, ("N16", "M5", "AG14", "S37"), ("C3", "C3", "E5", "C3"), strict=True
+    ):
+        assert sheet.find(S + "dimension").get("ref") == "A1:" + extent
+        pane = sheet.find(".//" + S + "pane")
+        assert pane.get("topLeftCell") == freeze and pane.get("state") == "frozen"
+    sft, runs, _ = workbook[3]
+    assert row_numbers(runs, "E") == list(range(3, 33))
+    assert [int(r.get("r")) for r in sft.iter(S + "row")] == list(range(1, 38))
+    with ZipFile(TEAM / "data_and_training.xlsx") as book:
+        root = ET.fromstring(book.read("xl/workbook.xml"))
+        assert root.find(".//" + S + "workbookView").get("activeTab") == "3"
+        names = list(root.iter(S + "definedName"))
+        assert [n.text for n in names if n.get("name") == "SourceList"] == [
+            "'数据源'!$B$3:$B$502"
+        ]
+        for i, name in enumerate(SHEETS):
+            scoped = [n.text for n in names if n.get("localSheetId") == str(i)]
+            assert len(scoped) == 2 and all(t.startswith(f"'{name}'!") for t in scoped)
+            if i == 2:
+                assert "'仿真CoT轨迹生成'!$A$1:$AG$14" in scoped
+        for i, count in [(1, 14), (2, 18), (3, 24)]:
+            comments = ET.fromstring(book.read(f"xl/comments/comment{i}.xml"))
+            assert len(list(comments.iter(S + "comment"))) == count
+            assert book.read(f"xl/drawings/commentsDrawing{i}.vml")
+
+
+SIM_FIELDS = [
+    "数据版本", "物理引擎", "环境资产", "本体视角",
+    "方位消歧", "深度净空", "姿态对位", "容器置入", "堆叠排序", "铰链机关", "开关触控", "工具施力", "长程编排",
+    "并行分拣", "同步抬升", "按稳抽拉", "跨手交接", "清障避碰", "颗粒柔性",
+    "尺度标定", "夹爪标定", "物性试探", "主动取证", "标准自主", "残局接管",
+    "失误恢复", "回执纠偏", "扰动停手", "产出/题量", "输出配比", "代表样例", "额度耗时", "状态排期",
+]
+
+
+@pytest.fixture(scope="module")
+def sim_notes(workbook):
+    sheet = workbook[2][0]
+    assert sheet.find(S + "drawing") is None
+    rid = sheet.find(S + "legacyDrawing").get(RID)
+    with ZipFile(TEAM / "data_and_training.xlsx") as book:
+        rels = ET.fromstring(book.read("xl/worksheets/_rels/sheet4.xml.rels"))
+        drawing = next(r for r in rels if r.get("Id") == rid)
+        assert drawing.get("Type").endswith("/vmlDrawing")
+        assert drawing.get("Target").endswith("commentsDrawing3.vml")
+        vml = ET.fromstring(book.read("xl/drawings/commentsDrawing3.vml"))
+        anchors = [
+            (int(n.findtext("{*}Row")), int(n.findtext("{*}Column")))
+            for n in vml.findall(".//{*}ClientData[@ObjectType='Note']")
+        ]
+        assert anchors == [(3, i) for i in range(4, 28)]
+        notes = sim_comments(book, "sheet4.xml")
+        assert set(notes) == {c + "4" for c in SIM.columns[4:28]}
+        assert all(v.strip() for v in notes.values())
+        assert "Δx/Δy/Δz" in notes["F4"] and "绝不强撞" in notes["AB4"]
+        return notes
+
+
+@pytest.mark.parametrize("bad", ["missing", "empty", "duplicate"])
+def test_invalid_sim_comments(bad):
+    buf = BytesIO()
+    with ZipFile(TEAM / "data_and_training.xlsx") as source, ZipFile(buf, "w") as dest:
+        dest.writestr("xl/worksheets/_rels/sheet4.xml.rels", source.read("xl/worksheets/_rels/sheet4.xml.rels"))
+        root = ET.fromstring(source.read("xl/comments/comment3.xml"))
+        comments = root.find(S + "commentList")
+        if bad == "missing":
+            comments.remove(comments[0])
+        elif bad == "empty":
+            comments[0].find(".//" + S + "t").text = " "
+        else:
+            comments.append(comments[0])
+        dest.writestr("xl/comments/comment3.xml", ET.tostring(root))
+    with ZipFile(buf) as book, pytest.raises(ValueError, match="批注"):
+        sim_comments(book, "sheet4.xml")
+
+
+def test_matrix_headers(workbook):
+    sheet, values, _ = workbook[2]
+    assert sheet.find(S + "dimension").get("ref") == "A1:AG14"
+    assert sheet.find(f".//{S}pane").get("topLeftCell") == "E5"
+    assert all(coordinate(c.get("r"))[0] in SIM.columns for c in sheet.iter(S + "c"))
+    assert all(int(c.get("max")) <= 33 and c.get("hidden", "0") == "0" for c in sheet.iter(S + "col"))
+    assert sheet.find(f".//{S}dataValidation").get("sqref") == "E5:AB14"
+    expected = (
+        "A2:D2 E2:G2 H2:M2 N2:S2 T2:W2 X2:AB2 AC2:AG2 "
+        "A3:B3 C3:D3 E3:G3 H3:M3 N3:O3 P3:Q3 R3:S3 T3:U3 V3:W3 X3:Y3 Z3:AB3 AC3:AE3 AF3:AG3 "
+        "A5:A6 A8:A12 B12:D12 A13:A14"
+    )
+    refs = {m.get("ref") for m in sheet.iter(S + "mergeCell")}
+    assert {ref for ref in refs if not ref.endswith("1")} == set(expected.split())
+    assert [values[c + "2"] for c in [*"AEHNTX", "AC"]] == [
+        "版本与四层来源", "空间定位", "单臂与通用功能", "双臂协同", "试探标定", "纠错接管", "产出样例与排产账单",
+    ]
+    assert [values[c + "3"] for c in [*"ACEHNPRTVXZ", "AC", "AF"]] == [
+        "版本与引擎", "环境与本体", "三维几何定位", "收纳、机关与工具操作", "并行同步", "主从接力",
+        "避障介质", "现场标定", "物性取证", "常态续接", "异常纠偏", "规模与样例", "预算与排期",
+    ]
+    assert [values[c + "4"] for c in SIM.columns] == SIM_FIELDS
+    assert all(len(name) == 4 for name in SIM_FIELDS[4:28])
+    with ZipFile(TEAM / "data_and_training.xlsx") as book:
+        styles = ET.fromstring(book.read("xl/styles.xml"))
+        xfs = styles.find(S + "cellXfs")
+        ids = [int(sheet.find(f".//{S}c[@r='{c}2']").get("s")) for c in [*"AEHNTX", "AC"]]
+        assert len({xfs[i].get("fillId") for i in ids}) == 7
+
+
+def test_simulation_evidence(workbook):
+    sheet, cells, links = workbook[2]
+    assert row_numbers(cells, "C", 5) == [5, 6, 7, 8, 9, 10, 11, 13, 14]
+    assert [cells[f"A{i}"].split()[1] for i in (5, 7, 8, 13)] == ["V0.1", "V0.2", "V1.0", "V1.1"]
+    assert [cells[f"AG{i}"].split("（")[0] for i in range(5, 15)] == (
+        ["试产待核验"] * 3 + ["待排产"] * 5 + ["二期储备"] * 2
+    )
+    bank = json.loads((DOCS.parent / "configs/data/cot/problem_bank/sim_cot_v1_10k_manifest.json").read_bytes())
+    expected = {
+        5: ([0,8,8,6,8,0], [0,0,0,0, 2,13,12,3,0], 30, 54),
+        6: ([13,0,0,0,0,0], [0,0,0,0, 2,2,6,3,0], 13, 17),
+        7: ([28,9,36,20,23,0], [0,0,0,15, 0,42,49,10,0], 116, 300),
+        13: ([15,15,0,15,0,15,0,0,0,0,0,0,0,0,0], [15,10,10,5, 20,0,0,0,0], 60, None),
+        14: ([0,0,0,0,0,36], [4,4,12,0, 16,0,0,0,0], 36, None),
+    }
+    for n in range(5, 15):
+        vector = [int(cells[f"{col}{n}"]) for col in SIM.columns[4:28]]
+        if n in expected:
+            tasks, mechanisms, count, attempts = expected[n]
+            assert vector == [0] * (15 - len(tasks)) + tasks + mechanisms
+            assert cells[f"AC{n}"].startswith(f"{count:,} ")
+            if attempts:
+                assert f" / {attempts:,} 局" in cells[f"AC{n}"]
+            else:
+                assert cells[f"AC{n}"] == f"{count} 储备"
+        else:
+            count = [3200,3200,256,3344,10000][n-8]
+            if n < 12:
+                env = ("trossen_bimanual","libero","inspatio_mujoco","robotwin")[n-8]
+                assert vector == [bank["matrix"][env][k] for k in SIM_FIELDS[4:28]]
+            assert cells[f"AC{n}"] == f"预计 ~{round(count * 0.4):,} 条 / {count:,} 题"
+        assert sum(vector[:15]) == sum(vector[15:]) == count
+        for col in SIM.columns[4:28]:
+            assert sheet.find(f".//{S}c[@r='{col}{n}']").get("t", "n") == "n"
+    for col in SIM.columns[4:28]:
+        assert int(cells[col + "12"]) == sum(int(cells[f"{col}{i}"]) for i in range(8, 12))
+    assert "54 局" in cells["AC5"] and "58 轮" in cells["AC5"]
+    assert "17 局" in cells["AC6"] and "27 轮" in cells["AC6"]
+    assert "Pilot 6 + Batch 1 48" in cells["AC5"] and "Pilot 5 + Batch 1 12" in cells["AC6"]
+    pilot = "../assets/data/cot_generate_pilot.html"
+    page = (TEAM / pilot).read_text()
+    controls = [
+        json.loads(unescape(x))
+        for x in re.findall(r'<pre class="control">(.*?)</pre>', page)
+    ]
+    for row, src, task, fragment, episode in [
+        (5, 13, "P5", "example", "hold_and_pull_s62162_autonomous_actions"),
+        (6, 14, "N6", "recovery-example", "dual_bin_sort_s62107_failure_recovery_action"),
+    ]:
+        assert "FineART Bimanual" in cells[f"C{row}"]
+        assert links[f"C{row}"] == f"#'数据源'!B{src}"
+        assert links[task] == links[f"AE{row}"] == pilot + "#" + fragment
+        assert links[f"AF{row}"] == pilot + "#cost"
+        for term in (episode, "eef_delta_cm_rad_v4", "<think>"):
+            assert term in cells[f"AE{row}"] and term in unescape(page)
+    assert links["Z6"] == links["AE6"] and "未松爪" in page
+    assert controls[0]["actions"] == [
+        {"right_gripper": {"width": -1.4}},
+        {"right_arm": {"y": -4.0}},
+        {"right_arm": {"y": -4.5}},
+    ]
+    assert controls[1]["action"] == {
+        "left_gripper": {"width": 3.0},
+        "right_arm": {"y": -9.5},
+    }
+    assert "−1.4 cm，右臂 Δy −4.0、−4.5 cm" in cells["AE5"]
+    assert "+3.0 cm，右臂 Δy −9.5 cm" in cells["AE6"]
+    assert cells["T1"] == "Pilot + Batch 1 + Batch 2 共 371 局 · 159 合格 · 394 轮"
+    assert (
+        "26,826" in cells["AF5"]
+        and "1,019,406" in cells["AF6"]
+        and "303,219" in cells["AF6"]
+    )
+    handbook = (DOCS / "cot.html").read_text()
+    for ref, code, fragment in [
+        ("Q5", "handover_reorient_s62153", "examples"),
+        ("R5", "obstacle_deconfliction_s62143", "paired"),
+    ]:
+        assert links[ref] == "../cot.html#" + fragment
+        assert (
+            cells[ref].isdigit()
+            and code in handbook.split(f'id="{fragment}"')[1].split("</section>")[0]
+        )
+    for ref, task, steps in [
+        ("J9", "KITCHEN_SCENE10", 1800),
+        ("N10", "piper_retail s20017", 1380),
+        ("Q11", "handover_block s1", 200),
+    ]:
+        cell = f"AE{coordinate(ref)[1]}"
+        assert links[ref] == links[cell] == "../cot.html#sim-matrix"
+        assert task in cells[cell] and f"{steps} 物理步" in cells[cell]
+    assert links["AE8"] == "../cot.html#examples" and "handover_reorient_s62153" in cells["AE8"]
+    assert "厨房" in cells["AE13"] and "抽屉" in cells["AE13"]
+    assert "36 种倒米" in cells["AE14"] and "折叠示教" in cells["AE14"]
+
+
+def test_batch2_results(workbook):
+    _, cells, links = workbook[2]
+    assert "五任务 Batch 2" in cells["C7"] and links["W7"] == links["AE7"] == "../cot.html#batch2"
+    for term in (
+        "dual_bin_sort_s62233_autonomous_rollout · 第 1 轮",
+        "<think> 蓝块在左、橙块在右",
+        "eef_delta_cm_rad_v4 · rollout 共 4 步",
+        "Δy 分别为 −3.0、+3.0 cm，双臂 Δz 均为 −4.0 cm",
+    ):
+        assert term in cells["AE7"]
+    assert "116 合格 / 300 局" in cells["AC7"] and "122 物理成功 · 309 轮" in cells["AC7"]
+    assert "action 35 轮\nactions 244 轮\nrollout 30 轮" in cells["AD7"]
+    assert "1,160 次 · 5.01M tok" in cells["AF7"] and "43.2k tok · 30.9 秒" in cells["AF7"]
+
+
+@pytest.mark.parametrize("notebook", [False, True])
+def test_matrix_preview(notebook, sim_notes):
+    if notebook:
+        view = "".join(
+            "".join(c["source"])
+            for c in json.loads((TEAM / "preview.ipynb").read_text())["cells"]
+        )
+    else:
+        view = (ASSETS / "index.html").read_text()
+        assert (
+            '<section id="sim">' in view and 'href="#sim">仿真CoT轨迹生成 · 9' in view
+        )
+    assert view.count('<table class="simulation">') == 1
+    table = view.split('<table class="simulation">')[1].split("</table>")[0]
+    assert "4 个版本 · 6 个环境 · 9 条来源登记 · 1 条规划汇总" in table
+    assert "371 局 · 159 合格 · 394 轮" in table
+    assert table.count("&lt;think&gt;") == 3 and "<think>" not in table
+    batch2 = table.split('<tr id="sim-7">')[1].split("</tr>")[0]
+    for term in ("dual_bin_sort_s62233_autonomous_rollout", "116 合格 / 300 局", "309 轮", "27%→28%", "试产待核验"):
+        assert term in batch2
+    head = ET.fromstring(
+        "<thead>" + table.split("<thead>")[1].split("</thead>")[0] + "</thead>"
+    )
+    occupied = set()
+    leaves = {}
+    for y, row in enumerate(head):
+        x = 0
+        for th in row:
+            while (x, y) in occupied:
+                x += 1
+            h, w = int(th.get("rowspan", 1)), int(th.get("colspan", 1))
+            for i in range(x, x + w):
+                for j in range(y, y + h):
+                    assert (i, j) not in occupied
+                    occupied.add((i, j))
+            if y + h == 3:
+                assert int(th.get("data-col")) == x
+                leaves[x] = th.text
+    assert occupied == {(x, y) for x in range(33) for y in range(3)}
+    assert [leaves[x] for x in range(33)] == SIM_FIELDS
+    details = view.split("<details><summary>展开 24 项子能力定义备注</summary>")[1].split("</details>")[0]
+    assert details.count("<li>") == 24
+    for i, col in enumerate(SIM.columns[4:28], 4):
+        note = sim_notes[col + "4"]
+        assert head[2][i].get("title") == note
+        assert f"<li><b>{SIM_FIELDS[i]}</b>　{note}</li>" in unescape(details)
+    assert '<td class="col0" rowspan="5"><strong>Sim-CoT V1.0' in table
+    assert '<tr id="sim-12" class="subtotal"><td class="col1" colspan="3">' in table
+    assert re.findall(r'<tr id="sim-(\d+)"', table) == [str(n) for n in range(5, 15)]
+    for old, new in enumerate(("sim-5", "sim-6", "post-3", "post-4", "post-5"), 3):
+        alias = f'id="build-{old}"'
+        assert (
+            view.count(alias) == 1
+            and alias in view.split(f'id="{new}"')[1].split("</tr>")[0]
+        )
+
+
+@pytest.mark.parametrize(
+    "refs",
+    [
+        "A2:D2 D2:G2",
+        "B3:A3",
+        "A4:A5",
+        "A1:A2",
+        "AG2:AH2",
+        "AA2:Z2",
+        "A0:A3",
+        "A2:A1048577",
+    ],
+)
+def test_invalid_merge(refs):
+    root = ET.Element(S + "worksheet")
+    for ref in refs.split():
+        ET.SubElement(root, S + "mergeCell", ref=ref)
+    with pytest.raises(ValueError, match="合并|单元格"):
+        merge_map(root, SIM)
+
+
+@pytest.mark.parametrize(
+    "ref, error", [("A5:B5", "覆盖"), ("B5:B6", "越界")]
+)
+def test_invalid_body_merge(ref, error):
+    buf = BytesIO()
+    with ZipFile(buf, "w") as book:
+        book.writestr(
+            "xl/worksheets/test.xml",
+            f'<worksheet xmlns="{S[1:-1]}"><dimension ref="A1:AG5"/>'
+            '<sheetData><row r="5"><c r="B5"><v>1</v></c></row></sheetData>'
+            f'<mergeCells><mergeCell ref="{ref}"/></mergeCells></worksheet>',
+        )
+    with ZipFile(buf) as book, pytest.raises(ValueError, match=error):
+        read_sheet(book, "test.xml", [], [""], SIM)
+
+
+def test_rectangular_merge_and_multiletter_links():
+    from dataclasses import replace
+
+    spec = replace(SIM, width=27)
+    buf = BytesIO()
+    with ZipFile(buf, "w") as book:
+        book.writestr(
+            "xl/worksheets/test.xml",
+            f"""<worksheet xmlns="{S[1:-1]}">
+        <sheetData><row r="5"><c r="AA5" t="inlineStr"><is><t>目标</t></is></c></row></sheetData>
+        <mergeCells><mergeCell ref="Z2:AA3"/></mergeCells>
+        <hyperlinks><hyperlink ref="AA5" location="'数据源'!$B$3"/></hyperlinks></worksheet>""",
+        )
+    with ZipFile(buf) as book:
+        cells, spans = read_sheet(book, "test.xml", [], [""], spec)
+    assert cells["AA5"] == ("目标", "", "#src-3")
+    assert spans == {"Z2": (2, 2), "AA2": "Z2", "Z3": "Z2", "AA3": "Z2"}
+    assert coordinate("AA5") == ("AA", 5)
+    cells.update({f"{c}{r}": (c, "", "") for c in spec.columns for r in spec.headers})
+    markup, labels = render_header(cells, spans, spec)
+    assert 'rowspan="2" colspan="2">Z' in markup and len(labels) == 27
+
+
+@pytest.fixture
+def sim_sheet(workbook):
+    sheet, values, _ = workbook[2]
+    cells = {ref: (int(v) if v.isdecimal() else v, "", "") for ref, v in values.items()}
+    return cells, merge_map(sheet, SIM)
+
+
+def test_simulation_source_and_batch_validation(workbook, sim_sheet):
+    cells, _ = sim_sheet
+    origins = {k: (v, "", "") for k, v in workbook[0][1].items()}
+    sheets = [(origins, {}), ({}, {}), sim_sheet, ({}, {})]
+    link_sources(sheets)
+    assert cells["C5"][2] == "#src-13" and cells["C6"][2] == "#src-14"
+    page, count = render(DOCS, sim_sheet, SIM, False)
+    assert count == 9 and page.count('class="subtotal"') == 1
+    for name, link, error in [
+        ("未知", "", "未登记"),
+        (cells["C5"][0], "#src-14", "不一致"),
+    ]:
+        cells["C7"] = (name, "", link)
+        with pytest.raises(ValueError, match=error):
+            link_sources(sheets)
+    with pytest.raises(ValueError, match="找不到章节"):
+        anchor(DOCS, "../cot.html#absent-section", "样例", False)
+
+
+@pytest.mark.parametrize("row", range(5, 15))
+@pytest.mark.parametrize("status", ["正式已验收产出", "已核验", "试产待核验 · 正式已验收产出"])
+def test_no_unverified_output(sim_sheet, row, status):
+    sim_sheet[0][f"AG{row}"] = (status, "", "")
+    with pytest.raises(ValueError, match="正式产出"):
+        render(DOCS, sim_sheet, SIM, False)
+
+
+@pytest.mark.parametrize(
+    "changes,error",
+    [
+        ({"C6": "FineART Bimanual · 四任务"}, "重复登记"),
+        ({"D7": ""}, "缺少必填的本体视角"),
+        ({"B11": "SAPIEN"}, "引擎"),
+        ({"K5": "8"}, "非负整数"),
+        ({"J5": -1}, "非负整数"),
+        ({"E8": 0.5}, "非负整数"),
+        ({"U7": 15}, "合计不一致"),
+        ({"E4": "方位"}, "四字"),
+        ({"Q9": 167}, "合计不一致"),
+        ({"AC5": "31 合格 / 54 局 · 55.56%"}, "合格轨迹数"),
+        ({"E12": 969, "F12": 494}, "E12 规划汇总"),
+        ({"T12": 1636, "U12": 1108}, "T12 规划汇总"),
+        ({"AC12": "预计 ~4,000 条 / 10,001 题"}, "题量"),
+        ({"AG9": "待排产（全题型）"}, "自主，90 个训练任务"),
+        ({"AG10": "待排产（自主）"}, "锁定 train 布局"),
+        ({"AG11": "待排产（多本体）"}, "Aloha 已标定"),
+    ],
+)
+def test_invalid_simulation_matrix(sim_sheet, changes, error):
+    sim_sheet[0].update({k: (v, "", "") for k, v in changes.items()})
+    with pytest.raises(ValueError, match=error):
+        render(DOCS, sim_sheet, SIM, False)
+
+
+@pytest.mark.parametrize(
+    "prefix,path",
+    [(key, file) for key in ("src-3", "post-3", "sim-5", "run-3")
+     for file in (ASSETS / "index.html", TEAM / "preview.ipynb")]
+    + [(key, DOCS / "cot.html") for key in ('data-cell="Q12"', 'data-cell="AD11"', "2390 题 · 23.9%", "<b>方位消歧</b>")],
+)
+def test_check_rejects_preview_drift_without_writing(monkeypatch, prefix, path):
+    read_text = Path.read_text
+
+    def drifted(file, **kwargs):
+        text = read_text(file, **kwargs)
+        return text.replace(prefix, "drifted") if file == path else text
+
+    monkeypatch.setattr(Path, "read_text", drifted)
+    monkeypatch.setattr(
+        Path, "write_text", lambda *a, **kw: pytest.fail("只读检查尝试写文件")
+    )
+    with pytest.raises(ValueError, match="预览与 Excel 不一致"):
+        export(check=True)
 
 
 @pytest.mark.parametrize("kind", ["generate", "posthoc"])
@@ -313,7 +763,7 @@ def test_source_assets():
 
 
 def test_template_and_checkpoints(workbook):
-    sheet, values, links = workbook[2]
+    sheet, values, links = workbook[3]
     merges = {m.get("ref") for m in sheet.iter(S + "mergeCell")}
     assert "J1:Q1" in merges and values["J1"] == "评测指标"
     assert values["I2"] == "Iter" and values["S2"] == "负责人"
@@ -341,7 +791,7 @@ def test_template_and_checkpoints(workbook):
 
 
 def test_task_assets(workbook):
-    _, values, links = workbook[2]
+    _, values, links = workbook[3]
     for row in row_numbers(values, "E"):
         if "B" + str(row) in values:
             task = links.get(f"D{row}", "").split("#")[0]
@@ -362,9 +812,13 @@ def test_task_assets(workbook):
                 assert f'id="{parsed.fragment}"' in dest.read_text(encoding="utf-8")
 
 
+def run_headers():
+    return {c + row: (c, "", "") for row in "12" for c in "ABCDEFGHIJKLMNOPQRS"}
+
+
 def test_step_comparison_rows():
     # Two checkpoints for the same configuration must survive synchronization.
-    sheet = {c + "2": (c, "", "") for c in "ABCDEFGHIJKLMNOPQRS"}
+    sheet = run_headers()
     sheet.update(
         {
             c + "3": (value, "", "")
@@ -375,23 +829,23 @@ def test_step_comparison_rows():
         }
     )
     sheet["I4"] = (2000, "", "")
-    spans = {c + "4": 0 for c in "ABCDEFGH"}
+    spans = {c + "4": c + "3" for c in "ABCDEFGH"}
     for notebook in (True, False):
-        page, count = render(DOCS, (sheet, spans), True, notebook)
+        page, count = render(DOCS, (sheet, spans), SFT, notebook)
         assert count == 1 and "3,000" in page and "2,000" in page
         assert 'rowspan="2"' in page
     sheet["I4"] = (3000, "", "")
     with pytest.raises(ValueError, match="重复"):
-        render(DOCS, (sheet, spans), True, False)
+        render(DOCS, (sheet, spans), SFT, False)
 
 
 def test_step_requires_checkpoint():
-    sheet = {c + "2": (c, "", "") for c in "ABCDEFGHIJKLMNOPQRS"}
+    sheet = run_headers()
     sheet.update(
         {c + "3": (v, "", "") for c, v in zip("ABEJ", ["FAST", "V1", "9B", 0.0])}
     )
     with pytest.raises(ValueError, match="checkpoint"):
-        render(DOCS, (sheet, {}), True, False)
+        render(DOCS, (sheet, {}), SFT, False)
 
 
 def test_preview_sync():
@@ -409,10 +863,11 @@ def test_add_record_and_reject_duplicate(kind):
         if sources
         else "ABCDEFGHIJKLM"
     )
-    sheet = {col + "2": (col, "", "") for col in columns}
+    spec = SFT if runs else SOURCE if sources else POST
+    sheet = run_headers() if runs else {col + "2": (col, "", "") for col in columns}
     row = 3
     values = {
-        "A": "Example",
+        "A": "Example" if runs or sources else "事后打标",
         "B": "9B" if runs else "V1",
         "C": 100 if runs else "人工标注",
     }
@@ -451,7 +906,7 @@ def test_add_record_and_reject_duplicate(kind):
     for i in range(2):
         sheet.update({c + str(row + i): (v, "", "") for c, v in values.items()})
         if not i:
-            page, count = render(DOCS, (sheet, {}), runs, False, sources=sources)
+            page, count = render(DOCS, (sheet, {}), spec, False)
             assert (
                 count == 1
                 and "搬运放置" in page
@@ -459,7 +914,7 @@ def test_add_record_and_reject_duplicate(kind):
                 and "复查 A&lt;B" in page
             )
     with pytest.raises(ValueError, match="重复登记"):
-        render(DOCS, (sheet, {}), runs, False, sources=sources)
+        render(DOCS, (sheet, {}), spec, False)
 
 
 def test_append_to_existing_group():
@@ -473,34 +928,36 @@ def test_append_to_existing_group():
         cells[f"B{row}"] = (source, "", "")
         cells[f"C{row}"] = (version, "", "")
         cells[f"E{row}"] = (source + " 原始包", "", "")
-    view, count = render(DOCS, (cells, {}), False, True)
+    view, count = render(DOCS, (cells, {}), POST, True)
     assert count == 3
     assert view.count(">FineART<") == 1
     assert 'class="col0" rowspan="3"' in view and 'class="col1" rowspan="2"' in view
-    assert view.index('id="build-5"') < view.index('id="build-4"')
+    assert view.index('id="post-5"') < view.index('id="post-4"')
     assert view.index("V2") < view.index("SPAR")
 
 
-def test_cot_requires_batch_and_scopes_source_by_type():
+def test_posthoc_requires_batch_and_rejects_sim_records():
     cells = {col + "2": (col, "", "") for col in "ABCDEFGHIJKLM"}
-    for row, kind in enumerate(("轨迹生成", "事后打标"), 3):
-        cells[f"A{row}"] = (kind, "", "")
-        cells[f"B{row}"] = ("同源", "", "")
-        cells[f"C{row}"] = ("试产", "", "")
-    view, count = render(DOCS, (cells, {}), False, True)
-    assert count == 2 and view.count(">同源<") == 2
-    del cells["C4"]
+    cells.update(A3=("轨迹生成", "", ""), B3=("同源", "", ""), C3=("试产", "", ""))
+    with pytest.raises(ValueError, match="仅允许事后打标"):
+        render(DOCS, (cells, {}), POST, True)
+    cells["A3"] = ("事后打标", "", "")
+    cells["H3"] = ("1 局", "", "")
+    cells["K3"] = ("仅演示", "", "")
+    with pytest.raises(ValueError, match="正式产出"):
+        render(DOCS, (cells, {}), POST, True)
+    del cells["C3"]
     with pytest.raises(ValueError, match="缺少必填"):
-        render(DOCS, (cells, {}), False, True)
-    sources = {"B3": ("同源", "", ""), "K3": ("试产", "", "#build-4")}
+        render(DOCS, (cells, {}), POST, True)
+    sources = {"B3": ("同源", "", ""), "K3": ("试产", "", "#post-3")}
     with pytest.raises(ValueError, match="目标行不存在"):
-        link_sources([(sources, {}), (cells, {}), ({}, {})])
+        link_sources([(sources, {}), (cells, {}), ({}, {}), ({}, {})])
 
 
 def test_cot_source_lookup():
     sources = {"B3": ("甲", "", ""), "B4": ("乙", "", "")}
     batches = {"B3": ("乙", "", ""), "B4": ("甲", "", "")}
-    link_sources([(sources, {}), (batches, {}), ({}, {})])
+    link_sources([(sources, {}), (batches, {}), ({}, {}), ({}, {})])
     assert batches["B3"][2] == "#src-4" and batches["B4"][2] == "#src-3"
 
 
@@ -517,13 +974,11 @@ def test_reject_unresolved_source(name, target, error):
     if error == "重复":
         origins["B4"] = origins["B3"]
     with pytest.raises(ValueError, match=error):
-        link_sources([(origins, {}), ({"B3": (name, "", target)}, {}), ({}, {})])
+        link_sources([(origins, {}), ({"B3": (name, "", target)}, {}), ({}, {}), ({}, {})])
 
 
 def test_source_previews_catch_missing_formula_value():
-    from io import BytesIO
-
-    from scripts.reports.sync_team import display, read_sheet
+    from scripts.reports.sync_team import display
 
     buf = BytesIO()
     with ZipFile(buf, "w") as book:
@@ -532,12 +987,12 @@ def test_source_previews_catch_missing_formula_value():
             f'<worksheet xmlns="{S[1:-1]}"><sheetData><row r="3"><c r="G3"><f>F3/SUM(F3:F4)</f><v/></c></row></sheetData></worksheet>',
         )
     with ZipFile(buf) as book, pytest.raises(ValueError, match="G3.*重新计算"):
-        read_sheet(book, "sheet2.xml", [], [""])
+        read_sheet(book, "sheet2.xml", [], [""], POST)
     assert display("G", 0.7353, "0.00%", False) == "73.53%"
 
 
 def test_training_configuration_links(workbook):
-    _, cells, links = workbook[2]
+    _, cells, links = workbook[3]
     assert [cells[c + "2"] for c in "FGHI"] == [
         "微调方式",
         "训练配置",
@@ -577,20 +1032,20 @@ def test_config_link_and_plain_path_identify_one_run(tmp_path):
     path = tmp_path / config
     path.parent.mkdir(parents=True)
     path.touch()
-    cells = {c + "2": (c, "", "") for c in "ABCDEFGHIJKLMNOPQRS"}
+    cells = run_headers()
     for row in ("3", "4"):
         for c, value in zip("ABEGI", ("FAST", "V1", "9B", config, 3000)):
             cells[c + row] = (value, "", "")
     cells["G4"] = (config, "", "../../" + config)
     with pytest.raises(ValueError, match="重复登记"):
-        render(tmp_path / "docs", (cells, {}), True, False)
+        render(tmp_path / "docs", (cells, {}), SFT, False)
     cells["G4"] = (config, "", "../../configs/training/sft/other.yaml")
     with pytest.raises(ValueError, match="链接不一致"):
-        render(tmp_path / "docs", (cells, {}), True, False)
+        render(tmp_path / "docs", (cells, {}), SFT, False)
 
 
 def test_base_9b_full_evaluation(workbook):
-    _, cells, links = workbook[2]
+    _, cells, links = workbook[3]
     row = next(
         str(i)
         for i in row_numbers(cells, "E")
@@ -626,7 +1081,7 @@ def test_base_9b_full_evaluation(workbook):
 
 
 def _spar_9b_record(workbook, version, row, run_id, step=None, scores=()):
-    sheet, cells, links = workbook[2]
+    sheet, cells, links = workbook[3]
     assert (cells[f"B{row}"], cells[f"E{row}"]) == (f"SPAR SFT V{version}", "Qwen3.5-9B")
     assert cells[f"H{row}"] == "swanlab"
     swanlab = f"https://swanlab.cn/@ag666/wmLLM/runs/{run_id}"
@@ -698,7 +1153,7 @@ def test_spar_v5_v6_9b_progress(workbook):
 
 @pytest.mark.parametrize("score", [-0.01, 57.44, "n/a"])
 def test_invalid_benchmark_score(score):
-    cells = {c + "2": (c, "", "") for c in "ABCDEFGHIJKLMNOPQRS"}
+    cells = run_headers()
     cells.update(
         {
             c + "3": (v, "", "")
@@ -706,7 +1161,7 @@ def test_invalid_benchmark_score(score):
         }
     )
     with pytest.raises(ValueError, match="Q3"):
-        render(DOCS, (cells, {}), True, False)
+        render(DOCS, (cells, {}), SFT, False)
 
 
 def test_source_storage_and_downloads(workbook):
@@ -739,11 +1194,11 @@ def test_source_storage_render():
             "G3": (0.1712, "", ""),
         }
     )
-    page, _ = render(DOCS, (cells, {}), False, False, sources=True)
+    page, _ = render(DOCS, (cells, {}), SOURCE, False)
     assert "0.0044" in page and "17.12%" in page
     cells["G3"] = (74.43, "", "")
     with pytest.raises(ValueError, match="G3"):
-        render(DOCS, (cells, {}), False, False, sources=True)
+        render(DOCS, (cells, {}), SOURCE, False)
 
 
 @pytest.fixture(scope="module")
@@ -1022,7 +1477,7 @@ def test_wm_fast_distribution():
 
 
 def test_wm_fast_workbook(workbook):
-    sheet, cells, targets = workbook[2]
+    sheet, cells, targets = workbook[3]
     merges = {m.get("ref") for m in sheet.iter(S + "mergeCell")}
     assert {"A6:A32", "B31:B32", "C31:C32", "D31:D32", "A33:A37"} <= merges
     assert cells["A33"] == "SLOW COT" and cells["B31"] == "wmLLM-Fast V1"
@@ -1054,7 +1509,7 @@ def test_wm_fast_config_snapshots(sample_payload, workbook, row, size, model, fa
 
     archive = _fast_snapshot(ASSETS / "sft/wm_fast_v1.html")
     assert archive.title == "wmLLM-Fast V1" and archive.samples >= 1
-    _, cells, targets = workbook[2]
+    _, cells, targets = workbook[3]
     run = f"wm_fast_v1_{size.lower()}_multisource"
     filename = f"v1_qwen{family}_fsdp2_bf16_multisource.yaml"
     train = f"configs/training/sft/wm_fast/{filename}"

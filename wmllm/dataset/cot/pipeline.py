@@ -31,6 +31,7 @@ MODEL = {"model", "effort", "endpoint"}
 SELECTION = {"questions", "limit", "selection", "percent", "seed", "skip_answers"}
 FIELDS = {
     "generate": MODEL | {
+        "env_id", "exclude_history", "embodiment", "width_cm", "gripper_width_scale",
         "stage", "source", "resume_from", "jobs", "workers", "slots", "initial_slots",
         "allow_transport_reconnects", "server_max_calls",
         "max_calls", "max_turns", "max_total_tokens", "max_steps_per_turn", "include_subtask",

@@ -650,6 +650,69 @@ def test_generate_transport_rotation(tmp_path, monkeypatch, legacy_factory):
     assert replay["allow_transport_reconnects"] is True and replay["server_max_calls"] == 2
 
 
+@pytest.mark.parametrize("reconnect, error, count", [
+    (True, "flagged as potentially violating our usage policy", 2),
+    (False, "flagged as potentially violating our usage policy", 1),
+    (True, "timeout", 1),
+])
+def test_collect_unmetered_isolation(reconnect, error, count):
+    req, _, _ = build_request("Release", _observation(), [], mode="fast", limit=16, effort="medium")
+    tracker = generate.CallBudget(
+        {"max_calls": 300, "max_total_tokens": 60000, "allow_transport_reconnects": reconnect}
+    )
+    row = {"calls": []}
+
+    def invoke(request):
+        if tracker.live_calls == 0:
+            raise RuntimeError(error)
+        return InvokeResult(text="", usage=TokenUsage(input_tokens=9, output_tokens=1))
+
+    checkpoint = SimpleNamespace(request_digest=lambda _: "digest", invoke=invoke, last_call_was_replay=False)
+    args = {"row": row, "checkpoint": checkpoint, "tracker": tracker, "replay": False}
+    if count == 1:
+        with pytest.raises(RuntimeError, match=error):
+            generate._invoke(req, **args)
+        assert len(row["calls"]) == 1 and not tracker.stopped
+    generate._invoke(req, **args)
+    assert row["calls"][0]["unmetered"] and len(row["calls"]) == 2
+    assert tracker.remaining == 298 and tracker.live_calls == 2
+    assert tracker.live_total_tokens == 10 and tracker.unmetered_penalty_tokens == 15000
+    assert tracker.in_flight_tokens == 0 and not tracker.stopped
+
+
+def test_collect_unmetered_retry_only_once():
+    req, _, _ = build_request("Release", _observation(), [], mode="fast", limit=16, effort="medium")
+    tracker = generate.CallBudget(
+        {"max_calls": 300, "max_total_tokens": 60000, "allow_transport_reconnects": True}
+    )
+
+    def reject(request):
+        raise RuntimeError("flagged as potentially violating our usage policy")
+
+    checkpoint = SimpleNamespace(request_digest=lambda _: "digest", invoke=reject)
+    row = {"calls": []}
+    with pytest.raises(RuntimeError, match="flagged"):
+        generate._invoke(req, row=row, checkpoint=checkpoint, tracker=tracker, replay=False)
+    assert len(row["calls"]) == tracker.unmetered_calls == 2
+    assert tracker.remaining == 298 and not tracker.stopped
+    assert tracker.unmetered_penalty_tokens == 30000 and tracker.live_total_tokens == 0
+
+
+def test_collect_unmetered_caps():
+    req, _, _ = build_request("Release", _observation(), [], mode="fast", limit=16, effort="medium")
+    for calls, tokens, limit in [(99, 99999, 1), (200, 99999, 2), (1000, 999999, 8), (300, 15000, 1)]:
+        tracker = generate.CallBudget({"max_calls": calls, "max_total_tokens": tokens})
+        for _ in range(limit):
+            assert not tracker.stopped
+            tracker.record_failed_call("failed")
+        assert tracker.stopped and tracker.live_total_tokens == 0
+    tracker = generate.CallBudget({"max_calls": 300, "max_total_tokens": 15001})
+    tracker.record_failed_call("failed")
+    assert not tracker.stopped
+    with pytest.raises(BudgetExceededError):
+        tracker.reserve_before_call(req)
+
+
 def test_dispatch_cap_and_token_gate():
     request, _, _ = build_request("Release", _observation(), [], mode="fast", limit=16, effort="medium")
     for calls, tokens in ((1, 99999), (10, 1000)):
@@ -864,6 +927,21 @@ def test_batch1_recipe_and_family_validation():
             wrong = next(x for values in options.values() for x in values if x not in options[family])
             with pytest.raises(ValueError):
                 generate.prepare(dict(settings, jobs=[dict(job, **{key: wrong})]), preflight=False)
+
+
+def test_collect_cli_resume_from(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+
+    recipe = tmp_path / "collect.json"
+    recipe.write_text(json.dumps({"steps": [{"op": "generate", "resume_from": "previous"}]}))
+    prepare = Mock(return_value={})
+    monkeypatch.setattr(generate, "prepare", prepare)
+    monkeypatch.setattr(generate, "execute", lambda *a, **kw: None)
+    args = ["collect", "--recipe", str(recipe), "--out", str(tmp_path / "out")]
+    generate.main(args + ["--resume-from", str(tmp_path / "interrupted")])
+    prepare.assert_called_once_with({"resume_from": tmp_path / "interrupted"})
+    generate.main(args)
+    prepare.assert_called_with({"resume_from": "previous"})
 
 
 def test_yaml_preview_and_manifest_versions(tmp_path, monkeypatch, capsys):
@@ -1114,7 +1192,12 @@ def _posthoc_pair():
 
 
 def test_lazy_sft_both_sources_share_control_bytes_and_measurements():
-    from wmllm.dataset.cot.sft_assembly import CoTSFTDataset, adapt_generated, adapt_posthoc, assemble_sft
+    from wmllm.dataset.cot.sft_assembly import (
+        CoTSFTDataset,
+        adapt_generated,
+        adapt_posthoc,
+        assemble_sft,
+    )
 
     example = _posthoc_pair()
     example.update(action_json=BODY.replace("4.4", "4.40"), images=list("abcd"), measured_outcomes=[{}])
@@ -1246,9 +1329,13 @@ def test_official_quota_redaction_window_and_failure(tmp_path, monkeypatch):
     batch = json.loads((tmp_path / "turns.jsonl").read_bytes())["batch"]
     q = manifest["quota_telemetry"]
     assert q == batch["quota_telemetry"] and q["used_percent_delta"] == 1
-    assert q["before"] == dict(
-        limit_id="codex", plan_type="promax", window_minutes=10080, used_percent=31, resets_at=999
-    )
+    assert q["before"] == {
+        "limit_id": "codex",
+        "plan_type": "promax",
+        "window_minutes": 10080,
+        "used_percent": 31,
+        "resets_at": 999,
+    }
     assert secret not in compact(manifest) + compact(batch)
     assert generate._read_quota(client) is None
     assert (
@@ -1290,31 +1377,37 @@ def test_rethink_cli_budget_and_failed_run_sampling(tmp_path, monkeypatch):
 def test_cost_html_separates_counters_live_and_reused_billing():
     from wmllm.dataset.cot.audit.generate import _cost, _episode_reference
 
-    bill = dict(
-        calls=3,
-        input_tokens=100,
-        cached_input_tokens=40,
-        output_tokens=10,
-        total_tokens=110,
-        weighted_credits=112,
-    )
-    stats = dict(live=bill, replayed=bill, all=bill, accepted=bill)
+    bill = {
+        "calls": 3,
+        "input_tokens": 100,
+        "cached_input_tokens": 40,
+        "output_tokens": 10,
+        "total_tokens": 110,
+        "weighted_credits": 112,
+    }
+    stats = {"live": bill, "replayed": bill, "all": bill, "accepted": bill}
     mean = dict(bill, wall_seconds=3)
-    counter = dict(limit_id="codex", plan_type="promax", window_minutes=10080, used_percent=44, resets_at=500)
-    revision = dict(
-        supervised_turns=2,
-        wall_seconds=5,
-        billing=stats,
-        quota_telemetry=generate._quota_telemetry(counter, counter),
-    )
+    counter = {
+        "limit_id": "codex",
+        "plan_type": "promax",
+        "window_minutes": 10080,
+        "used_percent": 44,
+        "resets_at": 500,
+    }
+    revision = {
+        "supervised_turns": 2,
+        "wall_seconds": 5,
+        "billing": stats,
+        "quota_telemetry": generate._quota_telemetry(counter, counter),
+    }
     page = _cost(
-        dict(
-            billing=stats,
-            rethink=revision,
-            per_accepted_trajectory=mean,
-            direct_per_accepted_trajectory=mean,
-            episode_pilot_200=_episode_reference(),
-        )
+        {
+            "billing": stats,
+            "rethink": revision,
+            "per_accepted_trajectory": mean,
+            "direct_per_accepted_trajectory": mean,
+            "episode_pilot_200": _episode_reference(),
+        }
     )
     for term in (
         "采集时未采样",
@@ -1345,24 +1438,24 @@ def test_verified_candidate_retains_original_prompt_history_and_measured_targets
     _, slow, fast = build_request(
         "Release", obs, [prior], mode="action", limit=16, effort="medium", version=version
     )
-    row = dict(
-        observation=obs,
-        messages=slow,
-        fast_messages=fast,
-        reasoning_version=version,
-        teacher_reply={"raw_text": THINK + BODY},
-        request_mode="action",
-        instruction="Release",
-        supervision={"loss": True},
-        feedback_in={},
-        max_steps_per_turn=16,
-        include_subtask=True,
-        execution={"measured_outcomes": [{"left_gripper": {"width": 3.2}}]},
-        episode_id="ep",
-        turn=2,
-        layout_hash="abc",
-        eligibility={"accepted": True},
-    )
+    row = {
+        "observation": obs,
+        "messages": slow,
+        "fast_messages": fast,
+        "reasoning_version": version,
+        "teacher_reply": {"raw_text": THINK + BODY},
+        "request_mode": "action",
+        "instruction": "Release",
+        "supervision": {"loss": True},
+        "feedback_in": {},
+        "max_steps_per_turn": 16,
+        "include_subtask": True,
+        "execution": {"measured_outcomes": [{"left_gripper": {"width": 3.2}}]},
+        "episode_id": "ep",
+        "turn": 2,
+        "layout_hash": "abc",
+        "eligibility": {"accepted": True},
+    }
     for quick, prompt in ((False, slow), (True, fast)):
         sample = _candidate(row, list("abcd"), fast=quick)
         assert sample["messages"][:-1] == prompt
@@ -1371,3 +1464,398 @@ def test_verified_candidate_retains_original_prompt_history_and_measured_targets
             assert json.loads(content)["rollout"][0]["outcome"] == {"left_gripper": {"width": 3.2}}
         else:
             assert content == THINK + BODY
+
+
+def test_online_registry_calibration_and_holdouts(monkeypatch):
+    from dataclasses import FrozenInstanceError
+
+    from wmllm.dataset.cot.sim_adapters import (
+        INSPATIO_BATCH,
+        SIM_ENV_ADAPTERS,
+        SIM_EXPANSION_CATALOG,
+        get_sim_adapter,
+        robotwin_holdout,
+    )
+    from wmllm.dataset.cot.validation.generate import VERSION, request_identity
+    from wmllm.env.inspatio.layouts import batch_path
+
+    assert {k: v["tier"] for k, v in SIM_EXPANSION_CATALOG.items()} == {
+        "trossen_bimanual": "P0",
+        "libero": "P1",
+        "inspatio_mujoco": "P1",
+        "robotwin": "P1",
+        "simpler": "P2",
+        "nero_mujoco": "P2",
+        "spar_cosft_sim": "P3",
+    }
+    assert set(SIM_ENV_ADAPTERS) == {"trossen_bimanual", "libero", "inspatio_mujoco", "robotwin"}
+    for key, adapter in SIM_ENV_ADAPTERS.items():
+        assert adapter.worker_module == f"wmllm.env.{adapter.backend}.generate_worker"
+        assert tuple(adapter.cameras) == SIM_EXPANSION_CATALOG[key]["cameras"]
+        with pytest.raises(TypeError):
+            adapter.cameras["future"] = "private"
+        with pytest.raises(FrozenInstanceError):
+            adapter.width_cm = 100
+        if key != "trossen_bimanual":
+            assert adapter.supported_starts == {"autonomous"}
+    with pytest.raises(ValueError):
+        get_sim_adapter("simpler")
+    settings = {"model": "codex:gpt-6.3-astra", "effort": "medium"}
+
+    def identity(**kwargs):
+        return request_identity({**settings, **kwargs}, "L", "E", VERSION)
+
+    assert (
+        identity()
+        == identity(env_id="trossen_bimanual")
+        == (VERSION, settings["model"], "medium", None, "L", "E")
+    )
+    assert identity(env_id="libero")[-2] == "libero"
+    assert identity(env_id="libero") != identity(env_id="libero", max_steps_per_turn=4)
+    calib = {"env_id": "robotwin", "embodiment": "Piper", "width_cm": 8.9, "gripper_width_scale": 1.0}
+    assert identity(**calib) != identity(**{**calib, "gripper_width_scale": 2.0})
+    robot = get_sim_adapter(**calib)
+    pairs, seeds = robotwin_holdout()
+    assert (len(pairs), len(seeds)) == (500, 44)
+    job = {"scenario": "handover_block", "seed": 1, "start": "autonomous", "request_mode": "action"}
+    robot.validate_job(job)
+    for task, seed in pairs:
+        for name in (task, job["scenario"]):
+            with pytest.raises(ValueError, match="Held-out"):
+                robot.validate_job(dict(job, scenario=name, seed=seed))
+    panda = get_sim_adapter("libero")
+    monkeypatch.setenv("LIBERO_PY_EXECUTABLE", "/tmp/custom-python")
+    assert panda.python_executable == "/tmp/custom-python"
+    valid = dict(
+        job, suite="libero_90", task_id=0, scenario="KITCHEN_SCENE10_close_the_top_drawer_of_the_cabinet"
+    )
+    panda.validate_job(valid)
+    for suite in ("libero_spatial", "libero_object", "libero_goal", "libero_10"):
+        with pytest.raises(ValueError):
+            panda.validate_job(dict(valid, suite=suite))
+    samples = json.loads(Path("configs/eval/manifests/libero_plus_v1.json").read_bytes())["samples"]
+    assert len(samples) == 140
+    for sample in samples:
+        for key in ("name", "original"):
+            with pytest.raises(ValueError):
+                panda.validate_job(dict(valid, scenario=sample[key]))
+    piper = get_sim_adapter("inspatio_mujoco")
+    batch = json.loads(batch_path(INSPATIO_BATCH).read_bytes())
+    train = [c["seed"] for c in batch["cases"] if c["partition"] == "train"]
+    assert len(train) == 128
+    valid = dict(job, scenario="piper_retail", split="train", scene_digest=batch["scene"], seed=train[0])
+    piper.validate_job(valid)
+    for changes in (
+        {"split": "dev"},
+        {"batch": "a" * 64},
+        {"scene_digest": "b" * 64},
+        {"seed": 20001},
+        {"start": "failure_recovery"},
+    ):
+        with pytest.raises(ValueError):
+            piper.validate_job({**valid, **changes})
+
+
+def test_trossen_history_and_frozen_system(monkeypatch):
+    from wmllm.dataset.cot.core.codec import sha256_hex
+    from wmllm.dataset.cot.sim_adapters import historical_jobs
+
+    request, *_ = build_request("Release", _observation(), [], mode="action", limit=16, effort="medium")
+    assert (
+        sha256_hex(request.messages[0]["content"])
+        == "3fd6c3610d0a00364a5a83bc0d6480ca0b179752292571cf9b74680237ff1725"
+    )
+    batches = historical_jobs()
+    assert list(map(len, batches)) == [9, 2, 60]
+
+    def layouts(family, seeds):
+        return {str(seed): sha256_hex(f"{family}/{seed}") for seed in (*HOLDOUT, *seeds)}
+
+    monkeypatch.setattr(generate, "_layouts", layouts)
+    options = {"stage": "collect", "workers": 2}
+    for jobs in batches:
+        assert len(generate._preflight(dict(options, jobs=jobs))) == len(jobs)
+        with pytest.raises(ValueError, match="seed"):
+            generate._preflight(dict(options, jobs=jobs, exclude_history=True))
+    new = dict(batches[0][0], seed=62506)
+    with pytest.raises(ValueError, match="seed"):
+        generate._preflight(dict(options, jobs=[new, dict(new, scenario="hold_and_pull")]))
+    with pytest.raises(ValueError, match="seed"):
+        generate._preflight(dict(options, jobs=[dict(new, seed=62162)]))
+    old = batches[-1][-1]
+    assert old["scenario"] != new["scenario"]
+    same = layouts(old["scenario"], [old["seed"]])[str(old["seed"])]
+
+    def collision(family, seeds):
+        return {**layouts(family, seeds), "62506": same}
+
+    monkeypatch.setattr(generate, "_layouts", collision)
+    with pytest.raises(ValueError, match="layout overlaps"):
+        generate._preflight(dict(options, jobs=[new]))
+    assert generate._preflight(dict(options, jobs=[new], stage="replay")) == [same]
+
+
+def test_batch2_distribution_and_geometry():
+    import subprocess
+    from collections import Counter
+
+    from wmllm.dataset.cot.sim_adapters import RECIPES, get_sim_adapter, historical_jobs
+    from wmllm.dataset.cot.validation.forward import CHECKPOINTS, INTERVENTIONS
+
+    (step,) = json.loads((RECIPES / "generate_batch2_300.yaml").read_bytes())["steps"]
+    assert step.pop("op") == "generate" and step.pop("id") == "batch2"
+    options = generate.prepare(step, preflight=False)
+    jobs = options.pop("jobs")
+    assert options == {
+        "stage": "collect",
+        "env_id": "trossen_bimanual",
+        "model": "codex:gpt-6.3-astra",
+        "effort": "medium",
+        "workers": 8,
+        "slots": 10,
+        "initial_slots": 8,
+        "allow_transport_reconnects": True,
+        "server_max_calls": 6,
+        "max_steps_per_turn": 16,
+        "max_turns": 4,
+        "max_calls": 1600,
+        "max_total_tokens": 9500000,
+        "include_subtask": True,
+    }
+    seeds = {j["seed"]: j for j in jobs}
+    blocked = {j["seed"] for batch in historical_jobs() for j in batch} | set(HOLDOUT)
+    assert len(seeds) == len(jobs) == 300 and not blocked.intersection(seeds)
+    assert sum(j.get("max_turns", 4) for j in jobs) == 1400
+    pairs = json.loads((RECIPES / "generate_batch2_300_pairs.json").read_bytes())
+    assert len(pairs) == 50
+    assert Counter(s for pair in pairs for s in pair["seeds"]) == Counter(
+        j["seed"] for j in jobs if j["start"] == "autonomous"
+    )
+    for family, checkpoints in CHECKPOINTS.items():
+        group = [j for j in jobs if j["scenario"] == family]
+        assert len(group) == 60
+        for start, counts in (
+            ("autonomous", (2, 6)),
+            ("failure_recovery", (2, 4)),
+            ("feedback_self_correction", (1, 3)),
+            ("checkpoint_takeover", (1, 5)),
+        ):
+            subset = [j for j in group if j["start"] == start]
+            a, b = counts
+            assert Counter(j["request_mode"] for j in subset) == {
+                "action": a,
+                "actions": b,
+                "adaptive": b,
+                "rollout": b,
+            }
+            assert all(j.get("max_turns", 4) == (6 if start == "autonomous" else 4) for j in subset)
+        assert Counter(j["checkpoint"] for j in group if "checkpoint" in j) == dict(
+            zip(checkpoints, [8, 8] if len(checkpoints) == 2 else [6, 5, 5], strict=True)
+        )
+        assert Counter(j["intervention"] for j in group if "intervention" in j) == {
+            k: 14 // len(INTERVENTIONS[family]) for k in INTERVENTIONS[family]
+        }
+        assert Counter(p["axis"] for p in pairs if p["scenario"] == family) == {"x": 5, "y": 5}
+    for pair in pairs:
+        for seed in pair["seeds"]:
+            job = seeds[seed]
+            assert job["scenario"] == pair["scenario"] and job["request_mode"] == pair["request_mode"]
+            assert set(get_sim_adapter().scene(job)) == {"scenario", "seed", "start"}
+        k = "xy".index(pair["axis"])
+        delta = [round(abs(a - b), 1) for a, b in zip(*pair["xy_cm"], strict=True)]
+        assert delta[k] >= 2 and delta[1 - k] <= 0.5
+    # Verify the sidecar against the actual scene generator, outside production Python.
+    script = """
+import json,sys
+from wmllm.env.bimanual_code.scenarios import build_scenario_instance
+for pair in json.load(sys.stdin):
+    for seed,xy in zip(pair["seeds"],pair["xy_cm"],strict=True):
+        scene=build_scenario_instance(pair["scenario"],seed)
+        assert scene.perturbation_obj==pair["object"]
+        target=next(o for o in scene.objects if o.name==scene.perturbation_obj)
+        assert xy==[round(x*100,1) for x in target.pos_m[:2]]
+"""
+    subprocess.run(
+        [get_sim_adapter().python_executable, "-c", script], input=json.dumps(pairs), text=True, check=True
+    )
+
+
+def test_libero_offline_loop_audit_and_turn_override(tmp_path, monkeypatch):
+    import base64
+
+    from wmllm.dataset.cot.audit.generate import export
+    from wmllm.dataset.cot.core.codec import iter_jsonl
+    from wmllm.dataset.cot.sim_adapters import get_sim_adapter
+    from wmllm.dataset.cot.validation.generate import (
+        build_rethink_request,
+        rethink_inputs,
+        validate_feedback,
+    )
+
+    family = "KITCHEN_SCENE10_close_the_top_drawer_of_the_cabinet"
+    job = {
+        "scenario": family,
+        "suite": "libero_90",
+        "task_id": 0,
+        "seed": 77,
+        "start": "autonomous",
+        "max_turns": 2,
+        "request_mode": "rollout",
+        "_private": {"pair": "SECRET"},
+    }
+    settings = {"model": "codex:gpt-6.3-astra", "env_id": "libero", "max_turns": 1, "jobs": [job]}
+    for bad in [True, 0, -1, 1.5]:
+        with pytest.raises(ValueError, match="max_turns"):
+            generate.prepare({**settings, "jobs": [dict(job, max_turns=bad)]}, preflight=False)
+    profile = get_sim_adapter("libero")
+    validate_feedback(dict(ERROR, failed_arms=["arm"]), profile=profile)
+    with pytest.raises(ValueError):
+        validate_feedback(ERROR, profile=profile)
+    finals = []
+    action = {"gripper": {"width": -1}}
+    data = {
+        "think": "The open gripper is aligned with the drawer handle. Closing by 1 cm reduces the gap without dragging the drawer or shifting the wrist before the fingers make contact.",
+        "action_json": compact(
+            {"subtask": "Close fingers", "rollout": [{"action": action, "outcome": action}]}
+        ),
+    }
+
+    def observation(i):
+        return {
+            "state": {
+                "arm": {"x": 1, "y": 2, "z": 3, "roll": 0, "pitch": 0, "yaw": 0},
+                "gripper": {"width": 8 - i},
+            },
+            "frames": {
+                k: base64.b64encode(b"\xff\xd8" + k.encode() + b"\xff\xd9").decode()
+                for k in reversed(profile.cameras)
+            },
+            "state_hash": str(i) * 64,
+        }
+
+    def rpc(method, params):
+        if method == "layouts":
+            assert params == {"scenario": family, "suite": "libero_90", "task_id": 0, "seeds": [77]}
+            return {"77": "a" * 64}
+        if method == "start":
+            assert params == {k: job[k] for k in ("scenario", "suite", "task_id", "seed", "start")}
+            return {
+                "instruction": "Close the drawer",
+                "observation": observation(0),
+                "layout_hash": "a" * 64,
+                "start_state_hash": "0" * 64,
+                "prefix_steps": 0,
+                "injected": None,
+                "pair": None,
+            }
+        assert method == "execute" and params["actions"] == [action]
+        finals.append(params["final"])
+        i = len(finals)
+        before, after = observation(i - 1), observation(i)
+        step = {
+            "before_state": before["state"],
+            "after_state": after["state"],
+            "action": action,
+            "advanced": True,
+            "completed": True,
+            "measured_outcome": action,
+            "start_state_hash": before["state_hash"],
+            "end_state_hash": after["state_hash"],
+        }
+        return {
+            "observation": after,
+            "stop_state_hash": after["state_hash"],
+            "step_records": [step],
+            "feedback": dict(OK, measured_outcome=action),
+            "task_success": i == 2,
+            "measured_outcomes": [action],
+        }
+
+    def invoke(req):
+        assert "SECRET" not in repr(req) and "left_arm" not in repr(req.messages)
+        assert [f.camera for f in req.frames] == list(profile.cameras)
+        return InvokeResult(
+            text=compact(data), data=data, usage=TokenUsage(input_tokens=30, output_tokens=20)
+        )
+
+    monkeypatch.setattr(generate, "simulator", lambda env_id: SimpleNamespace(_call=rpc, close=lambda: None))
+
+    def factory(*args, **kwargs):
+        return SimpleNamespace(mode="single_call", backend="local", invoke=invoke)
+
+    options = generate.prepare(settings)
+    generate._collect(options, tmp_path, factory)
+    assert finals == [False, True]
+    progress = json.loads((tmp_path / "progress.json").read_bytes())
+    assert progress.pop("elapsed_seconds") >= 0
+    assert progress == {"completed_episodes": 1, "total_episodes": 1, "live_calls": 2, "live_tokens": 100}
+    dest = tmp_path / "offline"
+    dest.mkdir()
+    summary = export(tmp_path, dest)
+    dist = summary["distribution_summary"]
+    assert dist["family_kinds"][family]["rollout"]["supervised_turns"] == 2
+    assert "单臂控制" in (dest / "report.html").read_text()
+    samples = list(iter_jsonl(dest / "candidates/sft_cot.jsonl"))
+    assert len(samples) == 2 and all(len(s["images"]) == 2 for s in samples)
+    assert "Executed prefix" in samples[1]["messages"][1]["content"]
+    rows = list(iter_jsonl(tmp_path / "turns.jsonl"))
+    assert all(r["eligibility"]["strict_rollout_pass"] for r in rows)
+    for _, inputs in rethink_inputs(rows):
+        assert len(build_rethink_request(**inputs, effort="medium").frames) == 2
+    rows[-1]["stop_observation"]["frames"].pop("agentview")
+    (tmp_path / "turns.jsonl").write_text("".join(compact(row) + "\n" for row in rows))
+    with pytest.raises(ValueError, match="Camera"):
+        export(tmp_path, tmp_path / "broken")
+
+
+def test_progress_follows_completion_ledger_follows_recipe(monkeypatch, tmp_path):
+    import threading
+
+    from wmllm.dataset.cot.core.codec import iter_jsonl
+
+    jobs = [
+        {"scenario": "dual_bin_sort", "seed": s, "start": "autonomous", "request_mode": "action"}
+        for s in (71, 72)
+    ]
+    options = generate.prepare({"jobs": jobs, "model": "codex:gpt-6.3-astra", "workers": 2}, preflight=False)
+    ready = threading.Event()
+    original = Path.replace
+    snapshots = []
+
+    def observe(path, target):
+        result = original(path, target)
+        if target.name == "progress.json":
+            snapshots.append(json.loads(target.read_bytes())["completed_episodes"])
+            ready.set()
+        return result
+
+    def episode(env, opts, job, *args):
+        if job["seed"] == 71:
+            assert ready.wait(timeout=5)
+        return [{"seed": job["seed"]}]
+
+    monkeypatch.setattr(Path, "replace", observe)
+    monkeypatch.setattr(generate, "_episode", episode)
+    monkeypatch.setattr(generate, "simulator", lambda: SimpleNamespace(close=lambda: None))
+    monkeypatch.setattr(generate, "_preflight", lambda opts: ["a" * 64, "b" * 64])
+    generate._collect(options, tmp_path, lambda *a, **k: SimpleNamespace(backend="local", mode="single_call"))
+    assert snapshots == [1, 2]
+    assert [r["seed"] for r in iter_jsonl(tmp_path / "turns.jsonl")] == [71, 72]
+
+
+@pytest.mark.parametrize("name", ["batch1", "batch1_aligned"])
+def test_historical_candidate_compatibility(name, tmp_path):
+    from wmllm.dataset.cot.audit.generate import export
+    from wmllm.dataset.cot.core.codec import file_sha256
+
+    source = Path("work/sim_generate_batch1_20261230") / name
+    if not source.is_dir():
+        pytest.skip("Historical recording is not installed")
+    result = export(source, tmp_path)
+    assert (
+        result["distribution_summary"]
+        == json.loads((source / "summary.json").read_bytes())["distribution_summary"]
+    )
+    assert result["distribution_summary"]["accepted"] == 38
+    for view in ("sft_cot.jsonl", "fast_measured_rollout.jsonl"):
+        assert file_sha256(tmp_path / "candidates" / view) == file_sha256(source / "candidates" / view)

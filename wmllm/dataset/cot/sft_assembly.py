@@ -10,6 +10,7 @@ from pathlib import Path
 from wmllm.api.protocol import EefDeltaProtocol
 from wmllm.protocols.robot_profile import robot_profiles, source_part_keys
 
+from .sim_adapters import SimEnvAdapter, adapter_for
 from .validation.forward import (
     LEGACY_DISTILL,
     LEGACY_V1,
@@ -42,13 +43,15 @@ class SFTSpec:
 
 
 def _protocol(robot, mode, limit, include_subtask, version=VERSION):
+    if isinstance(robot, SimEnvAdapter):
+        return robot.protocol(mode, limit, include_subtask, version=version)
     if robot == "fineart":
         return protocol_for(mode, limit, include_subtask, version=version)
-    options = dict(
-        action_mode="fast" if mode == "action" else mode,
-        max_steps_per_turn=limit,
-        include_subtask=include_subtask,
-    )
+    options = {
+        "action_mode": "fast" if mode == "action" else mode,
+        "max_steps_per_turn": limit,
+        "include_subtask": include_subtask,
+    }
     if robot == "robodojo":
         return EefDeltaProtocol(
             embodiment="RoboDojo ARX-X5 bimanual",
@@ -209,8 +212,15 @@ def adapt_generated(row, images=None, *, history=None):
     if row["supervision"]["loss"] is not True:
         raise ValueError("Unsupervised turn")
     observation = row["observation"]
+    adapter = adapter_for(row)
+    if (images is None or "frames" in observation) and observation.get(
+        "frames", {}
+    ).keys() != adapter.cameras.keys():
+        raise ValueError("Unexpected generated camera views")
     if images is None:
-        images = [observation["frames"][name] for name in protocol_for("actions", 16).cameras]
+        images = [observation["frames"][name] for name in adapter.cameras]
+    if len(images) != len(adapter.cameras):
+        raise ValueError("Image count differs from simulator camera count")
     if history is None:
         # The verified ledger stores its executed prefix inside the public user message.
         user = row["messages"][-1]["content"]
@@ -219,7 +229,8 @@ def adapt_generated(row, images=None, *, history=None):
     version = row.get("reasoning_version")
     return SFTSpec(
         task=row["instruction"],
-        state=public_measurement(observation["state"]),
+        state=public_measurement(observation["state"], profile=adapter),
+        robot=adapter.metadata.get("env_id", "fineart"),
         raw_text=row["teacher_reply"]["raw_text"],
         mode=row["request_mode"],
         images=tuple(images),
@@ -229,7 +240,12 @@ def adapt_generated(row, images=None, *, history=None):
         limit=row["max_steps_per_turn"],
         include_subtask=row["include_subtask"],
         version=version if version in (LEGACY_V1, LEGACY_DISTILL) else VERSION,
-        metadata={"episode_id": row["episode_id"], "turn": row["turn"], "split_group_id": row["layout_hash"]},
+        metadata={
+            **adapter.metadata,
+            "episode_id": row["episode_id"],
+            "turn": row["turn"],
+            "split_group_id": row["layout_hash"],
+        },
     )
 
 
@@ -238,11 +254,12 @@ def assemble_sft(spec, *, think_mode="cot"):
         raise ValueError("Expected cot or fast")
     slow = think_mode == "cot"
     mode = spec.mode if slow else "rollout"
-    profile = _protocol(spec.robot, spec.mode, spec.limit, spec.include_subtask, spec.version)
+    robot = adapter_for(spec.metadata) if "env_id" in spec.metadata else spec.robot
+    profile = _protocol(robot, spec.mode, spec.limit, spec.include_subtask, spec.version)
     if spec.images and len(spec.images) != len(profile.cameras):
         raise ValueError("Image count differs from robot camera count")
     if spec.history:
-        history_protocol = _protocol(spec.robot, "actions", 24, False)
+        history_protocol = _protocol(robot, "actions", 24, False)
         for item in spec.history:
             history_protocol.parse_response(compact(item))
     reply = parse_teacher_reply(
@@ -264,7 +281,7 @@ def assemble_sft(spec, *, think_mode="cot"):
             {"action": a, "outcome": o} for a, o in zip(reply["actions"], spec.measured_outcomes, strict=True)
         ]
         content = compact(obj)
-        profile = _protocol(spec.robot, mode, spec.limit, spec.include_subtask, spec.version)
+        profile = _protocol(robot, mode, spec.limit, spec.include_subtask, spec.version)
         profile.parse_response(content)
     prompt = messages(
         spec.task,

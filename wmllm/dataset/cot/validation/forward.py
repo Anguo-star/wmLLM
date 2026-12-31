@@ -186,7 +186,21 @@ def compact(obj):
     return json.dumps(obj, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
 
 
-def protocol_for(mode, limit, include_subtask=True, *, version=VERSION):
+TROSSEN_CAMERAS = {
+    "cam_high": "fixed high front-overhead camera; +x points toward the top/depth of the image, "
+    "+y (left arm side) points toward image-left, -y (right arm side) points toward image-right",
+    "cam_low": "fixed low front camera looking along +x; +y (left arm side) points toward image-left, "
+    "-y (right arm side) points toward image-right, +z points image-up",
+    "cam_left_wrist": "moving wrist camera mounted on the left gripper",
+    "cam_right_wrist": "moving wrist camera mounted on the right gripper",
+}
+
+
+def protocol_for(mode, limit, include_subtask=True, *, version=VERSION, profile=None):
+    if isinstance(profile, EefDeltaProtocol):
+        return profile
+    if profile is not None:
+        return profile.protocol(mode, limit, include_subtask, version=version)
     if version not in (LEGACY_DISTILL, LEGACY_V1, VERSION):
         raise ValueError("Unknown generation version")
     return EefDeltaProtocol(
@@ -213,14 +227,7 @@ def protocol_for(mode, limit, include_subtask=True, *, version=VERSION):
             "+-0.10 rad), because large world-axis pitch/roll rotations exceed the 6-DoF wrist kinematic "
             "manifold and trigger IK rejection." + (GRASP_GUIDANCE if version == LEGACY_V1 else "")
         ),
-        cameras={
-            "cam_high": "fixed high front-overhead camera; +x points toward the top/depth of the image, "
-            "+y (left arm side) points toward image-left, -y (right arm side) points toward image-right",
-            "cam_low": "fixed low front camera looking along +x; +y (left arm side) points toward image-left, "
-            "-y (right arm side) points toward image-right, +z points image-up",
-            "cam_left_wrist": "moving wrist camera mounted on the left gripper",
-            "cam_right_wrist": "moving wrist camera mounted on the right gripper",
-        },
+        cameras=TROSSEN_CAMERAS,
         action_mode="fast" if mode == "action" else mode,
         max_steps_per_turn=limit,
         include_subtask=include_subtask,
@@ -251,7 +258,9 @@ LEGACY_SLOW = _SLOW_START + _LEGACY_WRIST + SLOW_END
 SLOW = _SLOW_START + GRASP_GUIDANCE.strip() + " " + SLOW_END
 
 
-def public_measurement(state, *, arms=("left", "right"), width_cm=8.8):
+def public_measurement(state, *, arms=("left", "right"), width_cm=8.8, profile=None):
+    if profile is not None:
+        arms, width_cm = profile.arms, profile.width_cm
     result = {}
     for side in arms:
         arm, gripper = source_part_keys(side)
@@ -281,9 +290,8 @@ def public_user(instruction, state, history, feedback, *, profile=None):
     user = f"TASK\n{instruction}\n"
     if history:
         user += "\nExecuted prefix (oldest first)\n" + compact(history) + "\n"
-    params = {"arms": profile.arms, "width_cm": profile.width_cm} if profile else {}
-    user += "\n" + compact(public_measurement(state, **params))
-    if receipt := feedback_for_next_turn(feedback):
+    user += "\n" + compact(public_measurement(state, profile=profile))
+    if receipt := feedback_for_next_turn(feedback, profile=profile):
         user += "\nFeedback: " + compact(receipt)
     return user
 
@@ -301,7 +309,7 @@ def messages(
     version=VERSION,
     profile=None,
 ):
-    protocol = profile or protocol_for(mode, limit, include_subtask, version=version)
+    protocol = protocol_for(mode, limit, include_subtask, version=version, profile=profile)
     system = protocol.render_system(think_mode=ThinkMode.SLOW_FREE if slow else ThinkMode.FAST)
     if slow and version != VERSION:
         system += _LEGACY_SYSTEM + (LEGACY_SLOW if version == LEGACY_DISTILL else SLOW)
@@ -313,12 +321,12 @@ def messages(
     return [{"role": "system", "content": system}, {"role": "user", "content": user}]
 
 
-def validate_feedback(receipt):
-    return validate_execution_feedback(receipt, arms=("left", "right"))
+def validate_feedback(receipt, *, profile=None):
+    return validate_execution_feedback(receipt, arms=profile.arms if profile else ("left", "right"))
 
 
-def feedback_for_next_turn(receipt):
-    receipt = validate_feedback(receipt)
+def feedback_for_next_turn(receipt, *, profile=None):
+    receipt = validate_feedback(receipt, profile=profile)
     return receipt if receipt.get("status") in ("partial", "stalled", "error") else {}
 
 
@@ -334,7 +342,9 @@ def parse_teacher_reply(
     profile=None,
 ):
     """Validate original bytes, never canonicalize a teacher's numeric literals."""
-    protocol = profile or protocol_for(request_mode, max_steps_per_turn, include_subtask, version=version)
+    protocol = protocol_for(
+        request_mode, max_steps_per_turn, include_subtask, version=version, profile=profile
+    )
     if not isinstance(text, str) or not re.fullmatch(r"<think>.+?</think>\n\n\{[^\r\n]+\}", text, re.DOTALL):
         raise ValueError("Expected one thinking block, blank line and single-line JSON")
     batch = protocol.parse_response(text, think_mode=ThinkMode.SLOW_FREE)

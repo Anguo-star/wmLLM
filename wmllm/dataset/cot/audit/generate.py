@@ -10,12 +10,13 @@ from itertools import groupby
 from pathlib import Path
 from types import SimpleNamespace
 
-from wmllm.dataset.fineart_fast import CAMERAS
+from wmllm.protocols.robot_profile import source_part_keys
 
 from ..core.budget import extract_usage_metrics
 from ..core.codec import file_sha256, iter_jsonl, sha256_hex, write_jsonl
 from ..plan_checkpoint import PlanCheckpoint, compute_weighted_credits
 from ..sft_assembly import adapt_generated, assemble_sft, posthoc_examples
+from ..sim_adapters import DEFAULT_ENV, adapter_for, get_sim_adapter
 from ..validation.generate import (
     CATEGORIES,
     GRASP_GUIDANCE,
@@ -53,31 +54,40 @@ from ..validation.generate import (
 POSTHOC_TOKENS = 3_410_000
 
 
-def _images(observation):
+def _images(observation, profile):
     frames = observation["frames"]
-    if set(frames) != {name for name, _ in CAMERAS}:
-        raise ValueError("Expected exactly four camera views")
-    for name, _ in CAMERAS:
+    if frames.keys() != profile.cameras.keys():
+        raise ValueError("Camera views differ from the simulator profile")
+    for name in profile.cameras:
         data = base64.b64decode(frames[name], validate=True)
-        if not data.startswith(b"\xff\xd8") or not data.endswith(b"\xff\xd9"):
-            raise ValueError("Invalid JPEG evidence")
-        yield "images/" + sha256_hex(data) + ".jpg", data
+        if data.startswith(b"\xff\xd8") and data.endswith(b"\xff\xd9"):
+            extension = ".jpg"
+        elif (
+            profile.env_id != DEFAULT_ENV
+            and data.startswith(b"\x89PNG\r\n\x1a\n")
+            and data.endswith(b"IEND\xaeB`\x82")
+        ):
+            extension = ".png"
+        else:
+            raise ValueError("Invalid image evidence")
+        yield "images/" + sha256_hex(data) + extension, data
 
 
 def _context(row, prior, job, settings, version, checkpoint):
+    profile = adapter_for(settings)
     receipt = prior[-1]["execution"].get("feedback") if prior else None
     mode = job.get("next_mode", job["request_mode"]) if row["turn"] > 1 else job["request_mode"]
     if (
         row["request_mode"] != mode
         or row["max_steps_per_turn"] != settings["max_steps_per_turn"]
         or row["include_subtask"] is not settings["include_subtask"]
-        or row["feedback_in"] != feedback_for_next_turn(receipt)
+        or row["feedback_in"] != feedback_for_next_turn(receipt, profile=profile)
     ):
         raise ValueError("Unexpected public request settings or feedback")
     observation = row["observation"]
     if prior and prior[-1].get("stop_observation", observation) != observation:
         raise ValueError("Observation does not match previous stop")
-    history = executed_prefix(prior)
+    history = executed_prefix(prior, profile=profile)
     request, slow, fast = public_request(
         row["instruction"],
         observation,
@@ -88,6 +98,7 @@ def _context(row, prior, job, settings, version, checkpoint):
         effort=settings["effort"],
         include_subtask=row["include_subtask"],
         version=version,
+        profile=profile,
     )
     for name, expected in (("messages", slow), ("fast_messages", fast)):
         if row[name] != expected or any(
@@ -97,7 +108,7 @@ def _context(row, prior, job, settings, version, checkpoint):
     # The digest binds the actual camera bytes as well as text, schema and identity.
     if not row["calls"] or checkpoint.request_digest(request) != row["calls"][0]["request_digest"]:
         raise ValueError("Original request or camera evidence changed")
-    list(_images(observation))
+    list(_images(observation, profile))
     return history
 
 
@@ -111,7 +122,7 @@ def _verify_candidate_images(source, rows, *, strict=False):
         raise ValueError("Incomplete candidate views")
     selected = (row for row in rows if row["supervision"]["loss"])
     for row, slow, fast in zip(selected, *(iter_jsonl(path) for path in views), strict=True):
-        frames = list(_images(row["observation"]))
+        frames = list(_images(row["observation"], adapter_for(row)))
         expected = [relative for relative, _ in frames]
         for sample in (slow, fast):
             if (
@@ -215,7 +226,7 @@ def _verify_revision(source, manifest, row, inputs, revision):
     if (
         (revision["episode_id"], revision["turn"]) != (row["episode_id"], row["turn"])
         or revision["request_digest"] != checkpoint.request_digest(request)
-        or revision["image_sha256"] != frame_hashes(inputs["frames"])
+        or revision["image_sha256"] != frame_hashes(inputs["frames"], profile=inputs["profile"])
     ):
         raise ValueError("Revision identity, request digest or public images changed")
     if revision["fixed_action_json"] != fixed or revision["raw_text"].partition("</think>\n\n")[2] != fixed:
@@ -256,6 +267,7 @@ def _verify_revision(source, manifest, row, inputs, revision):
             reply = natural_reply(
                 saved.data,
                 mode=inputs["mode"],
+                profile=inputs["profile"],
                 limit=inputs["limit"],
                 include_subtask=inputs["include_subtask"],
                 fixed_action_json=fixed,
@@ -292,14 +304,20 @@ def verify_reasoning_revisions(source, manifest=None):
         row["quality_before"] = _quality_flags(row)
         args = (inputs["instruction"], inputs["state"], inputs["history"], inputs["feedback"])
         kwargs = {"limit": inputs["limit"], "include_subtask": inputs["include_subtask"]}
+        profile = inputs["profile"]
         row.update(
-            messages=messages(*args, inputs["mode"], **kwargs),
-            fast_messages=messages(*args, "rollout", slow=False, **kwargs),
+            messages=messages(*args, inputs["mode"], profile=profile, **kwargs),
+            fast_messages=messages(*args, "rollout", slow=False, profile=profile, **kwargs),
             teacher_reply=reply,
             reasoning_version=REASONING_VERSION,
             fixed_control_match=reply["raw_text"].partition("</think>\n\n")[2] == inputs["fixed_action_json"],
             matching_images=sum(
-                a == b for a, b in zip(rev["image_sha256"], frame_hashes(inputs["frames"]), strict=True)
+                a == b
+                for a, b in zip(
+                    rev["image_sha256"],
+                    frame_hashes(inputs["frames"], profile=inputs["profile"]),
+                    strict=True,
+                )
             ),
         )
     if not revisions or file_sha256(ledger) != manifest["revisions_sha256"]:
@@ -321,6 +339,7 @@ def _verified_collection(source, legacy_controls=None):
     manifest = json.loads((source / "manifest.json").read_bytes())
     version = manifest_version(manifest)
     settings = manifest["settings"]
+    profile = adapter_for(settings)
     jobs = {job["id"]: job for job in settings["jobs"]}
     backend = SimpleNamespace(mode="single_call", backend=manifest["backend"])
     rows = list(iter_jsonl(source / "turns.jsonl"))
@@ -330,15 +349,23 @@ def _verified_collection(source, legacy_controls=None):
             raise ValueError("Noncontiguous or unknown episode")
         seen.add(episode)
         job = jobs[episode]
+        if job["start"] not in profile.supported_starts:
+            raise ValueError("Unsupported start for simulator")
         turns = list(group)
         expected = turns[0]["start_state_hash"]
         layout = turns[0]["layout_hash"]
         identity = request_identity(settings, layout, episode, version)
         checkpoint = PlanCheckpoint(backend, source, None, identity, None)
+        binding = profile.binding(job)
+        if "batch" in binding:
+            binding["layout_batch"] = binding.pop("batch")
         injected = job["start"] == "feedback_self_correction"
         for i, row in enumerate(turns):
             if (
-                row["layout_hash"] != layout
+                adapter_for(row) != profile
+                or row["turn"] > job.get("max_turns", settings["max_turns"])
+                or any(row.get(k) != v for k, v in binding.items())
+                or row["layout_hash"] != layout
                 or row["split_group_id"] != layout
                 or row["instruction"] != turns[0]["instruction"]
                 or row["start_state_hash"] != turns[0]["start_state_hash"]
@@ -359,6 +386,7 @@ def _verified_collection(source, legacy_controls=None):
                 parsed = parse_teacher_reply(
                     teacher["raw_text"],
                     version=version,
+                    profile=profile,
                     has_history=bool(history),
                     has_feedback=bool(row["feedback_in"]),
                     request_mode=row["request_mode"],
@@ -371,6 +399,8 @@ def _verified_collection(source, legacy_controls=None):
                 if row is not turns[-1] or run.get("task_success"):
                     raise ValueError("Unexpected execution after error")
                 continue
+            if teacher:
+                list(_images(row["stop_observation"], profile))
             steps, receipt = run["step_records"], run["feedback"]
             for step in steps:
                 if step["start_state_hash"] != expected or type(step["advanced"]) is not bool:
@@ -410,7 +440,7 @@ def _verified_collection(source, legacy_controls=None):
                     if c["mode"] == "paired_recovery" and (version != LEGACY or "c_observation" in row):
                         if row.get("c_observation", {}).get("state_hash") != c["end_state_hash"]:
                             raise ValueError("Missing or mismatched final observation")
-                        list(_images(row["c_observation"]))
+                        list(_images(row["c_observation"], profile))
             actual = [s["measured_outcome"] for s in steps if s["advanced"]]
             if (
                 len(actual) != receipt["executed_steps"]
@@ -492,6 +522,10 @@ def distribution_summary(rows):
         if _behavior(row) == RECOVERIES[0]:
             modes[row["execution"]["pair"]["C"]["mode"]] += 1
 
+    families = FAMILIES
+    if episodes and adapter_for(next(iter(episodes.values()))).env_id != DEFAULT_ENV:
+        families = sorted({r["source_task_family"] for r in episodes.values()})
+
     def by_kind(keys):
         return {
             key: {
@@ -507,12 +541,12 @@ def distribution_summary(rows):
         "physical_successes": sum(row["execution"]["task_success"] for row in episodes.values()),
         "accepted": sum(row["eligibility"]["accepted"] for row in episodes.values()),
         "recovery_modes": {k: modes[k] for k in MODES},
-        "behaviors": {k: sum(matrix[f, k] for f in FAMILIES) for k in BEHAVIORS},
+        "behaviors": {k: sum(matrix[f, k] for f in families) for k in BEHAVIORS},
         "distribution_matrix": {
-            family: {key: matrix[family, key] for key in CATEGORIES + RECOVERIES} for family in FAMILIES
+            family: {key: matrix[family, key] for key in CATEGORIES + RECOVERIES} for family in families
         },
-        "family_starts": {f: {k: origins[f, k] for k in ORIGINS} for f in FAMILIES},
-        "family_kinds": by_kind(FAMILIES),
+        "family_starts": {f: {k: origins[f, k] for k in ORIGINS} for f in families},
+        "family_kinds": by_kind(families),
         "behavior_kinds": by_kind(BEHAVIORS),
         "by_family_behavior_kind": [
             {"source_task_family": f, "behavior": b, "kind": k, "trajectories": len(ids)}
@@ -574,7 +608,14 @@ def _posthoc_comparison(amortized, batch):
 GENERATION_REFERENCE = (
     ("Pilot V3 + 补采", "11 局 / 5 合格 / 12 轮", 35, 220_055, 323_149.4, "≈ 0.041%"),
     ("Batch 1 首产", "60 局 / 38 合格 / 73 轮", 181, 1_019_406, 1_350_558, "≈ 0.190%"),
-    ("正式试产两批汇总合计（Pilot + Batch 1）", "71 局 / 43 合格 / 85 轮", 216, 1_239_461, 1_673_707.4, "≈ 0.231%"),
+    (
+        "正式试产两批汇总合计（Pilot + Batch 1）",
+        "71 局 / 43 合格 / 85 轮",
+        216,
+        1_239_461,
+        1_673_707.4,
+        "≈ 0.231%",
+    ),
     ("含本次 73 轮 rethink 重刷汇总合计", "重刷直采 24% → 24%", 289, 1_542_680, 2_030_865.6, "≈ 0.287%"),
     ("含早期两轮探索全磁盘历史总计", "pilot_v1 74,372 + pilot_v2 85,749", 333, 1_702_801, None, "≈ 0.317%"),
     ("等量 140 条合格轨迹横向折算", "Batch 1 全口径", None, 3_755_706, None, "≈ 0.70%"),
@@ -585,14 +626,14 @@ GENERATION_REFERENCE = (
 
 def _episode_reference():
     return [
-        dict(
-            scope=scope,
-            attempts=attempts,
-            completed=completed,
-            total_tokens=tokens,
-            tokens_per_completed=round(tokens / completed),
-            weekly_reference=estimate,
-        )
+        {
+            "scope": scope,
+            "attempts": attempts,
+            "completed": completed,
+            "total_tokens": tokens,
+            "tokens_per_completed": round(tokens / completed),
+            "weekly_reference": estimate,
+        }
         for scope, attempts, completed, tokens, estimate in (
             ("非 FineART 短集", 140, 140, 29_901_381, "会话累计 ~7%（直接折算 ≈ 0.049%/集）"),
             ("FineART · 仅完成集直接消耗", 20, 20, 63_514_629, "—"),
@@ -660,7 +701,7 @@ def _view(row):
         "reasoning_version": row.get("reasoning_version", "original"),
         "record_id": f"{row['episode_id']}/T{row['turn']:02}",
         "source": {
-            "dataset_id": "Trossen",
+            "dataset_id": row.get("env_id", "Trossen"),
             "episode_id": row["episode_id"],
             "split_group_id": row["layout_hash"],
         },
@@ -688,6 +729,9 @@ def _candidate(row, images, *, fast):
     sample = assemble_sft(adapt_generated(row, images), think_mode="fast" if fast else "cot")
     # Preserve the historical flat candidate schema and verified eligibility provenance.
     metadata = sample.pop("metadata")
+    if row.get("reasoning_version") == LEGACY_V1:
+        # The original generate_v1 ledgers serialized split_group_id before turn.
+        metadata = {k: metadata[k] for k in ("episode_id", "split_group_id", "turn")}
     return {**sample, **metadata, "eligibility": row["eligibility"]}
 
 
@@ -702,7 +746,7 @@ def export(source, dest, *, mirror_html=None, legacy_controls=None):
             rejected.append(row)
             continue
         images = []
-        for relative, data in _images(row["observation"]):
+        for relative, data in _images(row["observation"], adapter_for(row)):
             path = candidates / relative
             if not path.exists():
                 path.write_bytes(data)
@@ -795,7 +839,7 @@ small,.note{font-size:13px}td,th{padding:.5rem}header{padding:1.4rem 0}section{m
 """
 
 
-def _architecture():
+def _architecture(profile):
     nodes = [
         (20, 20, "多源双臂仿真场景", "自主起步 · 检查点接管", "物理故障 · 异常回执"),
         (380, 20, "当轮公开观测", "四路相机实时帧 · 双臂实测位姿", "夹爪开度 · 已执行动作 · 回执"),
@@ -804,6 +848,16 @@ def _architecture():
         (380, 204, "零额外模型调用", "0 Token 物理裁判 · 预测核验", "白名单重建 · 图像摘要校验"),
         (20, 204, "三套视图与隔离池", "慢思考训练 · 实测快分支 · 质检", "未通过的轨迹不参与训练"),
     ]
+    if profile.env_id != DEFAULT_ENV:
+        nodes[0] = (20, 20, profile.env_id, "自主起步", "独立训练场景")
+        nodes[1] = (
+            380,
+            20,
+            "当轮公开观测",
+            f"{len(profile.cameras)} 路相机实时帧 · 实测位姿",
+            "夹爪开度 · 已执行动作 · 回执",
+        )
+        nodes[3] = (740, 204, "物理仿真连续推进", *nodes[3][3:])
     blocks = []
     for x, y, title, line1, line2 in nodes:
         blocks.append(f"""<g transform="translate({x} {y})">
@@ -830,7 +884,9 @@ aria-label="教师只接收当轮公开观测，物理裁判独立判定。">
     )
 
 
-def _format_guide(limit, include_subtask):
+def _format_guide(limit, include_subtask, profile):
+    side = profile.arms[0]
+    arm, gripper = source_part_keys(side)
     content = _table(
         ["具身五维信息标准", "按现场需要组织为一至三段连贯英文，可合并、调整顺序"],
         [
@@ -840,12 +896,12 @@ def _format_guide(limit, include_subtask):
                 "夹爪接触与不确定性",
                 "用位姿和开度区分对准、接触、夹持与按压。闭爪后还要验证离地，遮挡处保留不确定性。",
             ),
-            ("定量动作演进", "串起双臂意图与配合，合并同向微步，说明距离、开度和必要的高度裕量。"),
+            ("定量动作演进", "串起动作意图与配合，合并同向微步，说明距离、开度和必要的高度裕量。"),
             ("物理约束与预期判据", "解释先后顺序如何防滑、防倾覆或防带出，指出下一次可验证的变化。"),
         ],
     )
-    step = {"left_gripper": {"width": 4.4}}
-    moves = [step, {"left_arm": {"z": 6}}]
+    step = {gripper: {"width": 4.4}}
+    moves = [step, {arm: {"z": 6}}]
     examples = [
         ("单步 action", "打开夹爪", "action", step),
         ("子任务序列 actions", "释放并抬腕", "actions", moves),
@@ -862,7 +918,7 @@ def _format_guide(limit, include_subtask):
             "planned_steps": 2,
             "executed_steps": 1,
             "skipped_steps": 1,
-            "failed_arms": ["left"],
+            "failed_arms": [side],
             "measured_outcome": {},
         }
     )
@@ -872,7 +928,7 @@ def _format_guide(limit, include_subtask):
 平移与夹爪全开度增量用 cm，角度用 rad。正数开爪，负数闭合，空动作保持一拍。</p>
 <div class="columns">{"".join(examples_html)}</div>
 <h3>异常回执示例</h3><pre>Feedback: {escape(feedback)}</pre>
-<p class="note">计划两步，第一步已执行，第二步左臂报错。下一轮仅保留已推进的动作，并核对新画面。</p>"""
+<p class="note">计划两步，第一步已执行，第二步机械臂报错。下一轮仅保留已推进的动作，并核对新画面。</p>"""
 
 
 def _sft_preview(sample):
@@ -934,12 +990,14 @@ def _posthoc_panel(rows):
         )
     if online:
         left = examples[1][-1]
-        sample = _candidate(online, [p for p, _ in _images(online["observation"])], fast=False)
+        sample = _candidate(
+            online, [p for p, _ in _images(online["observation"], adapter_for(online))], fast=False
+        )
         parts.append(
             '<h3>同构对照 · 完整训练消息</h3><div class="pairs">'
             '<div class="panel"><b>事后打标 · RoboDojo 试抬</b>'
             + _sft_preview(left)
-            + f'</div><div class="panel"><b>本批在线仿真 · {FAMILIES[online["scenario"]]} · 第 {online["turn"]} 轮</b>'
+            + f'</div><div class="panel"><b>本批在线仿真 · {escape(FAMILIES.get(online["scenario"], online["scenario"]))} · 第 {online["turn"]} 轮</b>'
             + _sft_preview(sample)
             + "</div></div>"
         )
@@ -981,7 +1039,7 @@ def _quality_table(rows):
                 [
                     "公开观测图像一致",
                     "原始对照",
-                    f"{sum(r['matching_images'] for r in accepted)}/{n * len(CAMERAS)}",
+                    f"{sum(r['matching_images'] for r in accepted)}/{n * len(adapter_for(accepted[0]).cameras)}",
                 ],
             ]
         )
@@ -1001,15 +1059,15 @@ def _aligned_views(rows):
     if not accepted:
         return "<p>本批没有合格监督轮次，未生成训练样本。</p>"
     row = next((r for r in accepted if r["teacher_reply"]["kind"] == "rollout"), accepted[0])
-    images = [relative for relative, _ in _images(row["observation"])]
+    images = [relative for relative, _ in _images(row["observation"], adapter_for(row))]
     views = [
         ("慢思考训练", "candidates/sft_cot.jsonl", _candidate(row, images, fast=False)),
         ("实测快分支", "candidates/fast_measured_rollout.jsonl", _candidate(row, images, fast=True)),
         ("逐轮质检", "audit/episode_actions_view.jsonl", _view(row)),
     ]
     result = [
-        f"""<p>取自同一条 <code>turns.jsonl</code> 主记录，{FAMILIES[row["scenario"]]} · 第 {row["turn"]} 轮。
-两套训练样本引用相同的四帧输入。慢分支展示当前通过核验的推理与原控制，快分支用 MuJoCo 实测变化填写 outcome，
+        f"""<p>取自同一条 <code>turns.jsonl</code> 主记录，{escape(FAMILIES.get(row["scenario"], row["scenario"]))} · 第 {row["turn"]} 轮。
+两套训练样本引用相同的 {len(images)} 帧输入。慢分支展示当前通过核验的推理与原控制，快分支用物理实测变化填写 outcome，
 质检视图按事后打标字段对齐。</p><div class="columns">"""
     ]
     for title, path, record in views:
@@ -1075,6 +1133,7 @@ def _bar(label, value, low, high=None, warning=False):
 
 
 def _distribution(dist):
+    families = {f: FAMILIES.get(f, f) for f in dist["distribution_matrix"]}
     definitions = [
         "从初始画面独立完成任务。",
         "从已执行一段动作的现场继续完成。",
@@ -1102,14 +1161,14 @@ def _distribution(dist):
             f"<h3>{title}（局）</h3>"
             + _table(
                 ["任务族", *cols.values()],
-                [[label, *(dist[key][f][c] for c in cols)] for f, label in FAMILIES.items()],
+                [[label, *(dist[key][f][c] for c in cols)] for f, label in families.items()],
             )
         )
     result.append(
         "<p>输出形式按实际答复统计。每格为“出现过该形式的局数 / 有效监督轮次”，同一局可含多种形式。</p>"
     )
     for label, key, groups in [
-        ("任务族", "family_kinds", FAMILIES),
+        ("任务族", "family_kinds", families),
         ("最终行为", "behavior_kinds", BEHAVIORS),
     ]:
         result.append(
@@ -1212,7 +1271,15 @@ def _cost_reference(episodes):
         "<p><strong>轨迹生成全历史共 333 次在线调用，1,702,801 tokens，约占周额度 0.317%，不到 1/3 个百分点。</strong>"
         "生成侧各累计行已包含前序批次，请勿相加。</p>"
         + _table(
-            ["批次 / 口径", "范围", "词元（tokens）", "参考周额度", "在线调用", "加权额度 W", "词元 / 完成集"],
+            [
+                "批次 / 口径",
+                "范围",
+                "词元（tokens）",
+                "参考周额度",
+                "在线调用",
+                "加权额度 W",
+                "词元 / 完成集",
+            ],
             rows,
             bold_rows={2, 3, 4, 5, 8, 11},
         )
@@ -1277,11 +1344,19 @@ def _cost(summary):
     return "".join(parts)
 
 
-def _frames(observation, title, gallery):
+def _frames(observation, title, gallery, profile=None):
     if observation is None:
         return ""
     views = []
-    for (name, _), label in zip(CAMERAS, ("高位全景", "低位全景", "左腕", "右腕"), strict=True):
+    profile = profile or get_sim_adapter()
+    labels = {
+        "cam_high": "高位全景",
+        "cam_low": "低位全景",
+        "cam_left_wrist": "左腕",
+        "cam_right_wrist": "右腕",
+    }
+    for name in profile.cameras:
+        label = labels.get(name, name)
         data = observation["frames"][name]
         key = "frame-" + sha256_hex(data)
         gallery.setdefault(key, data)
@@ -1312,9 +1387,7 @@ def _steps(row):
                 measured += "（停滞）" if record["advanced"] else "（拒绝）"
         table.append([i + 1, compact(action), compact(predicted[i]) if predicted else "无预测", measured])
     return (
-        '<div class="steps">'
-        + _table(["步", "动作命令", "模型预测变化", "MuJoCo 实测变化"], table)
-        + "</div>"
+        '<div class="steps">' + _table(["步", "动作命令", "模型预测变化", "物理实测变化"], table) + "</div>"
     )
 
 
@@ -1380,8 +1453,10 @@ def _turn(row, gallery):
     ]
     if subtask:
         content.append(f"<p>子任务 · {escape(subtask)}</p>")
-    content.append(_frames(row.get("observation"), "执行前四视角", gallery))
-    content.append(_frames(row.get("stop_observation"), "本轮停止点四视角", gallery))
+    profile = adapter_for(row)
+    count = len(profile.cameras)
+    content.append(_frames(row.get("observation"), f"执行前 {count} 视角", gallery, profile))
+    content.append(_frames(row.get("stop_observation"), f"本轮停止点 {count} 视角", gallery, profile))
     if row["feedback_in"]:
         content.append("<h4>收到的异常回执</h4>" + _pre(row["feedback_in"]))
     if teacher:
@@ -1455,7 +1530,7 @@ def _episode_label(i, turns):
     tokens = sum(c.get("total_tokens", 0) for r in turns for c in r["calls"])
     elapsed = _number(last["episode_wall_seconds"])
     behavior = BEHAVIORS[_behavior(last)]
-    family = FAMILIES[last["scenario"]]
+    family = escape(FAMILIES.get(last["scenario"], last["scenario"]))
     return f"{i + 1:02} · {family} · {behavior} · {tokens:,} Token · {elapsed} 秒"
 
 
@@ -1521,13 +1596,16 @@ def _report(rows, dest, mirror_html, revision):
     dist = summary["distribution_summary"]
     episodes = [list(group) for _, group in groupby(rows, key=lambda r: r["episode_id"])]
     gallery = {}
+    profile = adapter_for(rows[0])
+    label = "双臂控制" if len(profile.arms) == 2 else "单臂控制"
+    engine = "MuJoCo" if profile.env_id == DEFAULT_ENV else profile.env_id
     sections = [
         ("overview", "核心指标", _overview(summary)),
-        ("architecture", "在线慢思考轨迹生成与防泄漏边界", _architecture()),
+        ("architecture", "在线慢思考轨迹生成与防泄漏边界", _architecture(profile)),
         (
             "format",
             "双层慢思考与三种紧凑输出",
-            _format_guide(rows[0]["max_steps_per_turn"], rows[0]["include_subtask"])
+            _format_guide(rows[0]["max_steps_per_turn"], rows[0]["include_subtask"], profile)
             + "<h3>自然推理反模板质量核验表</h3>"
             + _quality_table(rows),
         ),
@@ -1553,16 +1631,15 @@ def _report(rows, dest, mirror_html, revision):
     page = [
         f"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>双臂控制 · 慢思考轨迹生成报告</title><style>{_STYLE}{filters}</style></head>
-<body><header id="top"><div class="wrap"><small>双臂控制　/　MuJoCo 物理验证</small>
+<title>{label} · 慢思考轨迹生成报告</title><style>{_STYLE}{filters}</style></head>
+<body><header id="top"><div class="wrap"><small>{label}　/　{engine} 物理验证</small>
 <h1>慢思考轨迹生成报告</h1><nav>{links}</nav>
 <noscript><a style="color:white" href="#cases">跳转到逐轮样本</a></noscript></div></header>
 <svg width="0" height="0" aria-hidden="true" style="position:absolute"><defs>"""
     ]
     for key, frame in gallery.items():
-        page.append(
-            f'<image id="{key}" width="640" height="360" href="data:image/jpeg;base64,{escape(frame)}"/>'
-        )
+        mime = "image/png" if frame.startswith("iVBORw0KGgo") else "image/jpeg"
+        page.append(f'<image id="{key}" width="640" height="360" href="data:{mime};base64,{escape(frame)}"/>')
     page.append("</defs></svg><main>")
     for key, title, content in sections:
         page.append(f'<section id="{key}"><h2>{title}</h2>{content}<a href="#top">返回顶部 ↑</a></section>')

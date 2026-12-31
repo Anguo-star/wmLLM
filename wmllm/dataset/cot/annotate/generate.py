@@ -35,13 +35,15 @@ def build_request(
     include_subtask=True,
     legacy=False,
     version=VERSION,
+    profile=None,
 ):
     feedback = turns[-1]["execution"]["feedback"] if turns else None
     request, prompt, fast = public_request(
         instruction,
         observation,
-        executed_prefix(turns),
+        executed_prefix(turns, profile=profile),
         feedback,
+        profile=profile,
         mode=mode,
         limit=limit,
         effort=effort,
@@ -74,7 +76,9 @@ def _legacy_reply_text(data):
     return f"<think>\n{think}\n</think>\n\n{data['action_json'].strip()}"
 
 
-def decide(request, invoke, attempts, *, mode, limit, include_subtask=True, fixed_action_json=None):
+def decide(
+    request, invoke, attempts, *, mode, limit, include_subtask=True, fixed_action_json=None, profile=None
+):
     if request.schema != LEGACY_SCHEMA:
         return _natural_decision(
             request,
@@ -84,6 +88,7 @@ def decide(request, invoke, attempts, *, mode, limit, include_subtask=True, fixe
             limit=limit,
             include_subtask=include_subtask,
             fixed_action_json=fixed_action_json,
+            profile=profile,
         )
     # Historical attempts and their correction bytes are part of the replay key.
     for retry in range(2):

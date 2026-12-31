@@ -103,6 +103,9 @@ class TokenBudgetTracker:
         self.weighted_credits = 0.0
         self.calls = 0
         self.unmetered_calls = 0
+        self.unmetered_penalty_tokens = 0
+        self.max_unmetered_calls = 1
+        self.unmetered_call_penalty = 0
         self.live_calls = 0
         self.live_input_tokens = 0
         self.live_cached_input_tokens = 0
@@ -205,7 +208,7 @@ class TokenBudgetTracker:
                 # Include rejected preflights, even if they prevented the first call.
                 self._all_calls_bounded = bounded and self._all_calls_bounded is not False
                 if self.max_total_tokens is not None:
-                    eff_used = self.live_total_tokens + self.in_flight_tokens
+                    eff_used = self.live_total_tokens + self.in_flight_tokens + self.unmetered_penalty_tokens
                     if eff_used >= self.max_total_tokens:
                         self.stopped = True
                         self.stop_reason = (
@@ -277,7 +280,13 @@ class TokenBudgetTracker:
             self.calls += 1
             self.live_calls += 1
             self.unmetered_calls += 1
-            if self.has_active_budget:
+            self.unmetered_penalty_tokens += self.unmetered_call_penalty
+            committed = self.live_total_tokens + self.in_flight_tokens + self.unmetered_penalty_tokens
+            if self.has_active_budget and (
+                raise_budget_if_active
+                or self.unmetered_calls >= self.max_unmetered_calls
+                or (self.max_total_tokens is not None and committed >= self.max_total_tokens)
+            ):
                 self.stopped = True
                 self.stop_reason = reason
                 should_raise = raise_budget_if_active
@@ -341,11 +350,11 @@ class TokenBudgetTracker:
                     self.stop_reason = "unmetered_or_partial_usage_with_active_budget"
                 elif (
                     self.max_total_tokens is not None
-                    and self.live_total_tokens >= self.max_total_tokens
+                    and self.live_total_tokens + self.unmetered_penalty_tokens >= self.max_total_tokens
                 ):
                     self.stopped = True
                     self.stop_reason = (
-                        f"consumed_tokens={self.live_total_tokens} >= max_total_tokens={self.max_total_tokens}"
+                        f"consumed_tokens={self.live_total_tokens + self.unmetered_penalty_tokens} >= max_total_tokens={self.max_total_tokens}"
                     )
                 elif (
                     self.max_weighted_credits is not None
@@ -429,10 +438,14 @@ class BudgetedInvokerProxy:
             except BaseException as exc:
                 invalid = isinstance(exc, InvalidUsageError)
                 reason = "invalid_usage_payload" if invalid else "unmetered_failed_call"
-                tracker.record_failed_call(
-                    f"{reason}_with_active_budget: {utf8_safe_text(str(exc))}",
-                    raise_budget_if_active=invalid,
-                )
+                # Replace the failed reservation atomically, without charging its floor twice.
+                with tracker._lock:
+                    tracker.release_in_flight(*reserved)
+                    settled = True
+                    tracker.record_failed_call(
+                        f"{reason}_with_active_budget: {utf8_safe_text(str(exc))}",
+                        raise_budget_if_active=invalid,
+                    )
                 raise
             replay = bool(getattr(inner, "last_call_was_replay", False))
             tracker.settle(reserved, res, replay=replay, bound=bound)

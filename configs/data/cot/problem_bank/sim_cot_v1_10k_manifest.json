@@ -1,0 +1,733 @@
+{
+  "version": "Sim-CoT V1.0",
+  "count": 10000,
+  "bank": "problem_bank_10k.jsonl",
+  "sha256": "d7a9366c7743926dcd8bf7b690439eb85c295d10ac23cd4fdca419c5fe078f6a",
+  "task_columns": [
+    "方位消歧",
+    "深度净空",
+    "姿态对位",
+    "容器置入",
+    "堆叠排序",
+    "铰链机关",
+    "开关触控",
+    "工具施力",
+    "长程编排",
+    "并行分拣",
+    "同步抬升",
+    "按稳抽拉",
+    "跨手交接",
+    "清障避碰",
+    "颗粒柔性"
+  ],
+  "mechanism_columns": [
+    "尺度标定",
+    "夹爪标定",
+    "物性试探",
+    "主动取证",
+    "标准自主",
+    "残局接管",
+    "失误恢复",
+    "回执纠偏",
+    "扰动停手"
+  ],
+  "matrix": {
+    "trossen_bimanual": {
+      "方位消歧": 0,
+      "深度净空": 0,
+      "姿态对位": 0,
+      "容器置入": 0,
+      "堆叠排序": 0,
+      "铰链机关": 0,
+      "开关触控": 0,
+      "工具施力": 0,
+      "长程编排": 0,
+      "并行分拣": 640,
+      "同步抬升": 640,
+      "按稳抽拉": 640,
+      "跨手交接": 640,
+      "清障避碰": 640,
+      "颗粒柔性": 0,
+      "尺度标定": 0,
+      "夹爪标定": 0,
+      "物性试探": 0,
+      "主动取证": 640,
+      "标准自主": 160,
+      "残局接管": 800,
+      "失误恢复": 800,
+      "回执纠偏": 800,
+      "扰动停手": 0
+    },
+    "libero": {
+      "方位消歧": 566,
+      "深度净空": 428,
+      "姿态对位": 458,
+      "容器置入": 922,
+      "堆叠排序": 142,
+      "铰链机关": 288,
+      "开关触控": 108,
+      "工具施力": 0,
+      "长程编排": 288,
+      "并行分拣": 0,
+      "同步抬升": 0,
+      "按稳抽拉": 0,
+      "跨手交接": 0,
+      "清障避碰": 0,
+      "颗粒柔性": 0,
+      "尺度标定": 800,
+      "夹爪标定": 494,
+      "物性试探": 409,
+      "主动取证": 643,
+      "标准自主": 854,
+      "残局接管": 0,
+      "失误恢复": 0,
+      "回执纠偏": 0,
+      "扰动停手": 0
+    },
+    "inspatio_mujoco": {
+      "方位消歧": 0,
+      "深度净空": 0,
+      "姿态对位": 0,
+      "容器置入": 0,
+      "堆叠排序": 0,
+      "铰链机关": 0,
+      "开关触控": 0,
+      "工具施力": 0,
+      "长程编排": 0,
+      "并行分拣": 256,
+      "同步抬升": 0,
+      "按稳抽拉": 0,
+      "跨手交接": 0,
+      "清障避碰": 0,
+      "颗粒柔性": 0,
+      "尺度标定": 0,
+      "夹爪标定": 64,
+      "物性试探": 0,
+      "主动取证": 128,
+      "标准自主": 64,
+      "残局接管": 0,
+      "失误恢复": 0,
+      "回执纠偏": 0,
+      "扰动停手": 0
+    },
+    "robotwin": {
+      "方位消歧": 402,
+      "深度净空": 67,
+      "姿态对位": 469,
+      "容器置入": 402,
+      "堆叠排序": 599,
+      "铰链机关": 134,
+      "开关触控": 200,
+      "工具施力": 468,
+      "长程编排": 0,
+      "并行分拣": 268,
+      "同步抬升": 134,
+      "按稳抽拉": 0,
+      "跨手交接": 134,
+      "清障避碰": 67,
+      "颗粒柔性": 0,
+      "尺度标定": 835,
+      "夹爪标定": 551,
+      "物性试探": 617,
+      "主动取证": 370,
+      "标准自主": 971,
+      "残局接管": 0,
+      "失误恢复": 0,
+      "回执纠偏": 0,
+      "扰动停手": 0
+    }
+  },
+  "task_map": {
+    "trossen_bimanual": {
+      "dual_bin_sort": "并行分拣",
+      "simultaneous_lift": "同步抬升",
+      "hold_and_pull": "按稳抽拉",
+      "handover_reorient": "跨手交接",
+      "obstacle_deconfliction": "清障避碰"
+    },
+    "libero": {
+      "KITCHEN_SCENE10_close_the_top_drawer_of_the_cabinet": "铰链机关",
+      "KITCHEN_SCENE10_close_the_top_drawer_of_the_cabinet_and_put_the_black_bowl_on_top_of_it": "长程编排",
+      "KITCHEN_SCENE10_put_the_black_bowl_in_the_top_drawer_of_the_cabinet": "容器置入",
+      "KITCHEN_SCENE10_put_the_butter_at_the_back_in_the_top_drawer_of_the_cabinet_and_close_it": "长程编排",
+      "KITCHEN_SCENE10_put_the_butter_at_the_front_in_the_top_drawer_of_the_cabinet_and_close_it": "长程编排",
+      "KITCHEN_SCENE10_put_the_chocolate_pudding_in_the_top_drawer_of_the_cabinet_and_close_it": "长程编排",
+      "KITCHEN_SCENE1_open_the_bottom_drawer_of_the_cabinet": "铰链机关",
+      "KITCHEN_SCENE1_open_the_top_drawer_of_the_cabinet": "铰链机关",
+      "KITCHEN_SCENE1_open_the_top_drawer_of_the_cabinet_and_put_the_bowl_in_it": "长程编排",
+      "KITCHEN_SCENE1_put_the_black_bowl_on_the_plate": "容器置入",
+      "KITCHEN_SCENE1_put_the_black_bowl_on_top_of_the_cabinet": "深度净空",
+      "KITCHEN_SCENE2_open_the_top_drawer_of_the_cabinet": "铰链机关",
+      "KITCHEN_SCENE2_put_the_black_bowl_at_the_back_on_the_plate": "方位消歧",
+      "KITCHEN_SCENE2_put_the_black_bowl_at_the_front_on_the_plate": "方位消歧",
+      "KITCHEN_SCENE2_put_the_middle_black_bowl_on_the_plate": "方位消歧",
+      "KITCHEN_SCENE2_put_the_middle_black_bowl_on_top_of_the_cabinet": "深度净空",
+      "KITCHEN_SCENE2_stack_the_black_bowl_at_the_front_on_the_black_bowl_in_the_middle": "堆叠排序",
+      "KITCHEN_SCENE2_stack_the_middle_black_bowl_on_the_back_black_bowl": "堆叠排序",
+      "KITCHEN_SCENE3_put_the_frying_pan_on_the_stove": "姿态对位",
+      "KITCHEN_SCENE3_put_the_moka_pot_on_the_stove": "姿态对位",
+      "KITCHEN_SCENE3_turn_on_the_stove": "开关触控",
+      "KITCHEN_SCENE3_turn_on_the_stove_and_put_the_frying_pan_on_it": "长程编排",
+      "KITCHEN_SCENE4_close_the_bottom_drawer_of_the_cabinet": "铰链机关",
+      "KITCHEN_SCENE4_close_the_bottom_drawer_of_the_cabinet_and_open_the_top_drawer": "长程编排",
+      "KITCHEN_SCENE4_put_the_black_bowl_in_the_bottom_drawer_of_the_cabinet": "容器置入",
+      "KITCHEN_SCENE4_put_the_black_bowl_on_top_of_the_cabinet": "深度净空",
+      "KITCHEN_SCENE4_put_the_wine_bottle_in_the_bottom_drawer_of_the_cabinet": "容器置入",
+      "KITCHEN_SCENE4_put_the_wine_bottle_on_the_wine_rack": "姿态对位",
+      "KITCHEN_SCENE5_close_the_top_drawer_of_the_cabinet": "铰链机关",
+      "KITCHEN_SCENE5_put_the_black_bowl_in_the_top_drawer_of_the_cabinet": "容器置入",
+      "KITCHEN_SCENE5_put_the_black_bowl_on_the_plate": "容器置入",
+      "KITCHEN_SCENE5_put_the_black_bowl_on_top_of_the_cabinet": "深度净空",
+      "KITCHEN_SCENE5_put_the_ketchup_in_the_top_drawer_of_the_cabinet": "容器置入",
+      "KITCHEN_SCENE6_close_the_microwave": "铰链机关",
+      "KITCHEN_SCENE6_put_the_yellow_and_white_mug_to_the_front_of_the_white_mug": "方位消歧",
+      "KITCHEN_SCENE7_open_the_microwave": "铰链机关",
+      "KITCHEN_SCENE7_put_the_white_bowl_on_the_plate": "容器置入",
+      "KITCHEN_SCENE7_put_the_white_bowl_to_the_right_of_the_plate": "方位消歧",
+      "KITCHEN_SCENE8_put_the_right_moka_pot_on_the_stove": "方位消歧",
+      "KITCHEN_SCENE8_turn_off_the_stove": "开关触控",
+      "KITCHEN_SCENE9_put_the_frying_pan_on_the_cabinet_shelf": "深度净空",
+      "KITCHEN_SCENE9_put_the_frying_pan_on_top_of_the_cabinet": "深度净空",
+      "KITCHEN_SCENE9_put_the_frying_pan_under_the_cabinet_shelf": "深度净空",
+      "KITCHEN_SCENE9_put_the_white_bowl_on_top_of_the_cabinet": "深度净空",
+      "KITCHEN_SCENE9_turn_on_the_stove": "开关触控",
+      "KITCHEN_SCENE9_turn_on_the_stove_and_put_the_frying_pan_on_it": "长程编排",
+      "LIVING_ROOM_SCENE1_pick_up_the_alphabet_soup_and_put_it_in_the_basket": "容器置入",
+      "LIVING_ROOM_SCENE1_pick_up_the_cream_cheese_box_and_put_it_in_the_basket": "容器置入",
+      "LIVING_ROOM_SCENE1_pick_up_the_ketchup_and_put_it_in_the_basket": "容器置入",
+      "LIVING_ROOM_SCENE1_pick_up_the_tomato_sauce_and_put_it_in_the_basket": "容器置入",
+      "LIVING_ROOM_SCENE2_pick_up_the_alphabet_soup_and_put_it_in_the_basket": "容器置入",
+      "LIVING_ROOM_SCENE2_pick_up_the_butter_and_put_it_in_the_basket": "容器置入",
+      "LIVING_ROOM_SCENE2_pick_up_the_milk_and_put_it_in_the_basket": "容器置入",
+      "LIVING_ROOM_SCENE2_pick_up_the_orange_juice_and_put_it_in_the_basket": "容器置入",
+      "LIVING_ROOM_SCENE2_pick_up_the_tomato_sauce_and_put_it_in_the_basket": "容器置入",
+      "LIVING_ROOM_SCENE3_pick_up_the_alphabet_soup_and_put_it_in_the_tray": "容器置入",
+      "LIVING_ROOM_SCENE3_pick_up_the_butter_and_put_it_in_the_tray": "容器置入",
+      "LIVING_ROOM_SCENE3_pick_up_the_cream_cheese_and_put_it_in_the_tray": "容器置入",
+      "LIVING_ROOM_SCENE3_pick_up_the_ketchup_and_put_it_in_the_tray": "容器置入",
+      "LIVING_ROOM_SCENE3_pick_up_the_tomato_sauce_and_put_it_in_the_tray": "容器置入",
+      "LIVING_ROOM_SCENE4_pick_up_the_black_bowl_on_the_left_and_put_it_in_the_tray": "方位消歧",
+      "LIVING_ROOM_SCENE4_pick_up_the_chocolate_pudding_and_put_it_in_the_tray": "容器置入",
+      "LIVING_ROOM_SCENE4_pick_up_the_salad_dressing_and_put_it_in_the_tray": "容器置入",
+      "LIVING_ROOM_SCENE4_stack_the_left_bowl_on_the_right_bowl_and_place_them_in_the_tray": "堆叠排序",
+      "LIVING_ROOM_SCENE4_stack_the_right_bowl_on_the_left_bowl_and_place_them_in_the_tray": "堆叠排序",
+      "LIVING_ROOM_SCENE5_put_the_red_mug_on_the_left_plate": "方位消歧",
+      "LIVING_ROOM_SCENE5_put_the_red_mug_on_the_right_plate": "方位消歧",
+      "LIVING_ROOM_SCENE5_put_the_white_mug_on_the_left_plate": "方位消歧",
+      "LIVING_ROOM_SCENE5_put_the_yellow_and_white_mug_on_the_right_plate": "方位消歧",
+      "LIVING_ROOM_SCENE6_put_the_chocolate_pudding_to_the_left_of_the_plate": "方位消歧",
+      "LIVING_ROOM_SCENE6_put_the_chocolate_pudding_to_the_right_of_the_plate": "方位消歧",
+      "LIVING_ROOM_SCENE6_put_the_red_mug_on_the_plate": "容器置入",
+      "LIVING_ROOM_SCENE6_put_the_white_mug_on_the_plate": "容器置入",
+      "STUDY_SCENE1_pick_up_the_book_and_place_it_in_the_front_compartment_of_the_caddy": "姿态对位",
+      "STUDY_SCENE1_pick_up_the_book_and_place_it_in_the_left_compartment_of_the_caddy": "姿态对位",
+      "STUDY_SCENE1_pick_up_the_book_and_place_it_in_the_right_compartment_of_the_caddy": "姿态对位",
+      "STUDY_SCENE1_pick_up_the_yellow_and_white_mug_and_place_it_to_the_right_of_the_caddy": "方位消歧",
+      "STUDY_SCENE2_pick_up_the_book_and_place_it_in_the_back_compartment_of_the_caddy": "姿态对位",
+      "STUDY_SCENE2_pick_up_the_book_and_place_it_in_the_front_compartment_of_the_caddy": "姿态对位",
+      "STUDY_SCENE2_pick_up_the_book_and_place_it_in_the_left_compartment_of_the_caddy": "姿态对位",
+      "STUDY_SCENE2_pick_up_the_book_and_place_it_in_the_right_compartment_of_the_caddy": "姿态对位",
+      "STUDY_SCENE3_pick_up_the_book_and_place_it_in_the_front_compartment_of_the_caddy": "姿态对位",
+      "STUDY_SCENE3_pick_up_the_book_and_place_it_in_the_left_compartment_of_the_caddy": "姿态对位",
+      "STUDY_SCENE3_pick_up_the_book_and_place_it_in_the_right_compartment_of_the_caddy": "姿态对位",
+      "STUDY_SCENE3_pick_up_the_red_mug_and_place_it_to_the_right_of_the_caddy": "方位消歧",
+      "STUDY_SCENE3_pick_up_the_white_mug_and_place_it_to_the_right_of_the_caddy": "方位消歧",
+      "STUDY_SCENE4_pick_up_the_book_in_the_middle_and_place_it_on_the_cabinet_shelf": "深度净空",
+      "STUDY_SCENE4_pick_up_the_book_on_the_left_and_place_it_on_top_of_the_shelf": "深度净空",
+      "STUDY_SCENE4_pick_up_the_book_on_the_right_and_place_it_on_the_cabinet_shelf": "深度净空",
+      "STUDY_SCENE4_pick_up_the_book_on_the_right_and_place_it_under_the_cabinet_shelf": "深度净空"
+    },
+    "inspatio_mujoco": {
+      "piper_retail": "并行分拣"
+    },
+    "robotwin": {
+      "adjust_bottle": "姿态对位",
+      "beat_block_hammer": "工具施力",
+      "blocks_ranking_rgb": "堆叠排序",
+      "blocks_ranking_size": "堆叠排序",
+      "click_alarmclock": "开关触控",
+      "click_bell": "开关触控",
+      "dump_bin_bigbin": "工具施力",
+      "grab_roller": "同步抬升",
+      "handover_block": "跨手交接",
+      "handover_mic": "跨手交接",
+      "hanging_mug": "堆叠排序",
+      "lift_pot": "同步抬升",
+      "move_can_pot": "方位消歧",
+      "move_pillbottle_pad": "方位消歧",
+      "move_playingcard_away": "清障避碰",
+      "move_stapler_pad": "方位消歧",
+      "open_laptop": "铰链机关",
+      "open_microwave": "铰链机关",
+      "pick_diverse_bottles": "方位消歧",
+      "pick_dual_bottles": "并行分拣",
+      "place_a2b_left": "方位消歧",
+      "place_a2b_right": "方位消歧",
+      "place_bread_basket": "容器置入",
+      "place_bread_skillet": "容器置入",
+      "place_burger_fries": "并行分拣",
+      "place_can_basket": "容器置入",
+      "place_cans_plasticbox": "并行分拣",
+      "place_container_plate": "容器置入",
+      "place_dual_shoes": "并行分拣",
+      "place_empty_cup": "姿态对位",
+      "place_fan": "姿态对位",
+      "place_mouse_pad": "姿态对位",
+      "place_object_basket": "容器置入",
+      "place_object_scale": "姿态对位",
+      "place_object_stand": "堆叠排序",
+      "place_phone_stand": "堆叠排序",
+      "place_shoe": "姿态对位",
+      "press_stapler": "工具施力",
+      "put_bottles_dustbin": "容器置入",
+      "put_object_cabinet": "深度净空",
+      "rotate_qrcode": "姿态对位",
+      "scan_object": "工具施力",
+      "shake_bottle": "工具施力",
+      "shake_bottle_horizontally": "工具施力",
+      "stack_blocks_three": "堆叠排序",
+      "stack_blocks_two": "堆叠排序",
+      "stack_bowls_three": "堆叠排序",
+      "stack_bowls_two": "堆叠排序",
+      "stamp_seal": "工具施力",
+      "turn_switch": "开关触控"
+    }
+  },
+  "shards": [
+    {
+      "id": "shard_01_trossen",
+      "env_id": "trossen_bimanual",
+      "recipe": "recipes/shard_01_trossen.yaml",
+      "count": 400,
+      "sha256": "1390b6a0d4af811e32ea9888c104790759731054ff0dfd21447864f94f8c6f51",
+      "modes": {
+        "actions": 100,
+        "rollout": 100,
+        "adaptive": 100,
+        "action": 100
+      },
+      "starts": {
+        "autonomous": 100,
+        "checkpoint_takeover": 100,
+        "failure_recovery": 100,
+        "feedback_self_correction": 100
+      }
+    },
+    {
+      "id": "shard_02_libero",
+      "env_id": "libero",
+      "recipe": "recipes/shard_02_libero.yaml",
+      "count": 400,
+      "sha256": "5388b006093d57fa323f989eac404b93bff6a5385d7e447bc1d3d73b55652f99",
+      "modes": {
+        "actions": 100,
+        "rollout": 100,
+        "adaptive": 100,
+        "action": 100
+      },
+      "starts": {
+        "autonomous": 400
+      }
+    },
+    {
+      "id": "shard_03_inspatio",
+      "env_id": "inspatio_mujoco",
+      "recipe": "recipes/shard_03_inspatio.yaml",
+      "count": 128,
+      "sha256": "277795a3956559d7b29469268dd455ba9cf70bf01cc1dbbe77e7e705517931ff",
+      "modes": {
+        "actions": 64,
+        "adaptive": 64
+      },
+      "starts": {
+        "autonomous": 128
+      }
+    },
+    {
+      "id": "shard_04_robotwin",
+      "env_id": "robotwin",
+      "recipe": "recipes/shard_04_robotwin.yaml",
+      "count": 418,
+      "sha256": "8128e0416acc6f04e87c11918a0922c1686031765d7d5fadce5b33d5d880c98d",
+      "modes": {
+        "actions": 105,
+        "rollout": 105,
+        "adaptive": 104,
+        "action": 104
+      },
+      "starts": {
+        "autonomous": 418
+      }
+    },
+    {
+      "id": "shard_05_trossen",
+      "env_id": "trossen_bimanual",
+      "recipe": "recipes/shard_05_trossen.yaml",
+      "count": 400,
+      "sha256": "4b5f67a24ba6868f0a8f2d21aa5978cc2061dcf1e8192642e322f5eb8c524adf",
+      "modes": {
+        "rollout": 100,
+        "adaptive": 100,
+        "action": 100,
+        "actions": 100
+      },
+      "starts": {
+        "autonomous": 100,
+        "checkpoint_takeover": 100,
+        "failure_recovery": 100,
+        "feedback_self_correction": 100
+      }
+    },
+    {
+      "id": "shard_06_libero",
+      "env_id": "libero",
+      "recipe": "recipes/shard_06_libero.yaml",
+      "count": 400,
+      "sha256": "fb4cc62e5f2f1691f07ba6586d252e8e33ba6ee6e6f2d9cfbf486c30eeb89cb5",
+      "modes": {
+        "actions": 100,
+        "rollout": 100,
+        "adaptive": 100,
+        "action": 100
+      },
+      "starts": {
+        "autonomous": 400
+      }
+    },
+    {
+      "id": "shard_07_inspatio",
+      "env_id": "inspatio_mujoco",
+      "recipe": "recipes/shard_07_inspatio.yaml",
+      "count": 128,
+      "sha256": "e82550078c923453744a024ae823ea1c752d5738ac1687b9ef5e2ab78d36b4cc",
+      "modes": {
+        "rollout": 128
+      },
+      "starts": {
+        "autonomous": 128
+      }
+    },
+    {
+      "id": "shard_08_robotwin",
+      "env_id": "robotwin",
+      "recipe": "recipes/shard_08_robotwin.yaml",
+      "count": 418,
+      "sha256": "ff68102ce795310019e7aa96b4143b799afbb29cf19669da6a492415bb32bdfd",
+      "modes": {
+        "adaptive": 105,
+        "action": 105,
+        "actions": 104,
+        "rollout": 104
+      },
+      "starts": {
+        "autonomous": 418
+      }
+    },
+    {
+      "id": "shard_09_trossen",
+      "env_id": "trossen_bimanual",
+      "recipe": "recipes/shard_09_trossen.yaml",
+      "count": 400,
+      "sha256": "2481e9725fec003372d8bca9710157571849b2fa423cdde3bc12b64c05a66470",
+      "modes": {
+        "adaptive": 100,
+        "action": 100,
+        "actions": 100,
+        "rollout": 100
+      },
+      "starts": {
+        "autonomous": 100,
+        "checkpoint_takeover": 100,
+        "failure_recovery": 100,
+        "feedback_self_correction": 100
+      }
+    },
+    {
+      "id": "shard_10_libero",
+      "env_id": "libero",
+      "recipe": "recipes/shard_10_libero.yaml",
+      "count": 400,
+      "sha256": "e257948813b08e1966ff9779430ffeec2869289f256d3c188974770f38e9875e",
+      "modes": {
+        "actions": 100,
+        "rollout": 101,
+        "adaptive": 100,
+        "action": 99
+      },
+      "starts": {
+        "autonomous": 400
+      }
+    },
+    {
+      "id": "shard_11_robotwin",
+      "env_id": "robotwin",
+      "recipe": "recipes/shard_11_robotwin.yaml",
+      "count": 418,
+      "sha256": "8878c7b60ab026078fa5cc2f5ae42b7c466df3ce58b1e61e21e8d2abad1df3ca",
+      "modes": {
+        "actions": 105,
+        "rollout": 105,
+        "adaptive": 104,
+        "action": 104
+      },
+      "starts": {
+        "autonomous": 418
+      }
+    },
+    {
+      "id": "shard_12_trossen",
+      "env_id": "trossen_bimanual",
+      "recipe": "recipes/shard_12_trossen.yaml",
+      "count": 400,
+      "sha256": "70471bc1426c599751943d0b65ee1811f859dd973dc886abf604316f08e8d99f",
+      "modes": {
+        "action": 100,
+        "actions": 100,
+        "rollout": 100,
+        "adaptive": 100
+      },
+      "starts": {
+        "autonomous": 100,
+        "checkpoint_takeover": 100,
+        "failure_recovery": 100,
+        "feedback_self_correction": 100
+      }
+    },
+    {
+      "id": "shard_13_libero",
+      "env_id": "libero",
+      "recipe": "recipes/shard_13_libero.yaml",
+      "count": 400,
+      "sha256": "bcd01c657154f6d65e50fa0fb945620f935979ef9ccf565dc6f08bd8b665cf21",
+      "modes": {
+        "action": 100,
+        "actions": 100,
+        "rollout": 100,
+        "adaptive": 100
+      },
+      "starts": {
+        "autonomous": 400
+      }
+    },
+    {
+      "id": "shard_14_robotwin",
+      "env_id": "robotwin",
+      "recipe": "recipes/shard_14_robotwin.yaml",
+      "count": 418,
+      "sha256": "7a576058492da5eb193a60a626516b3a477351a5806604560645bf121ac89eff",
+      "modes": {
+        "rollout": 105,
+        "adaptive": 105,
+        "action": 104,
+        "actions": 104
+      },
+      "starts": {
+        "autonomous": 418
+      }
+    },
+    {
+      "id": "shard_15_trossen",
+      "env_id": "trossen_bimanual",
+      "recipe": "recipes/shard_15_trossen.yaml",
+      "count": 400,
+      "sha256": "c632e0d819a6e74bea5eef35020895da64b126b779f9ca086bfa91cbea481c04",
+      "modes": {
+        "actions": 100,
+        "rollout": 100,
+        "adaptive": 100,
+        "action": 100
+      },
+      "starts": {
+        "autonomous": 100,
+        "checkpoint_takeover": 100,
+        "failure_recovery": 100,
+        "feedback_self_correction": 100
+      }
+    },
+    {
+      "id": "shard_16_libero",
+      "env_id": "libero",
+      "recipe": "recipes/shard_16_libero.yaml",
+      "count": 400,
+      "sha256": "7fd1fd1ea1de88f37640d0b414af4a149b1cbbe8d74e2299f1b0092a820bc035",
+      "modes": {
+        "action": 100,
+        "actions": 100,
+        "rollout": 100,
+        "adaptive": 100
+      },
+      "starts": {
+        "autonomous": 400
+      }
+    },
+    {
+      "id": "shard_17_robotwin",
+      "env_id": "robotwin",
+      "recipe": "recipes/shard_17_robotwin.yaml",
+      "count": 418,
+      "sha256": "9b9df7f6c39233632d7e9d90224059aadccf7003c609e8f2300b4572412e7cdb",
+      "modes": {
+        "action": 105,
+        "actions": 105,
+        "rollout": 104,
+        "adaptive": 104
+      },
+      "starts": {
+        "autonomous": 418
+      }
+    },
+    {
+      "id": "shard_18_trossen",
+      "env_id": "trossen_bimanual",
+      "recipe": "recipes/shard_18_trossen.yaml",
+      "count": 400,
+      "sha256": "2b458933c835aee295b162c0868e6a2bd875f389e580780d62b43a7a6ea16a07",
+      "modes": {
+        "rollout": 100,
+        "adaptive": 100,
+        "action": 100,
+        "actions": 100
+      },
+      "starts": {
+        "autonomous": 100,
+        "checkpoint_takeover": 100,
+        "failure_recovery": 100,
+        "feedback_self_correction": 100
+      }
+    },
+    {
+      "id": "shard_19_libero",
+      "env_id": "libero",
+      "recipe": "recipes/shard_19_libero.yaml",
+      "count": 400,
+      "sha256": "d3c4967e0642d266db862dc4f9da1570588cff3fa5bab2dbb4cd38976744d697",
+      "modes": {
+        "adaptive": 100,
+        "action": 100,
+        "actions": 100,
+        "rollout": 100
+      },
+      "starts": {
+        "autonomous": 400
+      }
+    },
+    {
+      "id": "shard_20_robotwin",
+      "env_id": "robotwin",
+      "recipe": "recipes/shard_20_robotwin.yaml",
+      "count": 418,
+      "sha256": "991f7eeba24b6bafa9a1e019fc5696e3de5b3f8f3bbcd3961484d357a1630106",
+      "modes": {
+        "rollout": 105,
+        "adaptive": 105,
+        "action": 104,
+        "actions": 104
+      },
+      "starts": {
+        "autonomous": 418
+      }
+    },
+    {
+      "id": "shard_21_trossen",
+      "env_id": "trossen_bimanual",
+      "recipe": "recipes/shard_21_trossen.yaml",
+      "count": 400,
+      "sha256": "038f6c781f2563d68af44009fbffa5529b0b6457e9661b22e4927f7247d1913d",
+      "modes": {
+        "adaptive": 100,
+        "action": 100,
+        "actions": 100,
+        "rollout": 100
+      },
+      "starts": {
+        "autonomous": 100,
+        "checkpoint_takeover": 100,
+        "failure_recovery": 100,
+        "feedback_self_correction": 100
+      }
+    },
+    {
+      "id": "shard_22_libero",
+      "env_id": "libero",
+      "recipe": "recipes/shard_22_libero.yaml",
+      "count": 400,
+      "sha256": "d065388ce8fa596021bb64189647e935057e5facad895be7cdf824792ffd3d60",
+      "modes": {
+        "adaptive": 100,
+        "action": 101,
+        "actions": 100,
+        "rollout": 99
+      },
+      "starts": {
+        "autonomous": 400
+      }
+    },
+    {
+      "id": "shard_23_robotwin",
+      "env_id": "robotwin",
+      "recipe": "recipes/shard_23_robotwin.yaml",
+      "count": 418,
+      "sha256": "809755aa1423fdf1839bd5f38770db0335ee7e5727faccdfb94200dfabd666d3",
+      "modes": {
+        "adaptive": 105,
+        "action": 105,
+        "actions": 104,
+        "rollout": 104
+      },
+      "starts": {
+        "autonomous": 418
+      }
+    },
+    {
+      "id": "shard_24_trossen",
+      "env_id": "trossen_bimanual",
+      "recipe": "recipes/shard_24_trossen.yaml",
+      "count": 400,
+      "sha256": "e5168d81c3a252b0dd5462051131d2c102029778639aafbead83906082a19ab2",
+      "modes": {
+        "action": 100,
+        "actions": 100,
+        "rollout": 100,
+        "adaptive": 100
+      },
+      "starts": {
+        "autonomous": 100,
+        "checkpoint_takeover": 100,
+        "failure_recovery": 100,
+        "feedback_self_correction": 100
+      }
+    },
+    {
+      "id": "shard_25_libero",
+      "env_id": "libero",
+      "recipe": "recipes/shard_25_libero.yaml",
+      "count": 400,
+      "sha256": "d52267f5e53ed78d5923a72ad9a83461ab2e097b795e49ca377ca9576c6b01a5",
+      "modes": {
+        "rollout": 100,
+        "adaptive": 100,
+        "action": 100,
+        "actions": 100
+      },
+      "starts": {
+        "autonomous": 400
+      }
+    },
+    {
+      "id": "shard_26_robotwin",
+      "env_id": "robotwin",
+      "recipe": "recipes/shard_26_robotwin.yaml",
+      "count": 418,
+      "sha256": "9031087c71f4ed064072ab40c3aff806ade088ff0a4dfbd52159e1b5105692ce",
+      "modes": {
+        "actions": 105,
+        "rollout": 105,
+        "adaptive": 104,
+        "action": 104
+      },
+      "starts": {
+        "autonomous": 418
+      }
+    }
+  ]
+}

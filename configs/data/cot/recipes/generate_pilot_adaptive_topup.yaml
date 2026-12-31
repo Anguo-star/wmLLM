@@ -1,0 +1,36 @@
+{
+  "steps": [
+    {
+      "id": "pilot_supp",
+      "op": "generate",
+      "workers": 2,
+      "slots": 2,
+      "initial_slots": 2,
+      "max_steps_per_turn": 16,
+      "max_turns": 5,
+      "max_calls": 12,
+      "max_total_tokens": 70000,
+      "include_subtask": true,
+      "effort": "medium",
+      "stage": "collect",
+      "model": "codex:gpt-6.3-astra",
+      "jobs": [
+        {
+          "id": "dual_bin_sort_s61005_feedback_self_correction_adaptive",
+          "scenario": "dual_bin_sort",
+          "seed": 61005,
+          "start": "feedback_self_correction",
+          "request_mode": "adaptive"
+        },
+        {
+          "id": "obstacle_deconfliction_s61006_checkpoint_takeover_actions",
+          "scenario": "obstacle_deconfliction",
+          "seed": 61006,
+          "start": "checkpoint_takeover",
+          "checkpoint": "first_skill",
+          "request_mode": "actions"
+        }
+      ]
+    }
+  ]
+}

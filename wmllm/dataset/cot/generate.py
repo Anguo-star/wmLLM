@@ -1,4 +1,4 @@
-"""Single-step Trossen generation. Replay, export, report and preview are offline."""
+"""Single-step simulator generation. Replay, export, report and preview are offline."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ import json
 import re
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import ExitStack, closing
 from functools import lru_cache, partial
 from pathlib import Path
@@ -22,15 +22,18 @@ from .core.codec import file_sha256, iter_jsonl, write_jsonl
 from .core.contracts import BudgetExceededError, ReplayError
 from .core.scheduling import InvokerPool
 from .plan_checkpoint import PlanCheckpoint, compute_weighted_credits, rotating_invoker
+from .sim_adapters import (
+    CALIBRATION,
+    DEFAULT_ENV,
+    adapter_for,
+    get_sim_adapter,
+    historical_jobs,
+)
 from .validation.generate import (
-    CHECKPOINTS,
     HOLDOUT,
-    INTERVENTIONS,
     LEGACY,
     REASONING_VERSION,
-    STARTS,
     VERSION,
-    check_layouts,
     classify_trajectory,
     feedback_for_next_turn,
     frame_hashes,
@@ -40,7 +43,7 @@ from .validation.generate import (
     revision_identity,
 )
 
-WORKER = "wmllm.env.bimanual_code.generate_worker"
+WORKER = get_sim_adapter().worker_module
 DEFAULTS = {
     "workers": 1,
     "slots": 1,
@@ -56,10 +59,8 @@ DEFAULTS = {
 }
 
 
-def simulator():
-    from wmllm.env import create_env
-
-    return create_env("bimanual_code", worker_module=WORKER, timeout_s=180)
+def simulator(env_id=DEFAULT_ENV):
+    return get_sim_adapter(env_id).factory()
 
 
 @lru_cache(maxsize=16)
@@ -69,14 +70,35 @@ def _layouts(scenario, seeds):
 
 
 def _preflight(options):
+    profile = adapter_for(options)
     jobs = options["jobs"]
-    families = sorted({j["scenario"] for j in jobs})
+    history = ()
+    exclude = options.get("exclude_history")
+    if profile.env_id == DEFAULT_ENV and (exclude or options.get("stage", "collect") != "replay"):
+        batches = historical_jobs()
+        if exclude is None:
+            # A historical recipe may itself be previewed. IDs are assigned by prepare().
+            def signature(batch):
+                return [{k: v for k, v in job.items() if k != "id"} for job in batch]
+
+            exclude = all(signature(jobs) != signature(batch) for batch in batches)
+        if exclude:
+            history = tuple(job for batch in batches for job in batch)
+    groups = {}
+    for job in (*jobs, *history):
+        groups.setdefault(job["scenario"], set()).add(job["seed"])
+    bindings = {j["scenario"]: profile.binding(j) for j in jobs}
 
     def inspect(name):
-        return _layouts(name, tuple(sorted({j["seed"] for j in jobs if j["scenario"] == name})))
+        seeds = tuple(sorted(groups[name]))
+        if profile.env_id == DEFAULT_ENV:
+            return _layouts(name, seeds)
+        with closing(simulator(profile.env_id)) as env:
+            return env._call("layouts", {"scenario": name, "seeds": list(seeds), **bindings[name]})
 
-    with ThreadPoolExecutor(min(options["workers"], len(families))) as pool:
-        return check_layouts(jobs, dict(zip(families, pool.map(inspect, families))))
+    with ThreadPoolExecutor(min(options["workers"], len(groups))) as pool:
+        hashes = dict(zip(groups, pool.map(inspect, groups)))
+    return profile.check_layouts(jobs, hashes, history=history, unique_seeds=bool(exclude))
 
 
 def prepare(fields, *, preflight=True):
@@ -92,14 +114,19 @@ def prepare(fields, *, preflight=True):
         manifest = json.loads((source / "manifest.json").read_bytes())
         if manifest["settings"].get("stage") != "collect":
             raise ReplayError("Expected a collection manifest")
-        options = prepare(manifest["settings"], preflight=preflight)
-        return dict(
+        options = prepare(manifest["settings"], preflight=False)
+        options = dict(
             options,
             stage="replay",
             source=source,
             backend=manifest["backend"],
             version=manifest_version(manifest),
         )
+        if preflight:
+            started = time.monotonic()
+            options["layouts"] = _preflight(options)
+            options["preflight_seconds"] = time.monotonic() - started
+        return options
     if stage == "rethink":
         allowed = {
             "stage",
@@ -127,6 +154,9 @@ def prepare(fields, *, preflight=True):
     elif stage == "collect" and not fields.keys() - DEFAULTS.keys() - {
         "stage",
         "jobs",
+        "env_id",
+        "exclude_history",
+        *CALIBRATION,
         "model",
         "endpoint",
         "resume_from",
@@ -150,7 +180,11 @@ def prepare(fields, *, preflight=True):
         raise ValueError("Generation requires single_call")
     if stage == "rethink":
         return options
-    from wmllm.env.bimanual_code import ALL_SCENARIO_NAMES
+    profile = adapter_for(options)
+    if "exclude_history" in options and (
+        profile.env_id != DEFAULT_ENV or type(options["exclude_history"]) is not bool
+    ):
+        raise ValueError("Invalid exclude_history")
 
     jobs = options.get("jobs")
     if not isinstance(jobs, list) or not jobs:
@@ -161,24 +195,9 @@ def prepare(fields, *, preflight=True):
         if not isinstance(job, dict) or not {"scenario", "seed", "start", "request_mode"} <= job.keys():
             raise ValueError("Incomplete job")
         family, seed, start = job["scenario"], job["seed"], job["start"]
-        if (
-            family not in ALL_SCENARIO_NAMES
-            or type(seed) is not int
-            or not 0 <= seed < 2**32
-            or start not in STARTS
-        ):
-            raise ValueError("Invalid generation scene")
-        keys = {"id", "scenario", "seed", "start", "request_mode", "next_mode"}
-        if start == "failure_recovery":
-            keys.add("intervention")
-            if job.get("intervention") not in INTERVENTIONS[family]:
-                raise ValueError("Invalid failure intervention")
-        elif start == "checkpoint_takeover":
-            keys.add("checkpoint")
-            if "checkpoint" in job and job["checkpoint"] not in CHECKPOINTS[family]:
-                raise ValueError("Invalid checkpoint")
-        if job.keys() - keys:
-            raise ValueError("Unexpected job fields")
+        profile.validate_job(job)
+        if "max_turns" in job and (type(job["max_turns"]) is not int or job["max_turns"] < 1):
+            raise ValueError("Invalid job max_turns")
         for mode in (job["request_mode"], job.get("next_mode", job["request_mode"])):
             if (
                 mode not in ("fast", "action", "actions", "adaptive", "rollout")
@@ -205,7 +224,21 @@ class CallBudget(TokenBudgetTracker):
     def __init__(self, options):
         super().__init__(options["max_total_tokens"])
         self.remaining = options["max_calls"]
+        if options.get("stage", "collect") == "collect":
+            self.max_unmetered_calls = min(8, max(1, self.remaining // 100))
+            self.unmetered_call_penalty = 15_000
+        self.allow_transport_reconnects = options.get("allow_transport_reconnects", False)
         self.dispatch_lock = threading.Lock()
+
+    def progress(self, completed, total, start):
+        with self._lock:
+            return {
+                "completed_episodes": completed,
+                "total_episodes": total,
+                "live_calls": self.live_calls,
+                "live_tokens": self.live_total_tokens,
+                "elapsed_seconds": time.monotonic() - start,
+            }
 
     def reserve_before_call(self, request, **kwargs):
         with self.dispatch_lock:
@@ -222,6 +255,19 @@ def _dump(path, data):
 
 
 def _invoke(req, *, row, checkpoint, tracker, replay):
+    try:
+        return _invoke_once(req, row=row, checkpoint=checkpoint, tracker=tracker, replay=replay)
+    except Exception as exc:
+        if (
+            replay or not tracker.allow_transport_reconnects or tracker.stopped
+            or isinstance(exc, BudgetExceededError)
+            or "flagged as potentially violating our usage policy" not in str(exc)
+        ):
+            raise
+    return _invoke_once(req, row=row, checkpoint=checkpoint, tracker=tracker, replay=False)
+
+
+def _invoke_once(req, *, row, checkpoint, tracker, replay):
     before = time.monotonic()
     entry = {"request_digest": checkpoint.request_digest(req)}
     row["calls"].append(entry)
@@ -260,13 +306,15 @@ def _invoke(req, *, row, checkpoint, tracker, replay):
 
 def _episode(env, options, job, layout, checkpoint, tracker):
     start_time = time.monotonic()
-    scene = {k: v for k, v in job.items() if k not in ("id", "request_mode", "next_mode")}
+    profile = adapter_for(options)
+    max_turns = job.get("max_turns", options["max_turns"])
+    scene = profile.scene(job)
     initial = env._call("start", scene)
     if initial["layout_hash"] != layout:
         raise ValueError("Physical layout changed after preflight")
     observation = initial["observation"]
     base = dict(
-        **scene,
+        scene | profile.metadata,
         episode_id=job["id"],
         instruction=initial["instruction"],
         layout_hash=layout,
@@ -276,6 +324,8 @@ def _episode(env, options, job, layout, checkpoint, tracker):
         max_steps_per_turn=options["max_steps_per_turn"],
         include_subtask=options["include_subtask"],
     )
+    if "batch" in base:
+        base["layout_batch"] = base.pop("batch")
     rows = []
     if initial["injected"]:
         rows.append(
@@ -291,10 +341,10 @@ def _episode(env, options, job, layout, checkpoint, tracker):
                 wall_seconds=time.monotonic() - start_time,
             )
         )
-    for turn in range(1, options["max_turns"] + 1):
+    for turn in range(1, max_turns + 1):
         started = time.monotonic()
         mode = job.get("next_mode", job["request_mode"]) if turn > 1 else job["request_mode"]
-        feedback = feedback_for_next_turn(rows[-1]["execution"]["feedback"]) if rows else {}
+        feedback = feedback_for_next_turn(rows[-1]["execution"]["feedback"], profile=profile) if rows else {}
         row = dict(
             **base,
             turn=turn,
@@ -311,6 +361,7 @@ def _episode(env, options, job, layout, checkpoint, tracker):
             row["failure_scene"] = initial["pair"]
         settings = {
             "mode": mode,
+            "profile": profile,
             "limit": base["max_steps_per_turn"],
             "include_subtask": base["include_subtask"],
         }
@@ -331,7 +382,7 @@ def _episode(env, options, job, layout, checkpoint, tracker):
             teacher = decide(request, invoke, row["attempts"], **settings)
             row["teacher_reply"] = teacher
             row["execution"] = env._call(
-                "execute", {"actions": teacher["actions"], "final": turn == options["max_turns"]}
+                "execute", {"actions": teacher["actions"], "final": turn == max_turns}
             )
             observation = row["execution"].pop("observation")
             row["stop_observation"] = observation
@@ -391,7 +442,7 @@ def _read_quota(client):
             "used_percent": used,
             "resets_at": integer(primary.get("resetsAt")),
         }
-    except Exception:
+    except Exception:  # noqa: BLE001 - optional quota telemetry must never stop collection
         return None
 
 
@@ -478,7 +529,7 @@ def _rethink(options, dest, factory):
                 "turn": row["turn"],
                 "request_digest": checkpoint.request_digest(request),
                 "fixed_action_json": inputs["fixed_action_json"],
-                "image_sha256": frame_hashes(inputs["frames"]),
+                "image_sha256": frame_hashes(inputs["frames"], profile=inputs["profile"]),
                 "calls": [],
             }
             invoke = partial(_invoke, row=revision, checkpoint=checkpoint, tracker=tracker, replay=False)
@@ -488,6 +539,7 @@ def _rethink(options, dest, factory):
                 invoke,
                 attempts,
                 mode=inputs["mode"],
+                profile=inputs["profile"],
                 limit=inputs["limit"],
                 include_subtask=inputs["include_subtask"],
                 fixed_action_json=inputs["fixed_action_json"],
@@ -570,7 +622,8 @@ def _collect(options, dest, factory):
         def process(item):
             index, job = item
             if not hasattr(local, "env"):
-                local.env = stack.enter_context(closing(simulator()))
+                env = simulator(options["env_id"]) if "env_id" in options else simulator()
+                local.env = stack.enter_context(closing(env))
             identity = request_identity(options, layouts[index], job["id"], version)
             checkpoint = PlanCheckpoint(pool, dest, Path(previous) if previous else None, identity, None)
             return _episode(local.env, options, job, layouts[index], checkpoint, tracker)
@@ -578,7 +631,13 @@ def _collect(options, dest, factory):
         before = None if replay else sample()
         try:
             with ThreadPoolExecutor(options["workers"]) as workers:
-                episodes = list(workers.map(process, enumerate(options["jobs"])))
+                pending = {workers.submit(process, item): item[0] for item in enumerate(options["jobs"])}
+                episodes = [None] * len(pending)
+                for completed, future in enumerate(as_completed(pending), 1):
+                    episodes[pending[future]] = future.result()
+                    tmp = dest / ".progress.json.tmp"
+                    _dump(tmp, tracker.progress(completed, len(episodes), start))
+                    tmp.replace(dest / "progress.json")
         finally:
             if not replay:
                 manifest["quota_telemetry"] = _quota_telemetry(before, sample())
@@ -628,6 +687,7 @@ def _collect(options, dest, factory):
         "live_calls": tracker.live_calls,
         "replayed_calls": tracker.replayed_calls,
         "unmetered_calls": tracker.unmetered_calls,
+        "unmetered_penalty_tokens": tracker.unmetered_penalty_tokens,
         "pool": {} if replay else pool.stats(),
     }
     if not replay:
@@ -716,6 +776,8 @@ def main(argv=None):
         (step,) = recipe["steps"]
         if step["op"] != "generate" or step.get("stage", "collect") != "collect":
             parser.error("Expected a single generate collection step")
+        if args.resume_from is not None:
+            step["resume_from"] = args.resume_from
         options = prepare({k: v for k, v in step.items() if k not in ("op", "id")})
         if args.allow_transport_reconnects:
             options["allow_transport_reconnects"] = True
