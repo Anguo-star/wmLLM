@@ -1,12 +1,38 @@
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>SPAR V6 · Qwen3.5-9B · 纯 SPAR · 同阶段两步推演 · wmLLM</title><style>*{box-sizing:border-box}body{margin:0;background:#f5f7fa;color:#162c40;font:16px/1.75 system-ui,sans-serif;overflow-wrap:anywhere}header{background:#102c44;color:white;padding:16px max(5vw,16px)}header a{color:#a1f2e0;margin-left:18px}main{width:min(1060px,94%);margin:30px auto 64px}h1{font-size:clamp(24px,4vw,36px);line-height:1.3}h2,h3{line-height:1.45}a{color:#06685d;text-underline-offset:4px}section,article,details{background:white;border-radius:14px;border:1px solid #d9e3eb;margin:16px 0;padding:clamp(12px,2vw,24px);min-width:0}summary{cursor:pointer;font-weight:650;color:#06685d}pre,code{font:14px/1.65 ui-monospace,monospace;overflow-wrap:anywhere;white-space:pre-wrap}pre{padding:16px;color:#deeeff;background:#102c44;border-radius:9px}.grid,.v4-pics{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:14px}.stage{border-top:4px solid #148273}.stage b,small{color:#06685d}.stage b{display:block;font-size:19px}img{display:block;width:100%;height:auto;border-radius:9px}figure{margin:0;min-width:0}figcaption{font-size:14px;color:#425c70}.intro{font-size:18px}.links{display:flex;flex-wrap:wrap;gap:12px}section:target,article:target{outline:2px solid #148273}@media(max-width:580px){.grid,.v4-pics{grid-template-columns:1fr}main{margin-top:18px}header a{margin-left:8px}pre{padding:10px}}</style></head>
+<title>SPAR V6 · Qwen3.5-9B · 纯 SPAR · 同阶段两步推演 · wmLLM</title><style>*{box-sizing:border-box}body{margin:0;background:#f5f7fa;color:#162c40;font:16px/1.75 system-ui,sans-serif;overflow-wrap:anywhere}header{background:#102c44;color:white;padding:16px max(5vw,16px)}header a{color:#a1f2e0;margin-left:18px}main{width:min(1060px,94%);margin:30px auto 64px}h1{font-size:clamp(24px,4vw,36px);line-height:1.3}h2,h3{line-height:1.45}a{color:#06685d;text-underline-offset:4px}section,article,details{background:white;border-radius:14px;border:1px solid #d9e3eb;margin:16px 0;padding:clamp(12px,2vw,24px);min-width:0}summary{cursor:pointer;font-weight:650;color:#06685d}pre,code{font:14px/1.65 ui-monospace,monospace;overflow-wrap:anywhere;white-space:pre-wrap}pre{padding:16px;color:#deeeff;background:#102c44;border-radius:9px}.grid,.v4-pics{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:14px}.stage{border-top:4px solid #148273}.stage b,small{color:#06685d}.stage b{display:block;font-size:19px}img{display:block;width:100%;height:auto;border-radius:9px}figure{margin:0;min-width:0}figcaption{font-size:14px;color:#425c70}.intro{font-size:18px}.links{display:flex;flex-wrap:wrap;gap:12px}section:target,article:target{outline:2px solid #148273}@media(max-width:580px){.grid,.v4-pics{grid-template-columns:1fr}main{margin-top:18px}header a{margin-left:8px}pre{padding:10px}}
+#steps .scroll{overflow-x:auto}#steps table{width:100%;border-collapse:collapse;font-size:14px;font-variant-numeric:tabular-nums}
+#steps th,#steps td{padding:9px 8px;text-align:center;border-bottom:1px solid #d9e3eb;white-space:nowrap}
+#steps th{color:#174366;background:#eaf2f6}#steps tbody th{text-align:left}#steps td:nth-child(2){color:#06685d}
+#steps .sub{font-size:14px;color:#425c70}
+@media(max-width:650px){#steps td,#steps th{padding:7px 5px;font-size:12px}#steps thead th{white-space:normal}}
+</style></head>
 <body><header><b>wmLLM</b><a href="../index.html#runs">实验目录</a><a href="../../sft.html#v6-samples">样本手册</a></header>
 <main><noscript><a href="#content">跳至正文</a></noscript><h1 id="content">SPAR V6 · Qwen3.5-9B · 纯 SPAR · 同阶段两步推演</h1>
 <p class="intro">与同规模 V5 从相同的 Qwen 基座独立训练。两版都用 100% SPAR RoboDesk，唯一变量是控制对话中的同阶段两步推演。</p>
 <p>在至少三轮的控制窗口中按 30% 抽样。已知阶段在下一步切换或失效时，整窗保留单步。起初就无可靠阶段时可只预测动作和结果。四步规划、逆动力学、定位、16K 装包与训练超参均沿用 V5。</p>
-<div class="links"><a href="../data/spar_v6.html">样本</a><a href="../sft/spar_v6.html#spar_v6_9b_robot_only">实验记录</a><a href="#config">训练配置</a><a href="#eval">独立评测</a><a href="../../sft.html#v6-prepare">云端命令</a></div>
-<section id="steps"><h2>评测记录 · 待训练</h2><p>计划比较第 400、800、1,200、1,600 和 2,000 步。默认单步控制，评测采用 TP 1。关注 RoboTwin 和 LIBERO 任务成功率、延迟、非法回答及三项视觉问答得分。</p></section>
+<div class="links"><a href="../data/spar_v6.html">样本</a><a href="../sft/spar_v6.html#spar_v6_9b_robot_only">实验记录</a><a href="#steps">周期评测</a><a href="#config">训练配置</a><a href="#eval">独立评测</a><a href="../../sft.html#v6-prepare">云端命令</a></div>
+<section id="steps"><h2>训练中 · 第 1,200 / 800 步已评测</h2>
+<p>云侧训练 <code>v0-20261229-200637</code>（SwanLab <code>esckm9f7</code>）仍在进行，目标为 2,000 步。6 个节点按 <code>eef_delta_cm_rad_v3</code> 进行单步控制评测，TP 1。第 1,200 和 800 步均已完成全部 8 项评测。</p>
+<div class="scroll"><table><thead><tr><th>评测集</th><th>第 1,200 步</th><th>第 800 步</th><th>9B 基线</th><th>1,200 步较基线（百分点）</th><th>第 1,200 步成功或答对数 / 总量</th><th>指标</th></tr></thead><tbody>
+<tr><th scope="row">RoboTwin 500</th><td><b>2.60%</b></td><td>3.00%</td><td>4.40%</td><td>−1.80</td><td>13 / 500</td><td>成功率</td></tr>
+<tr><th scope="row">LIBERO Spatial</th><td><b>0.00%</b></td><td>0.00%</td><td>0.00%</td><td>0.00</td><td>0 / 500</td><td>成功率</td></tr>
+<tr><th scope="row">LIBERO Object</th><td><b>0.00%</b></td><td>0.00%</td><td>0.00%</td><td>0.00</td><td>0 / 500</td><td>成功率</td></tr>
+<tr><th scope="row">LIBERO Goal</th><td><b>0.00%</b></td><td>0.00%</td><td>0.00%</td><td>0.00</td><td>0 / 500</td><td>成功率</td></tr>
+<tr><th scope="row">LIBERO 10</th><td><b>0.00%</b></td><td>0.00%</td><td>0.00%</td><td>0.00</td><td>0 / 500</td><td>成功率</td></tr>
+<tr><th scope="row">ERQA</th><td><b>43.50%</b></td><td>46.00%</td><td>45.75%</td><td>−2.25</td><td>174 / 400</td><td>准确率</td></tr>
+<tr><th scope="row">CV-Bench</th><td><b>84.37%</b></td><td>84.29%</td><td>87.19%</td><td>−2.82</td><td>2,221 / 2,638</td><td>综合分</td></tr>
+<tr><th scope="row">MMMU</th><td><b>50.56%</b></td><td>52.44%</td><td>57.44%</td><td>−6.89</td><td>455 / 900</td><td>准确率</td></tr>
+</tbody></table></div>
+<p class="sub">百分点差按未舍入的分数计算。CV-Bench 综合分取 2D 和 3D 得分的平均值。</p>
+<p>第 1,200 步 RoboTwin 成功 13/500 局，第 800 步成功 15/500 局。两次评测中，按订书机（<code>press_stapler</code>）均以 30.00%（3/10）并列第一。</p>
+<p>CV-Bench 2D / 3D 得分在第 1,200 步为 78.66% / 90.08%，第 800 步为 78.59% / 90.00%。</p>
+<p>模型服务修复前，第 400 步（<code>step-400</code>）周期评测在 RoboTwin 完成 481/500 局时因 <code>MODEL_UNAVAILABLE</code> 中断，未计入对比。</p>
+<details><summary>周期评测报告与运行标识</summary>
+<p>基线取自 <a href="baseline_9b.html#steps">Qwen3.5-9B 基线评测</a>。两份周期报告均来自训练目录。</p>
+<p>第 1,200 步　<code>$WM_RUNTIME/outputs/v6_qwen3_5_9b_fsdp2_bf16_spar_only/v0-20261229-200637/benchmarks/step-1200/periodic/summary.json</code><br>更新时间　<code>2026-12-31T02:19:26Z</code>　run_key　<code>416ac6ceca1348f19d6f940d794217ab-step-1200-periodic</code></p>
+<p>第 800 步　<code>$WM_RUNTIME/outputs/v6_qwen3_5_9b_fsdp2_bf16_spar_only/v0-20261229-200637/benchmarks/step-800/periodic/summary.json</code><br>更新时间　<code>2026-12-30T12:27:38Z</code>　run_key　<code>416ac6ceca1348f19d6f940d794217ab-step-800-periodic</code></p>
+</details></section>
 <section id="config"><h2>训练配置</h2>
 <p><a href="../../../configs/training/sft/spar/v6_qwen3_5_9b_fsdp2_bf16_spar_only.yaml"><code>configs/training/sft/spar/v6_qwen3_5_9b_fsdp2_bf16_spar_only.yaml</code></a></p>
 <p>SHA-256　<code>e6fd31a005e601745bb00d3de3307446a0264acd2152fc9e6fd136ade8cd8e22</code></p>

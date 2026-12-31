@@ -133,7 +133,7 @@ def _parse_entry(
     }
     # Resolve nested UMI roots with the launcher's environment before serializing the spec.
     extra = options.get("extra_umi_sources")
-    if reader.strip() == "spar_v7" and isinstance(extra, dict):
+    if reader.strip() in {"spar_v7", "wm_fast_v1"} and isinstance(extra, dict):
         expanded_options["extra_umi_sources"] = {
             key: dict(item, path=expand_vars(item["path"], env))
             if isinstance(item, dict) and isinstance(item.get("path"), str) else item

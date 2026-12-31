@@ -1,0 +1,362 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>wmLLM-Fast V1 · Qwen3.5-9B · wmLLM</title><style>*{box-sizing:border-box}body{margin:0;background:#f5f7fa;color:#162c40;font:16px/1.75 system-ui,sans-serif;overflow-wrap:anywhere}header{background:#102c44;color:white;padding:16px max(5vw,16px)}header a{color:#a1f2e0;margin-left:18px}main{width:min(1140px,94%);margin:30px auto 64px}h1{font-size:clamp(24px,4vw,36px);line-height:1.3}h2,h3{line-height:1.45}a{color:#06685d;text-underline-offset:4px}section,article,details{background:white;border-radius:14px;border:1px solid #d9e3eb;margin:16px 0;padding:clamp(12px,2vw,24px);min-width:0}summary{cursor:pointer;font-weight:650;color:#06685d}pre,code{font:14px/1.65 ui-monospace,monospace;overflow-wrap:anywhere;white-space:pre-wrap}pre{padding:16px;color:#deeeff;background:#102c44;border-radius:9px}.grid,.v4-pics{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:14px}.stage{border-top:4px solid #148273}img{display:block;width:100%;height:auto;border-radius:9px}figure{margin:0;min-width:0}figcaption{font-size:14px;color:#425c70}.intro{font-size:18px}.links{display:flex;flex-wrap:wrap;gap:12px}section:target,article:target{outline:2px solid #148273}@media(max-width:580px){.grid,.v4-pics{grid-template-columns:1fr}main{margin-top:18px}header a{margin-left:8px}pre{padding:10px}}.links a{background:#e7f4f1;padding:5px 12px;border-radius:8px;font-size:14px;text-decoration:none}.links a:hover{text-decoration:underline}header{display:flex;gap:8px;flex-wrap:wrap}h2{font-size:21px}.v4-case{padding:14px}.v4-case .v4-reply{border-left:4px solid #37c6a7}pre{white-space:pre-wrap;max-width:100%}
+</style></head>
+<body><header><b>wmLLM</b><a href="../index.html#runs">实验目录</a><a href="../../sft.html#wm-fast-v1-samples">样本手册</a></header>
+<main><noscript><a href="#content">跳至正文</a>　<a href="../../sft.html#wm-fast-v1-prepare">云侧命令</a></noscript>
+<h1 id="content">wmLLM-Fast V1 · Qwen3.5-9B</h1>
+<p class="intro">待训练 · 48 卡 × 27 微批 × 3,200 步，共 4,147,200 个 16K 包。预计总 token 65.60B，监督 token 7.15B。</p>
+<p>真机、校准仿真、去污染问答分别占 92.0%、6.7%、1.3% 的包，预计占监督 token 的 87.61%、4.76%、7.63%。机器人合计占 98.7% 的包和 92.37% 的监督 token。</p>
+<div class="links"><a href="../data/wm_fast_v1.html#distribution">八路分布与样本</a><a href="../sft/wm_fast_v1.html#wm_fast_v1_9b_multisource">实验记录</a><a href="#config">训练配置</a><a href="#eval">独立评测</a><a href="../../sft.html#wm-fast-v1-prepare">云侧命令</a></div>
+<section id="steps"><h2>评测计划 · TP 1</h2>
+<p>两款模型均用 BF16 全参训练、FSDP2 和 <code>flash_ce</code>，关闭思考。每 400 步保存，最多保留 9 份断点。训练内关闭评测，独立作业依次评测第 400、800、1,200、1,600、2,000、2,400、2,800、3,200 步。比较 RoboTwin 和 LIBERO 四套任务的成功率、延迟与非法输出率，同时核对 ERQA、CV-Bench 和 MMMU 得分。</p>
+</section>
+<section id="config"><h2>训练配置</h2>
+<p><a href="../../../configs/training/sft/wm_fast/v1_qwen3_5_9b_fsdp2_bf16_multisource.yaml"><code>configs/training/sft/wm_fast/v1_qwen3_5_9b_fsdp2_bf16_multisource.yaml</code></a></p>
+<p>SHA-256　<code>e2871158f3a519a920804fd0b0cac115d55b82d31e96d6bf256f00626d7ecd30</code></p>
+<details open><summary>展开或收起训练配置 YAML</summary><pre># wmLLM-Fast V1 · 八路全量训练 · eef_delta_cm_rad_v4
+# 每个模型用 48 卡 × 每卡 27 微批 × 3,200 步 = 4,147,200 个 16K 包，预计总 token 65.60B，监督 token 7.15B。
+# 全量扫描确认 6,342,509 个真机窗口和 151,015 个校准仿真上下文。下表包数为运行时重分配前的调度值。
+# 来源              窗口/对话    包占比       包数   总 token    遍数    决策轮   物理步   监督 token
+# SPAR RoboDesk   2,684,938  40.5%  1,679,618  40.64%   4.04  51.11%  31.27%  32.02%
+# FineART         1,721,492  29.0%  1,202,688  28.91%   4.73  16.36%  32.45%  29.26%
+# HY-UMI          1,936,079  22.5%    933,120  22.67%   4.86  18.89%  28.35%  26.32%
+# CALVIN              7,216   0.1%      4,147   0.10%   5.25   0.42%   0.23%   0.14%
+# RoboCasa           60,637   2.0%     82,942   2.00%   7.80   5.53%   3.33%   2.17%
+# LIBERO-90          17,564   0.5%     20,737   0.50%   7.91   1.61%   0.93%   0.60%
+# RoboDojo           65,598   4.1%    170,036   3.85%   7.90   6.08%   3.44%   1.85%
+# HoneyDataV2    44,295,078   1.3%     53,912   1.33% 0.0164   0.00%   0.00%   7.63%
+# 真机、仿真、机器人合计、去污染问答的包占比 / 监督 token 占比分别为
+# 92.0% / 87.61%、6.7% / 4.76%、98.7% / 92.37%、1.3% / 7.63%。合计按未舍入值计算。
+# ① flash_ce 按全局 labels != -100 的数量归一化，监督 token 占比最能反映各源的损失权重。
+# ② YAML 按包调度算力，包占比接近输入和输出的总 token 占比。总量、占比和遍数按第一阶段装包密度估算。
+# ③ 窗口遍数衡量重复曝光。每个 rank 每套仿真最多 8.0 遍，达到上限后将包分给真机。
+# ④ 控制决策轮衡量模型作答次数。⑤ 物理步按动作段展开，三路真机各约占三分之一。两项只在机器人内归一化。
+# 决策与物理步用全量扫描更新的估计。仿真合计约占总 token 的 6.46%、决策的 13.64% 和物理步的 7.93%。
+#
+# 前两遍无放回覆盖真机，再按本体或技能分层。以下列出窗口数及含前两遍的目标遍数。
+# SPAR 直接读 v6 全部 211 个分片，306,202 回合、11 种本体，100% 保留，含全部 IDM。
+#   head AgiBot 1,291,883 × 2.25，mid 962,970 × 5.35，priority AgileX、Piper、三视角及双臂 Franka 430,085 × 6.50。
+# FineART 和 HY-UMI 保留全部合格非重叠窗口，固定 overview、left_camera、right_camera 三视角，外部相机丢弃率 0%。
+# FineART 共 151 项任务，原始数据含 597 个 90 Hz 回合。去重后训练 39,176 回合，39,174 个有窗口。
+#   带历史图 1,292,807 窗，验证集 848 回合、36,276 窗。pick_place 691,218 × 2.25，general 729,455 × 6.14，
+#   priority 精细与柔性操作 300,819 × 7.00。
+# HY-UMI 使用 20 张完整 Lance 表 table_000..019，修正 table_006/014/019 的回合编号跳号。
+#   992 个任务标签，训练 226,080 回合，226,078 个有窗口。带历史图 1,438,802 窗，验证集 4,835 回合、42,619 窗。
+#   placement 571,681 × 2.25，general 759,236 × 5.31，priority 精细、柔性与双手协作 605,162 × 6.75。
+# SPAR-CoSFT-Sim 的 90,556 个基础窗保留完整可见前缀，覆盖全部 645,501 个可监督轮次。
+#   另有 60,459 个半窗偏移的 8 轮窗口，补足跨边界 actions 和 rollout。RoboTwin2 与 LIBERO 评测示范混入率为 0%。
+#   CALVIN 4,924 回合，RoboCasa 9,278 回合，LIBERO-90 4,483 回合、90 项任务，
+#   RoboDojo 2,999 条记录、2,895 回合、28 项双臂任务。
+# HoneyDataV2 的分母取去污染前对话数。按 ERQA、CV-Bench、MMMU 的 dHash 过滤。
+#   IMAGE_MAX_TOKEN_NUM=512 时约 10,116 个监督 token/包。目标严格低于 10%，软阈值 9%，硬上限 10%。
+ENV:
+  TRAIN_BACKEND: swift
+  WM_SWIFT_PROFILE: fp8
+  TRAIN_PRECISION: bf16
+  IMAGE_MAX_TOKEN_NUM: 512
+  PYTORCH_CUDA_ALLOC_CONF: "expandable_segments:True"  # 拼接长度随批次变化，减少显存碎片。
+  WM_SGLANG_START_TIMEOUT: 1800
+  HF_DATASETS_CACHE: ${DATA_DIR}/processed/llm_wm/sft_arrow/hf_cache
+
+# 标准逐 token 交叉熵，避免为 16K 长回答保留完整的 FP32 softmax。
+loss_type: flash_ce
+external_plugins: ["${CODE_DIR}/wmllm/loss/flash_ce_sft.py"]
+model: ${MODELS_DIR}/Qwen/Qwen3.5-9B
+output_dir: ${RUNTIME_DIR}/outputs/wm_fast_v1_qwen3_5_9b_fsdp2_bf16_multisource
+resume: auto
+streaming: true
+strict: true
+dataset_shuffle: false
+split_dataset_ratio: 0
+datasets:
+  train:
+    - name: wm_fast
+      type: wm_fast_v1
+      path: ${DATA_DIR}/SPAR-SFT-RoboDesk/v6
+      options:
+        shards_root: ${DATA_DIR}/SPAR-CPT-RoboDesk/shards
+        fineart_root: ${DATA_DIR}/processed/llm_wm/wm_fast_v1/fineart_history
+        fineart_format: nanoastra_events
+        hy_umi_root: ${DATA_DIR}/processed/llm_wm/wm_fast_v1/hy_umi_history
+        hy_umi_format: nanoastra_events
+        honey_root: ${DATA_DIR}/HoneyDataV2/Honey-Data-V2
+        spar_sim_root: ${DATA_DIR}/SPAR-CoSFT-Sim/data
+        spar_percent: 40.5
+        fineart_percent: 29.0
+        hy_umi_percent: 22.5
+        spar_sim_percent: {calvin: 0.1, robocasa: 2.0, libero: 0.5, robodojo: 4.1}
+        honey_percent: 1.3
+        sim_window_turns: 8
+        sim_offset_windows: true
+        sim_libero_image_size: [256, 256]
+        sim_robodojo_image_size: [480, 360]
+        stratified_after_cycles: 2
+        use_strata_index: true
+        spar_embodiment_weights: {head: 0.25, mid: 3.35, priority: 4.5}
+        sim_max_epochs: 8.0
+        honey_max_supervised_percent: 10.0
+        honey_soft_supervised_percent: 9.0
+        chunk_percent: 35
+        rollout_percent: 15
+        max_actions: 4
+        think_mode: fast
+        decontaminate_honey: true
+
+parallel:
+  sp_size: 1
+
+fsdp:
+  fsdp_version: 2
+  auto_wrap_policy: TRANSFORMER_BASED_WRAP
+  reshard_after_forward: false
+  retain_params_across_accumulation: true  # 累积期间保留 BF16 全量参数，最后一个微批次反向后再分片。
+  activation_checkpointing: true
+  cpu_offload: false
+  cpu_ram_efficient_loading: true
+  state_dict_type: SHARDED_STATE_DICT
+
+accelerator_config:
+  dispatch_batches: false
+  gradient_accumulation_kwargs:
+    sync_each_batch: true
+
+gradient_checkpointing: false
+tuner_type: full
+freeze_vit: false
+freeze_aligner: false
+torch_dtype: bfloat16
+bf16: true
+attn_impl: flash_attn
+enable_thinking: false
+add_non_thinking_prefix: true
+# 机器人只监督紧凑 JSON 和结束符，在各卡独立装包。Swift 仅负责隔离文档，不再二次打包。
+max_length: 16384
+packing: false
+padding_free: true
+train_dataloader_shuffle: false
+group_by_length: false
+per_device_train_batch_size: 1
+max_global_batch_size: 1296
+max_steps: 3200
+learning_rate: 1.5e-5
+vit_lr: 3.75e-6
+lr_scheduler_type: cosine_with_min_lr
+lr_scheduler_kwargs: {min_lr_rate: 0.1}
+warmup_steps: 60
+adam_beta1: 0.9
+adam_beta2: 0.95
+max_grad_norm: 1.0
+weight_decay: 0.1
+optim: adamw_torch_fused
+logging_interval: 1
+eval_strategy: "no"
+save_strategy: steps
+# 每 400 步存一次完整续训断点。保留各轮，供单独导出评测。
+save_interval: 400
+save_total_limit: 9
+dataloader_num_workers: 1
+dataloader_prefetch_factor: 27  # 48 卡完整预取下一步，当前微批次再上卡。
+dataset_num_proc: 4
+seed: 42
+report_to: [swanlab]
+swanlab_project: wmLLM
+swanlab_exp_name: wm_fast_v1_qwen3_5_9b_fsdp2_bf16_multisource
+run_name: wm_fast_v1_qwen3_5_9b_fsdp2_bf16_multisource
+
+# 默认只训练。独立评测用 configs/eval/sft/wm_fast/v1_qwen3_5_9b_fsdp2_bf16_multisource.yaml。
+evaluation:
+  before_train: false
+  interval: 0
+  after_train: false
+  purpose: experiment
+  on_unavailable: fail
+  backend: sglang
+  enable_thinking: false
+  round_timeout: 43200
+
+  # protocol 选择评测环境和任务集，model_protocol 选择训练时的提示、状态与动作单位。
+  tasks:
+    - task: robotwin
+      protocol: nanoastra
+      model_protocol: eef_delta_cm_rad_v4
+      config: paused
+      all: true
+      episodes: 10  # 50 任务 × 10 局 = 500 局（可调 1–20；与 nanoAstra 论文同批种子）
+      timeout: 86400
+    - task: libero
+      protocol: libero_spatial
+      model_protocol: eef_delta_cm_rad_v4
+      all: true
+      episodes: 50  # 10 任务 × 50 初态 = 500 局
+      seed: 42
+      budget_profile: openvla-oft
+      timeout: 86400
+    - task: libero
+      protocol: libero_object
+      model_protocol: eef_delta_cm_rad_v4
+      all: true
+      episodes: 50  # 10 任务 × 50 初态 = 500 局
+      seed: 42
+      budget_profile: openvla-oft
+      timeout: 86400
+    - task: libero
+      protocol: libero_goal
+      model_protocol: eef_delta_cm_rad_v4
+      all: true
+      episodes: 50  # 10 任务 × 50 初态 = 500 局
+      seed: 42
+      budget_profile: openvla-oft
+      timeout: 86400
+    - task: libero
+      protocol: libero_10
+      model_protocol: eef_delta_cm_rad_v4
+      all: true
+      episodes: 50  # 10 任务 × 50 初态 = 500 局
+      seed: 42
+      budget_profile: openvla-oft
+      timeout: 86400
+    - task: erqa
+      protocol: official
+      all: true  # 400 题
+    - task: cv-bench
+      protocol: test
+      all: true  # 2,638 题（分别报告 2D / 3D / 综合）
+    - task: mmmu
+      protocol: validation
+      all: true  # 900 题
+
+  recording:
+    save_trajectories: true
+    save_videos: false
+    save_logs: true
+
+  distributed:
+    stagger_seconds: 1
+    min_free_gpu_mb: 8192
+    node_timeout: 1800
+    poll_interval: 1
+
+  after_train_options:
+    ENV:
+      PYTORCH_CUDA_ALLOC_CONF: "expandable_segments:False"
+      WM_SGLANG_START_TIMEOUT: 1800
+    serving:
+      backend: sglang
+      serve_mode: tp_pool
+      gpus: auto
+      tp: 1
+      mem_fraction: 0.60
+      enable_thinking: false
+      backend_args:
+        sglang: &amp;benchmark_sglang
+          dtype: bfloat16
+          context_length: 16384
+          max_running_requests: 8
+
+  # 启用训前或周期评测时，同卡推理沿用相同模型参数。
+  backend_args:
+    sglang:
+      &lt;&lt;: *benchmark_sglang
+      tp_size: 1
+      mem_fraction_static: 0.60
+</pre></details>
+</section>
+<section id="eval"><h2>独立评测</h2>
+<p><a href="../../../configs/eval/sft/wm_fast/v1_qwen3_5_9b_fsdp2_bf16_multisource.yaml"><code>configs/eval/sft/wm_fast/v1_qwen3_5_9b_fsdp2_bf16_multisource.yaml</code></a></p>
+<p>SHA-256　<code>044aaa19e2eecc8d03a04d5cc4a36fe17a4598872b66f4bf3e7d3306336eff6a</code></p>
+<details open><summary>展开或收起独立评测 YAML</summary><pre># wmLLM-Fast V1 · Qwen3.5-9B。默认依次评测下列八个断点，缺少 HF 权重时由节点 0 自动导出。
+# bash scripts/eval/run_eval.sh --EVAL_CONFIG=configs/eval/sft/wm_fast/v1_qwen3_5_9b_fsdp2_bf16_multisource.yaml
+# 可选 --ITER=3200 只评一步，或 --ITERS=1600,3200 覆盖步数列表。
+download_dir: /opt/huawei/dataset/ag_data
+ENV:
+  PYTORCH_CUDA_ALLOC_CONF: "expandable_segments:False"
+  WM_SGLANG_START_TIMEOUT: 1800
+
+# 结果写入 &lt;output_dir&gt;/&lt;name&gt;/&lt;iter&gt;/，可用 --NAME 和 --ITER 覆盖。
+name: null
+model: ${RUNTIME_DIR}/outputs/wm_fast_v1_qwen3_5_9b_fsdp2_bf16_multisource
+iters: [400, 800, 1200, 1600, 2000, 2400, 2800, 3200]
+model_family: qwen3_5_9b
+purpose: experiment
+output_dir: ${RUNTIME_DIR}/outputs/eval
+on_unavailable: fail
+
+recording:
+  save_trajectories: true
+  save_videos: false
+  save_logs: true
+
+serving:
+  backend: sglang
+  serve_mode: tp_pool
+  gpus: auto
+  tp: 1
+  mem_fraction: 0.60
+  enable_thinking: false  # 机器人控制与视觉问答统一关闭思考。
+  backend_args:
+    sglang:
+      dtype: bfloat16
+      context_length: 16384
+      max_running_requests: 8
+
+distributed:
+  stagger_seconds: 1
+  min_free_gpu_mb: 8192
+  resume: true
+  node_timeout: 1800
+  poll_interval: 1
+
+tasks:
+  # RoboTwin 沿用 nanoAstra 的任务、种子和判定。模型按 wmLLM-Fast V1 的厘米、弧度增量接口作答。
+  - task: robotwin
+    protocol: nanoastra
+    model_protocol: eef_delta_cm_rad_v4
+    config: paused
+    all: true
+    episodes: 10
+    timeout: 86400
+  - task: libero
+    protocol: libero_spatial
+    model_protocol: eef_delta_cm_rad_v4
+    all: true
+    episodes: 50
+    seed: 42
+    budget_profile: openvla-oft
+    timeout: 86400
+  - task: libero
+    protocol: libero_object
+    model_protocol: eef_delta_cm_rad_v4
+    all: true
+    episodes: 50
+    seed: 42
+    budget_profile: openvla-oft
+    timeout: 86400
+  - task: libero
+    protocol: libero_goal
+    model_protocol: eef_delta_cm_rad_v4
+    all: true
+    episodes: 50
+    seed: 42
+    budget_profile: openvla-oft
+    timeout: 86400
+  - task: libero
+    protocol: libero_10
+    model_protocol: eef_delta_cm_rad_v4
+    all: true
+    episodes: 50
+    seed: 42
+    budget_profile: openvla-oft
+    timeout: 86400
+  - task: erqa
+    protocol: official
+    all: true
+  - task: cv-bench
+    protocol: test
+    all: true
+  - task: mmmu
+    protocol: validation
+    all: true
+</pre></details>
+</section>
+</main></body></html>

@@ -22,81 +22,106 @@ python -m tools.data.build_spar_v5 --data "${DATA_DIR}/SPAR-SFT-RoboDesk" --work
 
 按原始清单顺序校验 211 个分片，读取对话文件计算 SHA-256，每 64 份记录一个块，最后原子写入 `v4/index.json` 或 `v5/index.json`。不复制 JPEG 或更改原始监督。两版均只用机器人数据。V4 保留原推理，V5 在线移除推理和围栏，使用 `eef_delta_cm_rad_v2`。用 [训练目录](../../configs/training/sft/spar) 下的 `v4_*_spar_only.yaml` 或 `v5_*_spar_only.yaml`，对应独立评测为 [V5 9B](../../configs/eval/sft/spar/v5_qwen3_5_9b_fsdp2_bf16_spar_only.yaml) 和 [V5 27B](../../configs/eval/sft/spar/v5_qwen3_8_27b_fsdp2_bf16_spar_only.yaml)。
 
-## SPAR V6 / V7 与八路高 ROI 训练配置
+## SPAR SFT V6 与 wmLLM-Fast V1
 
-V6 只用 SPAR RoboDesk。V7 读取同一批 2,684,938 个对话窗口，未找到 `SPAR-SFT-RoboDesk/v7/index.json` 时自动复用 `SPAR-SFT-RoboDesk/v6/index.json`。已有可用索引即可训练。需要重建或单独归档时在仓库根目录按版本选择一条命令。
+SPAR SFT 系列止于 SPAR SFT V6。wmLLM-Fast V1 单独立项，使用 `eef_delta_cm_rad_v4`。两款模型均待训练。 SPAR SFT V6 只用 RoboDesk，两个系列共用 `${DATA_DIR}/SPAR-SFT-RoboDesk/v6/index.json`。已有完整索引时直接读取。需要重建时在仓库根目录运行 `python -m tools.data.build_spar_v6 --data "${DATA_DIR}/SPAR-SFT-RoboDesk"`。
+
+[9B 训练](../../configs/training/sft/wm_fast/v1_qwen3_5_9b_fsdp2_bf16_multisource.yaml) · [27B 训练](../../configs/training/sft/wm_fast/v1_qwen3_8_27b_fsdp2_bf16_multisource.yaml) · [六维分布与样本](../../docs/assets/data/wm_fast_v1.html#distribution) · [云侧训练与评测](../../docs/sft.html#wm-fast-v1-prepare)
+
+### 准备三视角历史数据
+
+全量扫描得到 **6,342,509 个真机窗口**和 **151,015 个校准仿真上下文**，另加去污染的 HoneyDataV2。三路真机保留全部合格窗口，按本体和技能调整重复次数。
+
+设置 `DATA_DIR` 和 `WM_RUNTIME` 后，首次构建按顺序运行下列命令。扫描阶段固定窗口、验证集和分层索引。图像提取阶段核对扫描清单，复用已缓存的 JPEG，补齐其余图像。已有构建任务在运行时，请等待它发布清单。
 
 ```bash
-python -m tools.data.build_spar_v6 --data "${DATA_DIR}/SPAR-SFT-RoboDesk"
-python -m tools.data.build_spar_v7 --data "${DATA_DIR}/SPAR-SFT-RoboDesk"
+"$WM_RUNTIME/envs/geometry-py311/bin/python" tools/data/build_wm_fast_v1.py --phase scan
+"$WM_RUNTIME/envs/geometry-py311/bin/python" tools/data/build_wm_fast_v1.py --phase materialize
 ```
 
-V7 对应 [9B 训练](../../configs/training/sft/spar/v7_qwen3_5_9b_fsdp2_bf16_multisource.yaml) 和 [27B 训练](../../configs/training/sft/spar/v7_qwen3_8_27b_fsdp2_bf16_multisource.yaml)。以下路径均相对于 `${DATA_DIR}`。先检查清单中的相对图片路径在云侧仍能解析。
+以 `${DATA_DIR}` 为根目录，训练读取以下路径。
 
-| 来源 | 读取位置 | 必须保留的文件与处理方式 |
-|---|---|---|
-| SPAR RoboDesk | `SPAR-SFT-RoboDesk/v7` 或同级 `v6` | 索引引用 `dialogues`，图片读取 `SPAR-CPT-RoboDesk/shards`。211 个分片覆盖 6 个子源、11 种本体和 5 类任务。 |
-| FineART V11 | `processed/llm_wm/fineart_history` | 保留 `train/train.jsonl`、本目录 `images` 和同级 `fineart_file_groups_7` 下的图片。实际按 `fineart_file_groups_7/runs/group-*/events/images` 分组，不能展平为 `fineart_file_groups_7/images`。共 359,579 个窗口，覆盖 145 项任务。 |
-| HY-UMI V11 | `processed/llm_wm/hy_umi_history` | 保留 `train/train.jsonl`、本目录 `images` 及同级 `hy_umi_events/images`、`hy_umi_transitions/images`。共 129,472 个窗口，覆盖 989 个中文标签。 |
-| CALVIN | `SPAR-CoSFT-Sim/data/calvin` | 4,924 条成功记录，7,095 个有效窗口。Franka Panda，外部与腕部。9 类桌面连续操作，提推转、灯和滑门。 |
-| RoboCasa | `SPAR-CoSFT-Sim/data/robocasa` | 9,278 条成功记录，36,754 个有效窗口。Franka Panda Omron，左右外部与腕部。24 类厨房任务，柜门、炉灶与台面搬运。 |
-| LIBERO-90 | `SPAR-CoSFT-Sim/data/libero` | 4,483 条成功记录，11,840 个有效窗口。Franka Panda，外部与腕部。90 项预训练任务，厨房、客厅与书房中的方位与抓放。 |
-| RoboDojo | `SPAR-CoSFT-Sim/data/robodojo` | 2,999 条成功记录，34,867 个有效窗口。ARX-X5 双臂，头部与双腕。28 组长程协作与装配，堆叠、插管与旋拧。 |
-| HoneyDataV2 | `HoneyDataV2/Honey-Data-V2` | 8 大领域、420 个子集，原始目录共 44,295,078 份对话。装包时启用 `decontaminate_honey: true`。逐图与 ERQA、CV-Bench、MMMU 的 3,739 条 64 位感知哈希（dHash）比对，汉明距离 ≤ 4 即剔除相应样本。 |
-
-### 真机历史与完整事件
-
-两个 V11 源均指定 `nanoastra_events`。FineART 与 HY-UMI 分别有 201,967、58,063 个窗口包含同视角历史图。
-
-只取首步会丢掉 **349,810 / 360,789 = 96.96%** 的夹爪开合指令。前一两步常用来接近和对准，随后才合爪或松开，再抬起或撤离。硬截断会留下写着“抓住”的阶段描述，却删掉真正合爪的动作。
-
-按当前监督轮逐步、逐手计次，包含部分开度目标。`nanoastra_events` 去掉末尾的 `done`，保留原始 1–4 步。单步写 `action`，2–4 步写 `actions`，非首步指令保留率为 **100%**。历史轮仅作上下文（`loss=False`），当前轮监督紧凑 JSON 和结束符。
-
-单独检验上一轮实拍图的作用时，将 `fineart_root` 的末级目录从 `fineart_history` 换成 `fineart_transitions`，将 `hy_umi_root` 从 `hy_umi_history` 换成 `hy_umi_transitions`。V11 → V9 保持窗口划分、事件切分、格式、种子和包配比不变。
-
-### SPAR-CoSFT-Sim 读取与评测隔离
-
-仿真从本地 Parquet 按行组流式读取，零拷贝引用图片列，仅解码可见帧，无需另存整库图片。每窗最多 8 轮，装入 16K 包。仅提取已有阶段名作为 `subtask`，去掉预告轨迹的文字。没有阶段标签时只监督单步动作，同阶段才允许多步控制或推演。 训练只遍历 `spar_sim_root` 中明确启用的四个子目录。禁止将整个 LIBERO 目录直接并入训练，`robotwin2_*` 不参与索引。
-
-SPAR-CoSFT-Sim 共 33,633 条记录，扣除 1,946 + 9,677 + 326 条，接纳 21,684 条成功记录。104 个回合各拆成两条记录，去重后为 21,580 个独立回合，共 1,826,286 张内嵌图。
-
-| 隔离对象 | 排除数量 | 训练时如何隔离 |
+| 数据 | 路径 | 核验内容 |
 | --- | --- | --- |
-| LIBERO 四套评测示范 | 1,946 条 | 只允许 `libero/libero_90/*`，再核对 90 项任务与评测清单。排除 `libero_spatial` 487、`libero_object` 487、`libero_goal` 485、`libero_10` 487。 |
-| RoboTwin 2.0 同题示范 | 9,677 条 | 按清单统计 `robotwin2_clean` 2,375、`robotwin2_rand` 7,302。训练不扫描、不读取这两个目录，保留同 50 项任务的 RoboTwin 500 零样本迁移评测。 |
-| RoboDojo 重放失败 | 326 条 | 仅接收重放成功的记录，排除 `replay_success=False`。 |
-| RoboDojo 全掩码窗口 | 21 个窗口 | 按原始记录每 8 轮分窗，尾窗可不足 8 轮。90,577 个候选窗口中有 21 个没有可监督回答，最终保留 90,556 个有效窗口。 |
+| SPAR RoboDesk | `SPAR-SFT-RoboDesk/v6` | 对话索引和 `SPAR-CPT-RoboDesk/shards` 原图 |
+| FineART | `processed/llm_wm/wm_fast_v1/fineart_history` | `train/train.jsonl`、`test/validation.jsonl` 与 `audit/SHA256SUMS` |
+| HY-UMI | `processed/llm_wm/wm_fast_v1/hy_umi_history` | 同上，按表内实际回合编号定位图像 |
+| SPAR-CoSFT-Sim | `SPAR-CoSFT-Sim/data` | 只读取 calvin、robocasa、libero、robodojo 的合格记录 |
+| HoneyDataV2 | `HoneyDataV2/Honey-Data-V2` | 开启 `decontaminate_honey`，按评测图片去污染 |
 
-上述 LIBERO 与 RoboTwin 评测示范进入训练的比例为 0%。HoneyDataV2 另与 ERQA、CV-Bench、MMMU 的 3,739 条 64 位 dHash 逐图比对，汉明距离 ≤ 4 即剔除整条样本。
+FineART 与 HY-UMI 分别需要补齐 6,435,701 和 9,819,999 张 JPEG。每个来源完成提取并核对样本数与历史窗口数后，才会发布正式 JSONL。两个来源都发布完成后再启动训练。`audit/strata.json` 和 `audit/strata_uint8.bin` 需要随清单保留。
 
-LIBERO-90 的外部与腕部画面均水平翻转并缩放至 256×256，按官方 BDDL 任务名还原 1,146 条左右指令。按每步起止姿态分别做 9.65 cm 刚体变换，统一到 Panda 法兰，动作往返最大误差 0.085 mm。RoboDojo 保留 ARX-X5 原生腕轴（W1），避免重定义坐标引入欧拉角奇点，三视角缩放至 480×360。
+两份真机示例来自已发布的只读历史清单，供核对三视角和夹爪动作。正式训练读取 `processed/llm_wm/wm_fast_v1/` 下的新清单。两份仿真示例用固定种子截取原始记录的前两轮，展示校准和动作格式。训练时基础窗保留完整前缀，偏移窗承担多步监督。
 
-### 八路高 ROI 配比
+### 全量真机与分层采样
 
-**八路包配比（%）　74.1 / 14.0 / 3.9 / 0.2 / 1.2 / 0.4 / 2.2 / 4.0**
+- **SPAR RoboDesk**　直接读取 `SPAR-SFT-RoboDesk/v6/index.json` 的 211 个分片。306,202 个回合、11 种本体的 2,684,938 份对话全部保留，含 100% 的逆动力学（IDM）样本。
+- **FineART**　覆盖 151 项任务，原始数据含 597 个 90 Hz 回合。去重后训练集有 39,176 个回合，其中 39,174 个产生窗口。1,721,492 个训练窗口中，1,292,807 个带历史图像。独立验证集有 848 个回合、36,276 个窗口。
+- **HY-UMI**　使用 20 张完整 Lance 表 `table_000..019`，按实际回合编号读取，修正 `table_006/014/019` 的编号跳跃。992 个任务标签对应 226,080 个训练回合，其中 226,078 个产生窗口。1,936,079 个训练窗口中，1,438,802 个带历史图像。独立验证集有 4,835 个回合、42,619 个窗口。
 
-Qwen3.5-9B 和 Qwen3.8-27B 按各自训练模板合计实测 3,072 包（每模型 48 卡 × 8 路 × 4 包）。两组每包均值一致。每模型计划 48 卡 × 每卡每步 27 包 × 2,000 步，共 2,592,000 包，每包上限 16,384 token。输入含画面和回答，监督只计参与损失的 token。遍数按分配包数乘以每包平均条数，再除以有效窗口数估算。HoneyDataV2 用过滤前原始对话数作分母。
+FineART 和 HY-UMI 保留全部合格的非重叠窗口，取消每任务和每标签的数量上限。固定三视角顺序为 `overview`、`left_camera`、`right_camera`，外部相机丢弃率为 0%。历史轮仅作上下文，监督当前轮完整的 1–4 步事件。
 
-| 来源 | 包占比 | 总包数 | 条/包 | 输入 token/包 | 监督 token/包 | 图/包 | 预计遍数 | 监督占比 |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| SPAR RoboDesk | 74.1% | 1,920,672 | 6.71 | 15,935 | 1,370 | 57.60 | 4.80 | 61.84% |
-| FineART V11 | 14.0% | 362,880 | 6.78 | 15,912 | 1,736 | 31.80 | 6.84 | 14.80% |
-| HY-UMI V11 | 3.9% | 101,088 | 10.14 | 16,049 | 2,029 | 43.92 | 7.92 | 4.82% |
-| CALVIN | 0.2% | 5,184 | 10.79 | 16,122 | 2,355 | 88.23 | 7.88 | 0.29% |
-| RoboCasa | 1.2% | 31,104 | 6.27 | 15,978 | 1,910 | 94.56 | 5.31 | 1.40% |
-| LIBERO-90 | 0.4% | 10,368 | 7.38 | 16,084 | 2,100 | 72.29 | 6.46 | 0.51% |
-| RoboDojo | 2.2% | 57,024 | 3.31 | 15,177 | 816 | 52.69 | 5.41 | 1.09% |
-| HoneyDataV2 | 4.0% | 103,680 | 18.27 | 15,508 | 6,258 | 18.74 | 0.043 | 15.25% |
+真机先无放回遍历两次，再按本体和技能分层。表中目标包含前两遍，剩余采样权重与「窗口数 ×（目标遍数 − 2）」成正比。SPAR 用本体权重，FineART 和 HY-UMI 用扫描时生成的分层索引。
 
-按 48 卡、2,000 步推算，7 路机器人数据各遍历 4.80～7.92 遍。机器人占监督 token 的 84.75%（真机 81.47%，仿真 3.29%），图文问答占 15.25%。总计按未舍入值计算。
+| 来源 | 本体或技能分层 | 训练窗口 | 目标遍数 |
+| --- | --- | ---: | ---: |
+| SPAR RoboDesk | head · AgiBot | 1,291,883 | 2.25× |
+| SPAR RoboDesk | mid · DROID、Galaxea、LeT、RealMan、单视角 Franka | 962,970 | 5.35× |
+| SPAR RoboDesk | priority · AgileX、Piper、三视角及双臂 Franka | 430,085 | 6.50× |
+| FineART | pick_place · 普通取放 | 691,218 | 2.25× |
+| FineART | general · 一般操作 | 729,455 | 6.14× |
+| FineART | priority · 精细与柔性操作 | 300,819 | 7.00× |
+| HY-UMI | placement · 高频放置与收纳 | 571,681 | 2.25× |
+| HY-UMI | general · 一般操作 | 759,236 | 5.31× |
+| HY-UMI | priority · 精细、柔性与双手协作 | 605,162 | 6.75× |
 
-每个模型预计输入约 412.24 亿、监督约 42.56 亿个 token。仿真共占 4% 的包。三视角的 RoboDojo 每包只能容纳约 3.31 个窗口，因此分得 2.2%。HoneyDataV2 回答更长，每包约有 6,258 个监督 token，4% 的包即可贡献 15.25% 的监督。
+### 校准仿真和图文问答
 
-### 可选扩展
+SPAR-CoSFT-Sim 的 **90,556 个基础窗口**保留完整可见前缀，监督全部 **645,501 个有效轮次**。另加 **60,459 个偏移窗口**，起点错开半窗（4 轮），每窗 8 轮，让跨越原边界的同阶段动作可组成 `actions` 或 `rollout`。两类合计 151,015 个上下文。
 
-ABC-130K 暂缓下载，未分配训练包。若后续补充 YAM 双臂三视角，先校准基座、腕轴、末端参考点和夹爪开度，再按事件切分并重测装包密度。 校准时用 `(读数 - gripper_offset_mm) × gripper_scale_cm_per_unit` 核对全开宽度与方向。通过 `extra_umi_sources.abc_130k` 接入时需重新分配包占比，使合计保持 100%。
+CALVIN 有 4,924 个回合，RoboCasa 有 9,278 个回合，LIBERO-90 有 4,483 个回合、90 项训练任务。RoboDojo 的 2,999 条记录对应 2,895 个回合、28 项双臂任务。
 
-[任务分布与能力矩阵](../../docs/assets/data/spar_v7.html) · [真机与校准仿真逐轮样本](../../docs/sft.html#v7-samples) · [云侧启动与独立评测](../../docs/sft.html#v7-prepare)
+33,633 条仿真记录中排除 LIBERO 四套评测的 1,946 条、RoboTwin2 的 9,677 条和 RoboDojo 回放失败的 326 条。接纳 21,684 条成功记录，去重后为 21,580 个回合，共 1,826,286 张内嵌图。LIBERO 只读 `libero/libero_90/*`，跳过 `robotwin2_clean` 和 `robotwin2_rand`。RoboTwin2 与 LIBERO 评测示范混入率均为 0%。
+
+LIBERO-90 外部与腕部画面均水平翻转至正确方向，缩放为 256×256，按任务定义校正左右。抓取点转到法兰后，动作往返误差最大为 0.085 mm。RoboDojo 保留 ARX-X5 原生腕轴，三视角缩放为 480×360。
+
+HoneyDataV2 逐图比对 ERQA、CV-Bench 和 MMMU 的 dHash，剔除命中的对话。`IMAGE_MAX_TOKEN_NUM=512` 时每包约有 10,116 个监督 token。预计监督占比为 **7.63%**，目标严格低于 10%。每个 rank 在最初 20 包后按累计监督量控制，达到 9% 软阈值后交替延后问答包，若下一包会超过 10% 硬上限则改取真机包。
+
+仿真按行组流式读取 Parquet，只解码可见帧。仅保留已有阶段名作为 `subtask`，去掉预告轨迹的文字。没有阶段标签时只监督单步动作，同阶段才允许多步控制或推演。
+
+### 八路数据的六维分布
+
+| 分组 | 包占比 | 监督 token 占比 |
+| --- | ---: | ---: |
+| 真机 | 92.0% | 87.61% |
+| 校准仿真 | 6.7% | 4.76% |
+| 机器人合计 | 98.7% | 92.37% |
+| 去污染图文问答 | 1.3% | 7.63% |
+
+每个模型用 48 张 GPU，每卡每步累积 27 个微批，每个微批装一包。全局每步 1,296 包，3,200 步共 **4,147,200 个 16K 包**。每包上限 16,384 token，预计总计 **65.60B** token，其中 **7.15B** 个参与监督。
+
+八路包占比（%）　40.5 / 29.0 / 22.5 / 0.1 / 2.0 / 0.5 / 4.1 / 1.3
+
+| 来源 | 窗口或对话 | 包占比 | 包数 | 总 token | 平均遍数 | 决策轮 | 物理步 | 监督 token |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| SPAR RoboDesk | 2,684,938 | 40.5% | 1,679,618 | 40.64% | 4.04 | 51.11% | 31.27% | 32.02% |
+| FineART | 1,721,492 | 29.0% | 1,202,688 | 28.91% | 4.73 | 16.36% | 32.45% | 29.26% |
+| HY-UMI | 1,936,079 | 22.5% | 933,120 | 22.67% | 4.86 | 18.89% | 28.35% | 26.32% |
+| CALVIN | 7,216 | 0.1% | 4,147 | 0.10% | 5.25 | 0.42% | 0.23% | 0.14% |
+| RoboCasa | 60,637 | 2.0% | 82,942 | 2.00% | 7.80 | 5.53% | 3.33% | 2.17% |
+| LIBERO-90 | 17,564 | 0.5% | 20,737 | 0.50% | 7.91 | 1.61% | 0.93% | 0.60% |
+| RoboDojo | 65,598 | 4.1% | 170,036 | 3.85% | 7.90 | 6.08% | 3.44% | 1.85% |
+| HoneyDataV2 | 44,295,078 | 1.3% | 53,912 | 1.33% | 0.0164 | 0.00% | 0.00% | 7.63% |
+
+包数为运行时重分配前的确定性调度结果。总 token 占比沿用第一阶段估计，遍数和监督占比按各源实测装包密度推算。决策轮和物理步采用全量扫描后的更新估计。HoneyDataV2 的对话数和遍数以去污染前目录为分母。合计先求和再四舍五入，训练后的实际占比需按日志复核。
+
+1. **监督 token 占比决定损失权重**　`flash_ce` 将交叉熵之和除以全局 `labels != -100` 的数量。看各源对损失的相对权重，先看参与监督的 token 占比。HoneyDataV2 只占 1.3% 的包，却预计贡献 7.63% 的监督。
+2. **包占比安排算力**　YAML 按包分配训练预算。装满程度相近时，包占比近似输入与输出的总 token 占比。校准仿真占 6.7% 的包，约占总 token 的 6.46%。
+3. **窗口遍数限制重复**　预计遍数等于包数乘每包平均窗口数，再除以窗口池大小。每个 rank 对每套仿真实际最多读取 8.0 遍，达到上限后把余下配额转给真机，减少小数据池过拟合。
+4. **控制决策轮衡量作答频率**　只在机器人数据内统计控制决策。SPAR 每窗约 2.344 次，FineART 和 HY-UMI 每窗各一次。SPAR 多轮对话占决策的 51.11%，仿真约占 13.64%。逆动力学、规划和定位仍计入监督。
+5. **物理动作步检验控制平衡**　按执行步数展开动作段。SPAR 每窗约 2.712 步，FineART 与 HY-UMI 按各层实扫步数和目标遍数加权，仿真沿用第一阶段步数。三路真机分别占 31.27%、32.45%、28.35%，各接近三分之一，仿真占 7.93%。
+
+以 LIBERO-90 为例，平均 7.91 遍。按每卡一个读取进程、装包密度固定且问答未触发限额估算，若无限制，48 个 rank 中有 19 个会超过 8 遍。执行上限后预计将 153 包转给真机，LIBERO-90 从 20,737 包降到 20,584 包。
 
 ## 文件与统计口径
 

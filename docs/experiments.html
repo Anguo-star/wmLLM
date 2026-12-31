@@ -313,6 +313,11 @@ a:hover{color:white}.reference pre{white-space:pre-wrap;overflow-wrap:anywhere}
 #results>h2:first-of-type+p+p{border-left:3px solid var(--c);background:var(--deep);padding:11px 16px;margin-top:13px}
 #results>.tablebox td strong{color:var(--c)}
 #results>.tablebox th{color:var(--muted)}
+#results-八路训练数据 + .tablebox :is(th,td:nth-child(2),td:nth-last-child(-n+3)),
+#results-评测隔离与坐标校准 + .tablebox :is(th,td:nth-child(2)),
+#results-双模型装包实测与预计遍数 + p + p + .tablebox :is(th,td){white-space:nowrap}
+#results-八路训练数据 + .tablebox table{min-width:960px}
+#results-能力覆盖矩阵 + .tablebox table{min-width:760px}
 #results>.tablebox tr:hover{background:#1d3049}
 #results>details>details{margin-top:12px;padding:12px 0 0 14px}
 #results>details>details>summary{font-size:14px}
@@ -352,11 +357,11 @@ a:hover{color:white}.reference pre{white-space:pre-wrap;overflow-wrap:anywhere}
 <main>
 <article class="block reference" id="results">
 <div class="report-head">
-  <h1 class="chapter-title">Fast Action 与 SPAR 实验记录</h1>
+  <h1 class="chapter-title">wmLLM-Fast、SPAR 与 Fast Action 实验记录</h1>
   <p><a href="sft.html#speed">八卡测速大表 · 9B / 27B / 35B-A3B →</a>　<a href="sft.html#spar-ownership">按版本查看 SPAR 样本 →</a>　<a href="sft.html#v4-samples">审核 SPAR V4 真实样本 →</a></p>
-  <div class="subtoc"><a href="#results-实验总对比表">结果对比</a><a href="#results-各版改动">版本迭代</a><a href="#results-spar-v6">SPAR V6</a><a href="#results-spar-v5">SPAR V5</a><a href="#results-spar-v4">SPAR V4</a><a href="#results-spar-v3">SPAR V3</a><a href="#results-数据目录与训练配置">复现清单</a><a href="#results-全部断点的闭环结果">全部断点</a><a href="assets/experiments/fast_action.md" type="text/markdown">Markdown 源文件</a></div>
+  <div class="subtoc"><a href="#results-实验总对比表">结果对比</a><a href="#results-各版改动">版本迭代</a><a href="#results-wmllm-fast-v1">wmLLM-Fast V1</a><a href="#results-spar-v6">SPAR V6</a><a href="#results-spar-v5">SPAR V5</a><a href="#results-spar-v4">SPAR V4</a><a href="#results-spar-v3">SPAR V3</a><a href="#results-数据目录与训练配置">复现清单</a><a href="#results-全部断点的闭环结果">全部断点</a><a href="assets/experiments/fast_action.md" type="text/markdown">Markdown 源文件</a></div>
 </div>
-<noscript><p><a href="#results-spar-v6">跳至 V6 两步推演对照</a>　<a href="#results-spar-v4">跳至 V4 与 LIBERO 评测</a></p></noscript>
+<noscript><p><a href="#results-wmllm-fast-v1">跳至 wmLLM-Fast V1 八路配比</a>　<a href="#results-spar-v6">跳至 V6 两步推演对照</a>　<a href="#results-spar-v4">跳至 V4 与 LIBERO 评测</a></p></noscript>
 <!-- begin results -->
 <h2 id="results-实验背景">实验背景</h2>
 <p>机器人根据画面、指令和双臂状态生成动作，执行后再看新画面。用真实操作数据微调，能否让它在 RoboTwin 新场景里完成更多任务？</p>
@@ -536,7 +541,266 @@ a:hover{color:white}.reference pre{white-space:pre-wrap;overflow-wrap:anywhere}
 </tr>
 </tbody>
 </table></div>
+<h2 id="results-wmllm-fast-v1">wmLLM-Fast V1</h2>
+<p>SPAR SFT 系列止于 SPAR SFT V6。wmLLM-Fast V1 单独立项，使用 <code>eef_delta_cm_rad_v4</code>。两款模型均待训练。</p>
+<p><strong>机器人占 98.7% 的包，预计贡献 92.37% 的监督 token。</strong> 全量扫描得到 <strong>6,342,509 个真机窗口</strong>和 <strong>151,015 个校准仿真上下文</strong>，另加去污染的 HoneyDataV2。三路真机保留全部合格窗口，按本体和技能调整重复次数。</p>
+<div class="tablebox"><table>
+<thead>
+<tr>
+<th>分组</th>
+<th style="text-align:right">包占比</th>
+<th style="text-align:right">监督 token 占比</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>真机</td>
+<td style="text-align:right">92.0%</td>
+<td style="text-align:right">87.61%</td>
+</tr>
+<tr>
+<td>校准仿真</td>
+<td style="text-align:right">6.7%</td>
+<td style="text-align:right">4.76%</td>
+</tr>
+<tr>
+<td>机器人合计</td>
+<td style="text-align:right">98.7%</td>
+<td style="text-align:right">92.37%</td>
+</tr>
+<tr>
+<td>去污染图文问答</td>
+<td style="text-align:right">1.3%</td>
+<td style="text-align:right">7.63%</td>
+</tr>
+</tbody>
+</table></div>
+<p><a href="assets/data/wm_fast_v1.html#distribution">八路分布图</a> · <a href="sft.html#wm-fast-v1-fineart">真机合爪</a> · <a href="sft.html#wm-fast-v1-hyumi">真机松爪</a> · <a href="sft.html#wm-fast-v1-libero">LIBERO-90 两步推演</a> · <a href="sft.html#wm-fast-v1-robodojo">RoboDojo 双臂控制</a> · <a href="sft.html#wm-fast-v1-prepare">云侧启动</a> · <a href="assets/sft/wm_fast_v1.html#data">实验档案</a></p>
+<h3 id="results-八路数据的六维分布">八路数据的六维分布</h3>
+<p>每个模型用 48 张 GPU，每卡每步累积 27 个微批，每个微批装一包。全局每步 1,296 包，3,200 步共 <strong>4,147,200 个 16K 包</strong>。每包上限 16,384 token，预计总计 <strong>65.60B</strong> token，其中 <strong>7.15B</strong> 个参与监督。</p>
+<p>八路包占比（%）　40.5 / 29.0 / 22.5 / 0.1 / 2.0 / 0.5 / 4.1 / 1.3</p>
+<div class="tablebox"><table>
+<thead>
+<tr>
+<th>来源</th>
+<th style="text-align:right">窗口或对话</th>
+<th style="text-align:right">包占比</th>
+<th style="text-align:right">包数</th>
+<th style="text-align:right">总 token</th>
+<th style="text-align:right">平均遍数</th>
+<th style="text-align:right">决策轮</th>
+<th style="text-align:right">物理步</th>
+<th style="text-align:right">监督 token</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>SPAR RoboDesk</td>
+<td style="text-align:right">2,684,938</td>
+<td style="text-align:right">40.5%</td>
+<td style="text-align:right">1,679,618</td>
+<td style="text-align:right">40.64%</td>
+<td style="text-align:right">4.04</td>
+<td style="text-align:right">51.11%</td>
+<td style="text-align:right">31.27%</td>
+<td style="text-align:right">32.02%</td>
+</tr>
+<tr>
+<td>FineART</td>
+<td style="text-align:right">1,721,492</td>
+<td style="text-align:right">29.0%</td>
+<td style="text-align:right">1,202,688</td>
+<td style="text-align:right">28.91%</td>
+<td style="text-align:right">4.73</td>
+<td style="text-align:right">16.36%</td>
+<td style="text-align:right">32.45%</td>
+<td style="text-align:right">29.26%</td>
+</tr>
+<tr>
+<td>HY-UMI</td>
+<td style="text-align:right">1,936,079</td>
+<td style="text-align:right">22.5%</td>
+<td style="text-align:right">933,120</td>
+<td style="text-align:right">22.67%</td>
+<td style="text-align:right">4.86</td>
+<td style="text-align:right">18.89%</td>
+<td style="text-align:right">28.35%</td>
+<td style="text-align:right">26.32%</td>
+</tr>
+<tr>
+<td>CALVIN</td>
+<td style="text-align:right">7,216</td>
+<td style="text-align:right">0.1%</td>
+<td style="text-align:right">4,147</td>
+<td style="text-align:right">0.10%</td>
+<td style="text-align:right">5.25</td>
+<td style="text-align:right">0.42%</td>
+<td style="text-align:right">0.23%</td>
+<td style="text-align:right">0.14%</td>
+</tr>
+<tr>
+<td>RoboCasa</td>
+<td style="text-align:right">60,637</td>
+<td style="text-align:right">2.0%</td>
+<td style="text-align:right">82,942</td>
+<td style="text-align:right">2.00%</td>
+<td style="text-align:right">7.80</td>
+<td style="text-align:right">5.53%</td>
+<td style="text-align:right">3.33%</td>
+<td style="text-align:right">2.17%</td>
+</tr>
+<tr>
+<td>LIBERO-90</td>
+<td style="text-align:right">17,564</td>
+<td style="text-align:right">0.5%</td>
+<td style="text-align:right">20,737</td>
+<td style="text-align:right">0.50%</td>
+<td style="text-align:right">7.91</td>
+<td style="text-align:right">1.61%</td>
+<td style="text-align:right">0.93%</td>
+<td style="text-align:right">0.60%</td>
+</tr>
+<tr>
+<td>RoboDojo</td>
+<td style="text-align:right">65,598</td>
+<td style="text-align:right">4.1%</td>
+<td style="text-align:right">170,036</td>
+<td style="text-align:right">3.85%</td>
+<td style="text-align:right">7.90</td>
+<td style="text-align:right">6.08%</td>
+<td style="text-align:right">3.44%</td>
+<td style="text-align:right">1.85%</td>
+</tr>
+<tr>
+<td>HoneyDataV2</td>
+<td style="text-align:right">44,295,078</td>
+<td style="text-align:right">1.3%</td>
+<td style="text-align:right">53,912</td>
+<td style="text-align:right">1.33%</td>
+<td style="text-align:right">0.0164</td>
+<td style="text-align:right">0.00%</td>
+<td style="text-align:right">0.00%</td>
+<td style="text-align:right">7.63%</td>
+</tr>
+</tbody>
+</table></div>
+<p>包数为运行时重分配前的确定性调度结果。总 token 占比沿用第一阶段估计，遍数和监督占比按各源实测装包密度推算。决策轮和物理步采用全量扫描后的更新估计。HoneyDataV2 的对话数和遍数以去污染前目录为分母。合计先求和再四舍五入，训练后的实际占比需按日志复核。</p>
+<ol>
+<li><strong>监督 token 占比决定损失权重</strong>　<code>flash_ce</code> 将交叉熵之和除以全局 <code>labels != -100</code> 的数量。看各源对损失的相对权重，先看参与监督的 token 占比。HoneyDataV2 只占 1.3% 的包，却预计贡献 7.63% 的监督。</li>
+<li><strong>包占比安排算力</strong>　YAML 按包分配训练预算。装满程度相近时，包占比近似输入与输出的总 token 占比。校准仿真占 6.7% 的包，约占总 token 的 6.46%。</li>
+<li><strong>窗口遍数限制重复</strong>　预计遍数等于包数乘每包平均窗口数，再除以窗口池大小。每个 rank 对每套仿真实际最多读取 8.0 遍，达到上限后把余下配额转给真机，减少小数据池过拟合。</li>
+<li><strong>控制决策轮衡量作答频率</strong>　只在机器人数据内统计控制决策。SPAR 每窗约 2.344 次，FineART 和 HY-UMI 每窗各一次。SPAR 多轮对话占决策的 51.11%，仿真约占 13.64%。逆动力学、规划和定位仍计入监督。</li>
+<li><strong>物理动作步检验控制平衡</strong>　按执行步数展开动作段。SPAR 每窗约 2.712 步，FineART 与 HY-UMI 按各层实扫步数和目标遍数加权，仿真沿用第一阶段步数。三路真机分别占 31.27%、32.45%、28.35%，各接近三分之一，仿真占 7.93%。</li>
+</ol>
+<p>以 LIBERO-90 为例，平均 7.91 遍。按每卡一个读取进程、装包密度固定且问答未触发限额估算，若无限制，48 个 rank 中有 19 个会超过 8 遍。执行上限后预计将 153 包转给真机，LIBERO-90 从 20,737 包降到 20,584 包。</p>
+<h3 id="results-真机窗口与分层采样">真机窗口与分层采样</h3>
+<ul>
+<li><strong>SPAR RoboDesk</strong>　直接读取 <code>SPAR-SFT-RoboDesk/v6/index.json</code> 的 211 个分片。306,202 个回合、11 种本体的 2,684,938 份对话全部保留，含 100% 的逆动力学（IDM）样本。</li>
+<li><strong>FineART</strong>　覆盖 151 项任务，原始数据含 597 个 90 Hz 回合。去重后训练集有 39,176 个回合，其中 39,174 个产生窗口。1,721,492 个训练窗口中，1,292,807 个带历史图像。独立验证集有 848 个回合、36,276 个窗口。</li>
+<li><strong>HY-UMI</strong>　使用 20 张完整 Lance 表 <code>table_000..019</code>，按实际回合编号读取，修正 <code>table_006/014/019</code> 的编号跳跃。992 个任务标签对应 226,080 个训练回合，其中 226,078 个产生窗口。1,936,079 个训练窗口中，1,438,802 个带历史图像。独立验证集有 4,835 个回合、42,619 个窗口。</li>
+</ul>
+<p>FineART 和 HY-UMI 保留全部合格的非重叠窗口，取消每任务和每标签的数量上限。固定三视角顺序为 <code>overview</code>、<code>left_camera</code>、<code>right_camera</code>，外部相机丢弃率为 0%。历史轮仅作上下文，监督当前轮完整的 1–4 步事件。</p>
+<p>真机先无放回遍历两次，再按本体和技能分层。表中目标包含前两遍，剩余采样权重与「窗口数 ×（目标遍数 − 2）」成正比。SPAR 用本体权重，FineART 和 HY-UMI 用扫描时生成的分层索引。</p>
+<div class="tablebox"><table>
+<thead>
+<tr>
+<th>来源</th>
+<th>本体或技能分层</th>
+<th style="text-align:right">训练窗口</th>
+<th style="text-align:right">目标遍数</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>SPAR RoboDesk</td>
+<td>head · AgiBot</td>
+<td style="text-align:right">1,291,883</td>
+<td style="text-align:right">2.25×</td>
+</tr>
+<tr>
+<td>SPAR RoboDesk</td>
+<td>mid · DROID、Galaxea、LeT、RealMan、单视角 Franka</td>
+<td style="text-align:right">962,970</td>
+<td style="text-align:right">5.35×</td>
+</tr>
+<tr>
+<td>SPAR RoboDesk</td>
+<td>priority · AgileX、Piper、三视角及双臂 Franka</td>
+<td style="text-align:right">430,085</td>
+<td style="text-align:right">6.50×</td>
+</tr>
+<tr>
+<td>FineART</td>
+<td>pick_place · 普通取放</td>
+<td style="text-align:right">691,218</td>
+<td style="text-align:right">2.25×</td>
+</tr>
+<tr>
+<td>FineART</td>
+<td>general · 一般操作</td>
+<td style="text-align:right">729,455</td>
+<td style="text-align:right">6.14×</td>
+</tr>
+<tr>
+<td>FineART</td>
+<td>priority · 精细与柔性操作</td>
+<td style="text-align:right">300,819</td>
+<td style="text-align:right">7.00×</td>
+</tr>
+<tr>
+<td>HY-UMI</td>
+<td>placement · 高频放置与收纳</td>
+<td style="text-align:right">571,681</td>
+<td style="text-align:right">2.25×</td>
+</tr>
+<tr>
+<td>HY-UMI</td>
+<td>general · 一般操作</td>
+<td style="text-align:right">759,236</td>
+<td style="text-align:right">5.31×</td>
+</tr>
+<tr>
+<td>HY-UMI</td>
+<td>priority · 精细、柔性与双手协作</td>
+<td style="text-align:right">605,162</td>
+<td style="text-align:right">6.75×</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="results-仿真窗口评测隔离与问答监督">仿真窗口、评测隔离与问答监督</h3>
+<p>SPAR-CoSFT-Sim 的 <strong>90,556 个基础窗口</strong>保留完整可见前缀，监督全部 <strong>645,501 个有效轮次</strong>。另加 <strong>60,459 个偏移窗口</strong>，起点错开半窗（4 轮），每窗 8 轮，让跨越原边界的同阶段动作可组成 <code>actions</code> 或 <code>rollout</code>。两类合计 151,015 个上下文。</p>
+<p>CALVIN 有 4,924 个回合，RoboCasa 有 9,278 个回合，LIBERO-90 有 4,483 个回合、90 项训练任务。RoboDojo 的 2,999 条记录对应 2,895 个回合、28 项双臂任务。</p>
+<p>33,633 条仿真记录中排除 LIBERO 四套评测的 1,946 条、RoboTwin2 的 9,677 条和 RoboDojo 回放失败的 326 条。接纳 21,684 条成功记录，去重后为 21,580 个回合，共 1,826,286 张内嵌图。LIBERO 只读 <code>libero/libero_90/*</code>，跳过 <code>robotwin2_clean</code> 和 <code>robotwin2_rand</code>。RoboTwin2 与 LIBERO 评测示范混入率均为 0%。</p>
+<p>LIBERO-90 外部与腕部画面均水平翻转至正确方向，缩放为 256×256，按任务定义校正左右。抓取点转到法兰后，动作往返误差最大为 0.085 mm。RoboDojo 保留 ARX-X5 原生腕轴，三视角缩放为 480×360。</p>
+<p>HoneyDataV2 逐图比对 ERQA、CV-Bench 和 MMMU 的 dHash，剔除命中的对话。<code>IMAGE_MAX_TOKEN_NUM=512</code> 时每包约有 10,116 个监督 token。预计监督占比为 <strong>7.63%</strong>，目标严格低于 10%。每个 rank 在最初 20 包后按累计监督量控制，达到 9% 软阈值后交替延后问答包，若下一包会超过 10% 硬上限则改取真机包。</p>
+<h3 id="results-wmllm-fast-v1-训练与独立评测">wmLLM-Fast V1 训练与独立评测</h3>
+<div class="tablebox"><table>
+<thead>
+<tr>
+<th>模型</th>
+<th>全参训练</th>
+<th>独立评测</th>
+<th>实验档案</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Qwen3.5-9B</td>
+<td><a href="../configs/training/sft/wm_fast/v1_qwen3_5_9b_fsdp2_bf16_multisource.yaml">训练 YAML</a></td>
+<td><a href="../configs/eval/sft/wm_fast/v1_qwen3_5_9b_fsdp2_bf16_multisource.yaml">评测 YAML · TP 1</a></td>
+<td><a href="assets/experiments/wm_fast_v1_9b_multisource.html#steps">配置与断点</a></td>
+</tr>
+<tr>
+<td>Qwen3.8-27B</td>
+<td><a href="../configs/training/sft/wm_fast/v1_qwen3_8_27b_fsdp2_bf16_multisource.yaml">训练 YAML</a></td>
+<td><a href="../configs/eval/sft/wm_fast/v1_qwen3_8_27b_fsdp2_bf16_multisource.yaml">评测 YAML · TP 4</a></td>
+<td><a href="assets/experiments/wm_fast_v1_27b_multisource.html#steps">配置与断点</a></td>
+</tr>
+</tbody>
+</table></div>
+<p>两款模型均用 BF16 全参训练、FSDP2 和 <code>flash_ce</code>，关闭思考。每 400 步保存，最多保留 9 份断点。训练内关闭评测，独立作业依次评测第 400、800、1,200、1,600、2,000、2,400、2,800、3,200 步。比较 RoboTwin 和 LIBERO 四套任务的成功率、延迟与非法输出率，同时核对 ERQA、CV-Bench 和 MMMU 得分。</p>
 <h2 id="results-spar-v6">SPAR V6</h2>
+<p><strong>9B 周期评测</strong>　云侧训练 <code>v0-20261229-200637</code> 仍在进行，目标为 2,000 步。6 个节点已完成<a href="assets/experiments/spar_v6_9b_robot_only.html#steps">第 800、1,200 步的 8 项评测</a>。RoboTwin 从 3.00% 降至 2.60%，LIBERO 四套件均为 0.00%。ERQA 从 46.00% 降至 43.50%，CV-Bench 从 84.29% 升至 84.37%，MMMU 从 52.44% 降至 50.56%。</p>
 <p><strong>只增加同阶段两步推演，能否改善闭环控制？</strong> V5 和 V6 都只训练 SPAR RoboDesk（<code>robot_percent: 100</code>）。同规模实验从相同的 Qwen 原始权重独立启动。两版共享全部 2,684,938 个窗口、16K 装包规则、训练超参和默认单步评测方式。视觉问答只用于评测。</p>
 <p><strong>只改部分控制窗口的末轮。</strong> 在至少三轮的窗口中按 30% 抽样，随机选一个还能观察两次变化的时刻。已知阶段在第二步切换或失效时，整窗保留单步。没有可靠初始阶段的窗口可用纯动作推演。历史仍每轮只回答一个动作，末轮才按“动作、实测变化、动作、实测变化”的顺序回答。<a href="sft.html#spar-ownership">按版本查看样本</a>。</p>
 <p><strong>四步规划保持原样。</strong> 它从同一时刻的图像和状态预测四个开环动作，不看历史、不预测结果。V5、V6 的四步规划、逆动力学与定位共用相同的输入和答案。两步推演则能在控制对话中呈现执行滞后，例如<a href="sft.html#v6-measurements">左臂取笔的三帧读数</a>。</p>
@@ -609,6 +873,7 @@ a:hover{color:white}.reference pre{white-space:pre-wrap;overflow-wrap:anywhere}
 </table></div>
 <p><a href="sft.html#v6-prepare">并行启动、权重导出与独立评测命令</a>　·　<a href="assets/sft/spar_v6.html#analysis">实验记录</a></p>
 <h2 id="results-spar-v5">SPAR V5</h2>
+<p><strong>9B 训练与评测</strong>　<a href="assets/experiments/spar_v5_9b_robot_only.html#steps">云侧训练 <code>v0-20261227-202602</code></a> 已在 48 卡上完成 2,000 / 2,000 步。独立评测运行中，尚无完整的 8 项成绩。</p>
 <p><strong>实验问题</strong>　去掉数值动作计划、保留可靠的阶段描述，能否减少控制延迟，同时保持非零动作召回率和任务成功率？V4、V5、V6 都只训练 SPAR。V6 在 V5 基础上增加同阶段两步推演。</p>
 <p><strong>整段选择控制指令</strong>　首轮明确标注阶段时，保留原文，即使阶段与整个任务相同。后续仅有动作计划就沿用上一阶段，出现新阶段时更新。若首轮缺失阶段，或任一轮为空或无效，整段只问动作。全部 1,387,569 份控制对话中，68.85% 按指令先写 <code>subtask</code> 再写 <code>action</code>，31.15% 只写 <code>action</code>。<a href="sft.html#v5-samples">六份原图与问答</a>覆盖这两种指令和三类辅助任务。</p>
 <p><strong>监督边界</strong>　审计的 6,411,091 轮非空 <code>&lt;think&gt;</code> 中，223,460 轮写了 <code>hold position.</code>，却有非零增量。<a href="sft.html#v5-last">抓杯入袋第 7 轮</a>就有六个右臂增量。V5 保留真实动作，移除推理正文、数值计划和 Markdown 围栏。</p>
@@ -724,71 +989,65 @@ a:hover{color:white}.reference pre{white-space:pre-wrap;overflow-wrap:anywhere}
 <p><strong>验证范围</strong>　两款模型的真实处理器均已核对三轮控制的 Swift 训练输入和推理模板，包含历史回复、当前生成前缀和图像占位符。另用还原对话及原图核对两种指令的监督区间和 16K 装包。闭环速度和成功率仍待实测。</p>
 <h2 id="results-spar-v4">SPAR V4</h2>
 <p><strong>纯 SPAR 增量控制基线。</strong> <a href="../configs/training/sft/spar/v4_qwen3_5_9b_fsdp2_bf16_spar_only.yaml">9B 配置</a> 和 <a href="../configs/training/sft/spar/v4_qwen3_8_27b_fsdp2_bf16_spar_only.yaml">27B 配置</a> 都读取公开机器人对话，无额外本体加采。保留上游 <code>&lt;think&gt;</code>、代码围栏和逐轮动作，按 <code>eef_delta_cm_rad_v1</code> 精确省零。训练模板关闭自动思考，评测机器人时开启思考以提供起始标记。<a href="sft.html#v4-samples">审核真实样本与监督边界</a>。</p>
-<h3 id="results-9b-第-400-步与第-800-步评测">9B 第 400 步与第 800 步评测</h3>
-<p>只用机器人数据训练且沿用校准前同一套增量评测适配器时，RoboTwin 成功率在第 400 步为 <strong>1.20%</strong>（6/500），到第 800 步回升至 <strong>2.00%</strong>（10/500）；第 800 步在 LIBERO Goal 上完成 1 局开炉任务（<strong>0.20%</strong>，1/500），其余三套 LIBERO 仍为 <strong>0.00%</strong>。由于全程不含视觉问答监督，三项问答分数随训练步数继续小幅下降，ERQA 降幅最明显。</p>
+<h3 id="results-9b-第-400800-与-2000-步校准后评测">9B 第 400、800 与 2,000 步校准后评测</h3>
+<p><span id="results-9b-第-400-步与第-800-步评测"></span>校准坐标、手腕朝向和相机后，同一断点的 RoboTwin 成功率在第 400 步从 1.20% 升至 4.40%，第 800 步从 2.00% 升至 3.80%。第 2,000 步为 <strong>4.80%（24/500）</strong>，比 9B 基线多成功 2 局。</p>
 <div class="tablebox"><table>
 <thead>
 <tr>
 <th>评测集</th>
 <th style="text-align:right"><a href="assets/experiments/baseline_9b.html#steps">Qwen3.5-9B Base</a></th>
 <th style="text-align:right">V4 9B（400 步）</th>
-<th style="text-align:right"><a href="assets/experiments/spar_v4_9b_robot_only.html#steps">V4 9B（800 步）</a></th>
-<th style="text-align:right">800 步较 400 步（百分点）</th>
+<th style="text-align:right">V4 9B（800 步）</th>
+<th style="text-align:right"><a href="assets/experiments/spar_v4_9b_robot_only.html#steps">V4 9B（2,000 步）</a></th>
 </tr>
 </thead>
 <tbody>
 <tr>
 <td>RoboTwin 500</td>
 <td style="text-align:right">4.40%（22/500）</td>
-<td style="text-align:right">1.20%（6/500）</td>
-<td style="text-align:right"><strong>2.00%（10/500）</strong></td>
-<td style="text-align:right">+0.80</td>
+<td style="text-align:right">4.40%（22/500）</td>
+<td style="text-align:right">3.80%（19/500）</td>
+<td style="text-align:right"><strong>4.80%（24/500）</strong></td>
 </tr>
 <tr>
-<td>LIBERO Spatial / Object / 10</td>
+<td>LIBERO Spatial / Object / Goal / 10</td>
 <td style="text-align:right">各 0.00%</td>
 <td style="text-align:right">各 0.00%</td>
 <td style="text-align:right">各 0.00%</td>
-<td style="text-align:right">0.00</td>
-</tr>
-<tr>
-<td>LIBERO Goal</td>
-<td style="text-align:right">0.00%（0/500）</td>
-<td style="text-align:right">0.00%（0/500）</td>
-<td style="text-align:right"><strong>0.20%（1/500）</strong></td>
-<td style="text-align:right">+0.20</td>
+<td style="text-align:right">各 0.00%</td>
 </tr>
 <tr>
 <td>ERQA</td>
 <td style="text-align:right">45.75%</td>
 <td style="text-align:right">35.50%</td>
-<td style="text-align:right"><strong>32.25%</strong></td>
-<td style="text-align:right">−3.25</td>
+<td style="text-align:right">32.25%</td>
+<td style="text-align:right"><strong>33.00%</strong></td>
 </tr>
 <tr>
 <td>CV-Bench</td>
 <td style="text-align:right">87.19%</td>
 <td style="text-align:right">84.75%</td>
-<td style="text-align:right"><strong>84.24%</strong></td>
-<td style="text-align:right">−0.51</td>
+<td style="text-align:right">84.24%</td>
+<td style="text-align:right"><strong>83.98%</strong></td>
 </tr>
 <tr>
 <td>MMMU</td>
 <td style="text-align:right">57.44%</td>
 <td style="text-align:right">53.22%</td>
-<td style="text-align:right"><strong>51.78%</strong></td>
-<td style="text-align:right">−1.44</td>
+<td style="text-align:right">51.78%</td>
+<td style="text-align:right"><strong>52.56%</strong></td>
 </tr>
 </tbody>
 </table></div>
+<p><strong>LIBERO 四套件均未成功。</strong> 校准前第 800 步在 Goal 成功的 1 局（0.20%）未复现。纯 RoboDesk 含单臂 Franka 样本，但没有覆盖 LIBERO 式桌面和厨房任务中密集的夹爪开合事件。V4 每轮只执行一步，基线可用预设朝向并连续走多步。训练数据和动作协议各自的影响仍需单独验证。</p>
 <p><strong>推理延迟</strong>　基线关闭思考，V4 在输出动作前先生成一段简短推理，延长了机器人等待指令的时间。汇总报告只列出各项评测的总耗时，无法据此算出单次动作增加了多少延迟。</p>
-<p><strong>降分根因与第 800 步进展</strong>　第 400 步在 RoboTwin 的 22,431 轮中没有解析失败或空动作。基座模型可用预设朝向、一轮走多步，V4 每轮只走一步。旧评测使用地面坐标，手腕转角含义和相机方向说明也有偏差。按旧方法评测，第 800 步成功率为 <strong>2.00%（10/500）</strong>，单臂运动未达标率从 76.12% 降到 43.91%，发出闭爪指令的局数从 90 增至 193。两次成功的场景没有重合。</p>
-<p><strong>手臂受阻后容易重复动作。</strong> RoboTwin 中，所有收到运动指令的手臂都几乎没动时，下一轮重复同一动作的比例在第 400、800 步分别为 <strong>88.30%、65.74%</strong>。LIBERO 第 400 步在目标受阻且手臂和夹爪几乎没动时，这一比例为 <strong>90.56%（20,843 / 23,015）</strong>。</p>
-<p><strong>LIBERO 旧分数受评测偏差影响。</strong> RoboTwin 使用底座中点、指尖位置和无刻度头顶图。LIBERO 按场景读取 Panda 底座，迎面相机中 +x 向下、+y 向右。模型看到的末端位置从 <code>grip_site</code> 沿手腕局部 +z 反向回退 9.65 cm 到法兰，执行时用目标姿态补回偏移，避免转腕引入额外位移。</p>
+<p><strong>校准前的轨迹</strong>　第 400 步在 RoboTwin 的 22,431 轮中没有解析失败或空动作。第 400 至 800 步，单臂运动未达标率从 76.12% 降到 43.91%，发出闭爪指令的局数从 90 增至 193。两次成功的场景没有重合。</p>
+<p><strong>校准前手臂受阻后容易重复动作。</strong> RoboTwin 中，所有收到运动指令的手臂都几乎没动时，下一轮重复同一动作的比例在第 400、800 步分别为 <strong>88.30%、65.74%</strong>。LIBERO 第 400 步在目标受阻且手臂和夹爪几乎没动时，这一比例为 <strong>90.56%（20,843 / 23,015）</strong>。</p>
+<p><strong>坐标与相机校准</strong> RoboTwin 使用底座中点、指尖位置和无刻度头顶图。LIBERO 按场景读取 Panda 底座，迎面相机中 +x 向下、+y 向右。模型看到的末端位置从 <code>grip_site</code> 沿手腕局部 +z 反向回退 9.65 cm 到法兰，执行时用目标姿态补回偏移，避免转腕引入额外位移。</p>
 <p>预热 10 步后，全开读数可能为 7.7446 cm，按一位小数会显示 7.7 cm。仅当驱动目标全开、双指均接近外限且无外部接触时，向模型报告 8.0 cm。受阻或夹持时保留实测反馈。两种环境都沿用原执行预算，受阻后提供新观测。</p>
-<p><strong>用原权重重测 LIBERO。</strong> V4、V5、V6 共用校准后的物理转换，各用同名评测配置。保留原路径与启动参数，<code>resume: true</code> 会重跑指纹失效的分片。仅 LIBERO 变化时，已完成且校验通过的 RoboTwin 和问答分片直接复用。无需删目录或重训。成功率改善幅度及剩余能力差距需同权重、同种子复测确认。<a href="assets/experiments/spar_v4_eval_alignment_rca.md">查看几何校准、训练分布与重启命令</a>。</p>
+<p>V4、V5、V6 共用校准后的物理转换，各用同名评测配置。保留原路径与启动参数，<code>resume: true</code> 会重跑指纹失效的分片。仅 LIBERO 变化时，已完成且校验通过的 RoboTwin 和问答分片可直接复用。<a href="assets/experiments/spar_v4_eval_alignment_rca.md">查看校准前后对照、训练分布与重启命令</a>。</p>
 <h3 id="results-9b-纯-spar-验证">9B 纯 SPAR 验证</h3>
-<p>每步最多 1,296 个 16K 包，计划 2,000 步，预热 60 步，每 400 步保存完整续训断点，最多保留 5 份。两种模型都关闭自动评测。</p>
+<p>每步最多 1,296 个 16K 包，共训练 2,000 步，预热 60 步，每 400 步保存完整续训断点，最多保留 5 份。两种模型都关闭自动评测。</p>
 <p>纯 SPAR 训练的 100% 只说明每个目标都来自机器人。机器人输入仍含相机图像、实测状态和指令，目标占输入的 10.28%。2,000 步共有 13,473,712 次对话抽取和 49,670,185 个回答。3,883 份对话被读取四次，2,628,150 份五次，52,905 份六次。每次保存前各卡写入已消费数据的位置。</p>
 <div class="tablebox"><table>
 <thead>
@@ -877,7 +1136,7 @@ a:hover{color:white}.reference pre{white-space:pre-wrap;overflow-wrap:anywhere}
 </tbody>
 </table></div>
 <p><strong>适用范围</strong>　每条控制对话有多轮问答，控制与旋转增强合计占监督的 82.17%。这版优先验证控制能力。逆动力学和定位的回答较短，需要分别报告分项结果。表中百分比独立四舍五入。</p>
-<p><strong>云端训练与独立评测</strong>　V4 9B <code>v1-20261226-155851</code> 已完成 <strong>2,000 / 2,000</strong> 步，保存了第 1,200、1,600、2,000 步断点。配置关闭了自动评测（<code>evaluation.enabled: false</code>）。第 400、800 和 2,000 步已导出 HF 权重，可用<a href="../configs/eval/sft/spar/v4_qwen3_5_9b_fsdp2_bf16_spar_only.yaml">同名评测配置</a>依次评测。校准前的成绩保存在 <code>_not_aligned</code> 目录。每步 8 项成绩齐全后再更新 Excel。V5 9B <code>v0-20261227-202602</code> 正在云端训练。</p>
+<p><strong>云端训练与独立评测</strong>　V4 9B 从 <code>v0-20261225-173340</code> 的第 800 步断点续训，<code>v1-20261226-155851</code> 已完成 2,000 / 2,000 步。第 400、800 和 2,000 步均已按<a href="../configs/eval/sft/spar/v4_qwen3_5_9b_fsdp2_bf16_spar_only.yaml">同名评测配置</a>完成校准后的 8 项独立评测。<a href="team/data_and_training.xlsx">实验记录</a>列出第 2,000 步成绩，校准前的两份报告保留在 <code>_not_aligned</code> 目录。</p>
 <p>早期的<a href="assets/experiments/spar_sampling_history.md">混合采样回放与吞吐记录</a>仅供追溯。V4、V5、V6 均只训练机器人数据。</p>
 <h3 id="results-spar-的定位题占多少">SPAR 的定位题占多少</h3>
 <p>机器人 2D–3D 定位同时预测夹爪当前像素点、目标像素点和三维增量动作。<a href="https://github.com/manyuan97/spar/blob/main/spar/data_engine/robodesk.py#L1128-L1186">公开生成示例</a> 要求相机内外参可用，且轨迹未做旋转增强。从可选动作中随机试最多四个，首个两帧投影都有效的候选生成一道题，然后停止。<a href="https://github.com/manyuan97/spar/blob/main/spar/data_engine/cpt_packer.py#L481-L508">公开装包示例</a> 统一打包机器人文档，再按机器人和 VLM 两条流分配，没有给该题型单独加权。<a href="https://github.com/manyuan97/spar/blob/main/examples/train/stage1_cpt/run_cpt.sh#L17-L25">默认训练脚本</a> 的 <code>EEF_SELECTION</code> 为空，<code>EEF_RATIO</code> 为 0.35。<a href="https://github.com/manyuan97/spar/blob/main/spar/training/cpt_dataset.py#L120-L144">训练读取器</a> 可以按行选择数据，只有机器人流时其份额为 100%。</p>

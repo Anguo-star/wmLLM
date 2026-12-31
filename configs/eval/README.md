@@ -17,7 +17,7 @@ bash "$work_dir/scripts/train/run_sft.sh" --TRAIN_CONFIG=configs/training/sft/sp
 bash "$work_dir/scripts/eval/run_eval.sh" --EVAL_CONFIG=configs/eval/sft/spar/v5_qwen3_5_9b_fsdp2_bf16_spar_only.yaml --ITERS=800,2000 --dry-run
 ```
 
-V5、V6 和 V7 默认依次评测 400、800、1200、1600、2000 步。可追加 `--ITER=2000` 选一步，或用 `--ITERS=800,2000`（环境变量 `ITERS=800,2000`）覆盖列表。正式评测前，节点 0 用 CPU 将选中的完整 Swift FSDP2 断点自动导出到 `checkpoint-N/hf`。其他节点等待导出完成，已有完整权重直接复用。预览只读，不导出权重。
+SPAR V5、V6 默认依次评测 400、800、1200、1600、2000 步。wmLLM-Fast V1 还评测 2400、2800、3200 步。可追加 `--ITER=2000` 选一步，或用 `--ITERS=800,2000`（环境变量 `ITERS=800,2000`）覆盖列表。正式评测前，节点 0 用 CPU 将选中的完整 Swift FSDP2 断点自动导出到 `checkpoint-N/hf`。其他节点等待导出完成，已有完整权重直接复用。预览只读，不导出权重。
 
 ## 选择配置
 
@@ -51,24 +51,51 @@ bash scripts/eval/run_eval.sh --EVAL_CONFIG=configs/eval/sft/fast_action/v9_qwen
 
 可用 `--startup-check` 单独检查启动环境。确认权重、数据、仿真环境和显卡均已就绪后，去掉 `--dry-run` 分别提交两个作业。查看数据准备计划用 `python -m wmllm.eval benchmark setup --group open-lite --plan`。安装工具要求显式选择 `--group` 或 `--asset`。
 
-### SPAR 权重与评测协议
+### wmLLM-Fast 与 SPAR 权重及评测协议
 
-V4、V5、V6、V7 的八份独立评测配置与[训练配置](../training/sft/spar/)一一同名。将路径中的 `configs/training/` 换成 `configs/eval/` 即可。八份训练 YAML 的注释也列出了对应路径。
+[wmLLM-Fast V1](../training/sft/wm_fast/) 与 [SPAR SFT V4–V6](../training/sft/spar/) 各自使用同名的训练和独立评测配置。将训练路径中的 `configs/training/` 换成 `configs/eval/` 即可。
 
 训练内的 `evaluation.tasks` 和独立 YAML 的 `tasks` 使用相同规则。`protocol: nanoastra` 选择 RoboTwin 的固定任务、种子和判分。`model_protocol` 选择模型使用的系统提示、实测状态、动作格式和单位。四个 LIBERO 套件复用对应的单臂模型接口。三个问答任务沿用各自的答题格式。
 
-| SPAR 训练版本 | 五项机器人任务的 `model_protocol` | 独立评测 YAML |
+| 训练版本 | 五项机器人任务的 `model_protocol` | 独立评测 YAML |
 |---|---|---|
-| V7 多源校准（SPAR、FineART、HY-UMI、HoneyDataV2） | `eef_delta_cm_rad_v4` 统一 cm/rad，按事件输出单步 `action` 或 1–4 步 `actions`，可选执行反馈 `feedback`，闭合到零时吸附至预紧位置 | [9B · TP 1](sft/spar/v7_qwen3_5_9b_fsdp2_bf16_multisource.yaml) · [27B · TP 4](sft/spar/v7_qwen3_8_27b_fsdp2_bf16_multisource.yaml) |
+| wmLLM-Fast V1（真机 92.0%、校准仿真 6.7%、去污染问答 1.3%） | `eef_delta_cm_rad_v4` 统一 cm/rad，按事件输出单步 `action` 或 1–4 步 `actions`，可选执行反馈 `feedback`，闭合到零时吸附至预紧位置 | [9B · TP 1](sft/wm_fast/v1_qwen3_5_9b_fsdp2_bf16_multisource.yaml) · [27B · TP 4](sft/wm_fast/v1_qwen3_8_27b_fsdp2_bf16_multisource.yaml) |
 | V6 纯 SPAR（同阶段两步推演） | `eef_delta_cm_rad_v3` 默认单步 Fast，输出 `subtask` 和 `action` | [9B · TP 1](sft/spar/v6_qwen3_5_9b_fsdp2_bf16_spar_only.yaml) · [27B · TP 4](sft/spar/v6_qwen3_8_27b_fsdp2_bf16_spar_only.yaml) |
 | V5 纯 SPAR | `eef_delta_cm_rad_v2` 无围栏的紧凑 JSON，先写 `subtask`，再将非零增量写入 `action` | [9B](sft/spar/v5_qwen3_5_9b_fsdp2_bf16_spar_only.yaml) · [27B](sft/spar/v5_qwen3_8_27b_fsdp2_bf16_spar_only.yaml) |
 | V4 纯 SPAR | `eef_delta_cm_rad_v1` 每轮一个稀疏增量目标，厘米和弧度 | [9B](sft/spar/v4_qwen3_5_9b_fsdp2_bf16_spar_only.yaml) · [27B](sft/spar/v4_qwen3_8_27b_fsdp2_bf16_spar_only.yaml) |
 | V3 | `spar_actions_v3` 当前阶段的 `subtask` 和 `actions` | 见训练配置中的 `evaluation` |
 | V1、V2 | `spar_steps_v1` 单步 `progress` 和 `steps` | 见训练配置中的 `evaluation` |
 
+#### wmLLM-Fast V1 独立评测
+
+[云侧命令与数据准备](../../docs/sft.html#wm-fast-v1-prepare) · [八路分布和分层](../../docs/assets/data/wm_fast_v1.html#distribution) · [评测隔离](../../docs/assets/data/wm_fast_v1.html#wm-fast-v1-isolation)
+
+两款模型均用 BF16 全参训练、FSDP2 和 `flash_ce`，关闭思考。每 400 步保存，最多保留 9 份断点。训练内关闭评测，独立作业依次评测第 400、800、1,200、1,600、2,000、2,400、2,800、3,200 步。比较 RoboTwin 和 LIBERO 四套任务的成功率、延迟与非法输出率，同时核对 ERQA、CV-Bench 和 MMMU 得分。
+
+9B 用 TP 1，27B 用 TP 4。训练和评测均定位到 `${RUNTIME_DIR}/outputs/wm_fast_v1_qwen3_5_9b_fsdp2_bf16_multisource` 或 `${RUNTIME_DIR}/outputs/wm_fast_v1_qwen3_8_27b_fsdp2_bf16_multisource`。仅评末步可追加 `--ITER=3200`。
+
+全量扫描得到 **6,342,509 个真机窗口**和 **151,015 个校准仿真上下文**，另加去污染的 HoneyDataV2。三路真机保留全部合格窗口，按本体和技能调整重复次数。 预计机器人占 98.7% 的包和 92.37% 的监督 token，其中真机贡献 87.61%、仿真贡献 4.76% 的监督 token。问答预计占 7.63%，软阈值为 9%，硬上限为 10%。
+
+| 来源 | 窗口或对话 | 包占比 | 包数 | 总 token | 平均遍数 | 决策轮 | 物理步 | 监督 token |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| SPAR RoboDesk | 2,684,938 | 40.5% | 1,679,618 | 40.64% | 4.04 | 51.11% | 31.27% | 32.02% |
+| FineART | 1,721,492 | 29.0% | 1,202,688 | 28.91% | 4.73 | 16.36% | 32.45% | 29.26% |
+| HY-UMI | 1,936,079 | 22.5% | 933,120 | 22.67% | 4.86 | 18.89% | 28.35% | 26.32% |
+| CALVIN | 7,216 | 0.1% | 4,147 | 0.10% | 5.25 | 0.42% | 0.23% | 0.14% |
+| RoboCasa | 60,637 | 2.0% | 82,942 | 2.00% | 7.80 | 5.53% | 3.33% | 2.17% |
+| LIBERO-90 | 17,564 | 0.5% | 20,737 | 0.50% | 7.91 | 1.61% | 0.93% | 0.60% |
+| RoboDojo | 65,598 | 4.1% | 170,036 | 3.85% | 7.90 | 6.08% | 3.44% | 1.85% |
+| HoneyDataV2 | 44,295,078 | 1.3% | 53,912 | 1.33% | 0.0164 | 0.00% | 0.00% | 7.63% |
+
+包数为运行时重分配前的确定性调度结果。总 token 占比沿用第一阶段估计，遍数和监督占比按各源实测装包密度推算。决策轮和物理步采用全量扫描后的更新估计。HoneyDataV2 的对话数和遍数以去污染前目录为分母。合计先求和再四舍五入，训练后的实际占比需按日志复核。
+
+33,633 条仿真记录中排除 LIBERO 四套评测的 1,946 条、RoboTwin2 的 9,677 条和 RoboDojo 回放失败的 326 条。接纳 21,684 条成功记录，去重后为 21,580 个回合，共 1,826,286 张内嵌图。LIBERO 只读 `libero/libero_90/*`，跳过 `robotwin2_clean` 和 `robotwin2_rand`。RoboTwin2 与 LIBERO 评测示范混入率均为 0%。
+
+#### SPAR SFT V4 至 V6
+
 [V6 对照实验](../../docs/sft.html#v6-prepare)与同规模 V5 从相同原始权重启动，只训练 RoboDesk。至少三轮的控制窗口按 30% 抽样，已知阶段切换或失效时整窗保留单步。两步推演只替换入选对话的末轮。
 
-四版复用 [LIBERO 的法兰和全开校准](../../docs/assets/experiments/spar_v4_eval_alignment_rca.md)，各自使用表中对应协议。V4 原权重按原命令重启，保留 `distributed.resume: true`。仅 LIBERO 指纹变化时，失效的 LIBERO 分片自动重跑，校验通过的 RoboTwin 和问答分片直接复用，无需删目录。
+两系列复用 [LIBERO 的法兰和全开校准](../../docs/assets/experiments/spar_v4_eval_alignment_rca.md)，各自使用表中对应协议。V4 原权重按原命令重启，保留 `distributed.resume: true`。仅 LIBERO 指纹变化时，失效的 LIBERO 分片自动重跑，校验通过的 RoboTwin 和问答分片直接复用，无需删目录。
 
 V6 两种模型均关闭思考。机器人默认每轮用 V6 系统提示请求一个动作。单独诊断时可在 Python 中使用 `RolloutDeltaPolicy(mode="rollout")`，两步都必须有合法的 `action` 和 `outcome`。只执行第一步，将历史中的问题与回答还原成单步格式，再用新观测决策。正式评测保持默认 Fast，避免将推演延迟混入主对照。
 
@@ -78,7 +105,7 @@ V5 在 LIBERO 和 RoboTwin 每轮都使用 `Reply with compact JSON only, contai
 
 `FastDeltaPolicy(include_subtask=False)` 使用[纯动作指令](../../docs/sft.html#v5-control-direct)，只接受 `action`，保持时回答 `{"action":{}}`。LIBERO 和 RoboTwin 沿用默认的 `include_subtask=True`。训练中的四步规划用 `actions` 数组。V5 全库监督共 667,206,958 个 token，比 V4 少 20.38%，[统计含每轮结束符](../../docs/sft.html#v5-mask)。
 
-V4、V5、V6、V7 的 9B 和 27B 配置每 400 步保存一次原生断点，最多保留最近 5 份。独立评测时保留训练版本目录的 `wm_launch.json`，启动器用它校验动作协议和模型规模。挂载路径变化时，用 `--DOWNLOAD_DIR` 指定本地数据根目录，或用 `--MODELS_DIR` 指定基础模型目录。导出保留原始精度和续训断点，不加载优化器。清理旧断点时，其中的 HF 权重也会被移除。
+SPAR V4、V5、V6 的 9B 和 27B 配置每 400 步保存一次原生断点，最多保留最近 5 份。独立评测时保留训练版本目录的 `wm_launch.json`，启动器用它校验动作协议和模型规模。挂载路径变化时，用 `--DOWNLOAD_DIR` 指定本地数据根目录，或用 `--MODELS_DIR` 指定基础模型目录。导出保留原始精度和续训断点，不加载优化器。清理旧断点时，其中的 HF 权重也会被移除。
 
 启用训后评测的配置自动使用本次最终权重。独立评测省略 `run_key` 时，启动器按实验名、步数和权重实际路径生成稳定标识。同一轮所有节点需使用同一挂载路径。
 
@@ -90,7 +117,7 @@ V4、V5、V6、V7 的 9B 和 27B 配置每 400 步保存一次原生断点，最
 --EVAL_CONFIG=configs/eval/sft/spar/v4_qwen3_5_9b_fsdp2_bf16_spar_only.yaml
 ```
 
-V4 9B 使用下列三个断点，V5、V6 和 V7 的六份配置均已填写实验目录和五个断点。V4 27B 保留单断点模板，可用 `--MODEL_DIR` 指定实验根目录或 Swift 版本目录并追加 `--ITERS=400,800,2000`。提交整批前请清除上一次单步评测遗留的 `MODEL_DIR`、`MODEL`、`RUN_KEY` 和外部端点变量。
+V4 9B 使用下列三个断点，V5、V6 的四份配置均已填写实验目录和五个断点。V4 27B 保留单断点模板，可用 `--MODEL_DIR` 指定实验根目录或 Swift 版本目录并追加 `--ITERS=400,800,2000`。提交整批前请清除上一次单步评测遗留的 `MODEL_DIR`、`MODEL`、`RUN_KEY` 和外部端点变量。
 
 ```yaml
 name: null
@@ -228,7 +255,7 @@ evaluation:
 | `interval` | 默认 `0` 关闭周期评测。正整数 N 表示每 N 步评测一次，包含恰好命中的最终步。单项可指定自己的周期。 |
 | `after_train` | 默认 `true`。训练成功结束后对最终权重评测一次。 |
 
-每个任务分别取训前、周期和训后的目标步并集，同一步只评测一次。命中最终步的任务统一在训练成功退出后执行。SPAR V4～V7 默认三项全关。只传 `--evaluation_interval=400`，训练 2,000 步时会评测第 400、800、1,200、1,600、2,000 步。再加 `--evaluation_after_train=true`，第 2,000 步仍只测一次。`--evaluation_enabled=false` 强制关闭全部基准评测。
+每个任务分别取训前、周期和训后的目标步并集，同一步只评测一次。命中最终步的任务统一在训练成功退出后执行。SPAR V4～V6 和 wmLLM-Fast V1 默认三项全关。只传 `--evaluation_interval=400`，训练 2,000 步时会评测第 400、800、1,200、1,600、2,000 步。再加 `--evaluation_after_train=true`，第 2,000 步仍只测一次。`--evaluation_enabled=false` 强制关闭全部基准评测。
 
 命令行参数为 `--evaluation_before_train`、`--evaluation_interval`、`--evaluation_after_train`。单项的 `when: after_train` 将该项限定为训后执行，与单项 `interval` 互斥。也可以用 `evaluation.after_train_options.config` 引用独立 YAML 替换训后任务，此时请移除单项的 `when: after_train`。训练期间仿真和推理共用显卡，建议将推理显存比例调到 0.60 或更低，或把耗时仿真安排到训后。评测结果从 `<训练版本目录>/benchmarks/step-<步数>/periodic` 或 `after_train` 查看。详见[训练配置说明](../../wmllm/trainer/README.md)。
 

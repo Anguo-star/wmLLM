@@ -130,13 +130,13 @@ def _delta(step, side, translation, before, after, dwidth):
         step[side + "_gripper"] = {"width": change}
 
 
-def _supervised_turn(row):
+def _read_turn(user, answer, *, history=False):
     from wmllm.api.protocol import split_think_and_body
     from wmllm.protocols.action_primitives import strict_json
 
-    user, answer = row["messages"][-2:]
-    if user["role"] != "user" or answer["role"] != "assistant" or answer.get("loss") is False:
-        raise ValueError("Expected a supervised visual control turn")
+    if (user["role"] != "user" or answer["role"] != "assistant"
+            or (answer.get("loss") is False) != history):
+        raise ValueError("Expected masked history and a supervised visual control turn")
     reasoning, body = split_think_and_body(answer["content"])
     obj = strict_json(body)
     progress = obj.get("progress")
@@ -145,7 +145,7 @@ def _supervised_turn(row):
     return user["content"], label, obj["steps"], reasoning
 
 
-def _dialogue(row, shard_path, task, state, label, actions, kind, max_actions, think_mode, reasoning,
+def _dialogue(row, shard_path, task, turns, max_actions, think_mode,
               *, embodiment, frame, reference_point, cameras, width_cm):
     from wmllm.protocols.eef_delta.unified import (
         control_request,
@@ -155,7 +155,7 @@ def _dialogue(row, shard_path, task, state, label, actions, kind, max_actions, t
         render_unified_user_prefix,
     )
 
-    if len(row["images"]) != len(cameras):
+    if len(row["images"]) != len(cameras) * len(turns):
         raise ValueError("Unexpected visual control camera count")
     robot = {"embodiment": embodiment, "arms": _ARMS, "frame": frame, "reference_point": reference_point,
              "camera_rules": "Use the listed camera order. Wrist cameras move with the grippers."}
@@ -163,20 +163,26 @@ def _dialogue(row, shard_path, task, state, label, actions, kind, max_actions, t
         robot=robot, width=width_cm, task=task.strip(), think_mode=think_mode,
         cameras="\n".join(f"- {name}: {description}" for name, description in cameras.items()),
     )
-    instruction, allowed = control_request("rollout" if kind == "rollout" else "adaptive", True, max_actions)
-    user = render_unified_user_prefix(state, instruction=instruction)
-    user += "".join(f"[{name}]<image>" for name in cameras)
-    reply = compact({"subtask": label, kind: actions[0] if kind == "action" else actions})
-    answer = format_assistant_turn(reply, think_mode=think_mode, reasoning=reasoning if think_mode == "cot" else "")
-    parse_unified_delta_reply(answer["content"], arms=_ARMS, think_mode=think_mode,
-                              allowed_kinds=allowed, max_actions=max_actions)
+    messages = [{"role": "system", "content": system}]
+    media = "".join(f"[{name}]<image>" for name in cameras)
+    for index, (state, label, actions, kind, reasoning) in enumerate(turns):
+        mode = "rollout" if kind == "rollout" else "adaptive"
+        instruction, allowed = control_request(mode, bool(label), max_actions)
+        user = render_unified_user_prefix(state, instruction=instruction) + media
+        payload = {kind: actions[0] if kind == "action" else actions}
+        reply = compact({"subtask": label, **payload} if label else payload)
+        answer = format_assistant_turn(reply, think_mode=think_mode, reasoning=reasoning if think_mode == "cot" else "")
+        parse_unified_delta_reply(answer["content"], arms=_ARMS, think_mode=think_mode, require_subtask=bool(label),
+                                  allowed_kinds=allowed, max_actions=max_actions)
+        if index < len(turns) - 1:
+            answer["loss"] = False
+        messages.extend(({"role": "user", "content": user}, answer))
     images = row["images"]
     if shard_path is not None:
         base = Path(shard_path).parent
         images = [str(resolve_fineart_local_path(p, base) if Path(p).is_absolute() else (base / p).resolve())
                   for p in images]
-    return {"messages": [{"role": "system", "content": system}, {"role": "user", "content": user}, answer],
-            "images": images}
+    return {"messages": messages, "images": images}
 
 
 def _fineart_pose(arm):
@@ -203,13 +209,21 @@ def _fineart_state(raw):
 
 
 def fineart_to_v7_dialogue(row, rng, *, shard_path=None, chunk_percent=35, rollout_percent=15,
-                           max_actions=4, think_mode="fast"):
-    """Compose the mm/degree commands before differencing each pair of physical poses."""
+                           max_actions=4, think_mode="fast", fineart_format="auto"):
+    """Use the recorded fingertip frame for events and ee_gripper_link for legacy mm/deg commands."""
+    if fineart_format == "auto":
+        fineart_format = _fineart_format(row["messages"])
+    if fineart_format == "nanoastra_events":
+        spec = _fineart_event_spec(row["messages"][0]["content"])
+        return _nanoastra_dialogue(row, spec, shard_path, max_actions, think_mode)
+    if fineart_format != "ee_delta_v3":
+        raise ValueError("Invalid fineart_format")
+
     from wmllm.api.protocol import FineARTEeDeltaProtocol, compose_arm_step
     from wmllm.protocols.action_primitives import strict_json
     from wmllm.protocols.eef_delta.rollout import measured_outcome
 
-    user, label, steps, reasoning = _supervised_turn(row)
+    user, label, steps, reasoning = _read_turn(*row["messages"][-2:])
     if not label or not steps:
         return None
     *views, body = user.split("\n", len(CAMERAS))
@@ -250,8 +264,44 @@ def fineart_to_v7_dialogue(row, rng, *, shard_path=None, chunk_percent=35, rollo
     if kind == "rollout":
         actions = [{"action": step, "outcome": measured_outcome(a, b, _ARMS)}
                    for step, (a, b) in zip(actions, pairwise(states), strict=True)]
-    return _dialogue(row, shard_path, obs["task"], state, label, actions, kind, max_actions,
-                     think_mode, reasoning, **_FINEART)
+    turn = state, label, actions, kind, reasoning
+    return _dialogue(row, shard_path, obs["task"], [turn], max_actions, think_mode, **_FINEART)
+
+
+def _fineart_format(messages):
+    if len(messages) >= 2 and messages[-2]["content"].startswith("cam_high: <image>"):
+        return "ee_delta_v3"
+    return "nanoastra_events"
+
+
+def _declared_cameras(system):
+    views = re.search(r"^IMAGES \((?:attached every turn|when present), in this order\):[ \t]*\n"
+                      r"((?:-[^\n]+(?:\n|$))+)", system, re.M)
+    if not views:
+        raise ValueError("Missing nanoAstra camera declarations")
+    cameras = {}
+    for line in views[1].splitlines():
+        name, sep, description = line[1:].strip().partition(":")
+        if not sep or not name or name in cameras:
+            raise ValueError("Invalid or duplicate camera")
+        cameras[name] = description.strip()
+    return cameras
+
+
+def _fineart_event_spec(system):
+    frame = re.search(r"^COORDINATE FRAME:(.*?)(?=\n[ \t]*\n|\nWORKSPACE:|\nIMAGES \(|\Z)", system, re.M | re.S)
+    if not frame:
+        raise ValueError("Missing FineART coordinate frame")
+    cameras = _declared_cameras(system)
+    if len(cameras) < 2 or cameras.keys() - {"overview", "low_camera", "left_camera", "right_camera"}:
+        raise ValueError("Unexpected FineART cameras")
+    return CalibratedUmiSpec(
+        width_cm=8.8, gripper_offset_mm=0, gripper_scale_cm_per_unit=0.2,
+        embodiment=_FINEART["embodiment"], frame=" ".join(frame[1].split()),
+        reference_point="Position is the midpoint between the fingertips. Wrist +z points along the fingers "
+                        "and +y points toward the left jaw.",
+        cameras=cameras,
+    )
 
 
 _UMI_ARM = re.compile(
@@ -260,7 +310,7 @@ _UMI_ARM = re.compile(
 )
 
 
-def _umi_state(text, spec):
+def _umi_state(text, spec, *, event=False):
     import numpy as np
 
     poses, wrists, widths = {}, {}, {}
@@ -269,15 +319,21 @@ def _umi_state(text, spec):
         pos, x, y = np.array([s.split(",") for s in (xyz, approach, finger)], dtype=float)
         if side in wrists or pos.shape != (3,) or not np.isfinite([pos, x, y]).all():
             raise ValueError("Invalid UMI vectors")
-        if np.linalg.norm(x) < 1e-6 or np.linalg.norm(np.cross(x, y)) < 1e-6:
+        nx, ny = np.linalg.norm(x), np.linalg.norm(y)
+        if min(nx, ny) < 1e-6 or not math.isfinite(nx * ny) or np.linalg.norm(np.cross(x, y)) < 1e-6:
             raise ValueError("Degenerate UMI wrist basis")
-        x /= np.linalg.norm(x)
+        # Source axes are rounded to hundredths. Only correct small rounding errors.
+        if event and abs(np.dot(x, y)) > 0.03 * nx * ny:
+            raise ValueError("Non-orthogonal wrist basis")
+        x /= nx
         y -= x * np.dot(x, y)
         y /= np.linalg.norm(y)
         wrists[side] = _wrist(np.column_stack((x, y, np.cross(x, y))))
         poses[side] = pos.tolist() + _wrist_rpy(wrists[side])
-        widths[side] = (spec.raw_width_cm(float(opening)) if mm else
-                        float(np.clip(float(opening) * spec.width_cm, 0.0, spec.width_cm)))
+        value = float(opening)
+        if not math.isfinite(value) or (event and not mm and not 0 <= value <= 1):
+            raise ValueError("Invalid measured opening")
+        widths[side] = spec.raw_width_cm(value) if mm else float(np.clip(value * spec.width_cm, 0.0, spec.width_cm))
     if set(wrists) != set(_ARMS):
         raise ValueError("Missing UMI wrist measurements")
     return _measurement(poses, widths), wrists, widths
@@ -305,25 +361,18 @@ def _umi_step(commands, wrist, width, spec):
     return move, wrist, width
 
 
-def hy_umi_to_v7_dialogue(row, rng, *, shard_path=None, chunk_percent=35, max_actions=4,
-                          think_mode="fast", spec=HY_UMI):
-    """Retain only the supervised visual turn. Earlier text-only observations have no frames."""
+def _umi_turn(user, label, steps, reasoning, spec, kind, *, event):
     from wmllm.protocols.action_primitives import exact
 
-    user, label, steps, reasoning = _supervised_turn(row)
-    steps = [s for s in steps if s != "done"][:max_actions]
-    if not label or not steps:
-        return None
     task = re.search(r"TASK:[ \t]*([^\n]+)", user)
     if not task or "CURRENT STATE:" not in user or user.count("<image>") != len(spec.cameras):
         raise ValueError("Malformed UMI visual turn")
-    order = re.search(r"^IMAGES: (.+)$", user, re.MULTILINE)
-    if order and [s.strip() for s in order[1].rstrip(".").split(",")] != list(spec.cameras):
-        raise ValueError("Unexpected UMI camera order")
-    state, wrists, widths = _umi_state(user.partition("CURRENT STATE:")[2], spec)
-    kind = "actions" if rng.randrange(100) < chunk_percent else "action"
+    for order in re.findall(r"^IMAGES:([^\n]*)", user, re.MULTILINE):
+        if [s.strip() for s in order.strip().rstrip(".").split(",")] != list(spec.cameras):
+            raise ValueError("Unexpected UMI camera order")
+    state, wrists, widths = _umi_state(user.partition("CURRENT STATE:")[2], spec, event=event)
     actions = []
-    for commands in steps if kind == "actions" else steps[:1]:
+    for commands in steps:
         exact(commands, *_ARMS)
         step = {}
         for side in _ARMS:
@@ -331,6 +380,64 @@ def hy_umi_to_v7_dialogue(row, rng, *, shard_path=None, chunk_percent=35, max_ac
             _delta(step, side, move, _wrist_rpy(wrists[side]), _wrist_rpy(wrist), width - widths[side])
             wrists[side], widths[side] = wrist, width
         actions.append(step)
-    return _dialogue(row, shard_path, task[1], state, label, actions, kind, max_actions, think_mode, reasoning,
+    return task[1].strip(), (state, label, actions, kind, reasoning)
+
+
+def _has_visual_history(messages):
+    return len(messages) == 5 and "<image>" in messages[1]["content"]
+
+
+def _nanoastra_dialogue(row, spec, shard_path, max_actions, think_mode, *, event=True, rng=None, chunk_percent=35):
+    """V8/V9 text history has no frames. V11 has one complete, masked observation/action pair."""
+    messages = row["messages"]
+    pairs = [messages[-2:]]
+    if event:
+        if len(messages) not in (3, 5) or messages[0]["role"] != "system":
+            raise ValueError("Expected one or two nanoAstra turns")
+        if _has_visual_history(messages):
+            pairs.insert(0, messages[1:3])
+        if (len(row["images"]) != len(pairs) * len(spec.cameras)
+                or any(pair[0]["content"].count("<image>") != len(spec.cameras) for pair in pairs)):
+            raise ValueError("Unexpected visual control camera count")
+
+    turns = []
+    for i, pair in enumerate(pairs):
+        history = i < len(pairs) - 1
+        user, label, steps, reasoning = _read_turn(*pair, history=history)
+        if event:
+            if steps and steps[-1] == "done":
+                steps = steps[:-1]
+            if len(steps) > max_actions:
+                raise ValueError("Event exceeds max_actions")
+            if "done" in steps or (history and not steps):
+                raise ValueError("Invalid nanoAstra event boundary")
+            kind = "action" if len(steps) == 1 else "actions"
+        else:
+            steps = [step for step in steps if step != "done"][:max_actions]
+        if not steps or (not label and not history):
+            return None
+        if not event:
+            kind = "actions" if rng.randrange(100) < chunk_percent else "action"
+            if kind == "action":
+                steps = steps[:1]
+        task, turn = _umi_turn(user, label, steps, reasoning, spec, kind, event=event)
+        turns.append(turn)
+    return _dialogue(row, shard_path, task, turns, max_actions, think_mode,
                      embodiment=spec.embodiment, frame=spec.frame, reference_point=spec.reference_point,
                      cameras=spec.cameras, width_cm=spec.width_cm)
+
+
+def hy_umi_to_v7_dialogue(row, rng, *, shard_path=None, chunk_percent=35, max_actions=4,
+                          think_mode="fast", spec=HY_UMI, hy_umi_format="auto"):
+    """Only legacy micro-actions are sampled. Event boundaries are indivisible."""
+    if hy_umi_format == "auto":
+        hy_umi_format = "nanoastra_events" if _has_visual_history(row["messages"]) else "legacy_v7"
+    if hy_umi_format not in ("legacy_v7", "nanoastra_events"):
+        raise ValueError("Invalid hy_umi_format")
+    event = hy_umi_format == "nanoastra_events"
+    if event:
+        system = row["messages"][0]["content"]
+        if "IMAGES (" in system and list(_declared_cameras(system)) != list(spec.cameras):
+            raise ValueError("Unexpected UMI system camera order")
+    return _nanoastra_dialogue(row, spec, shard_path, max_actions, think_mode, event=event,
+                               rng=rng, chunk_percent=chunk_percent)

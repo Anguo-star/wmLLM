@@ -53,7 +53,7 @@ def training_protocol(datasets):
         elif kind == "spar_v6":
             found.add("eef_delta_cm_rad_v3")
         # BEGIN SPAR V7
-        elif kind == "spar_v7":
+        elif kind in {"spar_v7", "wm_fast_v1"}:
             found.add("eef_delta_cm_rad_v4")
         # END SPAR V7
         # END SPAR V6

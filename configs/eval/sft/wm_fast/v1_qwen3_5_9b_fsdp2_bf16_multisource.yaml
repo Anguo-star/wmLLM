@@ -1,6 +1,6 @@
-# SPAR V7 · Qwen3.8-27B。默认依次评测下列五个断点，缺少 HF 权重时由节点 0 自动导出。
-# bash scripts/eval/run_eval.sh --EVAL_CONFIG=configs/eval/sft/spar/v7_qwen3_8_27b_fsdp2_bf16_multisource.yaml
-# 可选 --ITER=2000 只评一步，或 --ITERS=800,2000 覆盖步数列表。
+# wmLLM-Fast V1 · Qwen3.5-9B。默认依次评测下列八个断点，缺少 HF 权重时由节点 0 自动导出。
+# bash scripts/eval/run_eval.sh --EVAL_CONFIG=configs/eval/sft/wm_fast/v1_qwen3_5_9b_fsdp2_bf16_multisource.yaml
+# 可选 --ITER=3200 只评一步，或 --ITERS=1600,3200 覆盖步数列表。
 download_dir: /opt/huawei/dataset/ag_data
 ENV:
   PYTORCH_CUDA_ALLOC_CONF: "expandable_segments:False"
@@ -8,9 +8,9 @@ ENV:
 
 # 结果写入 <output_dir>/<name>/<iter>/，可用 --NAME 和 --ITER 覆盖。
 name: null
-model: ${RUNTIME_DIR}/outputs/v7_qwen3_8_27b_fsdp2_bf16_multisource
-iters: [400, 800, 1200, 1600, 2000]
-model_family: qwen3_8_27b
+model: ${RUNTIME_DIR}/outputs/wm_fast_v1_qwen3_5_9b_fsdp2_bf16_multisource
+iters: [400, 800, 1200, 1600, 2000, 2400, 2800, 3200]
+model_family: qwen3_5_9b
 purpose: experiment
 output_dir: ${RUNTIME_DIR}/outputs/eval
 on_unavailable: fail
@@ -24,7 +24,7 @@ serving:
   backend: sglang
   serve_mode: tp_pool
   gpus: auto
-  tp: 4
+  tp: 1
   mem_fraction: 0.60
   enable_thinking: false  # 机器人控制与视觉问答统一关闭思考。
   backend_args:
@@ -41,7 +41,7 @@ distributed:
   poll_interval: 1
 
 tasks:
-  # RoboTwin 沿用 nanoAstra 的任务、种子和判定。模型按 V7 的厘米、弧度增量接口作答。
+  # RoboTwin 沿用 nanoAstra 的任务、种子和判定。模型按 wmLLM-Fast V1 的厘米、弧度增量接口作答。
   - task: robotwin
     protocol: nanoastra
     model_protocol: eef_delta_cm_rad_v4

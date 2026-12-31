@@ -25,7 +25,7 @@ from .registry import (
 from .spar import SparSource
 from .spar_v5 import SparV5Source
 from .spar_v6 import SparV6Source
-from .spar_v7 import SparV7Source
+from .spar_v7 import SparV7Source, WmFastV1Source
 from .spec import (
     DatasetSpec,
     deserialize_dataset_specs,
@@ -46,6 +46,7 @@ __all__ = [
     "SparV5Source",
     "SparV6Source",
     "SparV7Source",
+    "WmFastV1Source",
     "create_dataset_source",
     "deserialize_dataset_specs",
     "get_dataset_class",

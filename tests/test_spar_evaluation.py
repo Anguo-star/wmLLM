@@ -618,26 +618,23 @@ def test_delta_worker_changes_isolate_native_and_vqa_digests(tmp_path, monkeypat
 
 
 @pytest.mark.parametrize("family,tp", [("qwen3_5_9b", 1), ("qwen3_8_27b", 4)])
-@pytest.mark.parametrize("version,protocol,description", [
-    ("v5", "eef_delta_cm_rad_v2", "V5 robot control uses unified non-thinking compact JSON"),
-    ("v6", "eef_delta_cm_rad_v3", "V6 robot control uses Fast single-step compact JSON"),
-    ("v7", "eef_delta_cm_rad_v4", "V7 robot control uses adaptive 1–4 step cm/rad actions"),
+@pytest.mark.parametrize("dataset,protocol,description", [
+    ("spar_v5", "eef_delta_cm_rad_v2", "V5 robot control uses unified non-thinking compact JSON"),
+    ("spar_v6", "eef_delta_cm_rad_v3", "V6 robot control uses Fast single-step compact JSON"),
+    ("wm_fast_v1", "eef_delta_cm_rad_v4", "V7 robot control uses adaptive 1–4 step cm/rad actions"),
 ])
-def test_compact_standalone_dry_run(tmp_path, family, tp, version, protocol, description):
+def test_compact_standalone_dry_run(tmp_path, family, tp, dataset, protocol, description):
     from wmllm.eval.benchmarks import recipe_summary
 
-    data = {"train": [{"type": f"spar_{version}"}]}
-    hf = _weights(tmp_path / "run", family, data, step=400)
-    suffix = "multisource" if version == "v7" else "spar_only"
-    path = EVAL / f"{version}_{family}_fsdp2_bf16_{suffix}.yaml"
-    env = {"PATH": os.environ["PATH"], "HOME": os.environ["HOME"], "MODEL_DIR": hf,
-           "WM_DOWNLOAD_DIR": str(tmp_path), "WM_RUNTIME": str(tmp_path), "NPROC_PER_NODE": "8",
-           "CUDA_VISIBLE_DEVICES": ""}
+    hf = _weights(tmp_path / "run", family, {"train": [{"type": dataset}]}, step=400)
+    directory, version = dataset.rsplit("_", 1)
+    suffix = "multisource" if dataset == "wm_fast_v1" else "spar_only"
+    path = EVAL.parent / directory / f"{version}_{family}_fsdp2_bf16_{suffix}.yaml"
+    env = dict(PATH=os.environ["PATH"], HOME=os.environ["HOME"], MODEL_DIR=hf, NPROC_PER_NODE="8",
+               WM_DOWNLOAD_DIR=str(tmp_path), WM_RUNTIME=str(tmp_path), CUDA_VISIBLE_DEVICES="")
     config = recipe.load_recipe(path, environ=env)
     summary = recipe_summary.RecipeSummary(tmp_path, config.items, config.execution)
-    assert description in recipe_summary.markdown(
-        dict(summary.snapshot, updated_at="now")
-    )
+    assert f"({description})" in recipe_summary.markdown(dict(summary.snapshot, updated_at="now"))
     result = subprocess.run(["bash", "scripts/eval/run_eval.sh", "--dry-run", f"--EVAL_CONFIG={path}"],
                             cwd=ROOT, env=env, text=True, capture_output=True, timeout=30, check=False)
     assert result.returncode == 0, result.stderr
@@ -647,26 +644,29 @@ def test_compact_standalone_dry_run(tmp_path, family, tp, version, protocol, des
     assert "iter-400" in result.stdout
 
 
-@pytest.mark.parametrize("training", sorted(TRAIN.glob("v[4567]_*.yaml")), ids=lambda path: path.stem)
-@pytest.mark.parametrize("args,expected", [
-    ([], []),
-    (["--evaluation_before_train=true"], [0]),
-    (["--evaluation_interval=400"], [400, 800, 1200, 1600, 2000]),
-    (["--evaluation_after_train=true"], [2000]),
-    (["--evaluation_interval=400", "--evaluation_after_train=true"], [400, 800, 1200, 1600, 2000]),
+SPAR_TRAIN = sorted(TRAIN.glob("v[456]_*.yaml"))
+FAST_TRAIN = sorted((TRAIN.parent / "wm_fast").glob("v1_*.yaml"))
+
+
+@pytest.mark.parametrize("training", SPAR_TRAIN + FAST_TRAIN, ids=lambda path: path.stem)
+@pytest.mark.parametrize("args,when", [
+    ([], "none"),
+    (["--evaluation_before_train=true"], "before"),
+    (["--evaluation_interval=400"], "interval"),
+    (["--evaluation_after_train=true"], "after"),
+    (["--evaluation_interval=400", "--evaluation_after_train=true"], "interval"),
     (["--evaluation_before_train=true", "--evaluation_interval=400", "--evaluation_after_train=true",
-      "--evaluation_enabled=false"], []),
+      "--evaluation_enabled=false"], "none"),
 ], ids=["default", "before", "interval", "after", "interval-and-after", "disabled"])
-def test_pure_spar_evaluation_switches(training, args, expected, tmp_path, monkeypatch):
+def test_pure_spar_evaluation_switches(training, args, when, tmp_path, monkeypatch):
     source = recipe.load_recipe_data(training)
     last = source["max_steps"]
-    assert last == 2000
-    family = training.stem.split("_fsdp2")[0].split("_", 1)[1]
-    env = {
-        "TRAIN_CONFIG": str(training),
-        "MODEL_DIR": _weights(tmp_path, family, source["datasets"]),
-        "NNODES": "6", "NPROC_PER_NODE": "8", "RESUME": "false",
-    }
+    assert last == (3200 if training in FAST_TRAIN else 2000)
+    expected = {"none": [], "before": [0], "after": [last], "interval": list(range(400, last + 1, 400))}[when]
+    version, family = training.stem.split("_fsdp2")[0].split("_", 1)
+    assert source["datasets"]["train"][0]["type"] == f"{training.parent.name}_{version}"
+    env = dict(TRAIN_CONFIG=str(training), MODEL_DIR=_weights(tmp_path, family, source["datasets"]),
+               NNODES="6", NPROC_PER_NODE="8", RESUME="false")
     # Only skip opening the training corpus. Exercise the real CLI, recipe and launch plan.
     monkeypatch.setattr(sft, "create_dataset_source", Mock())
     _, native = sft.read_options(args, env)
@@ -685,31 +685,31 @@ def test_pure_spar_evaluation_switches(training, args, expected, tmp_path, monke
     assert len(eval_benchmarks.due_tasks(plan, 0, last, baseline=True)) == (8 if 0 in expected else 0)
     assert not eval_benchmarks.due_tasks(plan, last, last)
     final = eval_benchmarks.final_tasks(plan, last)
-    assert [(t["task"], t["protocol"]) for t in final] == [
-        (t["task"], t["protocol"]) for t in source["evaluation"]["tasks"] if last in expected
-    ]
+    tasks = source["evaluation"]["tasks"] if last in expected else []
+    assert [(t["task"], t["protocol"]) for t in final] == [(t["task"], t["protocol"]) for t in tasks]
 
 
 def test_spar_eval_mirrors_current_training_recipes():
-    expected = {p.name for p in TRAIN.glob("v[4567]_*.yaml")}
-    assert len(expected) == 8
-    assert {p.name for p in EVAL.iterdir() if not p.name.startswith(".")} == expected
-    for name in expected:
-        evaluation = recipe.load_recipe_data(TRAIN / name)["evaluation"]
-        assert "enabled" not in evaluation
+    assert len(SPAR_TRAIN) == 6 and len(FAST_TRAIN) == 2
+    for directory, paths in ((EVAL, SPAR_TRAIN), (EVAL.parent / "wm_fast", FAST_TRAIN)):
+        assert {p.name for p in directory.iterdir() if not p.name.startswith(".")} == {p.name for p in paths}
+    for training in SPAR_TRAIN + FAST_TRAIN:
+        path = EVAL.parent / training.parent.name / training.name
+        source, data = map(recipe.load_recipe_data, (training, path))
+        evaluation = source["evaluation"]
         assert evaluation["before_train"] is evaluation["after_train"] is False
-        assert evaluation["interval"] == 0
-        assert f"独立评测用 configs/eval/sft/spar/{name}。" in (TRAIN / name).read_text()
-        data = recipe.load_recipe_data(EVAL / name)
+        assert "enabled" not in evaluation and evaluation["interval"] == 0
+        assert f"独立评测用 {path.relative_to(ROOT)}。" in training.read_text()
         assert data["name"] is None and len(data["tasks"]) == 8
         for key in ("tasks", "recording", "purpose", "on_unavailable"):
             assert data[key] == evaluation[key]
         assert data["distributed"] == dict(evaluation["distributed"], resume=True)
         assert {k: data[k] for k in ("ENV", "serving")} == evaluation["after_train_options"]
-        if name == V4_BATCH.name or name.startswith(("v5_", "v6_", "v7_")):
+        if path == V4_BATCH or path.name.startswith(("v5_", "v6_")) or training in FAST_TRAIN:
             assert data["download_dir"] == "/opt/huawei/dataset/ag_data"
-            assert data["model"] == "${RUNTIME_DIR}/outputs/" + Path(name).stem
-            steps = [400, 800, 2000] if name == V4_BATCH.name else [400, 800, 1200, 1600, 2000]
+            prefix = "wm_fast_" if training in FAST_TRAIN else ""
+            assert data["model"] == source["output_dir"] == "${RUNTIME_DIR}/outputs/" + prefix + path.stem
+            steps = [400, 800, 2000] if path == V4_BATCH else list(range(400, source["max_steps"] + 1, 400))
             assert data["iters"] == steps and "iter" not in data
         else:
             assert data["model"] is None and data["iter"] == "auto" and "iters" not in data
@@ -719,7 +719,8 @@ def test_spar_eval_mirrors_current_training_recipes():
 
 @pytest.fixture
 def fsdp_recipe(tmp_path, monkeypatch):
-    for key in ("WM_RUNTIME", "RUNTIME_DIR", "MODEL_DIR", "MODELS_DIR", "ITERS", "WM_EVAL_OUTPUT"):
+    for key in ("WM_RUNTIME", "RUNTIME_DIR", "MODEL_DIR", "MODELS_DIR", "ITERS", "WM_EVAL_OUTPUT",
+                "WM_EXPORT_HF_PYTHON", "NODE_RANK", "VC_TASK_INDEX"):
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv("WM_DOWNLOAD_DIR", str(tmp_path))
     path = EVAL / "v5_qwen3_5_9b_fsdp2_bf16_spar_only.yaml"
@@ -739,6 +740,42 @@ def fsdp_recipe(tmp_path, monkeypatch):
         "model_dir": "/other/mount/models/Qwen/Qwen3.5-9B", "save_dir": str(version.parent),
     }))
     return path, version, base
+
+
+@pytest.mark.parametrize("mode", ["preview", "startup", "standalone"])
+def test_eval_launcher_filters_foreign_python_paths(fsdp_recipe, tmp_path, mode):
+    path, _, base = fsdp_recipe
+    venv = tmp_path / "wm_runtime/envs/vqa-eval-py312"
+    python = venv / "bin/python"
+    python.parent.mkdir(parents=True)
+    python.write_text("""#!/bin/bash
+set -eu
+[[ ! -v PYTHONHOME && ! -v SETUPTOOLS_USE_DISTUTILS && $PYTHONNOUSERSITE == 1 ]]
+[[ $LD_LIBRARY_PATH == "/usr/local/nvidia/lib64:$ACTIVE/torch/lib:/usr/local/cuda/lib64" ]]
+[[ $PYTHONPATH == "$WM_ROOT:$ACTIVE:/local/code" ]]
+echo "checked Python environment" >&2
+exec "$REAL_PYTHON" "$@"
+""")
+    python.chmod(0o755)
+    foreign = "/usr/local/lib/python3.10/dist-packages"
+    active = venv / "lib/python3.12/site-packages"
+    env = {
+        "PATH": os.environ["PATH"], "HOME": os.environ["HOME"], "WM_DOWNLOAD_DIR": str(tmp_path),
+        "PYTHONHOME": "/bad/python", "SETUPTOOLS_USE_DISTUTILS": "stdlib", "REAL_PYTHON": sys.executable,
+        "ACTIVE": str(active), "PYTHONDONTWRITEBYTECODE": "1",
+        "LD_LIBRARY_PATH": f"{foreign}/torch/lib:/usr/local/nvidia/lib64::{active}/torch/lib:"
+                           f"/usr/local/cuda/lib64:/usr/local/nvidia/lib64:{foreign}",
+        "PYTHONPATH": f"{foreign}::{active}:/local/code:{ROOT}:/local/code:/foreign/site-packages/pkg",
+    }
+    args = {
+        "preview": [f"--EVAL_CONFIG={path}", "--ITERS=400", "--dry-run"],
+        "startup": ["--startup-check", f"--WM_VENV={venv}/"],
+        "standalone": ["--MANIFEST=val.jsonl", f"--MODEL_DIR={base}", "--dry-run"],
+    }
+    result = subprocess.run(["bash", "scripts/eval/run_eval.sh", *args[mode]], cwd=ROOT, env=env,
+                            capture_output=True, text=True, timeout=30, check=False)
+    assert result.returncode == 0, result.stderr
+    assert "checked Python environment" in result.stderr
 
 
 def test_fsdp_iters_preview_and_validation(fsdp_recipe, monkeypatch, tmp_path):
@@ -797,26 +834,38 @@ def test_fsdp_python_cli_and_direct_launcher_preview(fsdp_recipe, tmp_path):
     assert not list(version.glob("*/hf")) and not (tmp_path / "wm_runtime/outputs/eval").exists()
 
 
-def test_fsdp_export_only_selected_checkpoints_on_leader(fsdp_recipe, tmp_path, monkeypatch):
+def _publish_hf(folder, base):
     from wmllm.trainer.checkpoints import publish_hf
 
+    with publish_hf(folder / "hf") as output:
+        (output / "config.json").write_bytes((base / "config.json").read_bytes())
+        for f in ("generation_config.json", "processor_config.json", "tokenizer.json", "model.safetensors"):
+            (output / f).write_text("{}")
+
+
+def test_fsdp_export_only_selected_checkpoints_on_leader(fsdp_recipe, tmp_path, monkeypatch):
     path, version, base = fsdp_recipe
     python = tmp_path / "wm_runtime/envs/swift-fp8-py312/bin/python"
     python.parent.mkdir(parents=True)
     python.symlink_to(sys.executable)
     folder = version / "checkpoint-800"
 
-    def publish():
-        with publish_hf(folder / "hf") as output:
-            (output / "config.json").write_bytes((base / "config.json").read_bytes())
-            for f in ("generation_config.json", "processor_config.json", "tokenizer.json", "model.safetensors"):
-                (output / f).write_text("{}")
-
-    def export(command, *, env, check):
+    def export(command, *, env, stdin, check):
         assert command == [str(python), "-m", "wmllm.trainer.export_hf", str(folder), "--model-dir", str(base)]
-        assert env["CUDA_VISIBLE_DEVICES"] == "" and check
-        publish()
+        assert stdin == subprocess.DEVNULL and check
+        assert env["CUDA_VISIBLE_DEVICES"] == "" and env["PYTHONNOUSERSITE"] == "1"
+        assert env["LD_LIBRARY_PATH"] == f"/usr/local/nvidia/lib64:{native}"
+        assert env["PYTHONPATH"] == str(ROOT)
+        assert not {"PYTHONHOME", "VIRTUAL_ENV", "WM_VENV", "WM_SWIFT_OVERLAY", "SETUPTOOLS_USE_DISTUTILS"} & env.keys()
+        _publish_hf(folder, base)
 
+    native = python.parent.parent / "lib/python3.12/site-packages/torch/lib"
+    foreign = "/usr/local/lib/python3.10/dist-packages/torch/lib"
+    monkeypatch.setenv("LD_LIBRARY_PATH", f"{foreign}::/usr/local/nvidia/lib64:{native}:/other/site-packages")
+    monkeypatch.setenv("PYTHONPATH", "/usr/local/lib/python3.10/dist-packages")
+    for key in ("PYTHONHOME", "WM_VENV", "VIRTUAL_ENV", "WM_SWIFT_OVERLAY"):
+        monkeypatch.setenv(key, "/other")
+    monkeypatch.setenv("SETUPTOOLS_USE_DISTUTILS", "stdlib")
     monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "0,1")
     exporter = Mock(side_effect=export)
     monkeypatch.setattr(recipe.subprocess, "run", exporter)
@@ -828,11 +877,102 @@ def test_fsdp_export_only_selected_checkpoints_on_leader(fsdp_recipe, tmp_path, 
     (folder / "hf").unlink()
     monkeypatch.setenv("NNODES", "2")
     monkeypatch.setenv("NODE_RANK", "1")
-    sleep = Mock(side_effect=lambda seconds: publish())
+    sleep = Mock(side_effect=lambda seconds: _publish_hf(folder, base))
     monkeypatch.setattr(recipe, "time", SimpleNamespace(monotonic=lambda: 0, sleep=sleep))
     assert recipe.main() == 0
     sleep.assert_called_once()
     exporter.assert_called_once()
+    (folder / "hf").unlink()
+    monkeypatch.delenv("NODE_RANK")
+    monkeypatch.setenv("VC_TASK_INDEX", "1")
+    recipe._prepare_exports(folder, {}, False)
+    assert sleep.call_count == 2
+    exporter.assert_called_once()
+
+
+def test_export_interpreter_override_and_vqa_fallback(tmp_path, monkeypatch):
+    python = tmp_path / "envs/swift-fp8-py312/bin/python"
+    python.parent.mkdir(parents=True)
+    python.symlink_to(sys.executable)
+    monkeypatch.setenv("WM_EXPORT_HF_PYTHON", sys.executable)
+    with recipe._export_interpreter(tmp_path) as (selected, _):
+        assert selected == sys.executable
+    monkeypatch.delenv("WM_EXPORT_HF_PYTHON")
+    python.unlink()
+    monkeypatch.setenv("WM_BENCHMARK_PYTHON", str(tmp_path / "envs/vqa-eval-py312/bin/python"))
+    with (pytest.raises(BenchmarkError, match="WM_EXPORT_HF_PYTHON.*vqa-eval-py312"),
+          recipe._export_interpreter(tmp_path)):
+        pytest.fail("VQA scorer selected for export")
+
+
+def test_export_relocates_mounted_swift_env(fsdp_recipe, tmp_path, monkeypatch):
+    _, version, model = fsdp_recipe
+    folder = version / "checkpoint-400"
+    runtime = tmp_path / "wm_runtime"
+    shared = runtime / "envs/swift-fp8-py312"
+    py = f"python{sys.version_info.major}.{sys.version_info.minor}"
+    relative = f"python/c{py}/bin/{py}"
+    base = runtime / relative
+    base.parent.mkdir(parents=True)
+    base.write_text('#!/bin/sh\nexec "$TEST_PYTHON" "$@"\n')
+    base.chmod(0o755)
+    (shared / "bin").mkdir(parents=True)
+    (shared / "bin/python").symlink_to(f"/old/python/mount/wm_runtime/{relative}")
+    packages = shared / "lib" / py / "site-packages"
+    packages.mkdir(parents=True)
+    (packages / "export_probe.py").touch()
+    for name in ("compat", "cuda-link"):
+        (shared / "lib" / name).mkdir()
+    monkeypatch.setenv("TEST_PYTHON", sys.executable)
+    monkeypatch.setenv("PYTHONHOME", "/bad/python")
+    monkeypatch.setenv("LD_LIBRARY_PATH", ":/foreign/site-packages/torch/lib:")
+    run = subprocess.run
+    roots = []
+
+    def export(command, *, env, stdin, check):
+        assert stdin == subprocess.DEVNULL and check
+        assert "PYTHONHOME" not in env and "LD_LIBRARY_PATH" not in env
+        assert env["PYTHONNOUSERSITE"] == "1"
+        if command[2] == "venv":
+            assert command[:4] == [str(base), "-m", "venv", "--without-pip"]
+            return run(command, env=env, stdin=stdin, check=True)
+        assert command[1:] == ["-m", "wmllm.trainer.export_hf", str(folder), "--model-dir", str(model)]
+        root = Path(command[0]).parent.parent
+        roots.append(root)
+        assert root.name.startswith("wm-export-venv-")
+        for component in (f"{py}/site-packages", "compat", "cuda-link"):
+            assert (root / "lib" / component).readlink() == shared / "lib" / component
+        run([command[0], "-c", "import export_probe"], env=env, stdin=stdin, check=True)
+        _publish_hf(folder, model)
+
+    monkeypatch.setattr(recipe.subprocess, "run", export)
+    recipe._prepare_exports(folder, {}, False)
+    assert len(roots) == 1 and not roots[0].exists()
+    assert not (shared / "bin/python").exists() and packages.is_dir()
+
+
+@pytest.mark.parametrize("fault", ["escape", "version", "multiple"])
+def test_export_skips_invalid_relocation(tmp_path, monkeypatch, fault):
+    monkeypatch.delenv("WM_EXPORT_HF_PYTHON", raising=False)
+    venv = tmp_path / "envs/swift-fp8-py312"
+    (venv / "bin").mkdir(parents=True)
+    (venv / "bin/python").symlink_to("/old/mount/wm_runtime/python/cpython-3.12/bin/python3.12")
+    base = tmp_path / "python/cpython-3.12/bin/python3.12"
+    base.parent.mkdir(parents=True)
+    if fault == "escape":
+        base.symlink_to(sys.executable)
+    else:
+        base.touch(mode=0o755)
+    if fault != "version":
+        (venv / "lib/python3.12/site-packages").mkdir(parents=True)
+    if fault != "escape":
+        (venv / "lib/python3.11/site-packages").mkdir(parents=True)
+    for name in ("vllm-py312", "areal-py312"):
+        python = tmp_path / "envs" / name / "bin/python"
+        python.parent.mkdir(parents=True)
+        python.symlink_to(sys.executable)
+    with recipe._export_interpreter(tmp_path) as (selected, _):
+        assert selected == str(tmp_path / "envs/vllm-py312/bin/python")
 
 
 def test_v4_batch_resolves_versions_and_checks_locked_step(tmp_path, monkeypatch):

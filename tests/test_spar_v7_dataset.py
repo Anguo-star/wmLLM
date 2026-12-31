@@ -4,21 +4,25 @@ import json
 import math
 import os
 import random
+import re
 import subprocess
 from collections import Counter
 from copy import deepcopy
+from io import BytesIO
 from itertools import islice
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 import yaml
+from PIL import Image
 from scipy.spatial.transform import Rotation
 from test_spar_v5 import CAMERAS, PLAN, _dialogue
 from test_spar_v6 import binary_doc, png, window
 
 from wmllm.dataset import DatasetSpec, SparV7Source, parse_datasets_config
 from wmllm.dataset import spar_v7 as v7
+from wmllm.dataset import spar_v7_sim as sim
 from wmllm.protocols.eef_delta.unified import control_request, parse_unified_delta_reply
 from wmllm.protocols.robot_profile import ARMS, SINGLE
 
@@ -26,12 +30,33 @@ ROOT = Path(__file__).resolve().parents[1]
 CLOUD = Path("/opt/huawei/explorer-env/dataset/ag_data")
 DATA = Path(os.environ.get("DATA_DIR", CLOUD / "data"))
 MODELS = Path(os.environ.get("MODELS_DIR", CLOUD / "models"))
-TRAIN = ROOT / "configs/training/sft/spar"
+TRAIN = ROOT / "configs/training/sft/wm_fast"
 FAMILIES = ("qwen3_5_9b", "qwen3_8_27b")
+FAST_PERMILLE = {
+    "spar": 405, "fineart": 290, "hy_umi": 225, "sim_calvin": 1,
+    "sim_robocasa": 20, "sim_libero": 5, "sim_robodojo": 41, "honey": 13,
+}
 
 
 def _recipe(family):
-    return TRAIN / f"v7_{family}_fsdp2_bf16_multisource.yaml"
+    return TRAIN / f"v1_{family}_fsdp2_bf16_multisource.yaml"
+
+
+def _runtime_recipe(family, tmp_path):
+    path = _recipe(family)
+    root = DATA / "processed/llm_wm"
+    # Each V1 manifest is published atomically after its JPEGs are ready.
+    if all((root / "wm_fast_v1" / name / "train/train.jsonl").is_file()
+           for name in ("fineart_history", "hy_umi_history")):
+        return path
+    recipe = yaml.safe_load(path.read_text())
+    opts = recipe["datasets"]["train"][0]["options"]
+    opts["fineart_root"] = str(root / "fineart_history")
+    opts["hy_umi_root"] = str(root / "hy_umi_history")
+    opts["use_strata_index"] = False
+    copy = tmp_path / path.name
+    copy.write_text(yaml.safe_dump(recipe, sort_keys=False))
+    return copy
 
 
 def _require_data():
@@ -55,8 +80,33 @@ def _swift_stream(spec, template, monkeypatch):
     return stream
 
 
-def test_real_four_streams(monkeypatch, tmp_path):
+def _assert_event_mask(template, encoded, messages, *, history_masked=True):
+    """Match the exact token mask, including im_end but excluding the Swift prefix and newline."""
+    tokenizer = template.tokenizer
+    ids, labels = encoded["input_ids"], encoded["labels"]
+    end = tokenizer.convert_tokens_to_ids("<|im_end|>")
+    stops = [i for i, token in enumerate(ids) if token == end]
+    assert len(stops) == len(messages)
+    expected = [-100] * len(ids)
+    for i in range(2, len(messages), 2):
+        reply = messages[i]
+        body = tokenizer.encode(reply["content"].removeprefix("<think>\n"), add_special_tokens=False) + [end]
+        stop = stops[i] + 1
+        assert ids[stop - len(body):stop] == body
+        if i == len(messages) - 1:
+            assert reply.get("loss") is not False
+        elif history_masked:
+            assert reply["loss"] is False
+        if reply.get("loss") is not False:
+            expected[stop - len(body):stop] = body
+    assert labels == expected
+    if "loss_scale" in encoded:
+        assert encoded["loss_scale"] == [float(t != -100) for t in expected]
+
+
+def test_real_eight_streams(monkeypatch, tmp_path):
     pytest.importorskip("swift")
+    import torch
 
     from tools.data.check_spar_template import check_batch, load_train_template
     from wmllm.trainer.backends.swift.packed_stream import _v7_reader_key
@@ -64,39 +114,85 @@ def test_real_four_streams(monkeypatch, tmp_path):
     _require_data()
     monkeypatch.setenv("HF_DATASETS_CACHE", str(tmp_path))
     template = load_train_template(MODELS / "Qwen/Qwen3.5-9B", max_length=16384, padding_free=True)
-    recipe = yaml.safe_load(_recipe(FAMILIES[0]).read_text())
+    recipe = yaml.safe_load(_runtime_recipe(FAMILIES[0], tmp_path).read_text())
     (spec,), _, _ = parse_datasets_config(recipe["datasets"], {"DATA_DIR": str(DATA)}, seed=recipe["seed"])
     stream = _swift_stream(spec, template, monkeypatch)
     source = stream.source
+    assert isinstance(source, v7.WmFastV1Source)
     stream.training, stream.world = True, 48
     key = _v7_reader_key(stream, 1)
     source.chunk_percent += 1
     assert _v7_reader_key(stream, 1) != key
     source.chunk_percent -= 1
-    assert source.permille == {"spar": 500, "fineart": 250, "hy_umi": 150, "honey": 100}
+    assert source.permille == FAST_PERMILLE
+    assert source.fineart_format == source.hy_umi_format == "nanoastra_events"
+    encode = v7.spar_v5.encoded_v5_dialogue
+    history = set()
+
+    def checked_encode(template, row):
+        messages = row["messages"]
+        encoded = encode(template, row)
+        if name.startswith("sim_"):
+            _assert_event_mask(template, encoded, messages, history_masked=False)
+            assert len(encoded["image_grid_thw"]) == len(row["images"])
+            assert all("reasoning_content" not in m and "<think>" not in m["content"] for m in messages)
+            for answer in messages[2::2]:
+                stage = json.loads(answer["content"]).get("subtask", "")
+                assert not re.search(r"step |[/+\d]|Goal:|Next:", stage)
+        if name in ("fineart", "hy_umi"):
+            assert len(messages) in (3, 5)
+            views = re.findall(r"^- (\w+):", messages[0]["content"], re.MULTILINE)
+            assert tuple(views) in (_FINEART_VIEWS if name == "fineart" else (_UMI_VIEWS,))
+            for user in messages[1::2]:
+                assert re.findall(r"\[(\w+)\]<image>", user["content"]) == views
+            assert len(encoded["image_grid_thw"]) == len(views) * (len(messages) // 2)
+            _assert_event_mask(template, encoded, messages)
+            if len(messages) == 5:
+                history.add(name)
+        return encoded
+
+    monkeypatch.setattr(v7.spar_v5, "encoded_v5_dialogue", checked_encode)
     for name in source.permille:
-        stream.rank = next(i for i in range(stream.world) if source.pack_kind(i) == name)
+        # Rare streams first occur after microstep zero. Enter the corresponding rank's slot.
+        index = next(i for i in range(1000) if source.pack_kind(i) == name)
+        stream.skip, slot = divmod(index, stream.world)
+        stream.rank = (slot - stream.skip) % stream.world
+        stream.positions = {"0": {"next_microstep": stream.skip}}
         _, position, pack = next(iter(stream))
         saved = json.loads(position)
         assert [k for k in source.permille if "next" in saved[k]] == [name]
-        assert saved["next_microstep"] == 1
+        assert saved["next_microstep"] == stream.skip + 1
         tokens = sum(len(row["input_ids"]) for row in pack)
         assert 0 < tokens <= 16384
         print(f"{name} rank {stream.rank} has {len(pack)} documents and {tokens} tokens")
         for row in pack:
             assert any(t != -100 for t in row["labels"]) and len(row["image_grid_thw"]) > 0
             if name in ("fineart", "hy_umi"):
-                assert len(row["image_grid_thw"]) == (4 if name == "fineart" else 3)
+                assert len(row["image_grid_thw"]) in ((2, 3, 4, 6, 8) if name == "fineart" else (3, 6))
                 text = template.tokenizer.decode([t for t in row["labels"] if t != -100])
                 assert text.startswith('{"subtask"') and text.endswith("<|im_end|>")
                 parse_unified_delta_reply(text.removesuffix("<|im_end|>"), arms=ARMS, think_mode="fast")
         check_batch(template, pack)
+        if name == "sim_libero":
+            # Reconstruct pending examples from the actual Swift cursor, including the flipped pixels.
+            cursor = {}
+            original = v7._robot_stream(source, name, stream.shards, template, stream.rank, stream.world, cursor)
+            next(original)
+            assert json.loads(json.dumps(cursor)) == saved[name]
+            replay = v7._robot_stream(source, name, stream.shards, template, stream.rank, stream.world, saved[name])
+            for a, b in zip(next(original), next(replay), strict=True):
+                assert a["input_ids"] == b["input_ids"] and a["labels"] == b["labels"]
+                assert torch.equal(a["image_grid_thw"], b["image_grid_thw"])
+                assert torch.equal(a["pixel_values"], b["pixel_values"])
+            assert json.dumps(cursor) == json.dumps(saved[name])
+            original.close()
+            replay.close()
+    assert history == {"fineart", "hy_umi"}
 
 
 @pytest.mark.parametrize("model", ["Qwen3.5-9B", "Qwen3.8-27B"])
 def test_real_cot_mask(model):
     pytest.importorskip("swift")
-    from PIL import Image
 
     from tools.data.check_spar_template import load_train_template
 
@@ -118,7 +214,8 @@ def test_cloud_train_dry_run(family, tmp_path):
     venv = CLOUD / "wm_runtime/envs/swift-fp8-py312"
     if not (venv / ".wm-ready").is_file():
         pytest.skip("Requires the Swift cloud runtime")
-    path = _recipe(family)
+    path = _runtime_recipe(family, tmp_path)
+    run_name = f"wm_fast_{path.stem}"
     env = dict(os.environ, CODE_DIR=str(ROOT), DATA_DIR=str(DATA), MODELS_DIR=str(MODELS),
                RUNTIME_DIR=str(tmp_path), WM_VENV=str(venv), CUDA_VISIBLE_DEVICES="", NNODES="6",
                NPROC_PER_NODE="8", NODE_RANK="0", MASTER_ADDR="127.0.0.1")
@@ -126,17 +223,17 @@ def test_cloud_train_dry_run(family, tmp_path):
                             env=env, cwd=ROOT, capture_output=True, text=True, timeout=180, check=False)
     assert result.returncode == 0, result.stderr
     for flag in ("effective_global_batch_size=1296", "--loss_type flash_ce", "--gradient_accumulation_steps 27",
-                 "--enable_thinking false", "--add_non_thinking_prefix true", "--max_steps 2000",
+                 "--enable_thinking false", "--add_non_thinking_prefix true", "--max_steps 3200",
                  "--save_steps 400", "--max_length 16384", "--padding_free true", "--bf16 true",
-                 "--run_name " + path.stem, "--swanlab_exp_name " + path.stem, "--dataset spar"):
+                 f"--run_name {run_name}", f"--swanlab_exp_name {run_name}", "--dataset wm_fast"):
         assert flag in result.stdout
     assert "transformers_eval_callback" not in result.stdout
 
 
 @pytest.mark.parametrize("family,tp", [(FAMILIES[0], 1), (FAMILIES[1], 4)])
-def test_eval_five_checkpoint_dry_run(family, tp, tmp_path):
+def test_eval_eight_checkpoint_dry_run(family, tp, tmp_path):
     """Exercise iteration discovery without exporting or loading any training weights."""
-    path = ROOT / "configs/eval/sft/spar" / _recipe(family).name
+    path = ROOT / "configs/eval/sft/wm_fast" / _recipe(family).name
     train = yaml.safe_load(_recipe(family).read_text())
     base = tmp_path / "models/Qwen" / Path(train["model"]).name
     base.mkdir(parents=True)
@@ -144,8 +241,8 @@ def test_eval_five_checkpoint_dry_run(family, tp, tmp_path):
     (base / "config.json").write_text(json.dumps({
         "model_type": "qwen3_5", "text_config": {"hidden_size": size, "num_hidden_layers": layers},
     }))
-    version = tmp_path / "wm_runtime/outputs" / path.stem / "v0-20261230-000000"
-    steps = list(range(400, 2001, 400))
+    version = tmp_path / "wm_runtime/outputs" / f"wm_fast_{path.stem}" / "v0-20261230-000000"
+    steps = list(range(400, 3201, 400))
     for step in steps:
         checkpoint = version / f"checkpoint-{step}"
         (checkpoint / "pytorch_model_fsdp_0").mkdir(parents=True)
@@ -154,14 +251,15 @@ def test_eval_five_checkpoint_dry_run(family, tp, tmp_path):
     (version / "wm_launch.json").write_text(json.dumps({
         "datasets": train["datasets"], "backend": "swift", "model_dir": str(base), "save_dir": str(version.parent),
     }))
-    env = {"HOME": os.environ["HOME"], "PATH": os.environ["PATH"], "CUDA_VISIBLE_DEVICES": "", "NPROC_PER_NODE": "8"}
+    env = {"HOME": os.environ["HOME"], "PATH": os.environ["PATH"], "LD_LIBRARY_PATH": "",
+           "CUDA_VISIBLE_DEVICES": "", "NPROC_PER_NODE": "8"}
     result = subprocess.run(["bash", "scripts/eval/run_eval.sh", "--dry-run", f"--EVAL_CONFIG={path}",
                              f"--DOWNLOAD_DIR={tmp_path}"], cwd=ROOT, env=env, text=True,
                             capture_output=True, timeout=60, check=False)
     assert result.returncode == 0, result.stderr
-    assert result.stdout.count("model_protocol=eef_delta_cm_rad_v4") == 25
-    assert result.stdout.count(f"--TP={tp} ") == 5 * 8 // tp
-    assert result.stdout.count("FSDP2 auto-export") == 5
+    assert result.stdout.count("model_protocol=eef_delta_cm_rad_v4") == 40
+    assert result.stdout.count(f"--TP={tp} ") == 8 * 8 // tp
+    assert result.stdout.count("FSDP2 auto-export") == 8
     assert all(f"/iter-{step}" in result.stdout for step in steps)
     assert not list(version.glob("*/hf"))
 
@@ -175,6 +273,8 @@ NO_SPAR = {"spar_percent": 0, "honey_percent": 0, "hy_umi_percent": 0, "fineart_
     {"chunk_percent": -1}, {"chunk_percent": 86}, {"chunk_percent": True},
     {"rollout_percent": 66}, {"rollout_percent": 10.0}, {"max_actions": 0},
     {"max_actions": 5}, {"max_actions": True}, {"think_mode": "slow"}, {"decontaminate_honey": 1},
+    {"fineart_format": "legacy_v7"}, {"hy_umi_format": "ee_delta_v3"},
+    {"fineart_format": None}, {"hy_umi_format": False},
     {"spar_percent": 50.01, "fineart_percent": 24.99}, {"spar_percent": False},
     {"fineart_percent": -1, "honey_percent": 36}, {"hy_umi_percent": 14.9},
     {"honey_percent": float("nan")}, {"extra_umi_sources": {"hy_umi": {}}},
@@ -265,6 +365,186 @@ def _umi(progress="Lift"):
                          {"role": "assistant", "loss": False, "content": "history"},
                          {"role": "user", "content": user}, {"role": "assistant", "content": json.dumps(answer)}],
             "images": ["../images/overview.jpg", "../images/left.jpg", "../images/right.jpg"]}
+
+
+_UMI_VIEWS = ("overview", "left_camera", "right_camera")
+_FINEART_VIEWS = (
+    ("left_camera", "right_camera"), _UMI_VIEWS, ("low_camera", "left_camera", "right_camera"),
+    ("overview", "low_camera", "left_camera", "right_camera"),
+)
+_FRAMES = (
+    "The right arm base is at (0, 0, 0) facing +y and the left at (0, 91.5, 0) facing -y.",
+    "The right arm base is at (50, -45.75, 75) facing +y and the left at (50, 45.75, 75) facing -y.",
+    "The right arm base is at (121.5, 30, 75) facing -x and the left at (30, 30, 75) facing +x.",
+    "The right arm base is at (30, -30, 75) facing +x and the left at (121.5, -30, 75) facing -x.",
+)
+
+
+def _event(version=11, views=_UMI_VIEWS, frame=_FRAMES[0], steps=4):
+    title = "attached every turn" if version == 8 else "when present"
+    system = (f"COORDINATE FRAME: Use fixed axes.\n  {frame}\n\nWORKSPACE: Table.\n\n"
+              f"IMAGES ({title}, in this order):\n" + "\n".join(f"- {v}: {v} view" for v in views))
+    prompt = _umi()["messages"][-2]["content"].split("TASK:")[1].split("IMAGES:")[0]
+    prompt = "TASK:" + prompt + "IMAGES: " + ", ".join(views) + "."
+    actions = [{"left": [cmd], "right": ["wait"]} for cmd in
+               ("move z +1", "gripper open", "gripper close", "gripper 0.25")]
+    messages = [{"role": "system", "content": system}]
+    images = []
+    for history in ([True, False] if version != 8 else [False]):
+        user = prompt
+        if not history or version == 11:
+            user = "<image>" * len(views) + user
+            images.extend(f"../images/{'past' if history else 'now'}-{v}.jpg" for v in views)
+        payload = {"progress": "Reach" if history else "Lift", "steps": actions[:4 if history else steps] + ["done"]}
+        answer = {"role": "assistant", "content": json.dumps(payload)}
+        if history:
+            answer["loss"] = False
+        messages.extend(({"role": "user", "content": user}, answer))
+    return {"messages": messages, "images": images}
+
+
+def _convert(row, name="fineart", **kwargs):
+    adapter = v7.fineart_to_v7_dialogue if name == "fineart" else v7.hy_umi_to_v7_dialogue
+    return adapter(row, random.Random(0), **{name + "_format": "nanoastra_events", "chunk_percent": 0, **kwargs})
+
+
+@pytest.mark.parametrize("views", _FINEART_VIEWS)
+@pytest.mark.parametrize("frame", _FRAMES)
+def test_fineart_event_calibration_and_camera_order(views, frame, tmp_path):
+    row = _event(views=views, frame=frame)
+    original = deepcopy(row)
+    result = _convert(row, shard_path=tmp_path / "train/train.jsonl", rollout_percent=100)
+    assert row == original
+    system, past, masked, current, target = result["messages"]
+    assert "FineART Trossen dual-arm robot" in system["content"]
+    assert "Use fixed axes. " + frame in system["content"] and "WORKSPACE" not in system["content"]
+    assert "midpoint between the fingertips" in system["content"]
+    assert result["images"] == [str(tmp_path / "images" / f"{t}-{v}.jpg") for t in ("past", "now") for v in views]
+    assert masked["loss"] is False and target.get("loss", True)
+    for user, answer, label in ((past, masked, "Reach"), (current, target, "Lift")):
+        state = json.loads(user["content"].splitlines()[0])
+        assert state["left_gripper"] == {"width": 4.4} and state["left_arm"]["z"] == 30
+        assert user["content"].endswith(control_request("adaptive", True, 4)[0] +
+                                       "".join(f"[{v}]<image>" for v in views))
+        assert json.loads(answer["content"]) == {"subtask": label, "actions": [
+            {"left_arm": {"z": 1}}, {"left_gripper": {"width": 4.4}},
+            {"left_gripper": {"width": -8.8}}, {"left_gripper": {"width": 2.2}},
+        ]}
+
+
+def test_fineart_event_world_rotation_and_wrap():
+    row = _event(version=8)
+    user = row["messages"][1]
+    user["content"] = user["content"].replace("(0, 1, 0.02)", "(-0.0174524, -0.9998477, 0)")
+    row["messages"][2]["content"] = json.dumps({"progress": "Twist", "steps": [
+        {"left": ["rotate yaw +2"], "right": ["rotate roll +15", "rotate pitch +25", "rotate yaw +20"]},
+        {"left": ["rotate yaw -2"], "right": ["wait"]},
+    ]})
+    state, reply = _parse(_convert(row))
+    assert state["left_arm"]["yaw"] == 3.12
+    assert [s["left_arm"]["yaw"] for s in reply.steps] == [0.03, -0.03]
+    start = Rotation.from_euler("z", 179, degrees=True)
+    final = Rotation.from_euler("xyz", [15, 25, 20], degrees=True) * start
+    expected = [round(math.remainder(x, math.tau), 2) for x in final.as_euler("xyz") - start.as_euler("xyz")]
+    assert [reply.steps[0]["right_arm"][k] for k in ("roll", "pitch", "yaw")] == expected
+
+
+@pytest.mark.parametrize("name", ["fineart", "hy_umi"])
+@pytest.mark.parametrize("version", [8, 9, 11])
+@pytest.mark.parametrize("length", [1, 2, 3, 4])
+def test_full_event_and_text_history_fallback(name, version, length):
+    row = _event(version, steps=length)
+    result = _convert(row, name)
+    assert len(result["messages"]) == (5 if version == 11 else 3)
+    assert result["images"] == row["images"]
+    assert ("Reach" in str(result)) == (version == 11)
+    reply = parse_unified_delta_reply(result["messages"][-1]["content"], arms=ARMS)
+    assert reply.payload_kind == ("action" if length == 1 else "actions")
+    assert len(reply.steps) == length
+    if length >= 2:
+        assert reply.steps[1]["left_gripper"]["width"] == (4.4 if name == "fineart" else 4.5)
+
+
+@pytest.mark.parametrize("name", ["fineart", "hy_umi"])
+def test_event_boundaries_and_missing_supervision(name):
+    for version in (8, 11):
+        with pytest.raises(ValueError, match="max_actions"):
+            _convert(_event(version, steps=1 if version == 11 else 4), name, max_actions=3)
+    assert _convert(_event(steps=0), name) is None
+    row = _event()
+    row["messages"][-1]["content"] = row["messages"][-1]["content"].replace("Lift", " ")
+    assert _convert(row, name) is None
+    row = _event()
+    answer = row["messages"][-1]
+    payload = json.loads(answer["content"])
+    payload["steps"].insert(0, payload["steps"][0])
+    answer["content"] = json.dumps(payload)
+    with pytest.raises(ValueError, match="max_actions"):
+        _convert(row, name)
+
+
+@pytest.mark.parametrize("turn", [1, 3])
+@pytest.mark.parametrize("old,new", [
+    ("overview, left_camera", "left_camera, overview"), ("<image>", ""),
+    ("(0, 1, 0.02)", "(0, 0, 1)"), ("(0, 1, 0.02)", "(0, 1, 1)"),
+    ("(10, 20, 30)", "(nan, 20, 30)"),
+])
+def test_invalid_visual_turn(turn, old, new):
+    row = _event()
+    user = row["messages"][turn]
+    user["content"] = user["content"].replace(old, new, 1)
+    with pytest.raises(ValueError):
+        _convert(row)
+
+
+@pytest.mark.parametrize("old,new", [
+    ("Use fixed axes.", "<think>"), ("Use fixed axes.", "<|im_end|>"), ("Use fixed axes.", "\x00"),
+    ("- overview:", "- unknown:"), ("- left_camera:", "- right_camera:"),
+])
+def test_invalid_fineart_system(old, new):
+    row = _event()
+    row["messages"][0]["content"] = row["messages"][0]["content"].replace(old, new)
+    with pytest.raises(ValueError):
+        _convert(row)
+
+
+def test_invalid_history_images_or_mask():
+    for version in (9, 11):
+        row = _event(version)
+        row["images"] = row["images"][:3] if version == 11 else row["images"] * 2
+        with pytest.raises(ValueError):
+            _convert(row)
+    row = _event()
+    del row["messages"][2]["loss"]
+    with pytest.raises(ValueError):
+        _convert(row)
+
+
+def test_umi_uses_calibrated_system_order():
+    row = _event(views=("left_camera", "overview", "right_camera"))
+    with pytest.raises(ValueError, match="camera order"):
+        _convert(row, "hy_umi")
+
+
+@pytest.mark.parametrize("model", ["Qwen3.5-9B", "Qwen3.8-27B"])
+@pytest.mark.parametrize("mode", ["fast", "cot"])
+def test_swift_visual_history_mask(model, mode):
+    pytest.importorskip("swift")
+
+    from tools.data.check_spar_template import load_train_template
+
+    folder = MODELS / "Qwen" / model
+    if not folder.is_dir():
+        pytest.skip("Requires the Qwen processor")
+    template = load_train_template(folder, max_length=16384, padding_free=True,
+                                   enable_thinking=mode == "cot", add_non_thinking_prefix=mode == "fast")
+    row = _event()
+    row["messages"][2]["reasoning_content"] = "The object was nearby."
+    row["messages"][4]["reasoning_content"] = "The grasp is secure."
+    result = _convert(row, think_mode=mode)
+    result["images"] = [Image.new("RGB", (64, 64)) for _ in result["images"]]
+    encode = v7.spar_v5.encoded_v5_dialogue if mode == "fast" else v7._encoded_cot_dialogue
+    _assert_event_mask(template, encode(template, result), result["messages"])
 
 
 def test_umi_calibration_and_incremental_motion(tmp_path):
@@ -406,24 +686,120 @@ def _prepare_spar(root):
 
 
 def test_index_builder_fallback_and_no_stale_override(tmp_path):
-    from tools.data import build_spar_v7
-
     data, cpt = _prepare_spar(tmp_path)
-    source = SparV7Source(data / "v7", shards_root=cpt / "shards", **(NO_SPAR | {"spar_percent": 100}))
-    fallback = source.manifest()
-    assert not source.path.exists()
-    build_spar_v7.build(data, cpt, 1)
-    assert source.manifest() == fallback
-    assert (data / "v7/index.json").read_bytes() == (data / "v6/index.json").read_bytes()
+    opts = NO_SPAR | {"spar_percent": 100, "shards_root": cpt / "shards"}
+    fast = v7.WmFastV1Source(data / "v6", **opts)
+    legacy = SparV7Source(data / "v7", **opts)
+    manifest = fast.manifest()
+    assert manifest and legacy.manifest() == manifest
+    assert not legacy.path.exists()
+
+    legacy.path.mkdir()
     (data / "v7/index.json").write_text("bad")
     with pytest.raises(ValueError):
-        source.manifest()
+        legacy.manifest()
+    assert fast.manifest() == manifest
+    (data / "v6/index.json").write_text("bad")
+    with pytest.raises(ValueError):
+        fast.manifest()
 
 
 def _write_shard(root, rows):
     (root / "train").mkdir(parents=True)
     (root / "train/data.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows))
     return root
+
+
+@pytest.mark.parametrize("name,legacy", [("fineart", "ee_delta_v3"), ("hy_umi", "legacy_v7")])
+def test_format_isolates_resume_key(name, legacy, tmp_path, monkeypatch):
+    pytest.importorskip("swift")
+    from wmllm.trainer.backends.swift.packed_stream import _v7_reader_key
+
+    root = _write_shard(tmp_path, [_event()])
+    (root / "images").mkdir()
+    (root / "images/ignore.jsonl").write_text("bad")
+    monkeypatch.setattr(Path, "rglob", lambda *args: pytest.fail("Recursive shard discovery"))
+    options = NO_SPAR | {name + "_root": root, name + "_percent": 100}
+
+    def key(data_format):
+        source = SparV7Source(".", **options, **{name + "_format": data_format})
+        shard, = source.manifest()
+        assert shard["records"] == str((root / "train/data.jsonl").resolve())
+        stream = SimpleNamespace(source=source, shards=[shard], template=None, world=48, accumulation=27)
+        return shard["format"], _v7_reader_key(stream, 1)
+
+    auto = key("auto")
+    assert auto == key("nanoastra_events")
+    assert auto[1] != key(legacy)[1]
+
+
+@pytest.mark.parametrize("audit", ["train_metrics.json", "counts.json"])
+@pytest.mark.parametrize("extra", [False, True])
+def test_umi_auto_uses_audit_for_text_history(tmp_path, audit, extra):
+    (tmp_path / "data.jsonl").write_text(json.dumps(_event(9)) + "\n")
+    (tmp_path / "audit").mkdir()
+    (tmp_path / "audit/distribution.json").write_text("{}")
+    opts = ({"extra_umi_sources": {"other": _extra(tmp_path, 100)}} if extra else
+            {"hy_umi_root": tmp_path, "hy_umi_percent": 100})
+    source = SparV7Source(".", chunk_percent=0, **(NO_SPAR | opts))
+    assert source.manifest()[0]["format"] == "legacy_v7"
+    assert _parse(next(source.iter_records()))[1].payload_kind == "action"
+    (tmp_path / "audit" / audit).write_text("{}")
+    assert source.manifest()[0]["format"] == "nanoastra_events"
+    assert len(_parse(next(source.iter_records()))[1].steps) == 4
+
+
+def test_fineart_event_discovery_and_relative_media(tmp_path, monkeypatch):
+    row = _event(9)
+    row["images"][0] = "../../fineart_file_groups_7/cam.jpg"
+    root = _write_shard(tmp_path / "source", [row])
+    (root / "train/data.jsonl").rename(root / "train/train.jsonl")
+    monkeypatch.setattr(v7, "read_fineart_shards", lambda *a, **kw: pytest.fail("Unexpected legacy discovery"))
+    source = SparV7Source(".", fineart_root=root, **(NO_SPAR | {"fineart_percent": 100}))
+    assert source.manifest()[0]["format"] == "nanoastra_events"
+    assert next(source.iter_records())["images"][0] == str(tmp_path / "fineart_file_groups_7/cam.jpg")
+
+
+def test_training_recipes_share_the_measured_mix():
+    small, large = [yaml.safe_load(_recipe(family).read_text()) for family in FAMILIES]
+    assert small["datasets"] == large["datasets"]
+    for train in (small, large):
+        assert train["max_steps"] == 3200
+        assert train["max_global_batch_size"] == 1296
+        packs = train["max_steps"] * train["max_global_batch_size"]
+        assert packs == 4_147_200
+        assert train["save_interval"] == 400
+        assert train["save_total_limit"] == 9
+        dataset = train["datasets"]["train"][0]
+        assert dataset["name"] == "wm_fast"
+        assert dataset["type"] == "wm_fast_v1"
+        assert dataset["path"] == "${DATA_DIR}/SPAR-SFT-RoboDesk/v6"
+        opts = dataset["options"]
+        assert opts["fineart_root"] == "${DATA_DIR}/processed/llm_wm/wm_fast_v1/fineart_history"
+        assert opts["hy_umi_root"] == "${DATA_DIR}/processed/llm_wm/wm_fast_v1/hy_umi_history"
+        assert opts["fineart_format"] == opts["hy_umi_format"] == "nanoastra_events"
+        assert opts["spar_sim_root"] == "${DATA_DIR}/SPAR-CoSFT-Sim/data"
+        assert opts["sim_window_turns"] == 8
+        assert opts["sim_offset_windows"] is True
+        assert opts["sim_libero_image_size"] == [256, 256]
+        assert opts["sim_robodojo_image_size"] == [480, 360]
+        assert opts["stratified_after_cycles"] == 2
+        assert opts["use_strata_index"] is True
+        assert opts["spar_embodiment_weights"] == {"head": 0.25, "mid": 3.35, "priority": 4.5}
+        assert opts["sim_max_epochs"] == 8.0
+        assert opts["honey_max_supervised_percent"] == 10.0
+        assert opts["honey_soft_supervised_percent"] == 9.0
+        assert opts["decontaminate_honey"] is True
+        source = v7.WmFastV1Source(".", **opts)
+        assert source.permille == FAST_PERMILLE
+        cycles, tail = divmod(packs, 1000)
+        period = Counter(source.pack_kind(i) for i in range(1000))
+        counts = Counter({name: count * cycles for name, count in period.items()})
+        counts.update(source.pack_kind(i) for i in range(tail))
+        assert counts == {
+            "spar": 1_679_618, "fineart": 1_202_688, "hy_umi": 933_120, "sim_calvin": 4_147,
+            "sim_robocasa": 82_942, "sim_libero": 20_737, "sim_robodojo": 170_036, "honey": 53_912,
+        }
 
 
 @pytest.mark.parametrize("name", ["fineart", "hy_umi", "hifi_umi"])
@@ -524,3 +900,659 @@ def test_exact_four_stream_resume(tmp_path, monkeypatch):
         assert next(original) == actual
         assert (actual[0]["reply"] == "yes") == (source.pack_kind(i) == "honey")
         assert json.dumps(state, sort_keys=True) == json.dumps(saved, sort_keys=True)
+
+
+_LIBERO_TASK = "LIVING_ROOM_SCENE5_put_the_red_mug_on_the_left_plate"
+_SIM_VIEWS = {"calvin": ("agentview", "wrist"), "libero": ("agentview", "wrist"),
+              "robocasa": ("left_view", "right_view", "wrist_view"), "robodojo": ("head", "left_wrist", "right_wrist")}
+
+
+def _sim_row(suite="calvin", n=1, *, width=4.0, dw=0, marker=0):
+    """Match the Parquet wire format, with asymmetric JPEGs and distinct per-turn positions."""
+    frame = Image.new("RGB", (32, 16), "blue")
+    frame.paste("red", (0, 0, 16, 16))
+    jpeg = BytesIO()
+    frame.save(jpeg, "JPEG", quality=95)
+    ident = f"libero/libero_90/{_LIBERO_TASK}/demo_1" if suite == "libero" else f"{suite}/episode_{marker}"
+    messages = [{"role": "system", "content": "## TASK\n\nPut the mug on the right plate.\n"}]
+    images = []
+    for i in range(n):
+        state, delta = {}, {}
+        for prefix in ("left_", "right_") if suite == "robodojo" else ("",):
+            state[prefix + "arm"] = {"x": marker + i, "y": 1.5, "z": 25.1, "roll": 3.11, "pitch": 0.07, "yaw": 0.02}
+            delta[prefix + "arm"] = {"x": i + 1, "y": 0, "z": -0.9, "roll": -0.17, "pitch": 0.05, "yaw": 0}
+            state[prefix + "gripper"] = {"width": width}
+            delta[prefix + "gripper"] = {"width": dw}
+        content = [{"type": "text", "text": json.dumps(state) + "\n\nCamera frames follow."}]
+        for view in _SIM_VIEWS[suite]:
+            content.extend([{"type": "text", "text": f"[{view}]"}, {"type": "image", "image_index": len(images)}])
+            images.append({"bytes": jpeg.getvalue(), "path": "unused.jpg"})
+        messages.append({"role": "user", "content": content})
+        messages.append({"role": "assistant", "content": "```json\n" + json.dumps(delta) + "\n```",
+                         "reasoning_content": "Goal: hidden. Stage: approach target (step 1/8). Next: (+3,-1,0)."})
+    body = {"calvin": "franka_panda", "libero": "franka_panda", "robocasa": "franka_panda_omron",
+            "robodojo": "arx_x5_bimanual"}
+    return {"id": ident, "suite": suite, "task": "libero_90" if suite == "libero" else "Metadata fallback",
+                "embodiment": body[suite], "replay_success": True, "turn_n": n, "masked_turns": [], "messages": messages, "images": images}
+
+
+def _convert_sim(row, draw=50, turn=0, start=0, **options):
+    return sim.sim_to_v7_dialogue(row, row["suite"], start, _Cut(draw, turn), **options)
+
+
+@pytest.mark.parametrize("suite", ["robotwin2_clean", "robotwin2_rand", "other", "../libero"])
+def test_sim_reject_unknown_suite_before_discovery(suite):
+    with pytest.raises(ValueError):
+        sim.admitted(suite, {})
+    with pytest.raises(ValueError):
+        SparV7Source(".", **ROOTS, spar_sim_percent={suite: 0})
+    with pytest.raises(ValueError):
+        SparV7Source(".", **ROOTS, extra_umi_sources={"sim_" + suite: _extra(".", 0)})
+
+
+@pytest.mark.parametrize("options", [
+    {"spar_sim_percent": 1}, {"spar_sim_percent": False}, {"spar_sim_percent": {"calvin": 0.05}},
+    {"spar_sim_root": None}, {"spar_sim_root": "/data/robotwin2_clean"}, {"sim_window_turns": 0},
+    {"sim_window_turns": True}, {"sim_libero_image_size": [256]}, {"sim_robodojo_image_size": (0, 360)},
+    {"think_mode": "cot"},
+])
+def test_invalid_sim_options(options):
+    with pytest.raises(ValueError):
+        SparV7Source(".", **(NO_SPAR | {"spar_sim_root": ".", "spar_sim_percent": {"calvin": 100}} | options))
+
+
+def test_sim_admission_and_eval_slug_spoofing():
+    row = _sim_row("libero")
+    assert sim.admitted("libero", row)
+    assert not sim.admitted("calvin", row)
+    for suite in ("libero_spatial", "libero_object", "libero_goal", "libero_10"):
+        assert _convert_sim(dict(row, id=f"libero/{suite}/{_LIBERO_TASK}/demo_0")) is None
+    assert len(sim.libero_eval_tasks()) == 40
+    for task in (*sim.libero_eval_tasks(), "SCENE_", "STUDY_SCENE1_", "", "libero_90"):
+        assert _convert_sim(dict(row, id=f"libero/libero_90/{task}/demo_0")) is None
+    assert _convert_sim(dict(row, id=None)) is None
+    for success in (False, 1, "True", None):
+        assert _convert_sim(dict(_sim_row("robodojo"), replay_success=success, messages=None)) is None
+
+
+@pytest.mark.parametrize("reasoning,expected", [
+    ("Goal: get it. Stage: grasp. Next: (+4.2,-2,0).", "grasp"),
+    ("Stage: release (step 2/7). Open gripper (+3.1).", "release"),
+    ("Stage: continuous manipulation (2/51). arm large move", "continuous manipulation"),
+    ("Continuing approach target at step 2/14: arm large move", "approach target"),
+    ("Progress 3/9 (transport and align): lower by 5", "transport and align"),
+    ("<think>Stage: final alignment. Next: roll +1.2</think>", "final alignment"),
+    ("Next: move +0.4", None), ("Stage: (+2.0,0,0)", None), ("", None), (None, None),
+])
+def test_sim_clean_stage(reasoning, expected):
+    stage = sim.subtask({"reasoning_content": reasoning})
+    assert stage == expected
+    assert not re.search(r"<think>|step |[/+\d]|Goal:|Next:", stage or "")
+
+
+def test_sim_libero_controller_parity_and_rigid_transform(monkeypatch):
+    from wmllm.eval.benchmarks.libero_delta import Controller as LiberoController
+    from wmllm.eval.benchmarks.libero_delta import Target
+
+    monkeypatch.setenv("WM_BENCHMARK_ENABLE_THINKING", "false")
+    row = _sim_row("libero", width=8.2, dw=-1)
+    result = _convert_sim(row)
+    task = "put the red mug on the left plate"
+    policy = LiberoController(task, "eef_delta_cm_rad_v4").policy
+    assert result["messages"][0]["content"] == policy.system
+    assert result["messages"][1]["content"].endswith("[ext1]<image>[wrist]<image>")
+    for image in result["images"]:
+        assert image.size == (256, 256)
+        assert image.getpixel((10, 128))[2] > 240 and image.getpixel((245, 128))[0] > 240
+    displayed, reply = _parse(result, arms=SINGLE)
+    assert displayed["gripper"]["width"] == 8.0
+    assert reply.steps[0]["gripper"]["width"] == -0.8
+    assert "yaw" not in json.loads(result["messages"][-1]["content"])["action"]["arm"]
+    # Evaluation applies a parsed delta to the exact measured flange, not its rounded prompt.
+    offset = Rotation.from_euler("xyz", [3.11, .07, .02]).as_matrix()[:, 2] * 9.65
+    xyz = [0, 1.5, 25.1] - offset
+    for k, x in zip("xyz", xyz, strict=True):
+        assert displayed["arm"][k] == round(x, 1)
+        displayed["arm"][k] = x
+    target = Target.from_delta(displayed, reply.steps[0], flange=True)
+    assert math.dist(target.position, [1, 1.5, 24.2]) * 10 < 0.1
+    assert target.width == pytest.approx(7.2)
+    assert target.orientation.as_euler("xyz") == pytest.approx([2.94, .12, .02])
+    assert all(im.size == (32, 16) for im in _convert_sim(row, libero_image_size=None)["images"])
+
+
+@pytest.mark.parametrize("suite,views", [("calvin", ("ext1", "wrist")), ("robocasa", ("ext1", "ext2", "wrist"))])
+def test_sim_panda_preserves_bytes_and_native_pose(suite, views):
+    row = _sim_row(suite, width=7.8, dw=2)
+    result = _convert_sim(row)
+    state, reply = _parse(result, arms=SINGLE)
+    assert state["arm"]["z"] == 25.1 and reply.steps[0]["arm"]["x"] == 1
+    assert reply.steps[0]["gripper"]["width"] == 0.2
+    assert result["messages"][0]["content"].endswith("Put the mug on the right plate.")
+    assert result["messages"][1]["content"].endswith("".join(f"[{v}]<image>" for v in views))
+    for before, after in zip(row["images"], result["images"], strict=True):
+        assert before["bytes"] is after["bytes"] and after["path"] is None
+    row["messages"][0]["content"] = ""
+    assert _convert_sim(row)["messages"][0]["content"].endswith("Metadata fallback")
+    row["messages"][1]["content"][1]["text"] = "[wrong_view]"
+    with pytest.raises(ValueError, match="camera"):
+        _convert_sim(row)
+
+
+@pytest.mark.parametrize("draw", [0, 35, 50])
+def test_sim_robodojo_unannotated(draw):
+    row = _sim_row("robodojo", n=4, width=9, dw=-12)
+    for answer in row["messages"][2::2]:
+        answer.pop("reasoning_content")
+    result = _convert_sim(row, draw)
+    assert all(im.size == (480, 360) for im in result["images"])
+    assert result["messages"][0]["content"].endswith("Put the mug on the right plate.")
+    assert "ARX-X5" in result["messages"][0]["content"]
+    for user, answer in zip(result["messages"][1::2], result["messages"][2::2], strict=True):
+        assert control_request("adaptive", False, 4)[0] in user["content"]
+        assert user["content"].endswith("[head]<image>[left_wrist]<image>[right_wrist]<image>")
+        assert json.loads(user["content"].splitlines()[0])["left_gripper"]["width"] == 8.8
+        reply = parse_unified_delta_reply(answer["content"], arms=ARMS, require_subtask=False)
+        assert reply.payload_kind == "action" and reply.steps[0]["right_gripper"]["width"] == -8.8
+
+
+def test_sim_masks_and_window_end():
+    row = _sim_row(n=12)
+    row["masked_turns"] = [1, 6, 7, 8, 9, 10, 11]
+    for draw, turn in [(50, 0), (0, 6)]:
+        result = _convert_sim(row, draw, turn)
+        assert len(result["images"]) == 12 and len(result["messages"]) == 13
+        assert [i for i, a in enumerate(result["messages"][2::2]) if a.get("loss") is False] == [1]
+        final = parse_unified_delta_reply(result["messages"][-1]["content"], arms=SINGLE)
+        assert len(final.steps) == 1 and final.steps[0]["arm"]["x"] == 6
+    assert _convert_sim(row, start=8) is None
+    row["masked_turns"] = [8]
+    result = _convert_sim(row, 35, start=8)
+    assert result["messages"][2]["loss"] is False
+    assert [a["arm"]["x"] for a in parse_unified_delta_reply(result["messages"][-1]["content"],
+                                                             arms=SINGLE).steps] == [10, 11]
+    assert len(_convert_sim(row, 0, 6)["images"]) == 14
+    assert len(json.loads(_convert_sim(row, 0, 6)["messages"][-1]["content"])["actions"]) == 2
+
+
+@pytest.mark.parametrize("boundary", ["mask", "change", "missing"])
+def test_sim_segments_observe_stage_and_mask_boundaries(boundary):
+    row = _sim_row("libero", n=6)
+    if boundary == "mask":
+        row["masked_turns"] = [3]
+    else:
+        row["messages"][8]["reasoning_content"] = "Stage: release." if boundary == "change" else ""
+    row["messages"][8]["content"] = "unread past the boundary"
+    for image in row["images"][2:]:
+        image["bytes"] = b"future images must not be decoded"
+    for draw, kind, count in [(0, "actions", 3), (35, "rollout", 2)]:
+        result = _convert_sim(row, draw)
+        assert len(result["images"]) == 2 and len(result["messages"]) == 3
+        assert "reasoning_content" not in str(result) and "<think>" not in str(result)
+        assert "hidden" not in str(result) and "release" not in result["messages"][-1]["content"]
+        _, reply = _parse(result, arms=SINGLE)
+        assert reply.payload_kind == kind and len(reply.steps) == count
+        if draw == 35:
+            assert reply.outcomes == ({"arm": {"x": 1}},) * 2
+    row["masked_turns"] = [2]
+    _, reply = _parse(_convert_sim(row, 35), arms=SINGLE)
+    assert reply.payload_kind == "action"
+
+
+def test_sim_rollout_differences_precede_display_rounding():
+    row = _sim_row("libero", n=3)
+    middle = row["messages"][3]["content"][0]
+    state = json.loads(middle["text"].splitlines()[0])
+    state["arm"]["pitch"] = 0.12
+    state["gripper"]["width"] = 3.5
+    middle["text"] = json.dumps(state)
+    _, plan = _parse(_convert_sim(row, 35), arms=SINGLE)
+    # The first two flange x coordinates display as 0.7 and 2.1. Their physical difference is 1.47994.
+    assert plan.outcomes == ({"arm": {"x": 1.5}, "gripper": {"width": -0.5}},
+                             {"arm": {"x": 0.5}, "gripper": {"width": 0.5}})
+
+
+def test_sim_contact_requires_fresh_observation():
+    row = _sim_row(n=5, width=0.2, dw=-0.5)
+    _, reply = _parse(_convert_sim(row, 0), arms=SINGLE)
+    assert reply.payload_kind == "actions" and len(reply.steps) == 1
+    assert reply.steps[0]["gripper"]["width"] == -0.2
+    _, reply = _parse(_convert_sim(_sim_row(n=6, width=-0.1), 0), arms=SINGLE)
+    assert len(reply.steps) == 4 and all(step["gripper"]["width"] == 0 for step in reply.steps)
+
+
+def _write_sim(root, suite, index, rows, *, group_size=None):
+    import pyarrow as pa
+    from pyarrow import parquet
+
+    path = root / suite / f"train-{index:05d}.parquet"
+    path.parent.mkdir(exist_ok=True)
+    table = pa.Table.from_pylist([dict(r, messages=json.dumps(r["messages"])) for r in rows])
+    parquet.write_table(table, path, row_group_size=group_size)
+    return path
+
+
+def _sim_source(root, suite="calvin", **options):
+    return SparV7Source(".", **NO_SPAR, spar_sim_root=root, spar_sim_percent={suite: 100}, **options)
+
+
+def test_sim_robodojo_split_records_and_failures(tmp_path, monkeypatch):
+    monkeypatch.setenv("HF_DATASETS_CACHE", str(tmp_path / "cache"))
+    rows = [_sim_row("robodojo", n=3, marker=i) for i in range(3)]
+    for i, row in enumerate(rows):
+        row.update(id=f"robodojo/stack_bowls/episode_001#w{i}", replay_success=i < 2)
+    _write_sim(tmp_path, "robodojo", 0, rows)
+    source = _sim_source(tmp_path, "robodojo", chunk_percent=100, rollout_percent=0)
+    seen = set()
+    for row in source.iter_records():
+        seen.add(json.loads(row["messages"][1]["content"].splitlines()[0])["left_arm"]["x"])
+        plan = parse_unified_delta_reply(row["messages"][-1]["content"], arms=ARMS)
+        assert len(row["messages"]) // 2 + len(plan.steps) - 1 == 3
+    assert seen == {0, 1}
+
+
+def test_sim_metadata_index_and_48_reader_partition(tmp_path, monkeypatch):
+    from pyarrow.parquet import ParquetFile
+
+    cache = tmp_path / "cache"
+    monkeypatch.setenv("HF_DATASETS_CACHE", str(cache))
+    for shard in range(2):
+        rows = [_sim_row(n=9, marker=10 * (25 * shard + j)) for j in range(25)]
+        _write_sim(tmp_path, "calvin", shard, rows, group_size=10)
+    source = _sim_source(tmp_path, chunk_percent=0, rollout_percent=0)
+    manifest = source.manifest()
+    reads, groups = [], []
+    read, group = ParquetFile.read, ParquetFile.read_row_group
+
+    def metadata(file, *, columns):
+        reads.append(columns)
+        return read(file, columns=columns)
+
+    def media(file, index, *, columns):
+        groups.append(index)
+        return group(file, index, columns=columns)
+
+    monkeypatch.setattr(ParquetFile, "read", metadata)
+    monkeypatch.setattr(ParquetFile, "read_row_group", media)
+    all_windows = []
+    for reader in range(48):
+        stream = v7._robot_stream(source, "sim_calvin", manifest, v7._RAW, reader, 48, {})
+        indices = [json.loads(row["messages"][1]["content"].splitlines()[0])["arm"]["x"] for row in stream]
+        assert len(indices) == 100 * (reader + 1) // 48 - 100 * reader // 48
+        all_windows.extend(indices)
+    assert sorted(all_windows) == [10*i + t for i in range(50) for t in (0, 8)]
+    assert reads == [["id", "suite", "embodiment", "replay_success", "turn_n", "masked_turns"]] * 2
+    assert len(list(cache.rglob("*.npz"))) == 1
+    groups.clear()
+    assert len(list(source.iter_records())) == 100 and len(groups) == 6
+    assert len(list(_sim_source(tmp_path, sim_window_turns=3).iter_records())) == 150
+    assert len(list(cache.rglob("*.npz"))) == 2
+
+
+def test_sim_resume_key_and_serialized_cursor(tmp_path, monkeypatch):
+    pytest.importorskip("swift")
+    from wmllm.trainer.backends.swift.packed_stream import _v7_reader_key
+
+    monkeypatch.setenv("HF_DATASETS_CACHE", str(tmp_path / "cache"))
+    monkeypatch.setattr(v7.spar_v5, "encoded_v5_dialogue", _encode)
+    path = _write_sim(tmp_path, "calvin", 0, [_sim_row(n=n) for n in (11, 3, 9)], group_size=2)
+
+    def key(**options):
+        source = _sim_source(tmp_path, **options)
+        stream = SimpleNamespace(source=source, shards=source.manifest(), template=None, world=48, accumulation=27)
+        return _v7_reader_key(stream, 1)
+
+    before = key()
+    assert before == key(sim_libero_image_size=[256, 256])
+    assert len({before, key(sim_window_turns=4), key(sim_libero_image_size=None),
+                key(sim_robodojo_image_size=[240, 180])}) == 4
+    with monkeypatch.context() as changed:
+        original = Path.read_bytes
+        changed.setattr(Path, "read_bytes", lambda p: original(p) + (b"#" if p == Path(sim.__file__) else b""))
+        assert key() != before
+    stamp = path.stat().st_mtime_ns
+    os.utime(path, ns=(stamp, stamp + 1_000_000_000))
+    assert key() != before
+    source, cursor = _sim_source(tmp_path), {}
+    original = _stream(source, source.manifest(), cursor)
+    list(islice(original, 7))
+    saved = json.loads(json.dumps(cursor))
+    assert len(saved["sim_calvin"]["pending"]) == 3
+    restored = _stream(source, source.manifest(), saved)
+    for _ in range(17):
+        assert json.dumps(next(original)) == json.dumps(next(restored))
+        assert json.dumps(cursor) == json.dumps(saved)
+
+
+def test_sim_disabled_by_default():
+    default = SparV7Source(".", **ROOTS)
+    assert default.permille == {"spar": 500, "fineart": 250, "hy_umi": 150, "honey": 100}
+    for disabled in (0, 0.0, {}, {"calvin": 0}):
+        other = SparV7Source(".", **ROOTS, spar_sim_percent=disabled)
+        assert other.roots == default.roots and other._slots == default._slots
+
+
+def test_fast_registration_and_protocol(tmp_path):
+    from wmllm.dataset import WmFastV1Source, get_dataset_class
+    from wmllm.eval.benchmarks.model_protocol import training_protocol
+
+    opts = NO_SPAR | {"extra_umi_sources": {"other": _extra("${DATA_DIR}/other", 100)}}
+    data = {"train": [{"name": "fast", "type": "wm_fast_v1", "path": "unused", "options": opts}]}
+    (spec,), _, _ = parse_datasets_config(data, {"DATA_DIR": str(tmp_path)})
+    assert get_dataset_class(spec.reader) is WmFastV1Source
+    assert isinstance(WmFastV1Source(spec.path, **spec.options), SparV7Source)
+    assert spec.options["extra_umi_sources"]["other"]["path"] == str(tmp_path / "other")
+    assert training_protocol(data) == "eef_delta_cm_rad_v4"
+
+
+def test_fast_swift_index_and_keys(tmp_path, monkeypatch):
+    from wmllm.dataset import WmFastV1Source
+
+    root = _write_shard(tmp_path, [_umi(str(i)) for i in range(6)])
+    _write_strata(root, [0, 1, 2] * 2)
+    opts = NO_SPAR | {"hy_umi_root": str(root), "hy_umi_percent": 100, "stratified_after_cycles": 2,
+                      "use_strata_index": True}
+    spec = DatasetSpec(name="fast", type="wm_fast_v1", swift_id="fast", path=str(root), options=opts)
+    template = SimpleNamespace(max_length=16384, sequence_parallel_size=1, padding_free=True)
+    stream = _swift_stream(spec, template, monkeypatch)
+    assert isinstance(stream.source, WmFastV1Source)
+    assert stream.source.strata["hy_umi"][0] == bytes([0, 1, 2] * 2)
+    from wmllm.trainer.backends.swift.packed_stream import _v7_reader_key
+
+    def key(**changes):
+        source = WmFastV1Source(".", **(opts | changes))
+        return _v7_reader_key(SimpleNamespace(source=source, shards=source.manifest(), template=template,
+                                              world=1, accumulation=1), 1)
+
+    keys = {key(), key(sim_offset_windows=True), key(stratified_after_cycles=3), key(use_strata_index=False),
+            key(spar_embodiment_weights={"head": .25, "mid": 3.5, "priority": 4.5}), key(sim_max_epochs=8),
+            key(honey_max_supervised_percent=10), key(honey_max_supervised_percent=10, honey_soft_supervised_percent=8)}
+    _write_strata(root, [2, 1, 0] * 2)
+    assert len(keys) == 8 and key() not in keys
+
+
+@pytest.mark.parametrize("invalid", [
+    {"sim_offset_windows": 1}, {"sim_offset_windows": True, "sim_window_turns": 7},
+    {"stratified_after_cycles": True}, {"stratified_after_cycles": -1}, {"use_strata_index": 1},
+    {"spar_embodiment_weights": {"head": 0}}, {"spar_embodiment_weights": {"head": 1, "mid": -1, "priority": 2}},
+    {"sim_max_epochs": float("nan")}, {"sim_max_epochs": -1}, {"honey_max_supervised_percent": 101},
+    {"honey_max_supervised_percent": 10, "honey_soft_supervised_percent": 11},
+])
+def test_fast_invalid_options(invalid):
+    with pytest.raises(ValueError):
+        v7.WmFastV1Source(".", **ROOTS, **invalid)
+
+
+def test_fast_sim_prefix_offset_and_masks():
+    row = _sim_row(n=17)
+    row["masked_turns"] = [1, 6, 7, 16]
+    assert list(sim.window_starts(row, 8, True)) == [0, 8, 4]
+    base = _convert_sim(row, draw=0, sim_offset_windows=True)
+    assert len(base["messages"]) == 13 and len(base["images"]) == 12
+    assert [i for i, m in enumerate(base["messages"][2::2]) if m.get("loss") is False] == [1]
+    assert all("action" in json.loads(m["content"]) for m in base["messages"][2::2])
+    for draw, kind in ((69, "actions"), (70, "rollout")):
+        window = _convert_sim(row, draw=draw, start=4, turn=4, sim_offset_windows=True)
+        assert len(window["images"]) == 10
+        assert kind in json.loads(window["messages"][-1]["content"])
+        assert "hidden" not in str(window["messages"])
+    # A masked outcome, stage boundary or missing current stage cannot form a rollout.
+    for i in (8, 9):
+        changed = deepcopy(row)
+        changed["messages"][2 * i + 2]["reasoning_content"] = ""
+        result = _convert_sim(changed, draw=70, start=4, turn=4, sim_offset_windows=True)
+        assert "action" in json.loads(result["messages"][-1]["content"])
+    assert _convert_sim(row, start=16, sim_offset_windows=True) is None
+    assert list(sim.window_starts({"turn_n": 12, "masked_turns": list(range(4, 12))}, 8, True)) == [0]
+
+
+def test_fast_sim_complete_metadata():
+    from pyarrow.parquet import ParquetFile
+
+    root = DATA / "SPAR-CoSFT-Sim/data"
+    if not root.is_dir():
+        pytest.skip("Requires SPAR-CoSFT-Sim")
+    totals = Counter()
+    base = clean = 0
+    for suite in sim.SIM_SUITES:
+        for file in sim.parquet_files(root / suite, suite):
+            with ParquetFile(file) as reader:
+                rows = reader.read(columns=sim._METADATA).to_pylist()
+            for row in rows:
+                if sim.admitted(suite, row):
+                    masked = set(row["masked_turns"])
+                    for start in sim.window_starts(row, 8, True):
+                        totals[suite] += 1
+                        if start % 8 == 0:
+                            base += 1
+                            clean += sum(i not in masked for i in range(start, min(start + 8, row["turn_n"])))
+    assert totals == {"calvin": 7216, "robocasa": 60637, "libero": 17564, "robodojo": 65598}
+    assert (sum(totals.values()), base, clean) == (151015, 90556, 645501)
+
+
+def _write_strata(root, groups):
+    audit = root / "audit"
+    audit.mkdir(exist_ok=True)
+    (audit / "strata.json").write_text(json.dumps({"target_epochs": [2.25, 3, 4]}))
+    (audit / "strata_uint8.bin").write_bytes(bytes(groups))
+
+
+def _one_pack(template, row):
+    return {"input_ids": [1] * 16384, "labels": [-100] * 16380 + [1, 2, 3, 4],
+            "reply": row["messages"][-1]["content"]}
+
+
+def test_fast_stratified_full_coverage_and_resume(tmp_path, monkeypatch):
+    monkeypatch.setenv("HF_DATASETS_CACHE", str(tmp_path / "cache"))
+    monkeypatch.setattr(v7.spar_v5, "encoded_v5_dialogue", _one_pack)
+    root = _write_shard(tmp_path, [_umi(str(i)) for i in range(48)])
+    _write_strata(root, [0, 1, 2] * 16)
+    source = v7.WmFastV1Source(".", hy_umi_root=root, use_strata_index=True, stratified_after_cycles=2,
+                               **(NO_SPAR | {"hy_umi_percent": 100}))
+    shards = source.manifest()
+
+    def labels(stream, n):
+        return [int(json.loads(next(stream)[0]["reply"])["subtask"]) for _ in range(n)]
+
+    for rank in range(2):
+        state = {}
+        stream = _stream(source, shards, state, rank, 2)
+        for _ in range(2):
+            assert sorted(labels(stream, 24)) == list(range(rank, 48, 2))
+        heads = []
+        for _ in range(8):
+            batch = labels(stream, 13)
+            assert len(set(batch)) == 13 and Counter(i % 3 for i in batch) == {0: 1, 1: 4, 2: 8}
+            heads.extend(i for i in batch if i % 3 == 0)
+        assert len(set(heads)) == 8
+        labels(stream, 4)
+        saved = json.loads(json.dumps(state))
+        restored = _stream(source, shards, saved, rank, 2)
+        assert labels(stream, 35) == labels(restored, 35)
+        assert state == saved
+
+
+def test_fast_strata_missing_and_corrupt(tmp_path, monkeypatch):
+    monkeypatch.setattr(v7.spar_v5, "encoded_v5_dialogue", _one_pack)
+    root = _write_shard(tmp_path, [_umi(str(i)) for i in range(3)])
+    options = NO_SPAR | {"hy_umi_percent": 100, "hy_umi_root": root,
+                         "use_strata_index": True, "stratified_after_cycles": 0}
+    source = v7.WmFastV1Source(".", **options)
+    stream = _stream(source, source.manifest(), {})
+    assert {json.loads(next(stream)[0]["reply"])["subtask"] for _ in range(3)} == {"0", "1", "2"}
+    _write_strata(root, [0, 1])
+    source = v7.WmFastV1Source(".", **options)
+    with pytest.raises(ValueError, match="strata index"):
+        next(_stream(source, source.manifest(), {}))
+    _write_strata(root, [0, 3, 1])
+    with pytest.raises(ValueError, match="strata index"):
+        v7.WmFastV1Source(".", **options).manifest()
+
+
+def test_fast_spar_embodiment_rotation(monkeypatch):
+    tags = ["dualarm3cam_agibot", "oxe_droid", "robocoin_piper"]
+    assert [v7._embodiment_group(tag) for tag in tags] == [0, 1, 2]
+    assert [v7._embodiment_group(tag) for tag in ("robomind_franka_1rgb", "robomind_franka_3rgb",
+                                                "robomind_franka_dual", "robomind_agilex")] == [1, 2, 2, 2]
+    weights = {"head": .25, "mid": 1, "priority": 2}
+    source = v7.WmFastV1Source(".", shards_root=".", stratified_after_cycles=2, spar_embodiment_weights=weights,
+                               **(NO_SPAR | {"spar_percent": 100}))
+    shards = [{"stream": "spar", "embodiment": tag} for tag in tags]
+    units = [(i, j) for i in range(3) for j in range(8)]
+    monkeypatch.setattr(v7, "_spar_reader", lambda *_: (units, lambda *_: [0], lambda key, rng: key))
+    monkeypatch.setattr(v7.spar_v5, "encoded_v5_dialogue",
+                        lambda template, row: {"input_ids": [1] * 16384, "key": row})
+    stream = _stream(source, shards, {})
+    for cycle in range(4):
+        batch = [next(stream)[0]["key"] for _ in range(24 if cycle < 2 else 13)]
+        assert all(k[0] == cycle for k in batch)
+        assert len(batch) == len(set(batch))
+        assert Counter(k[1] for k in batch) == ({0: 8, 1: 8, 2: 8} if cycle < 2 else {0: 1, 1: 4, 2: 8})
+
+
+def test_fast_sim_guard_flush_and_resume(tmp_path, monkeypatch):
+    monkeypatch.setenv("HF_DATASETS_CACHE", str(tmp_path / "cache"))
+    monkeypatch.setattr(v7.spar_v5, "encoded_v5_dialogue",
+                        lambda template, row: {"input_ids": [1] * 5000, "labels": [-100] * 4999 + [7],
+                                               "text": row["messages"][1]["content"]})
+    _write_sim(tmp_path, "calvin", 0, [_sim_row(n=12)])
+    root = _write_shard(tmp_path / "umi", [_umi()])
+    source = v7.WmFastV1Source(".", spar_sim_root=tmp_path, spar_sim_percent={"calvin": 90},
+                               sim_offset_windows=True, sim_max_epochs=8, hy_umi_root=root,
+                               **(NO_SPAR | {"hy_umi_percent": 10}))
+    shards, cursor = source.manifest(), {}
+    stream = _stream(source, shards, cursor)
+    while cursor.get("sim_calvin", {}).get("exposed_windows", 0) < 18:
+        next(stream)
+    saved = json.loads(json.dumps(cursor))
+    assert saved["sim_calvin"]["pending"]
+    replay = _stream(source, shards, saved)
+    for _ in range(20):
+        assert next(stream) == next(replay)
+        assert json.dumps(cursor) == json.dumps(saved)
+    state = cursor["sim_calvin"]
+    assert state["max_windows"] == state["exposed_windows"] == state["supervised_tokens"] == 24
+    assert state["total_tokens"] == 120000 and not state["pending"] and cursor["rerouted"] > 0
+    assert cursor["hy_umi"]["packs"] + state["packs"] == cursor["next_microstep"]
+
+
+def test_fast_honey_guard_candidate_resume(tmp_path, monkeypatch):
+    monkeypatch.setattr(v7.spar_v5, "encoded_v5_dialogue", _one_pack)
+    root = _write_shard(tmp_path / "umi", [_umi()])
+
+    def honey(source, template, rank, readers, cursor):
+        i = cursor.get("next", 0)
+        while True:
+            i += 1
+            cursor["next"] = i
+            yield [{"input_ids": [i] * 20, "labels": [-100] * 12 + [i] * 8}]
+
+    monkeypatch.setattr(v7.spar_v6, "_honey_packs", honey)
+    source = v7.WmFastV1Source(".", hy_umi_root=root, honey_root=tmp_path, decontaminate_honey=False,
+                               honey_max_supervised_percent=10, honey_soft_supervised_percent=9,
+                               **(NO_SPAR | {"hy_umi_percent": 90, "honey_percent": 10}))
+    shards = [v7._descriptor("hy_umi", root / "train/data.jsonl", 0, "legacy_v7")]
+    cursor = {}
+    stream = _stream(source, shards, cursor)
+    while not cursor.get("rerouted"):
+        next(stream)
+        assert cursor["next_microstep"] < 100
+    saved = json.loads(json.dumps(cursor))
+    replay = _stream(source, shards, saved)
+    previous = cursor["honey"]["next"]
+    for _ in range(180):
+        pack = next(stream)
+        assert pack == next(replay) and json.dumps(cursor) == json.dumps(saved)
+        if "reply" not in pack[0]:
+            previous += 1
+            assert pack[0]["input_ids"][0] == previous
+            assert 9 * cursor["honey"]["supervised_tokens"] <= cursor["hy_umi"]["supervised_tokens"]
+    assert cursor["honey"]["packs"] == previous > 2
+    assert cursor["honey"]["supervised_tokens"] == 8 * previous
+    assert cursor["honey"]["total_tokens"] == 20 * previous
+    assert cursor["honey"]["packs"] + cursor["hy_umi"]["packs"] == cursor["next_microstep"]
+
+
+@pytest.mark.parametrize("fps", [30, 90])
+def test_fast_builder_raw_timestamps_and_cache(fps, tmp_path):
+    import numpy as np
+
+    from tools.data import build_wm_fast_v1 as build
+
+    raw = np.arange(fps * 2935)
+    times = (raw / fps).astype(np.float32)
+    assert np.max(np.abs(times - raw / fps)) > 1e-4
+    assert build.aligned_timestamps(times, fps)
+    times[-1] = times[-2]
+    assert not build.aligned_timestamps(times, fps)
+    meta = {"episode": 7, "source_fps": fps}
+    cache = tmp_path / "fineart_history/images"
+    (cache / "ep00007").mkdir(parents=True)
+    assert build.cache_roots(tmp_path, meta) == ([cache] if fps == 30 else [])
+
+
+def test_fast_builder_gapped_physical_rows_and_hash():
+    import numpy as np
+
+    from tools.data import build_wm_fast_v1 as build
+
+    assert build.episode_runs(np.array([9, 9, 13, 27, 27])) == [(9, 0, 2), (13, 2, 3), (27, 3, 5)]
+    with pytest.raises(ValueError, match="Disjoint"):
+        build.episode_runs(np.array([9, 13, 9]))
+    state = np.zeros((4, 2, 8), dtype=np.float32)
+    state[:, :, 6] = 1
+    before = build.state_hash(state)
+    state[1, :, 3:7] *= -1
+    assert build.state_hash(state) == before and state[1, 0, 6] == -1
+    state[1, 0, 7] += 1
+    assert build.state_hash(state) != before
+
+
+def test_fast_builder_priorities_and_exact_exposure():
+    from tools.data import build_wm_fast_v1 as build
+
+    tasks = {"把书放回书架": 10000, "打开收纳箱盖子": 10000, "将杯子放回柜子": 40,
+             "将两只袜子夹取到适合操作的位置": 8000, "折袖子": 60, "将试管插入试管架": 8000,
+             "将颗粒扫进簸箕": 10000, "将工具传给左夹爪": 9000}
+    assert list(build.task_groups("hy_umi", tasks, None).values()) == [0, 1, 1, 2, 2, 2, 2, 2]
+    ids = bytes([0] * 120 + [1] * 13 + [2] * 40)
+    meta = build.strata_metadata("fineart", ids, None)
+    assert meta["counts"] == [120, 13, 40]
+    assert sum(n * e for n, e in zip(meta["counts"], meta["target_epochs"], strict=True)) == pytest.approx(
+        1202688 * 6.771)
+
+
+def test_fast_builder_journal_and_checksum(tmp_path):
+    from tools.data import build_wm_fast_v1 as build
+
+    journal, image = tmp_path / "episode.done", tmp_path / "sample.jpg"
+    draws = []
+
+    def extract():
+        draws.append(1)
+        build.atomic(image, b"image")
+
+    build.progress(journal, "first", [image], extract)
+    build.progress(journal, "first", [image], extract)
+    assert len(draws) == 1
+    image.unlink()
+    build.progress(journal, "first", [image], extract)
+    build.progress(journal, "second", [image], extract)
+    assert len(draws) == 3 and not list(tmp_path.glob("*.pending"))
+    audit = tmp_path / "audit"
+    audit.mkdir()
+    build.atomic(audit / "scan_manifest.json", {"source": "fineart", "hashes": {"index": "bad"}})
+    (audit / "index").write_bytes(b"changed")
+    with pytest.raises(ValueError, match="integrity"):
+        build.materialize("fineart", tmp_path, tmp_path, 1)
+    assert not (tmp_path / "train").exists()
+
+
+def test_fast_redirect_is_proportional():
+    source = v7.WmFastV1Source(".", **ROOTS, spar_percent=40.5, fineart_percent=29,
+                               hy_umi_percent=22.5, honey_percent=8, honey_max_supervised_percent=10)
+    cursor = {}
+    assert Counter(v7._reroute(source, cursor, 15) for _ in range(920)) == {
+        "spar": 405, "fineart": 290, "hy_umi": 225}
+    with pytest.raises(ValueError, match="one packed reader"):
+        next(v7.v7_packs(source, [], None, rank=0, world=1, worker=0, workers=2, accumulation=1, cursor={}))
