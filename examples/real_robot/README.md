@@ -1,5 +1,7 @@
 # `examples/real_robot/` · 真机边缘端快慢思考极简接入模板
 
+[Nero 双臂倒米 · 按指令生成、复摆、设备端试验与结果复核](nero.md) 使用本地 CAN 接入，操作台只做离线预演和复核。尚未完成真机验证。
+
 一句话定位：**`wmLLM` 的真机边缘工控机桥接模板**——边缘端只需约 100 行纯 Python 挂起 `WebsocketEnvServer`（**零 PyTorch / 零大模型依赖**），主控推理机即可通过 `EnvGuard(create_env("remote", uri=...))` 驱动真机连续执行长 `ee_delta` 动作链，并在遇到**主从跟踪卡阻（Stall）**或**人工手柄接管（HIL）**时自动截断剩余步、唤醒慢思考 `<think>` 重规划并沉淀数据飞轮。
 
 ---

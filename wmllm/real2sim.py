@@ -108,6 +108,7 @@ def main(argv: list[str] | None = None) -> int:
             "rua",
             "nero",
             "pour",
+            "trial",
             "tasks",
             "prepare",
             "build",
@@ -145,11 +146,11 @@ def main(argv: list[str] | None = None) -> int:
             for task in rows:
                 print(json.dumps(task.to_dict(), ensure_ascii=False), file=stream)
         return 0
-    if args.command in ("nero", "pour"):
-        module = "tools.sim.nero_pour" if args.command == "pour" else "tools.sim.nero_lab"
+    if args.command in ("nero", "pour", "trial"):
+        module = {"nero": "tools.sim.nero_lab", "pour": "tools.sim.nero_pour", "trial": "tools.sim.nero_trial"}[args.command]
         py = Path(os.environ.get("NERO_PYTHON", inspatio_runtime() / "envs/swift-py311/bin/python"))
         if not py.is_file():
-            parser.error("Set NERO_PYTHON to Python with NumPy, SciPy, PyAV and OpenCV for pour")
+            parser.error("Set NERO_PYTHON to Python with NumPy, SciPy, PyAV and OpenCV for pour/trial")
         return subprocess.run(
             [str(py), "-m", module, *args.options],
             env={

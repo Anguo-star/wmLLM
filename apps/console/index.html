@@ -692,10 +692,11 @@ button#connect{color:var(--a)}
 </div>
 <div id="realPane" hidden>
 <div class="lineup">
-<label>使用方式<select id="rsMode"><option value="sample">回放真机轨迹</option><option value="pour">Nero · 倒米物理仿真</option><option value="nero">Nero · 构建与验证 RUA 代码</option><option value="rua">从示教生成 RUA 策略</option><option value="observe">用观测初始化场景</option><option value="audit">核验回放误差</option><option value="history">打开已保存结果</option></select></label>
+<label>使用方式<select id="rsMode"><option value="sample">回放真机轨迹</option><option value="pour">Nero · 倒米物理仿真</option><option value="nero">Nero · 构建与验证 RUA 代码</option><option value="trial">Nero · 按指令生成真机试验包</option><option value="rua">从示教生成 RUA 策略</option><option value="observe">用观测初始化场景</option><option value="audit">核验回放误差</option><option value="history">打开已保存结果</option></select></label>
 <label id="rsPicker"><span id="rsCaption">数据集</span><select id="rsSelect"></select></label>
 </div>
 <div id="rsLab" class="rsNumbers" hidden>
+<label id="rsCommand" hidden>倒米指令<input id="rsInstruction" maxlength="360" value="把蓝杯里的米倒入红杯"></label>
 <label id="rsFrozen">冻结版本<select id="rsBuild"></select></label>
 <label id="rsPourCase">真机初态<select id="rsPourEpisode"></select></label>
 <label id="rsPourCtrl">控制方式<select id="rsPourMode"><option value="ik">RUA · 逆解与伺服响应</option><option value="cartesian">RUA · 夹爪目标</option><option value="recorded">实录指令</option><option value="learned">关节 RUA</option><option value="compare">四种方式对照</option></select></label>
@@ -2126,18 +2127,26 @@ function setupReal2Sim(){
     const sample=mode.value==='sample',history=mode.value==='history';
     const src=sample?info.sources[select.value]:null;
     $('rsFields').hidden=!sample;
-    const pour=mode.value==='pour';
-    $('rsLab').hidden=!pour&&mode.value!=='nero';
+    const pour=mode.value==='pour',trial=mode.value==='trial';
+    $('rsPicker').hidden=trial;
+    $('rsCommand').hidden=!trial;
+    $('rsLab').hidden=!pour&&!trial&&mode.value!=='nero';
     $('rsPourCase').hidden=$('rsPourCtrl').hidden=!pour;
-    $('rsLabMode').parentElement.hidden=pour;
+    $('rsLabMode').parentElement.hidden=pour||trial;
     $('rsDemo').hidden=mode.value!=='rua';
-    if(mode.value==='nero'||pour){
+    if(mode.value==='nero'||pour||trial){
       const build=select.value==='build',fresh=select.value==='fresh';
       $('rsFrozen').hidden=build;
       const last=$('rsBuild').value;
       options($('rsBuild'),Object.entries(info.nero.builds).map(([id,label])=>[id,label+' · '+id]));
       if(last in info.nero.builds)$('rsBuild').value=last;
       start.disabled=!build&&(!$('rsBuild').value||(fresh&&!info.nero.fresh));
+      if(trial){
+        start.textContent='预演并生成试验包';
+        $('rsInfo').textContent='写明供米杯和接米顺序，例如 蓝杯→红杯 或 蓝→红→黄→绿。只用 5 分训练示教，检查关节范围与跟踪误差。操作台不会连接硬件。';
+        if(start.disabled)note('请先构建 Nero 模型。');
+        return;
+      }
       if(pour){
         const items=info.nero.folds[$('rsBuild').value]?.[select.value]||[];
         options($('rsPourEpisode'),[...items.map(k=>[k,k]),['all','全部记录']]);
@@ -2174,6 +2183,7 @@ function setupReal2Sim(){
   }
   function fill(){
     const sample=mode.value==='sample',history=mode.value==='history';
+    if(mode.value==='trial'){options(select,[['trial','指令预演']]);change();return}
     if(mode.value==='pour'){
       $('rsCaption').textContent='初态来源';
       options(select,[['dev','开发集'],['test','冻结测试集'],['fresh','新增真机记录']]);
@@ -2286,11 +2296,31 @@ function setupReal2Sim(){
     const r=await request('/production?real2sim=1&result='+encodeURIComponent(id));
     if(v!==version)return;
     record=r;key=id;info.history[id]=r.label;
-    const rua=r.mode==='rua',sample=r.mode==='sample'||rua,audit=['audit','nero','pour'].includes(r.mode);
+    const rua=r.mode==='rua',sample=r.mode==='sample'||rua,audit=['audit','nero','pour','trial'].includes(r.mode);
     $('rsPolicy').hidden=!rua;
     $('rsPlayer').hidden=!sample;$('rsBound').hidden=sample||audit;$('rsAudit').hidden=!audit;
     $('rsTitle').textContent=r.label;$('rsKind').textContent=sample?'运动学回放':'场景已初始化';
-    if(r.mode==='pour'){
+    if(r.mode==='trial'){
+      const t=r.trial,box=$('rsAudit'),download=el('a','下载试验包和参考摆位图 (.zip)');
+      $('rsKind').textContent=r.runs.some(x=>!x.error)?'指令预演与现场记录':'离线预演 · 无执行记录';
+      $('rsPath').textContent=r.path+'\n试验版本 '+r.version+'\n构建版本 '+t.parent;
+      const labels={red:'红',yellow:'黄',blue:'蓝',green:'绿'};
+      download.href='/production?real2sim=1&result='+encodeURIComponent(id)+'&download=nero';
+      download.download='nero.zip';
+      box.replaceChildren(el('p',t.colors.map(c=>labels[c]+'杯').join(' → ')+' · '+t.stages.length+' 段 · '+t.ticks+' 步 · '+t.seconds.toFixed(1)+' 秒'),
+        el('p','与所选训练示教自身对照，法兰位置误差 P95 为 '+t.self_check.flange_mm.toFixed(2)+' mm。这个误差只衡量示教复现。'),
+        el('p','头部相机杯口中心（像素）　'+t.colors.map((c,i)=>labels[c]+'杯 ('+t.layout.pixels[i].join(', ')+')').join('　')),
+        el('p','现场需复核参考图、通道与起始姿态。由本地操作员执行 probe 和受监护试验。'),download);
+      box.append(el('h3','现场试验记录'));
+      if(!r.runs.length)box.append(el('p','暂无同版本执行记录。将现场试验目录放入 DATA_DIR/nero_trials 后重新打开。'));
+      for(const run of r.runs){
+        const verdict=run.success==null?'待人工判定':run.success?'人工判定成功':'人工判定失败';
+        box.append(el('p',run.run+' · '+(run.error?'记录无效 · '+run.error:
+          (run.status==='completed'?'执行结束':'中止')+' · '+run.steps+' 步 · '+(run.stage||'启动前')+
+          (run.joint_rad_max==null?'':' · 关节最大跟踪偏差 '+run.joint_rad_max.toFixed(4)+' rad')+' · '+verdict+(run.reason?' · '+run.reason:''))));
+      }
+      for(const [name,reason] of Object.entries(t.rejected))box.append(el('p','跳过 '+name+' · '+reason));
+    }else if(r.mode==='pour'){
       $('rsKind').textContent='MuJoCo · 物理仿真';
       $('rsPath').textContent=r.path+'\n'+r.version;
       disposePour=pourReplay($('rsAudit'),r.pour,id,note);
@@ -2356,7 +2386,7 @@ function setupReal2Sim(){
       config=data.config;populate();useScene(data.scene,config.scenes[data.scene]);
     }catch(e){note(e.message,true)}
   };
-  function lock(busy){for(const node of [...inputs,episode,stage,execution,$('rsBuild'),$('rsLabMode'),$('rsPourMode'),$('rsPourEpisode'),start])node.disabled=busy}
+  function lock(busy){for(const node of [...inputs,episode,stage,execution,$('rsInstruction'),$('rsBuild'),$('rsLabMode'),$('rsPourMode'),$('rsPourEpisode'),start])node.disabled=busy}
   async function follow(job,v){
     if(v!==version)return;
     if(job.status==='running'){
@@ -2389,7 +2419,8 @@ function setupReal2Sim(){
     clear();lock(true);
     try{
       if(mode.value==='history'){await show(select.value,v);if(v===version)lock(false);return}
-      const args=mode.value==='pour'?{fold:select.value,build:$('rsBuild').value,controller:$('rsPourMode').value,episode:$('rsPourEpisode').value}:
+      const args=mode.value==='trial'?{build:$('rsBuild').value,instruction:$('rsInstruction').value.trim()}:
+        mode.value==='pour'?{fold:select.value,build:$('rsBuild').value,controller:$('rsPourMode').value,episode:$('rsPourEpisode').value}:
         mode.value==='nero'?{stage:select.value,build:$('rsBuild').value,execution_mode:$('rsLabMode').value}:
         mode.value==='rua'?{dataset:'nero',subset:select.value,episode:episode.value==='all'?'all':+episode.value,subtask:stage.value===''?null:+stage.value,execution_mode:execution.value}:
         mode.value==='sample'?{dataset:select.value,subset:part.value,episode:+$('rsEpisode').value,frame:+$('rsFrame').value,count:+$('rsCount').value}:{scene:select.value};
@@ -2398,6 +2429,7 @@ function setupReal2Sim(){
   };
   mode.onchange=fill;select.onchange=change;
   $('rsBuild').onchange=change;
+  $('rsInstruction').oninput=clear;
   $('rsLabMode').onchange=$('rsPourEpisode').onchange=$('rsPourMode').onchange=clear;
   for(const node of inputs.slice(2))node.oninput=clear;
   return async visible=>{

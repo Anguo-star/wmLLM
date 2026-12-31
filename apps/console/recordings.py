@@ -169,6 +169,13 @@ def _validation_args(root, key, fold):
 
 def plan(data, root=None):
     """No CLI arguments, filesystem paths or environment overrides from HTTP."""
+    if data.get("mode") == "trial":
+        from wmllm.agent.rua.nero_instruction import parse_instruction
+
+        instruction = data.get("instruction")
+        parse_instruction(instruction)
+        args = ["trial", "--instruction=" + instruction, *_validation_args(root, data.get("build"), "dev")]
+        return {"label": "Nero · 指令预演", "args": args}
     if data.get("mode") == "pour":
         fold = data.get("fold")
         controller = data.get("controller")
@@ -270,7 +277,7 @@ def run(job, path):
             detail[-1][-390:] if detail else "Real2Sim 初始化失败，请检查数据和运行环境"
         )
     entry = {"label": job["label"], "mode": job["args"][0]}
-    if entry["mode"] in ("rua", "nero", "pour"):
+    if entry["mode"] in ("rua", "nero", "pour", "trial"):
         # The CLI already published the history manifest, including artifact hashes.
         if "--all" in job["args"]:
             index = json.loads((path / "index.json").read_bytes())
@@ -316,7 +323,7 @@ def _read(root, key):
         return json.loads(p.read_bytes())
 
     meta = read("replay.json")
-    if meta["mode"] in ("audit", "nero", "pour"):
+    if meta["mode"] in ("audit", "nero", "pour", "trial"):
         return meta, None, read
     raw = read("task.jsonl")
     if meta["task"] != digest(raw):
@@ -354,7 +361,7 @@ def _nero_file(folder, name):
 
 def nero_archive(root, key):
     meta, _, _ = _read(root, key)
-    if meta["mode"] not in ("nero", "pour"):
+    if meta["mode"] not in ("nero", "pour", "trial"):
         raise ValueError("该记录没有策略包")
     file = _nero_file(root.resolve() / key, "nero.zip")
     payload = file.read_bytes()
@@ -385,10 +392,17 @@ def result(root, key):
         if digest(report) != meta["report"] or report["version"] != meta["version"]:
             raise ValueError("倒米报告已变化，请重新生成")
         return dict(meta, path=str(root / key), pour=report)
-    if meta["mode"] == "nero":
+    if meta["mode"] in ("nero", "trial"):
         report = read("report.json")
         if digest(report) != meta["report"] or report["version"] != meta["version"]:
             raise ValueError("核验报告已变化，请重新构建")
+        if meta["mode"] == "trial":
+            from tools.sim.nero_review import review
+
+            evidence = review(root.resolve() / key)
+            if evidence["version"] != meta["version"]:
+                raise ValueError("试验包版本不匹配")
+            return dict(meta, path=str(root / key), trial=report, runs=evidence["runs"])
         return dict(meta, path=str(root / key), nero=report)
     if meta["mode"] == "audit":
         report = read("audit.json")

@@ -126,6 +126,8 @@ uv pip install --python .venv-real2sim/bin/python numpy pyarrow msgpack pyyaml p
 
 ## Nero 倒米物理仿真
 
+**从指令到现场试验**　在「Nero · 按指令生成真机试验包」输入「把蓝杯里的米倒入红杯」或「蓝→红→黄→绿」。与 CLI 的 `python -m wmllm.real2sim trial --bundle "$BUILD" --instruction '蓝杯→红杯' --out-dir "$ONE"` 共用后端。可下载分段轨迹、参考图和报告，并按版本复核现场记录。[设备端接入与试验步骤](../real_robot/nero.md)包含仅相机对齐、无运动探测和受监护执行。当前只支持复摆训练示教。12 条留出数据中 9 条指令能匹配，0 条通过初态检查。尚未验证真机倒米效果。
+
 「题库与数据 → Real2Sim → Nero · 倒米物理仿真」可以选一条初态或整组，切换控制方式、俯视或侧视，拖动时间轴复核滑落、倾倒和放置。原有模型从「Nero · 构建与验证 RUA 代码」生成。操作台与 CLI 共用[倒米评估器](../../tools/sim/nero_pour.py)，均不会向硬件发送命令。
 
 在仓库根目录运行以下命令。若已有冻结目录，直接指定 `BUILD`。采集进程使用 `NERO_PYTHON` 或默认的 swift-py311，依赖 NumPy、SciPy、OpenCV 和 PyAV。隔离的物理进程使用 `NERO_PHYSICS_PYTHON` 或默认的 inspatio-py312，依赖 MuJoCo、NumPy 和 SciPy。
